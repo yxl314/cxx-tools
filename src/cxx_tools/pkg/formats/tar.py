@@ -4,9 +4,8 @@
 import os
 import tarfile
 
-from ..layout import package_name
 from ..support.command import log
-from .common import add_stage
+from .common import add_stage, output_path
 
 
 def write_tar(ctx):
@@ -18,8 +17,7 @@ def write_tar(ctx):
     Returns:
         str: 生成的包路径。
     """
-    output = os.path.join(
-        ctx.out_dir, package_name("tar.gz", ctx.name, ctx.version, ctx.arch))
+    output = output_path(ctx, "tar.gz")
     with tarfile.open(output, "w:gz") as archive:
         add_stage(ctx, archive)
     log("created %s" % output)

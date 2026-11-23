@@ -6,9 +6,8 @@ import shlex
 import shutil
 import stat
 
-from ..layout import package_name
 from ..support.command import log
-from .common import payload_tar
+from .common import output_path, payload_tar
 
 
 def write_run(ctx):
@@ -20,8 +19,7 @@ def write_run(ctx):
     Returns:
         str: 生成的 .run 文件路径。
     """
-    output = os.path.join(
-        ctx.out_dir, package_name("run", ctx.name, ctx.version, ctx.arch))
+    output = output_path(ctx, "run")
     payload = payload_tar(ctx)
     header = (
         "#!/bin/sh\n"

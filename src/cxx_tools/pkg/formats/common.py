@@ -6,6 +6,8 @@ import stat
 import tarfile
 
 from ...common import host
+from ..layout import package_name
+
 
 # Windows 没有 POSIX 权限位，os.stat().st_mode 只反映只读属性（同一份文件
 # 可能是 0666 或 0777），写进归档既无意义又破坏可复现性。Windows 产物统一
@@ -13,6 +15,23 @@ from ...common import host
 _WINDOWS_EXECUTABLE_SUFFIXES = (".exe", ".bat", ".cmd", ".com")
 _WINDOWS_MODE_EXECUTABLE = 0o755
 _WINDOWS_MODE_REGULAR = 0o644
+
+
+def output_path(ctx, fmt):
+    """返回某个包格式的输出路径。
+
+    格式名决定扩展名/前缀，文件名规则由 :func:`..layout.package_name` 统一
+    决定；各格式模块不再各拼一次路径。
+
+    Args:
+        ctx (PackageContext): 打包上下文。
+        fmt (str): 格式名，例如 ``tar.gz``、``run``。
+
+    Returns:
+        str: 输出文件的绝对路径。
+    """
+    filename = package_name(fmt, ctx.name, ctx.version, ctx.arch)
+    return os.path.join(ctx.out_dir, filename)
 
 
 def archive_entry_mode(path, arcname):

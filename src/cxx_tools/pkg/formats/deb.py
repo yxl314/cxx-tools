@@ -6,9 +6,9 @@ import re
 import shutil
 
 from ...common.errors import ConfigError
-from ..layout import package_name
 from ..support.command import log, run
 from ...common.fs import copy_tree, ensure_dir, remove_tree
+from .common import output_path
 
 # Debian 包名规则：小写字母/数字/+/-/.，至少两个字符，以字母或数字开头。
 _DEB_PACKAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")
@@ -94,8 +94,7 @@ def write_deb(ctx):
     with open(os.path.join(root, "DEBIAN", "control"), "w",
               encoding="utf-8", newline="\n") as stream:
         stream.write(control)
-    output = os.path.join(
-        ctx.out_dir, package_name("deb", ctx.name, ctx.version, ctx.arch))
+    output = output_path(ctx, "deb")
     fakeroot = shutil.which("fakeroot")
     command = [dpkg, "--build", root, output]
     if fakeroot:

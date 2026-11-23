@@ -115,7 +115,7 @@ def _default_jobs(cxx_tools):
         if src not in sys.path:
             sys.path.insert(0, src)
         try:
-            from cxx_tools.ci.host import default_jobs
+            from cxx_tools.common.host import default_jobs
         except Exception:
             pass
         else:

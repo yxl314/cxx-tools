@@ -9,9 +9,8 @@ import os
 import stat
 import zipfile
 
-from ..layout import package_name
 from ..support.command import log
-from .common import archive_entry_mode
+from .common import archive_entry_mode, output_path
 
 # 固定时间戳（zip 能表示的最早时间），保证同样输入产生同样字节。
 _FIXED_DATE_TIME = (1980, 1, 1, 0, 0, 0)
@@ -99,8 +98,7 @@ def write_zip(ctx):
     Returns:
         str: 生成的包路径。
     """
-    output = os.path.join(
-        ctx.out_dir, package_name("zip", ctx.name, ctx.version, ctx.arch))
+    output = output_path(ctx, "zip")
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for path, arcname, link_target in _stage_entries(ctx.stage_root):
             if link_target is not None:
