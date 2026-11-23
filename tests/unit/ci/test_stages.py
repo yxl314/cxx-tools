@@ -1,0 +1,579 @@
+# -*- coding: utf-8 -*-
+"""ci/stages 的 plan 函数、阶段分支与统一执行器测试。"""
+
+from pathlib import Path
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+
+from cxx_tools.ci import stages
+from cxx_tools.ci.errors import StageError
+from tests.support.ci.fakes import StubCommand
+
+
+class _StageTestCase(unittest.TestCase):
+    """提供临时项目根目录与常见配置构造。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _project_file(self, build_system):
+        if build_system == "cmake":
+            path = self.root / "CMakeLists.txt"
+            path.write_text("project(x)\n", encoding="utf-8")
+        else:
+            path = self.root / "app.pro"
+            path.write_text("SOURCES += m.cpp\n", encoding="utf-8")
+        return str(path)
+
+    def _auto_cfg(self, build_system="cmake"):
+        """构造自动构建模式的运行期配置。"""
+        return {
+            "root": str(self.root),
+            "build_system": build_system,
+            "project_file": self._project_file(build_system),
+            "build": str(self.root / "build"),
+            "configure_args": [],
+            "build_args": [],
+            "build_config": {"mode": "auto"},
+            "tools": {
+                "cmake": "cmake",
+                "qmake": "qmake",
+                "make": "make",
+                "ctest": "ctest",
+            },
+            "output": {"build": "all", "test": "all",
+                       "dir": str(self.root / "logs")},
+            "test": None,
+            "test_project": None,
+        }
+
+    def _custom_cfg(self):
+        """构造自定义 command 构建模式的运行期配置。"""
+        cfg = self._auto_cfg()
+        cfg["build_config"] = {"mode": "command",
+                               "command": ("./build.sh",)}
+        cfg["build_system"] = "custom"
+        cfg["project_file"] = None
+        return cfg
+
+    def _test_cfg(self, framework="custom", **overrides):
+        test = {"framework": framework, "args": [], "executables": [],
+                "commands": [], "cwd": str(self.root), "env": {}}
+        test.update(overrides)
+        return test
+
+    def _test_project_unit(self, build_system="cmake"):
+        return {
+            "build_system": build_system,
+            "project_file": self._project_file(build_system),
+            "build": str(self.root / "build-tests"),
+            "configure_args": [],
+            "build_args": [],
+        }
+
+    def _run(self, name, cfg, env=None, jobs=1, dry_run=False):
+        return stages.run_stage(name, cfg, {} if env is None else env, jobs,
+                                dry_run=dry_run)
+
+    def _stdout(self, func, *args, **kwargs):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = func(*args, **kwargs)
+        return result, out.getvalue()
+
+
+class TestStageNames(unittest.TestCase):
+    """阶段顺序是 --steps 校验与 dry-run 的单一事实来源。"""
+
+    def test_stage_names_keep_pipeline_order(self):
+        self.assertEqual(stages.STAGE_NAMES,
+                         ("clean", "configure", "build", "test"))
+
+
+class TestPlanClean(_StageTestCase):
+    """clean 不执行命令，计划恒为空。"""
+
+    def test_plan_is_empty(self):
+        self.assertEqual(stages.plan_clean(self._auto_cfg(), 1), [])
+
+    def test_plan_does_not_require_config_keys(self):
+        self.assertEqual(stages.plan_clean({}, 4), [])
+
+
+class TestPlanConfigure(_StageTestCase):
+    """configure 计划命令（dry-run 展示的对外契约）。"""
+
+    def test_plan_cmake_uses_cmake_with_source_dir(self):
+        steps = stages.plan_configure(self._auto_cfg(), 1)
+        self.assertEqual(steps[0].command, ("cmake", str(self.root)))
+
+    def test_plan_qmake_uses_project_file(self):
+        cfg = self._auto_cfg("qmake")
+        steps = stages.plan_configure(cfg, 1)
+        self.assertEqual(steps[0].command[0], "qmake")
+        self.assertEqual(steps[0].command[1], str(self.root / "app.pro"))
+
+    def test_plan_appends_configure_args(self):
+        cfg = self._auto_cfg()
+        cfg["configure_args"] = ["-DCMAKE_BUILD_TYPE=Release"]
+        steps = stages.plan_configure(cfg, 1)
+        self.assertEqual(steps[0].command,
+                         ("cmake", str(self.root),
+                          "-DCMAKE_BUILD_TYPE=Release"))
+
+    def test_plan_includes_test_project_with_own_log_name(self):
+        cfg = self._auto_cfg()
+        cfg["test_project"] = self._test_project_unit()
+        steps = stages.plan_configure(cfg, 1)
+        self.assertEqual([step.label for step in steps],
+                         ["main:configure", "test_project:configure"])
+        self.assertEqual([step.log_name for step in steps],
+                         ["configure", "configure-test"])
+
+
+class TestPlanBuild(_StageTestCase):
+    """build 计划命令与并行度参数。"""
+
+    def test_plan_custom_command_uses_configured_argv(self):
+        steps = stages.plan_build(self._custom_cfg(), 1)
+        self.assertEqual(steps[0].command, ("./build.sh",))
+        self.assertEqual(steps[0].cwd, str(self.root))
+
+    def test_plan_cmake_uses_parallel_flag(self):
+        cfg = self._auto_cfg()
+        steps = stages.plan_build(cfg, 4)
+        self.assertEqual(steps[0].command, ("cmake", "--build", ".",
+                                            "--parallel", "4"))
+        self.assertFalse((self.root / "build").exists())
+
+    def test_plan_cmake_appends_user_arguments(self):
+        cfg = self._auto_cfg()
+        cfg["build_args"] = ["--", "-j4"]
+        steps = stages.plan_build(cfg, 2)
+        self.assertEqual(steps[0].command,
+                         ("cmake", "--build", ".", "--parallel", "2",
+                          "--", "-j4"))
+        cfg["build_args"] = ["-j4"]
+        steps = stages.plan_build(cfg, 0)
+        self.assertEqual(steps[0].command,
+                         ("cmake", "--build", ".", "--", "-j4"))
+
+    def test_plan_qmake_uses_make_and_jobs_flag(self):
+        cfg = self._auto_cfg("qmake")
+        steps = stages.plan_build(cfg, 3)
+        self.assertEqual(steps[0].command, ("make", "-j3"))
+
+    def test_plan_includes_test_project_with_own_log_name(self):
+        cfg = self._auto_cfg()
+        cfg["test_project"] = self._test_project_unit()
+        steps = stages.plan_build(cfg, 1)
+        self.assertEqual([step.label for step in steps],
+                         ["main:build", "test_project:build"])
+        self.assertEqual([step.log_name for step in steps],
+                         ["build", "build-test"])
+
+
+class TestPlanTest(_StageTestCase):
+    """test 计划命令（dry-run 口径）。"""
+
+    def test_plan_ctest_includes_parallel_and_args(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(
+            "ctest", cwd=str(self.root / "build"), args=["-V"])
+        steps = stages.plan_test(cfg, 3)
+        self.assertEqual(steps[0].command,
+                         ("ctest", "--output-on-failure", "--parallel", "3",
+                          "-V"))
+        self.assertEqual(steps[0].log_name, "test-ctest")
+
+    def test_plan_custom_wraps_each_command(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(
+            "custom", commands=[("sh", "-c", "true"), ("sh", "-c", "false")])
+        steps = stages.plan_test(cfg, 1)
+        self.assertEqual([step.command for step in steps],
+                         [("sh", "-c", "true"), ("sh", "-c", "false")])
+        self.assertEqual([step.label for step in steps],
+                         ["test-1", "test-2"])
+        self.assertEqual([step.log_name for step in steps],
+                         ["test-1", "test-2"])
+
+    def test_plan_gtest_dry_run_keeps_patterns(self):
+        """dry-run 不访问文件系统：可执行文件按模式串显示。"""
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(
+            "gtest", executables=["build/missing_*"], args=["--gtest"])
+        steps = stages.plan_test(cfg, 1)
+        self.assertEqual(steps[0].command,
+                         ("build/missing_*", "--gtest"))
+
+
+class TestSkipReason(_StageTestCase):
+    """阶段跳过语义。"""
+
+    def test_skip_reason_only_for_custom_build(self):
+        self.assertIsNone(stages.skip_reason("configure", self._auto_cfg()))
+        self.assertEqual(
+            stages.skip_reason("configure",
+                               {"build_config": {"mode": "command"}}),
+            "custom build")
+
+    def test_skip_reason_none_when_tests_configured(self):
+        self.assertEqual(stages.skip_reason("test", {"test": None}),
+                         "no tests configured")
+        self.assertEqual(
+            stages.skip_reason("test", {"test": {"framework": "none"}}),
+            "no tests configured")
+        self.assertIsNone(stages.skip_reason(
+            "test", {"test": {"framework": "custom", "commands": []}}))
+
+    def test_skip_reason_clean_and_build_never_skip(self):
+        cfg = self._auto_cfg()
+        self.assertIsNone(stages.skip_reason("clean", cfg))
+        self.assertIsNone(stages.skip_reason("build", cfg))
+
+
+class TestToolsForStage(_StageTestCase):
+    """预检只问会执行阶段的、来自 PATH 的外部工具。"""
+
+    def test_tools_clean_is_empty(self):
+        self.assertEqual(stages.tools_for_stage("clean", self._auto_cfg()), [])
+
+    def test_tools_configure_returns_build_system_tools(self):
+        self.assertEqual(
+            stages.tools_for_stage("configure", self._auto_cfg()), ["cmake"])
+        cfg = self._auto_cfg("qmake")
+        cfg["test_project"] = self._test_project_unit("cmake")
+        self.assertEqual(stages.tools_for_stage("configure", cfg),
+                         ["qmake", "cmake"])
+
+    def test_tools_build_returns_configured_build_tools(self):
+        self.assertEqual(
+            stages.tools_for_stage("build", self._auto_cfg()), ["cmake"])
+        custom = self._custom_cfg()
+        custom["build_config"]["command"] = ("make", "all")
+        self.assertEqual(stages.tools_for_stage("build", custom), ["make"])
+        custom["build_config"]["command"] = ("./build.sh",)
+        self.assertEqual(stages.tools_for_stage("build", custom), [])
+
+    def test_tools_test_returns_driver_for_each_framework(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg("ctest")
+        self.assertEqual(stages.tools_for_stage("test", cfg), ["ctest"])
+        cfg["test"] = self._test_cfg("gtest", executables=["build/app"])
+        self.assertEqual(stages.tools_for_stage("test", cfg), [])
+        cfg["test"] = self._test_cfg(
+            "custom", commands=[("make", "check"), ("./tests/run",)])
+        self.assertEqual(stages.tools_for_stage("test", cfg), ["make"])
+
+
+class TestPrepareStage(_StageTestCase):
+    """执行前准备：运行期前提与环境变量。"""
+
+    def test_prepare_build_requires_build_dir_in_auto_mode(self):
+        with self.assertRaises(StageError):
+            stages.prepare_stage("build", self._auto_cfg(), {}, 1)
+
+    def test_prepare_build_passes_when_build_dir_exists(self):
+        cfg = self._auto_cfg()
+        os.makedirs(cfg["build"])
+        env = {"A": "b"}
+        self.assertIs(stages.prepare_stage("build", cfg, env, 1), env)
+
+    def test_prepare_build_custom_mode_does_not_require_build_dir(self):
+        env = {"A": "b"}
+        self.assertIs(
+            stages.prepare_stage("build", self._custom_cfg(), env, 1), env)
+
+    def test_prepare_test_missing_cwd_raises(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(
+            "custom", commands=[["true"]], cwd=str(self.root / "missing"))
+        with self.assertRaises(StageError):
+            stages.prepare_stage("test", cfg, {}, 1)
+
+    def test_prepare_test_sets_offscreen_platform_for_qtest(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg("qtest", env={"A": "b"})
+        env = stages.prepare_stage("test", cfg, {}, 2)
+        self.assertEqual(env["QT_QPA_PLATFORM"], "offscreen")
+        self.assertEqual(env["A"], "b")
+        self.assertEqual(env["JOBS"], "2")
+
+    def test_prepare_test_env_overrides_offscreen_platform(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(
+            "qtest", env={"QT_QPA_PLATFORM": "minimal"})
+        env = stages.prepare_stage("test", cfg, {}, 1)
+        self.assertEqual(env["QT_QPA_PLATFORM"], "minimal")
+
+    def test_prepare_configure_and_clean_keep_env_unchanged(self):
+        env = {"A": "b"}
+        cfg = self._auto_cfg()
+        self.assertIs(stages.prepare_stage("configure", cfg, env, 1), env)
+        self.assertIs(stages.prepare_stage("clean", cfg, env, 1), env)
+
+
+class TestDescribeStage(_StageTestCase):
+    """dry-run 行由同一份计划生成。"""
+
+    def test_describe_clean_reports_nothing_when_no_targets(self):
+        cfg = {"root": str(self.root), "clean_targets": []}
+        self.assertEqual(stages.describe_stage("clean", cfg, 1),
+                         ["clean: nothing"])
+
+    def test_describe_clean_lists_relative_targets(self):
+        cfg = {"root": str(self.root),
+               "clean_targets": [str(self.root / "build"),
+                                 str(self.root / "logs")]}
+        self.assertEqual(stages.describe_stage("clean", cfg, 1),
+                         ["clean: build, logs"])
+
+    def test_describe_notes_non_root_working_directory(self):
+        lines = stages.describe_stage("build", self._auto_cfg(), 2)
+        self.assertEqual(lines,
+                         ["main:build: cmake --build . --parallel 2 "
+                          "(cwd=build)"])
+
+    def test_describe_gtest_keeps_pattern(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(
+            "gtest", executables=["build/missing_*"])
+        lines = stages.describe_stage("test", cfg, 1)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("test-1: "))
+        self.assertIn("build/missing_*", lines[0])
+
+
+class TestExecuteClean(_StageTestCase):
+    """clean 执行：删除目标、缺失容忍、失败返回 False。"""
+
+    def test_run_stage_removes_directory_and_file(self):
+        target_dir = self.root / "build"
+        target_dir.mkdir()
+        target_file = self.root / "artifact.txt"
+        target_file.write_text("x\n", encoding="utf-8")
+        cfg = {"root": str(self.root),
+               "clean_targets": [str(target_dir), str(target_file)]}
+        self.assertTrue(self._run("clean", cfg))
+        self.assertFalse(target_dir.exists())
+        self.assertFalse(target_file.exists())
+
+    def test_run_stage_missing_target_is_ok(self):
+        cfg = {"root": str(self.root),
+               "clean_targets": [str(self.root / "missing")]}
+        self.assertTrue(self._run("clean", cfg))
+
+    def test_run_stage_empty_targets_returns_true(self):
+        cfg = {"root": str(self.root), "clean_targets": []}
+        ok, output = self._stdout(self._run, "clean", cfg)
+        self.assertTrue(ok)
+        self.assertIn("[clean] nothing to remove", output)
+
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 创建符号链接需要额外权限")
+    def test_run_stage_removes_symlink(self):
+        target = self.root / "link"
+        os.symlink(str(self.root / "missing"), str(target))
+        cfg = {"root": str(self.root), "clean_targets": [str(target)]}
+        self.assertTrue(self._run("clean", cfg))
+        self.assertFalse(os.path.lexists(str(target)))
+
+    def test_run_stage_removal_failure_returns_false(self):
+        target = self.root / "build"
+        target.mkdir()
+        cfg = {"root": str(self.root), "clean_targets": [str(target)]}
+        with mock.patch("shutil.rmtree", side_effect=OSError("denied")):
+            ok, output = self._stdout(self._run, "clean", cfg)
+        self.assertFalse(ok)
+        self.assertIn("[clean] cannot remove", output)
+
+
+class TestExecuteConfigure(_StageTestCase):
+    """configure 执行：逐单元建目录、失败中止。"""
+
+    def test_run_stage_creates_build_dir_before_running(self):
+        cfg = self._auto_cfg()
+        stub = StubCommand(True)
+        with mock.patch("cxx_tools.ci.stages.run_command", stub):
+            self.assertTrue(self._run("configure", cfg))
+        self.assertTrue((self.root / "build").is_dir())
+        self.assertEqual(len(stub.calls), 1)
+
+    def test_run_stage_reports_build_dir_creation_failure(self):
+        cfg = self._auto_cfg()
+        with mock.patch("os.makedirs", side_effect=OSError("denied")):
+            with self.assertRaises(StageError) as caught:
+                self._run("configure", cfg)
+        self.assertIn("cannot create build dir", str(caught.exception))
+
+    def test_run_stage_returns_false_when_step_fails(self):
+        cfg = self._auto_cfg()
+        stub = StubCommand(False)
+        with mock.patch("cxx_tools.ci.stages.run_command", stub):
+            self.assertFalse(self._run("configure", cfg))
+
+    def test_run_stage_reuses_existing_build_dir(self):
+        cfg = self._auto_cfg()
+        os.makedirs(cfg["build"])
+        stub = StubCommand(True)
+        with mock.patch("cxx_tools.ci.stages.run_command", stub):
+            self.assertTrue(self._run("configure", cfg))
+        self.assertEqual(len(stub.calls), 1)
+
+    def test_run_stage_stops_after_first_failed_unit(self):
+        cfg = self._auto_cfg()
+        cfg["test_project"] = self._test_project_unit()
+        stub = StubCommand(False)
+        with mock.patch("cxx_tools.ci.stages.run_command", stub):
+            self.assertFalse(self._run("configure", cfg))
+        self.assertEqual(len(stub.calls), 1)
+
+
+class TestExecuteBuild(_StageTestCase):
+    """build 执行：运行期前提、stop-on-first-failure、日志参数。"""
+
+    def test_run_stage_custom_mode_runs_step(self):
+        stub = StubCommand(True)
+        with mock.patch("cxx_tools.ci.stages.run_command", stub):
+            self.assertTrue(self._run("build", self._custom_cfg()))
+        self.assertTrue(stub.calls)
+
+    def test_run_stage_requires_build_dir_in_auto_mode(self):
+        cfg = self._auto_cfg()
+        with self.assertRaises(StageError) as caught:
+            self._run("build", cfg)
+        self.assertIn("run configure first", str(caught.exception))
+
+    def test_run_stage_passes_log_name_and_stage_prefix(self):
+        cfg = self._auto_cfg()
+        os.makedirs(cfg["build"])
+        stub = StubCommand(True)
+        with mock.patch("cxx_tools.ci.stages.run_command", stub):
+            self.assertTrue(self._run("build", cfg, env={"A": "b"}, jobs=2))
+        args, kwargs = stub.calls[0]
+        self.assertEqual(args[3], "build")
+        self.assertEqual(kwargs["log_name"], "build")
+        self.assertEqual(kwargs["log_dir"], cfg["output"]["dir"])
+        self.assertEqual(kwargs["mode"], "all")
+
+    def test_run_stage_stops_on_first_failure(self):
+        cfg = self._auto_cfg()
+        cfg["test_project"] = self._test_project_unit()
+        os.makedirs(cfg["build"])
+        os.makedirs(cfg["test_project"]["build"])
+        runner = mock.Mock(side_effect=[False, True])
+        with mock.patch("cxx_tools.ci.stages.run_command", runner):
+            self.assertFalse(self._run("build", cfg))
+        self.assertEqual(runner.call_count, 1)
+
+    def test_run_stage_runs_all_units(self):
+        cfg = self._auto_cfg()
+        cfg["test_project"] = self._test_project_unit()
+        os.makedirs(cfg["build"])
+        os.makedirs(cfg["test_project"]["build"])
+        stub = StubCommand(True)
+        with mock.patch("cxx_tools.ci.stages.run_command", stub):
+            self.assertTrue(self._run("build", cfg))
+        self.assertEqual(len(stub.calls), 2)
+
+
+class TestExecuteTest(_StageTestCase):
+    """test 执行：环境准备、严格展开产物、失败不中止其余用例。"""
+
+    def test_run_stage_gtest_missing_binary_raises(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(
+            "gtest", executables=["build/missing_*"])
+        with self.assertRaises(StageError) as caught:
+            self._run("test", cfg)
+        self.assertIn("matched no file", str(caught.exception))
+
+    def test_run_stage_prepares_env_for_commands(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(
+            "custom", commands=[("sh", "-c", "true")], env={"A": "b"})
+        stub = StubCommand(True)
+        with mock.patch("cxx_tools.ci.stages.run_command", stub):
+            self.assertTrue(self._run("test", cfg, jobs=5))
+        args, _kwargs = stub.calls[0]
+        self.assertEqual(args[2]["JOBS"], "5")
+        self.assertEqual(args[2]["A"], "b")
+        self.assertEqual(args[3], "test")
+
+    def test_run_stage_errors_when_test_cwd_missing(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(
+            "custom", commands=[("sh", "-c", "true")],
+            cwd=str(self.root / "missing"))
+        with self.assertRaises(StageError) as caught:
+            self._run("test", cfg)
+        self.assertIn("test cwd does not exist", str(caught.exception))
+
+    def test_run_stage_keeps_running_after_failed_case(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(
+            "custom", commands=[("sh", "-c", "a"), ("sh", "-c", "b"),
+                                ("sh", "-c", "c")])
+        runner = mock.Mock(side_effect=[False, True, False])
+        with mock.patch("cxx_tools.ci.stages.run_command", runner):
+            ok, output = self._stdout(self._run, "test", cfg)
+        self.assertFalse(ok)
+        self.assertEqual(runner.call_count, 3)
+        self.assertIn("[test] 2 command(s) failed:", output)
+        self.assertIn("test-1", output)
+        self.assertIn("test-3", output)
+
+
+class TestRunStageDryRun(_StageTestCase):
+    """dry-run 只显示计划，不执行、不建目录、不删除。"""
+
+    def test_dry_run_build_prints_plan_without_side_effects(self):
+        cfg = self._auto_cfg()
+        ok, output = self._stdout(self._run, "build", cfg, jobs=2,
+                                  dry_run=True)
+        self.assertTrue(ok)
+        self.assertIn("[dry-run] main:build: cmake --build . --parallel 2",
+                      output)
+        self.assertFalse((self.root / "build").exists())
+
+    def test_dry_run_clean_prints_targets_without_removing(self):
+        target = self.root / "build"
+        target.mkdir()
+        cfg = {"root": str(self.root), "clean_targets": [str(target)]}
+        ok, output = self._stdout(self._run, "clean", cfg, dry_run=True)
+        self.assertTrue(ok)
+        self.assertIn("[dry-run] clean: build", output)
+        self.assertTrue(target.is_dir())
+
+    def test_dry_run_does_not_run_commands(self):
+        cfg = self._auto_cfg()
+        with mock.patch("cxx_tools.ci.stages.run_command",
+                        side_effect=AssertionError("must not run")):
+            ok, output = self._stdout(self._run, "configure", cfg,
+                                      dry_run=True)
+        self.assertTrue(ok)
+        self.assertIn("[dry-run] main:configure: cmake", output)
+
+
+class TestRunStageDispatch(_StageTestCase):
+    """执行器拒绝未知阶段名。"""
+
+    def test_unknown_stage_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            self._run("bogus", self._auto_cfg())
+        with self.assertRaises(ValueError):
+            stages.describe_stage("bogus", self._auto_cfg(), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

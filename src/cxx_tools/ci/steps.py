@@ -141,7 +141,7 @@ def expand_executables(patterns, root, required):
     """把测试可执行文件的 glob 展开成具体路径。
 
     ``required`` 为 False 时直接返回配置中的模式串，不访问文件系统：
-    ``Stage.plan`` 必须是纯函数，dry-run 显示的内容不能随构建产物是否已经
+    ``plan_test`` 必须是纯函数，dry-run 显示的内容不能随构建产物是否已经
     存在而变化。执行时 ``required`` 为 True，才展开 glob 并校验可执行权限。
 
     Args:

@@ -16,8 +16,8 @@ from .constants import DEFAULT_JOBS
 from ..common.errors import ConfigError
 from .errors import StageError
 from .hooks import run_post_hook
-from .stages.registry import STAGES, stage_names
 from .preflight import check_config, print_header, print_plan
+from .stages import STAGE_NAMES, run_stage, skip_reason
 
 
 def _parse_steps(value):
@@ -35,7 +35,7 @@ def _parse_steps(value):
     requested = [item.strip() for item in value.split(",") if item.strip()]
     if not requested:
         raise ConfigError("--steps must not be empty")
-    names = stage_names()
+    names = STAGE_NAMES
     unknown = [item for item in requested if item not in names]
     if unknown:
         raise ConfigError(
@@ -83,8 +83,8 @@ def main(argv=None):
     add_config_argument(
         parser, "ci.toml", "TOML config file (default: ci.toml)")
     parser.add_argument(
-        "--steps", default=",".join(stage_names()),
-        help='comma separated steps (default: {0})'.format(','.join(stage_names())))
+        "--steps", default=",".join(STAGE_NAMES),
+        help='comma separated steps (default: {0})'.format(','.join(STAGE_NAMES)))
     add_jobs_argument(
         parser, DEFAULT_JOBS,
         "parallel build/test jobs (default: %d; 0 uses the default)"
@@ -131,21 +131,20 @@ def main(argv=None):
     failed = False
     total_start = time.monotonic()
 
-    for stage in STAGES:
-        name = stage.name
+    for name in STAGE_NAMES:
         if name not in selected:
             results.append((name, "skipped", 0.0))
             continue
         if failed:
             results.append((name, "skipped (previous stage failed)", 0.0))
             continue
-        reason = stage.skip_reason(cfg)
+        reason = skip_reason(name, cfg)
         if reason is not None:
             results.append((name, "skipped ({0})".format(reason), 0.0))
             continue
         start = time.monotonic()
         try:
-            ok = stage.execute(cfg, base_env, jobs)
+            ok = run_stage(name, cfg, base_env, jobs)
         except StageError as exc:
             # 运行期失败：配置没错，是按它跑起来错了。退出码落在"构建/测试
             # 失败"那一档，免得 CI 把"构建没产出测试程序"当成配置问题去改配置。
