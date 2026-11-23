@@ -1,0 +1,5838 @@
+{
+ "files": 196,
+ "directories": [
+  "tests"
+ ],
+ "k": 20,
+ "file_pairs": [
+  {
+   "a": "tests/probes/audit/test_clang_tidy.py",
+   "b": "tests/probes/audit/test_cmake.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 116
+  },
+  {
+   "a": "tests/probes/audit/test_clang_tidy.py",
+   "b": "tests/probes/audit/test_qmake.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 116
+  },
+  {
+   "a": "tests/probes/audit/test_cmake.py",
+   "b": "tests/probes/audit/test_qmake.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 116
+  },
+  {
+   "a": "tests/probes/ci/test_clang_format.py",
+   "b": "tests/probes/ci/test_clang_tidy.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_clang_format.py",
+   "b": "tests/probes/ci/test_cmake.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_clang_format.py",
+   "b": "tests/probes/ci/test_ctest.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_clang_format.py",
+   "b": "tests/probes/ci/test_make.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_clang_format.py",
+   "b": "tests/probes/ci/test_qmake.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_clang_tidy.py",
+   "b": "tests/probes/ci/test_cmake.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_clang_tidy.py",
+   "b": "tests/probes/ci/test_ctest.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_clang_tidy.py",
+   "b": "tests/probes/ci/test_make.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_clang_tidy.py",
+   "b": "tests/probes/ci/test_qmake.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_cmake.py",
+   "b": "tests/probes/ci/test_ctest.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_cmake.py",
+   "b": "tests/probes/ci/test_make.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_cmake.py",
+   "b": "tests/probes/ci/test_qmake.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_ctest.py",
+   "b": "tests/probes/ci/test_make.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_ctest.py",
+   "b": "tests/probes/ci/test_qmake.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/ci/test_make.py",
+   "b": "tests/probes/ci/test_qmake.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/probes/pkg/test_dpkg_deb.py",
+   "b": "tests/probes/pkg/test_fakeroot.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_dpkg_deb.py",
+   "b": "tests/probes/pkg/test_ldd.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_dpkg_deb.py",
+   "b": "tests/probes/pkg/test_patchelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_dpkg_deb.py",
+   "b": "tests/probes/pkg/test_readelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_dpkg_deb.py",
+   "b": "tests/probes/pkg/test_rpmbuild.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_fakeroot.py",
+   "b": "tests/probes/pkg/test_ldd.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_fakeroot.py",
+   "b": "tests/probes/pkg/test_patchelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_fakeroot.py",
+   "b": "tests/probes/pkg/test_readelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_fakeroot.py",
+   "b": "tests/probes/pkg/test_rpmbuild.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_ldd.py",
+   "b": "tests/probes/pkg/test_patchelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_ldd.py",
+   "b": "tests/probes/pkg/test_readelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_ldd.py",
+   "b": "tests/probes/pkg/test_rpmbuild.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_patchelf.py",
+   "b": "tests/probes/pkg/test_readelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_patchelf.py",
+   "b": "tests/probes/pkg/test_rpmbuild.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/probes/pkg/test_readelf.py",
+   "b": "tests/probes/pkg/test_rpmbuild.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 1.0,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/unit/ci/test_errors.py",
+   "b": "tests/unit/standardize/test_errors.py",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.8977,
+   "shared_grams": 79
+  },
+  {
+   "a": "tests/probes/pkg/test_cmake.py",
+   "b": "tests/probes/pkg/test_qmake.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.8584,
+   "shared_grams": 97
+  },
+  {
+   "a": "tests/probes/audit/test_clang_tidy.py",
+   "b": "tests/probes/audit/test_valgrind.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.8448,
+   "shared_grams": 98
+  },
+  {
+   "a": "tests/probes/audit/test_cmake.py",
+   "b": "tests/probes/audit/test_valgrind.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.8448,
+   "shared_grams": 98
+  },
+  {
+   "a": "tests/probes/audit/test_qmake.py",
+   "b": "tests/probes/audit/test_valgrind.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.8448,
+   "shared_grams": 98
+  },
+  {
+   "a": "tests/probes/pkg/test_cmake.py",
+   "b": "tests/probes/pkg/test_dpkg_deb.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.8407,
+   "shared_grams": 95
+  },
+  {
+   "a": "tests/probes/pkg/test_cmake.py",
+   "b": "tests/probes/pkg/test_fakeroot.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.8407,
+   "shared_grams": 95
+  },
+  {
+   "a": "tests/probes/pkg/test_cmake.py",
+   "b": "tests/probes/pkg/test_ldd.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.8407,
+   "shared_grams": 95
+  },
+  {
+   "a": "tests/probes/pkg/test_cmake.py",
+   "b": "tests/probes/pkg/test_patchelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.8407,
+   "shared_grams": 95
+  },
+  {
+   "a": "tests/probes/pkg/test_cmake.py",
+   "b": "tests/probes/pkg/test_readelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.8407,
+   "shared_grams": 95
+  },
+  {
+   "a": "tests/probes/pkg/test_cmake.py",
+   "b": "tests/probes/pkg/test_rpmbuild.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.8407,
+   "shared_grams": 95
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_run.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.8392,
+   "shared_grams": 261
+  },
+  {
+   "a": "tests/probes/ci/test_clang_format.py",
+   "b": "tests/probes/ci/test_sh.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 0.828,
+   "shared_grams": 77
+  },
+  {
+   "a": "tests/probes/ci/test_clang_tidy.py",
+   "b": "tests/probes/ci/test_sh.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 0.828,
+   "shared_grams": 77
+  },
+  {
+   "a": "tests/probes/ci/test_cmake.py",
+   "b": "tests/probes/ci/test_sh.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 0.828,
+   "shared_grams": 77
+  },
+  {
+   "a": "tests/probes/ci/test_ctest.py",
+   "b": "tests/probes/ci/test_sh.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 0.828,
+   "shared_grams": 77
+  },
+  {
+   "a": "tests/probes/ci/test_make.py",
+   "b": "tests/probes/ci/test_sh.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 0.828,
+   "shared_grams": 77
+  },
+  {
+   "a": "tests/probes/ci/test_qmake.py",
+   "b": "tests/probes/ci/test_sh.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 0.828,
+   "shared_grams": 77
+  },
+  {
+   "a": "tests/probes/pkg/test_qmake.py",
+   "b": "tests/probes/pkg/test_qt.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.8261,
+   "shared_grams": 95
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_tar.py",
+   "b": "tests/unit/pkg/formats/test_zip.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.7203,
+   "shared_grams": 224
+  },
+  {
+   "a": "tests/probes/audit/test_clang_tidy.py",
+   "b": "tests/probes/audit/test_compiledb.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.6897,
+   "shared_grams": 80
+  },
+  {
+   "a": "tests/probes/audit/test_cmake.py",
+   "b": "tests/probes/audit/test_compiledb.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.6897,
+   "shared_grams": 80
+  },
+  {
+   "a": "tests/probes/audit/test_compiledb.py",
+   "b": "tests/probes/audit/test_qmake.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.6897,
+   "shared_grams": 80
+  },
+  {
+   "a": "tests/probes/pkg/test_dpkg_deb.py",
+   "b": "tests/probes/pkg/test_qmake.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.687,
+   "shared_grams": 79
+  },
+  {
+   "a": "tests/probes/pkg/test_fakeroot.py",
+   "b": "tests/probes/pkg/test_qmake.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.687,
+   "shared_grams": 79
+  },
+  {
+   "a": "tests/probes/pkg/test_ldd.py",
+   "b": "tests/probes/pkg/test_qmake.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.687,
+   "shared_grams": 79
+  },
+  {
+   "a": "tests/probes/pkg/test_patchelf.py",
+   "b": "tests/probes/pkg/test_qmake.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.687,
+   "shared_grams": 79
+  },
+  {
+   "a": "tests/probes/pkg/test_qmake.py",
+   "b": "tests/probes/pkg/test_readelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.687,
+   "shared_grams": 79
+  },
+  {
+   "a": "tests/probes/pkg/test_qmake.py",
+   "b": "tests/probes/pkg/test_rpmbuild.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.687,
+   "shared_grams": 79
+  },
+  {
+   "a": "tests/probes/pkg/test_cmake.py",
+   "b": "tests/probes/pkg/test_qt.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.6814,
+   "shared_grams": 77
+  },
+  {
+   "a": "tests/probes/audit/test_clang_tidy.py",
+   "b": "tests/probes/audit/test_pmd.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.6638,
+   "shared_grams": 77
+  },
+  {
+   "a": "tests/probes/audit/test_cmake.py",
+   "b": "tests/probes/audit/test_pmd.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.6638,
+   "shared_grams": 77
+  },
+  {
+   "a": "tests/probes/audit/test_pmd.py",
+   "b": "tests/probes/audit/test_qmake.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.6638,
+   "shared_grams": 77
+  },
+  {
+   "a": "tests/unit/ci/test_host.py",
+   "b": "tests/unit/standardize/test_host.py",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.6346,
+   "shared_grams": 198
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_common.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.6238,
+   "shared_grams": 194
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_deb.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.6206,
+   "shared_grams": 193
+  },
+  {
+   "a": "tests/probes/audit/test_compiledb.py",
+   "b": "tests/probes/audit/test_valgrind.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.6107,
+   "shared_grams": 80
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_run.py",
+   "b": "tests/unit/pkg/formats/test_zip.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.5858,
+   "shared_grams": 222
+  },
+  {
+   "a": "tests/probes/audit/test_compiledb.py",
+   "b": "tests/probes/ci/test_compiledb.py",
+   "modules": [
+    "tests/probes/audit",
+    "tests/probes/ci"
+   ],
+   "same_module": false,
+   "containment": 0.5844,
+   "shared_grams": 90
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/integration/audit/test_preflight_flow.py",
+   "modules": [
+    "tests/integration/audit"
+   ],
+   "same_module": true,
+   "containment": 0.5735,
+   "shared_grams": 160
+  },
+  {
+   "a": "tests/integration/audit/test_checks_flow.py",
+   "b": "tests/integration/audit/test_platform_flow.py",
+   "modules": [
+    "tests/integration/audit"
+   ],
+   "same_module": true,
+   "containment": 0.5448,
+   "shared_grams": 152
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_rpm.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.537,
+   "shared_grams": 167
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_deb.py",
+   "b": "tests/unit/pkg/formats/test_run.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.5356,
+   "shared_grams": 203
+  },
+  {
+   "a": "tests/probes/pkg/test_dpkg_deb.py",
+   "b": "tests/probes/pkg/test_qt.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.5081,
+   "shared_grams": 63
+  },
+  {
+   "a": "tests/probes/pkg/test_fakeroot.py",
+   "b": "tests/probes/pkg/test_qt.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.5081,
+   "shared_grams": 63
+  },
+  {
+   "a": "tests/probes/pkg/test_ldd.py",
+   "b": "tests/probes/pkg/test_qt.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.5081,
+   "shared_grams": 63
+  },
+  {
+   "a": "tests/probes/pkg/test_patchelf.py",
+   "b": "tests/probes/pkg/test_qt.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.5081,
+   "shared_grams": 63
+  },
+  {
+   "a": "tests/probes/pkg/test_qt.py",
+   "b": "tests/probes/pkg/test_readelf.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.5081,
+   "shared_grams": 63
+  },
+  {
+   "a": "tests/probes/pkg/test_qt.py",
+   "b": "tests/probes/pkg/test_rpmbuild.py",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.5081,
+   "shared_grams": 63
+  },
+  {
+   "a": "tests/probes/audit/test_pmd.py",
+   "b": "tests/probes/audit/test_valgrind.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.5079,
+   "shared_grams": 64
+  },
+  {
+   "a": "tests/probes/audit/test_compiledb.py",
+   "b": "tests/probes/audit/test_pmd.py",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "same_module": true,
+   "containment": 0.5,
+   "shared_grams": 63
+  },
+  {
+   "a": "tests/unit/audit/checks/test_asan.py",
+   "b": "tests/unit/audit/checks/test_ubsan.py",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "same_module": true,
+   "containment": 0.496,
+   "shared_grams": 308
+  },
+  {
+   "a": "tests/smoke/audit/test_audit_flow.py",
+   "b": "tests/smoke/audit/test_interrupt_flow.py",
+   "modules": [
+    "tests/smoke/audit"
+   ],
+   "same_module": true,
+   "containment": 0.4903,
+   "shared_grams": 151
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_deb.py",
+   "b": "tests/unit/pkg/formats/test_rpm.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.474,
+   "shared_grams": 401
+  },
+  {
+   "a": "tests/unit/audit/checks/test_ubsan.py",
+   "b": "tests/unit/audit/checks/test_valgrind.py",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "same_module": true,
+   "containment": 0.4711,
+   "shared_grams": 293
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_rpm.py",
+   "b": "tests/unit/pkg/formats/test_run.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.4591,
+   "shared_grams": 174
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_common.py",
+   "b": "tests/unit/pkg/formats/test_run.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.4485,
+   "shared_grams": 170
+  },
+  {
+   "a": "tests/unit/ci/test_cli.py",
+   "b": "tests/unit/standardize/test_cli.py",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.4288,
+   "shared_grams": 253
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/formats/test_common.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.4245,
+   "shared_grams": 118
+  },
+  {
+   "a": "tests/unit/ci/test_config.py",
+   "b": "tests/unit/ci/test_preflight.py",
+   "modules": [
+    "tests/unit/ci"
+   ],
+   "same_module": true,
+   "containment": 0.4102,
+   "shared_grams": 137
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/support/test_fs.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3993,
+   "shared_grams": 111
+  },
+  {
+   "a": "tests/integration/pkg/test_failure_modes.py",
+   "b": "tests/integration/pkg/test_qt_deploy.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3987,
+   "shared_grams": 183
+  },
+  {
+   "a": "tests/unit/pkg/deps/test_collector.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3987,
+   "shared_grams": 124
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/integration/pkg/test_rpm_package.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3965,
+   "shared_grams": 182
+  },
+  {
+   "a": "tests/probes/ci/test_check_sh.py",
+   "b": "tests/probes/ci/test_compiledb.py",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "same_module": true,
+   "containment": 0.3961,
+   "shared_grams": 61
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/unit/audit/test_cli.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.3943,
+   "shared_grams": 110
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/formats/test_zip.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3921,
+   "shared_grams": 109
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/deps/test_windows.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3885,
+   "shared_grams": 108
+  },
+  {
+   "a": "tests/unit/pkg/deps/test_windows.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3826,
+   "shared_grams": 119
+  },
+  {
+   "a": "tests/integration/audit/test_checks_flow.py",
+   "b": "tests/integration/audit/test_preflight_flow.py",
+   "modules": [
+    "tests/integration/audit"
+   ],
+   "same_module": true,
+   "containment": 0.3769,
+   "shared_grams": 251
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_common.py",
+   "b": "tests/unit/pkg/formats/test_zip.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3705,
+   "shared_grams": 186
+  },
+  {
+   "a": "tests/unit/audit/checks/test_asan.py",
+   "b": "tests/unit/audit/checks/test_valgrind.py",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "same_module": true,
+   "containment": 0.3623,
+   "shared_grams": 225
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/formats/test_run.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3597,
+   "shared_grams": 100
+  },
+  {
+   "a": "tests/integration/pkg/test_build_package.py",
+   "b": "tests/integration/pkg/test_cli_packaging.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3583,
+   "shared_grams": 201
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3561,
+   "shared_grams": 99
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/test_report.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3561,
+   "shared_grams": 99
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3473,
+   "shared_grams": 108
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_tar.py",
+   "b": "tests/unit/pkg/test_report.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3473,
+   "shared_grams": 108
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/deps/test_collector.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3453,
+   "shared_grams": 96
+  },
+  {
+   "a": "tests/unit/ci/test_config.py",
+   "b": "tests/unit/standardize/test_config.py",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.3409,
+   "shared_grams": 254
+  },
+  {
+   "a": "tests/smoke/standardize/test_standardize_cli.py",
+   "b": "tests/smoke/test_check_entry.py",
+   "modules": [
+    "tests/smoke/root",
+    "tests/smoke/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.3395,
+   "shared_grams": 128
+  },
+  {
+   "a": "tests/unit/common/test_script.py",
+   "b": "tests/unit/standardize/test_tool_run.py",
+   "modules": [
+    "tests/unit/common",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.3391,
+   "shared_grams": 79
+  },
+  {
+   "a": "tests/integration/pkg/test_failure_modes.py",
+   "b": "tests/probes/pkg/test_gcc_elf.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/probes/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3381,
+   "shared_grams": 94
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/test_layout.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3381,
+   "shared_grams": 94
+  },
+  {
+   "a": "tests/integration/pkg/test_failure_modes.py",
+   "b": "tests/integration/pkg/test_rpm_package.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3354,
+   "shared_grams": 164
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_tar.py",
+   "b": "tests/unit/pkg/support/test_fs.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3312,
+   "shared_grams": 103
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_tar.py",
+   "b": "tests/unit/pkg/test_layout.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3312,
+   "shared_grams": 103
+  },
+  {
+   "a": "tests/integration/pkg/test_install_modes.py",
+   "b": "tests/unit/pkg/build/test_builder.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3306,
+   "shared_grams": 240
+  },
+  {
+   "a": "tests/unit/pkg/deps/test_collector.py",
+   "b": "tests/unit/pkg/formats/test_run.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3298,
+   "shared_grams": 125
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/unit/audit/checks/test_cpd.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.3297,
+   "shared_grams": 92
+  },
+  {
+   "a": "tests/smoke/standardize/test_extension_entry.py",
+   "b": "tests/smoke/standardize/test_standardize_cli.py",
+   "modules": [
+    "tests/smoke/standardize"
+   ],
+   "same_module": true,
+   "containment": 0.3277,
+   "shared_grams": 78
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/formats/test_deb.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3273,
+   "shared_grams": 91
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/formats/test_rpm.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3273,
+   "shared_grams": 91
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_tar.py",
+   "b": "tests/unit/pkg/test_preflight.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3248,
+   "shared_grams": 101
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/deps/test_collector.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3246,
+   "shared_grams": 149
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/stage/test_stager.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3237,
+   "shared_grams": 90
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/test_preflight.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3237,
+   "shared_grams": 90
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_common.py",
+   "b": "tests/unit/pkg/formats/test_deb.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3227,
+   "shared_grams": 162
+  },
+  {
+   "a": "tests/integration/pkg/test_failure_modes.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3215,
+   "shared_grams": 100
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_tar.py",
+   "b": "tests/unit/pkg/stage/test_stager.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3215,
+   "shared_grams": 100
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/probes/pkg/test_gcc_elf.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/probes/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3201,
+   "shared_grams": 89
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/qt/test_deployer.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.3201,
+   "shared_grams": 89
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/unit/audit/test_preflight.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.319,
+   "shared_grams": 89
+  },
+  {
+   "a": "tests/unit/pkg/deps/test_windows.py",
+   "b": "tests/unit/pkg/formats/test_run.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3166,
+   "shared_grams": 120
+  },
+  {
+   "a": "tests/unit/ci/test_command.py",
+   "b": "tests/unit/standardize/test_tool_run.py",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.3133,
+   "shared_grams": 73
+  },
+  {
+   "a": "tests/integration/standardize/test_builtin_extensions_flow.py",
+   "b": "tests/integration/standardize/test_standardize_pipeline.py",
+   "modules": [
+    "tests/integration/standardize"
+   ],
+   "same_module": true,
+   "containment": 0.3127,
+   "shared_grams": 182
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_tar.py",
+   "b": "tests/unit/pkg/test_cli.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3119,
+   "shared_grams": 97
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/smoke/audit/test_audit_flow.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/smoke/audit"
+   ],
+   "same_module": false,
+   "containment": 0.3082,
+   "shared_grams": 86
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/unit/audit/checks/test_tidy.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.3047,
+   "shared_grams": 85
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_common.py",
+   "b": "tests/unit/pkg/formats/test_rpm.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3028,
+   "shared_grams": 152
+  },
+  {
+   "a": "tests/integration/pkg/test_build_package.py",
+   "b": "tests/integration/pkg/test_rpm_package.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.3027,
+   "shared_grams": 148
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/config/test_reader.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2986,
+   "shared_grams": 83
+  },
+  {
+   "a": "tests/smoke/pkg/test_cli.py",
+   "b": "tests/unit/pkg/test_cli.py",
+   "modules": [
+    "tests/smoke/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2968,
+   "shared_grams": 206
+  },
+  {
+   "a": "tests/integration/pkg/test_rpm_package.py",
+   "b": "tests/probes/pkg/test_gcc_elf.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/probes/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.295,
+   "shared_grams": 82
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/deps/test_pe.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.295,
+   "shared_grams": 82
+  },
+  {
+   "a": "tests/integration/pkg/test_install_layout.py",
+   "b": "tests/integration/pkg/test_qt_deploy.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2941,
+   "shared_grams": 135
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/unit/audit/test_build.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.2939,
+   "shared_grams": 82
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/formats/test_run.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2929,
+   "shared_grams": 111
+  },
+  {
+   "a": "tests/integration/pkg/test_install_layout.py",
+   "b": "tests/integration/pkg/test_rpm_package.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2924,
+   "shared_grams": 143
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/deps/test_elf.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2914,
+   "shared_grams": 81
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/test_cli.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2914,
+   "shared_grams": 81
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/unit/audit/checks/test_lifecycle.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.2903,
+   "shared_grams": 81
+  },
+  {
+   "a": "tests/unit/pkg/build/test_builder.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2894,
+   "shared_grams": 90
+  },
+  {
+   "a": "tests/unit/pkg/deps/test_elf.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2894,
+   "shared_grams": 90
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/test_core.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2876,
+   "shared_grams": 132
+  },
+  {
+   "a": "tests/unit/pkg/deps/test_pe.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2862,
+   "shared_grams": 89
+  },
+  {
+   "a": "tests/integration/pkg/test_build_package.py",
+   "b": "tests/integration/pkg/test_install_layout.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2839,
+   "shared_grams": 197
+  },
+  {
+   "a": "tests/integration/pkg/test_cli_packaging.py",
+   "b": "tests/integration/pkg/test_install_layout.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2834,
+   "shared_grams": 159
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/unit/audit/test_compile_db.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.2832,
+   "shared_grams": 79
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/unit/pkg/test_core.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2806,
+   "shared_grams": 78
+  },
+  {
+   "a": "tests/integration/pkg/test_rpm_package.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2797,
+   "shared_grams": 87
+  },
+  {
+   "a": "tests/integration/pkg/test_failure_modes.py",
+   "b": "tests/unit/pkg/test_preflight.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2791,
+   "shared_grams": 199
+  },
+  {
+   "a": "tests/unit/ci/test_preflight.py",
+   "b": "tests/unit/standardize/test_config.py",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.2784,
+   "shared_grams": 93
+  },
+  {
+   "a": "tests/smoke/standardize/test_extension_entry.py",
+   "b": "tests/unit/ci/stages/test_configure.py",
+   "modules": [
+    "tests/smoke/standardize",
+    "tests/unit/ci"
+   ],
+   "same_module": false,
+   "containment": 0.2773,
+   "shared_grams": 66
+  },
+  {
+   "a": "tests/smoke/standardize/test_extension_entry.py",
+   "b": "tests/unit/pkg/deps/test_collector.py",
+   "modules": [
+    "tests/smoke/standardize",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2773,
+   "shared_grams": 66
+  },
+  {
+   "a": "tests/smoke/standardize/test_extension_entry.py",
+   "b": "tests/unit/pkg/formats/test_run.py",
+   "modules": [
+    "tests/smoke/standardize",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2773,
+   "shared_grams": 66
+  },
+  {
+   "a": "tests/smoke/standardize/test_extension_entry.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/smoke/standardize",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2773,
+   "shared_grams": 66
+  },
+  {
+   "a": "tests/smoke/standardize/test_extension_entry.py",
+   "b": "tests/unit/pkg/formats/test_zip.py",
+   "modules": [
+    "tests/smoke/standardize",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2773,
+   "shared_grams": 66
+  },
+  {
+   "a": "tests/smoke/standardize/test_extension_entry.py",
+   "b": "tests/unit/pkg/support/test_fs.py",
+   "modules": [
+    "tests/smoke/standardize",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2773,
+   "shared_grams": 66
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_common.py",
+   "b": "tests/unit/pkg/support/test_fs.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2769,
+   "shared_grams": 139
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/formats/test_rpm.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2767,
+   "shared_grams": 127
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/build/test_builder.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2745,
+   "shared_grams": 126
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_run.py",
+   "b": "tests/unit/pkg/support/test_fs.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2744,
+   "shared_grams": 104
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_run.py",
+   "b": "tests/unit/pkg/test_layout.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2744,
+   "shared_grams": 104
+  },
+  {
+   "a": "tests/unit/common/test_paths.py",
+   "b": "tests/unit/standardize/test_cli.py",
+   "modules": [
+    "tests/unit/common",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.2742,
+   "shared_grams": 99
+  },
+  {
+   "a": "tests/integration/pkg/test_install_layout.py",
+   "b": "tests/probes/pkg/test_gcc_elf.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/probes/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2734,
+   "shared_grams": 76
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/formats/test_zip.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2723,
+   "shared_grams": 125
+  },
+  {
+   "a": "tests/unit/audit/config/test_model.py",
+   "b": "tests/unit/audit/test_types.py",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "same_module": true,
+   "containment": 0.272,
+   "shared_grams": 71
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_run.py",
+   "b": "tests/unit/pkg/test_report.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2718,
+   "shared_grams": 103
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_tar.py",
+   "b": "tests/unit/pkg/qt/test_deployer.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2701,
+   "shared_grams": 84
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_tar.py",
+   "b": "tests/unit/pkg/test_core.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2701,
+   "shared_grams": 84
+  },
+  {
+   "a": "tests/integration/pkg/test_install_layout.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2669,
+   "shared_grams": 83
+  },
+  {
+   "a": "tests/integration/pkg/test_failure_modes.py",
+   "b": "tests/unit/pkg/formats/test_run.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2665,
+   "shared_grams": 101
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_run.py",
+   "b": "tests/unit/pkg/stage/test_stager.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2665,
+   "shared_grams": 101
+  },
+  {
+   "a": "tests/integration/ci/test_hook_flow.py",
+   "b": "tests/unit/standardize/test_tool_run.py",
+   "modules": [
+    "tests/integration/ci",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.2661,
+   "shared_grams": 62
+  },
+  {
+   "a": "tests/integration/pkg/test_install_layout.py",
+   "b": "tests/integration/pkg/test_install_modes.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2652,
+   "shared_grams": 192
+  },
+  {
+   "a": "tests/integration/pkg/test_cli_packaging.py",
+   "b": "tests/unit/pkg/formats/test_tar.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2637,
+   "shared_grams": 82
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/test_preflight.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2636,
+   "shared_grams": 121
+  },
+  {
+   "a": "tests/integration/pkg/test_build_package.py",
+   "b": "tests/probes/pkg/test_gcc_elf.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/probes/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2626,
+   "shared_grams": 73
+  },
+  {
+   "a": "tests/integration/pkg/test_cli_packaging.py",
+   "b": "tests/probes/pkg/test_gcc_elf.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/probes/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2626,
+   "shared_grams": 73
+  },
+  {
+   "a": "tests/integration/pkg/test_install_modes.py",
+   "b": "tests/probes/pkg/test_gcc_elf.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/probes/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2626,
+   "shared_grams": 73
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/deps/test_windows.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2614,
+   "shared_grams": 120
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/formats/test_deb.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2614,
+   "shared_grams": 120
+  },
+  {
+   "a": "tests/integration/pkg/test_build_package.py",
+   "b": "tests/integration/pkg/test_install_modes.py",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2608,
+   "shared_grams": 181
+  },
+  {
+   "a": "tests/integration/pkg/test_rpm_package.py",
+   "b": "tests/unit/pkg/test_core.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2597,
+   "shared_grams": 127
+  },
+  {
+   "a": "tests/integration/audit/test_build_flow.py",
+   "b": "tests/integration/audit/test_platform_flow.py",
+   "modules": [
+    "tests/integration/audit"
+   ],
+   "same_module": true,
+   "containment": 0.2581,
+   "shared_grams": 72
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_common.py",
+   "b": "tests/unit/pkg/test_preflight.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.257,
+   "shared_grams": 129
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/stage/test_stager.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2549,
+   "shared_grams": 117
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/test_report.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2549,
+   "shared_grams": 117
+  },
+  {
+   "a": "tests/unit/common/test_paths.py",
+   "b": "tests/unit/standardize/test_discover.py",
+   "modules": [
+    "tests/unit/common",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.2548,
+   "shared_grams": 92
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/unit/audit/checks/test_valgrind.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.2545,
+   "shared_grams": 71
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/unit/audit/test_report.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.2545,
+   "shared_grams": 71
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_run.py",
+   "b": "tests/unit/pkg/qt/test_deployer.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2533,
+   "shared_grams": 96
+  },
+  {
+   "a": "tests/unit/pkg/formats/test_run.py",
+   "b": "tests/unit/pkg/test_preflight.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2533,
+   "shared_grams": 96
+  },
+  {
+   "a": "tests/smoke/audit/test_audit_flow.py",
+   "b": "tests/unit/audit/checks/test_cpd.py",
+   "modules": [
+    "tests/smoke/audit",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.2532,
+   "shared_grams": 78
+  },
+  {
+   "a": "tests/integration/pkg/test_qt_deploy.py",
+   "b": "tests/unit/pkg/test_layout.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2527,
+   "shared_grams": 116
+  },
+  {
+   "a": "tests/smoke/standardize/test_extension_entry.py",
+   "b": "tests/unit/pkg/formats/test_common.py",
+   "modules": [
+    "tests/smoke/standardize",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2521,
+   "shared_grams": 60
+  },
+  {
+   "a": "tests/unit/audit/test_compile_db.py",
+   "b": "tests/unit/audit/test_paths.py",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "same_module": true,
+   "containment": 0.2521,
+   "shared_grams": 118
+  },
+  {
+   "a": "tests/probes/pkg/test_gcc_elf.py",
+   "b": "tests/smoke/pkg/test_cli.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/smoke/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2518,
+   "shared_grams": 70
+  },
+  {
+   "a": "tests/integration/pkg/test_rpm_package.py",
+   "b": "tests/unit/pkg/stage/test_stager.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2515,
+   "shared_grams": 123
+  },
+  {
+   "a": "tests/integration/pkg/test_failure_modes.py",
+   "b": "tests/unit/pkg/test_layout.py",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "same_module": false,
+   "containment": 0.2511,
+   "shared_grams": 179
+  },
+  {
+   "a": "tests/unit/pkg/deps/test_collector.py",
+   "b": "tests/unit/pkg/deps/test_windows.py",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "same_module": true,
+   "containment": 0.2505,
+   "shared_grams": 243
+  }
+ ],
+ "callables": [
+  {
+   "digest": "ba2f86175b89",
+   "modules": [
+    "tests/integration/ci",
+    "tests/integration/standardize",
+    "tests/support/ci",
+    "tests/unit/ci",
+    "tests/unit/common",
+    "tests/unit/standardize"
+   ],
+   "count": 27,
+   "entries": [
+    {
+     "file": "tests/integration/ci/test_ci_pipeline.py",
+     "name": "tearDown",
+     "line": 45
+    },
+    {
+     "file": "tests/integration/ci/test_hook_flow.py",
+     "name": "tearDown",
+     "line": 32
+    },
+    {
+     "file": "tests/integration/standardize/test_builtin_extensions_flow.py",
+     "name": "tearDown",
+     "line": 42
+    },
+    {
+     "file": "tests/integration/standardize/test_extension_flow.py",
+     "name": "tearDown",
+     "line": 44
+    },
+    {
+     "file": "tests/integration/standardize/test_standardize_pipeline.py",
+     "name": "tearDown",
+     "line": 48
+    },
+    {
+     "file": "tests/support/ci/fakes.py",
+     "name": "cleanup",
+     "line": 238
+    },
+    {
+     "file": "tests/unit/ci/stages/test_build.py",
+     "name": "tearDown",
+     "line": 29
+    },
+    {
+     "file": "tests/unit/ci/stages/test_clean.py",
+     "name": "tearDown",
+     "line": 27
+    },
+    {
+     "file": "tests/unit/ci/stages/test_configure.py",
+     "name": "tearDown",
+     "line": 28
+    },
+    {
+     "file": "tests/unit/ci/stages/test_test.py",
+     "name": "tearDown",
+     "line": 28
+    },
+    {
+     "file": "tests/unit/ci/test_cli.py",
+     "name": "tearDown",
+     "line": 30
+    },
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "tearDown",
+     "line": 30
+    },
+    {
+     "file": "tests/unit/ci/test_paths.py",
+     "name": "tearDown",
+     "line": 30
+    },
+    {
+     "file": "tests/unit/ci/test_preflight.py",
+     "name": "tearDown",
+     "line": 30
+    },
+    {
+     "file": "tests/unit/ci/test_project.py",
+     "name": "tearDown",
+     "line": 28
+    },
+    {
+     "file": "tests/unit/ci/test_test_config.py",
+     "name": "tearDown",
+     "line": 27
+    },
+    {
+     "file": "tests/unit/common/test_paths.py",
+     "name": "tearDown",
+     "line": 27
+    },
+    {
+     "file": "tests/unit/standardize/test_cli.py",
+     "name": "tearDown",
+     "line": 29
+    },
+    {
+     "file": "tests/unit/standardize/test_compile_commands.py",
+     "name": "tearDown",
+     "line": 30
+    },
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "tearDown",
+     "line": 28
+    },
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "tearDown",
+     "line": 388
+    },
+    {
+     "file": "tests/unit/standardize/test_discover.py",
+     "name": "tearDown",
+     "line": 27
+    },
+    {
+     "file": "tests/unit/standardize/test_formatting.py",
+     "name": "tearDown",
+     "line": 32
+    },
+    {
+     "file": "tests/unit/standardize/test_process.py",
+     "name": "tearDown",
+     "line": 30
+    },
+    {
+     "file": "tests/unit/standardize/test_staging.py",
+     "name": "tearDown",
+     "line": 33
+    },
+    {
+     "file": "tests/unit/standardize/test_tidy_fixit.py",
+     "name": "tearDown",
+     "line": 32
+    },
+    {
+     "file": "tests/unit/standardize/test_tidy_fixit.py",
+     "name": "tearDown",
+     "line": 213
+    }
+   ]
+  },
+  {
+   "digest": "ecaa9ed152f5",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 17,
+   "entries": [
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_unknown_key_raises_config_error",
+     "line": 37
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_unknown_table_raises_config_error",
+     "line": 43
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_bool_type_error_raises",
+     "line": 49
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_jobs_zero_raises",
+     "line": 55
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_min_tokens_zero_raises",
+     "line": 60
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_unknown_compat_rule_raises",
+     "line": 65
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_empty_compat_rules_raises",
+     "line": 71
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_tidy_rejects_no_enabled_groups",
+     "line": 101
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_tidy_rejects_check_override_extra_args",
+     "line": 107
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_unknown_asan_check_raises",
+     "line": 114
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_unknown_ubsan_check_raises",
+     "line": 144
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_empty_ubsan_checks_raises",
+     "line": 150
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_ubsan_rejects_log_path_override",
+     "line": 156
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_target_args_unknown_target_raises",
+     "line": 209
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_duplicate_targets_raises",
+     "line": 217
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_multi_target_with_output_raises",
+     "line": 223
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_tidy_db_stale_policy_rejects_unknown_value",
+     "line": 309
+    }
+   ]
+  },
+  {
+   "digest": "56338348be31",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 13,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_asan.py",
+     "name": "test_has_asan_error_verbosity_info_returns_false",
+     "line": 52
+    },
+    {
+     "file": "tests/unit/audit/checks/test_asan.py",
+     "name": "test_has_asan_error_address_error_returns_true",
+     "line": 56
+    },
+    {
+     "file": "tests/unit/audit/checks/test_asan.py",
+     "name": "test_has_asan_error_leak_error_returns_true",
+     "line": 60
+    },
+    {
+     "file": "tests/unit/audit/checks/test_ubsan.py",
+     "name": "test_has_ubsan_error_clean_log_returns_false",
+     "line": 54
+    },
+    {
+     "file": "tests/unit/audit/checks/test_ubsan.py",
+     "name": "test_has_ubsan_error_runtime_error_returns_true",
+     "line": 57
+    },
+    {
+     "file": "tests/unit/audit/checks/test_ubsan.py",
+     "name": "test_has_ubsan_error_summary_returns_true",
+     "line": 61
+    },
+    {
+     "file": "tests/unit/audit/checks/test_valgrind.py",
+     "name": "test_has_valgrind_error_clean_summary_returns_false",
+     "line": 50
+    },
+    {
+     "file": "tests/unit/audit/checks/test_valgrind.py",
+     "name": "test_has_valgrind_error_errors_returns_true",
+     "line": 54
+    },
+    {
+     "file": "tests/unit/audit/checks/test_valgrind.py",
+     "name": "test_has_valgrind_error_definitely_lost_returns_true",
+     "line": 58
+    },
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_latin1_mojibake_of_cjk_path_is_detected",
+     "line": 34
+    },
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_utf8_double_byte_lead_marker_is_detected",
+     "line": 38
+    },
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_plain_accented_path_is_not_flagged",
+     "line": 41
+    },
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_ascii_path_is_not_flagged",
+     "line": 45
+    }
+   ]
+  },
+  {
+   "digest": "c4b5a89be408",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/common",
+    "tests/unit/standardize"
+   ],
+   "count": 12,
+   "entries": [
+    {
+     "file": "tests/unit/ci/stages/test_build.py",
+     "name": "setUp",
+     "line": 25
+    },
+    {
+     "file": "tests/unit/ci/stages/test_clean.py",
+     "name": "setUp",
+     "line": 23
+    },
+    {
+     "file": "tests/unit/ci/stages/test_configure.py",
+     "name": "setUp",
+     "line": 24
+    },
+    {
+     "file": "tests/unit/ci/test_project.py",
+     "name": "setUp",
+     "line": 24
+    },
+    {
+     "file": "tests/unit/ci/test_test_config.py",
+     "name": "setUp",
+     "line": 23
+    },
+    {
+     "file": "tests/unit/common/test_paths.py",
+     "name": "setUp",
+     "line": 23
+    },
+    {
+     "file": "tests/unit/standardize/test_cli.py",
+     "name": "setUp",
+     "line": 25
+    },
+    {
+     "file": "tests/unit/standardize/test_compile_commands.py",
+     "name": "setUp",
+     "line": 26
+    },
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "setUp",
+     "line": 24
+    },
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "setUp",
+     "line": 384
+    },
+    {
+     "file": "tests/unit/standardize/test_discover.py",
+     "name": "setUp",
+     "line": 23
+    },
+    {
+     "file": "tests/unit/standardize/test_tidy_fixit.py",
+     "name": "setUp",
+     "line": 209
+    }
+   ]
+  },
+  {
+   "digest": "b838e7673d0c",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "count": 10,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "test_load_rejects_build_dir_outside_root",
+     "line": 58
+    },
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "test_load_rejects_build_dir_equal_to_source",
+     "line": 62
+    },
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "test_load_invalid_toml_raises",
+     "line": 73
+    },
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "test_load_rejects_missing_project_root",
+     "line": 86
+    },
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "test_load_rejects_missing_source_dir",
+     "line": 90
+    },
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "test_load_rejects_unknown_build_system",
+     "line": 101
+    },
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "test_load_rejects_empty_project_file",
+     "line": 105
+    },
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "test_load_empty_paths_is_rejected",
+     "line": 167
+    },
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "test_load_unknown_key_is_rejected",
+     "line": 171
+    },
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "test_load_extensions_requires_builtins_before_commands",
+     "line": 340
+    }
+   ]
+  },
+  {
+   "digest": "640c90434176",
+   "modules": [
+    "tests/unit/standardize"
+   ],
+   "count": 10,
+   "entries": [
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_order_header_sections_groups_access_sections",
+     "line": 32
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_order_header_sections_reorders_mixed_members",
+     "line": 54
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_align_comments_aligns_doxygen_and_trailing_comments",
+     "line": 140
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_align_comments_keeps_unnamed_brief_description_together",
+     "line": 162
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_align_comments_aligns_named_brief_after_name",
+     "line": 189
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_align_comments_normalizes_preprocessor_trailing_comments",
+     "line": 235
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_align_comments_supports_at_commands",
+     "line": 249
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_align_comments_supports_single_line_block_doxygen",
+     "line": 284
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_align_comments_skips_code_blocks",
+     "line": 298
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_align_comments_supports_block_doxygen",
+     "line": 318
+    }
+   ]
+  },
+  {
+   "digest": "8eea5f6bdc76",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 9,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_detect_system_explicit_value_wins",
+     "line": 63
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_find_cmake_missing_returns_command_name",
+     "line": 141
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_find_windeployqt_missing_returns_empty",
+     "line": 163
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_cmake_install_prefix_override_detects_joined_form",
+     "line": 168
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_cmake_install_prefix_override_detects_split_form",
+     "line": 175
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_cmake_install_prefix_override_absent_returns_empty",
+     "line": 198
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_readelf_command_native_uses_path_default",
+     "line": 203
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_readelf_command_cross_uses_configured_tool",
+     "line": 209
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_configured_arch_package_value_wins",
+     "line": 240
+    }
+   ]
+  },
+  {
+   "digest": "7776e8dced8f",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "count": 8,
+   "entries": [
+    {
+     "file": "tests/integration/pkg/test_build_package.py",
+     "name": "_restrict_path_to_fake_bin",
+     "line": 59
+    },
+    {
+     "file": "tests/unit/pkg/build/test_builder.py",
+     "name": "_restrict_path_to_fake_bin",
+     "line": 64
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_collector.py",
+     "name": "_restrict_path_to_fake_bin",
+     "line": 45
+    },
+    {
+     "file": "tests/unit/pkg/formats/test_deb.py",
+     "name": "_restrict_path_to_fake_bin",
+     "line": 50
+    },
+    {
+     "file": "tests/unit/pkg/formats/test_rpm.py",
+     "name": "_restrict_path_to_fake_bin",
+     "line": 63
+    },
+    {
+     "file": "tests/unit/pkg/stage/test_stager.py",
+     "name": "_restrict_path_to_fake_bin",
+     "line": 53
+    },
+    {
+     "file": "tests/unit/pkg/test_core.py",
+     "name": "_restrict_path_to_fake_bin",
+     "line": 85
+    },
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "_restrict_path_to_fake_bin",
+     "line": 175
+    }
+   ]
+  },
+  {
+   "digest": "7d8c9e201b46",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 8,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_elf32_dynamic_returns_true",
+     "line": 114
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_elf32_static_returns_false",
+     "line": 120
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_elf64_big_endian_returns_true",
+     "line": 140
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_elf64_big_endian_static_returns_false",
+     "line": 147
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_extended_section_count_dynamic",
+     "line": 154
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_extended_section_count_static",
+     "line": 161
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_program_header_dynamic",
+     "line": 168
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_program_header_load_only_returns_false",
+     "line": 175
+    }
+   ]
+  },
+  {
+   "digest": "a28c62929a03",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "count": 7,
+   "entries": [
+    {
+     "file": "tests/probes/pkg/test_cmake.py",
+     "name": "test_cmake_version_runs",
+     "line": 23
+    },
+    {
+     "file": "tests/probes/pkg/test_dpkg_deb.py",
+     "name": "test_dpkg_deb_version_runs",
+     "line": 26
+    },
+    {
+     "file": "tests/probes/pkg/test_fakeroot.py",
+     "name": "test_fakeroot_version_runs",
+     "line": 26
+    },
+    {
+     "file": "tests/probes/pkg/test_ldd.py",
+     "name": "test_ldd_version_runs",
+     "line": 26
+    },
+    {
+     "file": "tests/probes/pkg/test_patchelf.py",
+     "name": "test_patchelf_version_runs",
+     "line": 26
+    },
+    {
+     "file": "tests/probes/pkg/test_readelf.py",
+     "name": "test_readelf_version_runs",
+     "line": 26
+    },
+    {
+     "file": "tests/probes/pkg/test_rpmbuild.py",
+     "name": "test_rpmbuild_version_runs",
+     "line": 26
+    }
+   ]
+  },
+  {
+   "digest": "92bae9742913",
+   "modules": [
+    "tests/probes/ci"
+   ],
+   "count": 6,
+   "entries": [
+    {
+     "file": "tests/probes/ci/test_clang_format.py",
+     "name": "test_boundary_start_returns_zero",
+     "line": 23
+    },
+    {
+     "file": "tests/probes/ci/test_clang_tidy.py",
+     "name": "test_boundary_start_returns_zero",
+     "line": 23
+    },
+    {
+     "file": "tests/probes/ci/test_cmake.py",
+     "name": "test_boundary_start_returns_zero",
+     "line": 23
+    },
+    {
+     "file": "tests/probes/ci/test_ctest.py",
+     "name": "test_ctest_version_probe_returns_zero",
+     "line": 23
+    },
+    {
+     "file": "tests/probes/ci/test_make.py",
+     "name": "test_boundary_start_returns_zero",
+     "line": 23
+    },
+    {
+     "file": "tests/probes/ci/test_qmake.py",
+     "name": "test_boundary_start_returns_zero",
+     "line": 23
+    }
+   ]
+  },
+  {
+   "digest": "1edb9b898f75",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 6,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_detect_system_unsupported_value_raises",
+     "line": 68
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_detect_system_auto_without_entry_raises",
+     "line": 94
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_install_mode_rejects_unknown_value",
+     "line": 395
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_validate_install_prefix_rejects_relative_path",
+     "line": 431
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_validate_install_prefix_rejects_parent_escape",
+     "line": 437
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_validate_install_prefix_rejects_unnormalized_path",
+     "line": 444
+    }
+   ]
+  },
+  {
+   "digest": "3c6626c94cc9",
+   "modules": [
+    "tests/unit/standardize"
+   ],
+   "count": 6,
+   "entries": [
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_order_header_sections_keeps_comments_with_members",
+     "line": 68
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_order_header_sections_preserves_access_label_comment",
+     "line": 81
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_order_header_sections_handles_qt_sections",
+     "line": 92
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_order_header_sections_keeps_function_pointer_as_data",
+     "line": 120
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_align_comments_cleans_already_aligned_unnamed_brief",
+     "line": 176
+    },
+    {
+     "file": "tests/unit/standardize/test_extensions.py",
+     "name": "test_align_comments_supports_other_doxygen_commands",
+     "line": 265
+    }
+   ]
+  },
+  {
+   "digest": "44a45eacf6d2",
+   "modules": [
+    "tests/support/audit",
+    "tests/support/ci"
+   ],
+   "count": 5,
+   "entries": [
+    {
+     "file": "tests/support/audit/fakes.py",
+     "name": "terminate",
+     "line": 27
+    },
+    {
+     "file": "tests/support/audit/fakes.py",
+     "name": "kill",
+     "line": 30
+    },
+    {
+     "file": "tests/support/audit/fakes.py",
+     "name": "terminate",
+     "line": 68
+    },
+    {
+     "file": "tests/support/audit/fakes.py",
+     "name": "kill",
+     "line": 71
+    },
+    {
+     "file": "tests/support/ci/fakes.py",
+     "name": "kill",
+     "line": 62
+    }
+   ]
+  },
+  {
+   "digest": "e9562ff4385a",
+   "modules": [
+    "tests/unit/common"
+   ],
+   "count": 5,
+   "entries": [
+    {
+     "file": "tests/unit/common/test_toml_parser.py",
+     "name": "test_invalid_document_raises_toml_error",
+     "line": 45
+    },
+    {
+     "file": "tests/unit/common/test_toml_parser.py",
+     "name": "test_inline_table_cannot_be_extended_by_table_header",
+     "line": 97
+    },
+    {
+     "file": "tests/unit/common/test_toml_parser.py",
+     "name": "test_inline_table_must_be_on_single_line",
+     "line": 117
+    },
+    {
+     "file": "tests/unit/common/test_toml_parser.py",
+     "name": "test_invalid_key_raises",
+     "line": 188
+    },
+    {
+     "file": "tests/unit/common/test_toml_parser.py",
+     "name": "test_duplicate_key_raises",
+     "line": 192
+    }
+   ]
+  },
+  {
+   "digest": "e2397174f322",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 5,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_path_value_returns_empty_when_unset",
+     "line": 107
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_package_license_defaults_to_proprietary",
+     "line": 122
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_package_license_uses_configured_value",
+     "line": 127
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_get_reads_utf8_value",
+     "line": 133
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_build_install_keys_are_known",
+     "line": 229
+    }
+   ]
+  },
+  {
+   "digest": "ee8acf6cad64",
+   "modules": [
+    "tests/probes/audit"
+   ],
+   "count": 4,
+   "entries": [
+    {
+     "file": "tests/probes/audit/test_clang_tidy.py",
+     "name": "test_clang_tidy_probe_version_probe_returns_zero",
+     "line": 24
+    },
+    {
+     "file": "tests/probes/audit/test_cmake.py",
+     "name": "test_cmake_probe_version_probe_returns_zero",
+     "line": 24
+    },
+    {
+     "file": "tests/probes/audit/test_qmake.py",
+     "name": "test_qmake_probe_version_probe_returns_zero",
+     "line": 24
+    },
+    {
+     "file": "tests/probes/audit/test_valgrind.py",
+     "name": "test_valgrind_probe_version_probe_returns_zero",
+     "line": 26
+    }
+   ]
+  },
+  {
+   "digest": "169df8c63698",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 4,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_cpd.py",
+     "name": "fake_which",
+     "line": 113
+    },
+    {
+     "file": "tests/unit/audit/checks/test_cpd.py",
+     "name": "fake_which",
+     "line": 128
+    },
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "fake_which",
+     "line": 566
+    },
+    {
+     "file": "tests/unit/audit/test_host.py",
+     "name": "only_make",
+     "line": 89
+    }
+   ]
+  },
+  {
+   "digest": "d6a4b9c5d92e",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 4,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_ubsan.py",
+     "name": "test_unavailable_reason_posix_returns_none",
+     "line": 70
+    },
+    {
+     "file": "tests/unit/audit/checks/test_ubsan.py",
+     "name": "test_unavailable_reason_windows_returns_reason",
+     "line": 78
+    },
+    {
+     "file": "tests/unit/audit/checks/test_valgrind.py",
+     "name": "test_unavailable_reason_posix_returns_none",
+     "line": 62
+    },
+    {
+     "file": "tests/unit/audit/checks/test_valgrind.py",
+     "name": "test_unavailable_reason_windows_returns_reason",
+     "line": 70
+    }
+   ]
+  },
+  {
+   "digest": "2eb1429f5839",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 4,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_registry.py",
+     "name": "test_find_unknown_name_raises_key_error",
+     "line": 93
+    },
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_duplicate_key_raises",
+     "line": 80
+    },
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_table_conflicting_with_value_raises",
+     "line": 84
+    },
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_integer_out_of_64_bit_range_raises",
+     "line": 101
+    }
+   ]
+  },
+  {
+   "digest": "0bcda6e290b5",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 4,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_ldd_map_parses_soname_paths",
+     "line": 76
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_ldd_map_keeps_path_with_parentheses",
+     "line": 219
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_ldd_map_keeps_absolute_path_with_parentheses",
+     "line": 227
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_ldd_map_accepts_absolute_and_unresolved_lines",
+     "line": 242
+    }
+   ]
+  },
+  {
+   "digest": "26426610061a",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 4,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_tools_missing_readelf_raises",
+     "line": 182
+    },
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_tools_missing_ldd_raises",
+     "line": 190
+    },
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_tools_rpm_needs_rpmbuild",
+     "line": 208
+    },
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_tools_deb_needs_dpkg_deb",
+     "line": 216
+    }
+   ]
+  },
+  {
+   "digest": "54554602eec1",
+   "modules": [
+    "tests/smoke/root",
+    "tests/smoke/standardize"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/smoke/standardize/test_standardize_cli.py",
+     "name": "test_help_exits_zero",
+     "line": 36
+    },
+    {
+     "file": "tests/smoke/test_check_entry.py",
+     "name": "test_help_exits_zero",
+     "line": 63
+    },
+    {
+     "file": "tests/smoke/test_check_entry.py",
+     "name": "test_unknown_stage_is_usage_error",
+     "line": 69
+    }
+   ]
+  },
+  {
+   "digest": "9f115ebc9c9b",
+   "modules": [
+    "tests/support/ci"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/support/ci/host_checks.py",
+     "name": "test_default_make_posix",
+     "line": 30
+    },
+    {
+     "file": "tests/support/ci/host_checks.py",
+     "name": "test_default_make_windows_prefers_mingw32_make",
+     "line": 35
+    },
+    {
+     "file": "tests/support/ci/host_checks.py",
+     "name": "test_default_qmake_posix",
+     "line": 45
+    }
+   ]
+  },
+  {
+   "digest": "479d1c8670c5",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_check_file_boolean_and_is_not_rvalue_reference",
+     "line": 66
+    },
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_identifier_named_final_is_not_cxx11",
+     "line": 229
+    },
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_identifier_named_override_is_not_cxx11",
+     "line": 236
+    }
+   ]
+  },
+  {
+   "digest": "e6b95dd81cde",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_check_file_template_parameter_name_does_not_leak",
+     "line": 82
+    },
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_check_file_explicit_template_specialization",
+     "line": 106
+    },
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_check_file_partial_template_specialization",
+     "line": 112
+    }
+   ]
+  },
+  {
+   "digest": "487fc4e999f2",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_run_tidy_warning_allowed_by_config_passes",
+     "line": 108
+    },
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_run_tidy_error_output_fails",
+     "line": 115
+    },
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_run_tidy_note_output_is_not_counted",
+     "line": 583
+    }
+   ]
+  },
+  {
+   "digest": "98b9ad963eff",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_non_parse_errors_in_framework_header_do_not_trigger",
+     "line": 675
+    },
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_qt56_qflags_redeclaration_errors_trigger_advice",
+     "line": 690
+    },
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_framework_warnings_only_do_not_trigger",
+     "line": 700
+    }
+   ]
+  },
+  {
+   "digest": "ceb8bc3477dc",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_tidy_rejects_unknown_group_and_bad_type",
+     "line": 91
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_tools_make_rejects_bad_values",
+     "line": 269
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_project_configure_args_rejects_bad_values",
+     "line": 292
+    }
+   ]
+  },
+  {
+   "digest": "3a8bc17a7e2c",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_multi_target_parses",
+     "line": 195
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_project_configure_args_parses",
+     "line": 283
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_clang_tidy_candidate_list_keeps_order",
+     "line": 321
+    }
+   ]
+  },
+  {
+   "digest": "5cb8d1c649aa",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_build.py",
+     "name": "fake_which",
+     "line": 378
+    },
+    {
+     "file": "tests/unit/audit/test_build.py",
+     "name": "fake_which",
+     "line": 703
+    },
+    {
+     "file": "tests/unit/audit/test_build.py",
+     "name": "fake_which",
+     "line": 786
+    }
+   ]
+  },
+  {
+   "digest": "04690b4dc179",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_cli.py",
+     "name": "test_cmd_build_asan_success_returns_0",
+     "line": 176
+    },
+    {
+     "file": "tests/unit/audit/test_cli.py",
+     "name": "test_cmd_build_debug_success_returns_0",
+     "line": 187
+    },
+    {
+     "file": "tests/unit/audit/test_cli.py",
+     "name": "test_cmd_build_ubsan_success_returns_0",
+     "line": 198
+    }
+   ]
+  },
+  {
+   "digest": "a86154efb231",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_missing_include_directory_is_reported",
+     "line": 101
+    },
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_mojibake_command_is_reported",
+     "line": 115
+    },
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_latin1_paths_in_complete_database_are_not_reported",
+     "line": 148
+    }
+   ]
+  },
+  {
+   "digest": "67260b625792",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_trailing_shell_operators_are_stripped",
+     "line": 273
+    },
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_shell_redirection_is_stripped",
+     "line": 284
+    },
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_recipe_prefixes_are_stripped",
+     "line": 294
+    }
+   ]
+  },
+  {
+   "digest": "a62b9552e25e",
+   "modules": [
+    "tests/unit/audit",
+    "tests/unit/common",
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_parser_file_matches_pinned_sha256",
+     "line": 262
+    },
+    {
+     "file": "tests/unit/common/test_toml_parser.py",
+     "name": "test_parser_file_matches_pinned_sha256",
+     "line": 207
+    },
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_parser_file_matches_pinned_sha256",
+     "line": 175
+    }
+   ]
+  },
+  {
+   "digest": "9b8ac495a38d",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_toolchain.py",
+     "name": "test_require_tool_missing_absolute_path_raises",
+     "line": 57
+    },
+    {
+     "file": "tests/unit/audit/test_toolchain.py",
+     "name": "test_require_tool_empty_name_raises",
+     "line": 61
+    },
+    {
+     "file": "tests/unit/audit/test_toolchain.py",
+     "name": "test_require_tool_missing_command_name_raises",
+     "line": 65
+    }
+   ]
+  },
+  {
+   "digest": "3dad3258ef7d",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_cli.py",
+     "name": "setUp",
+     "line": 22
+    },
+    {
+     "file": "tests/unit/standardize/test_formatting.py",
+     "name": "setUp",
+     "line": 26
+    },
+    {
+     "file": "tests/unit/standardize/test_process.py",
+     "name": "setUp",
+     "line": 24
+    }
+   ]
+  },
+  {
+   "digest": "100ae0c04665",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_cli.py",
+     "name": "test_main_negative_jobs_is_usage_error",
+     "line": 42
+    },
+    {
+     "file": "tests/unit/ci/test_cli.py",
+     "name": "test_main_check_config_and_dry_run_conflict",
+     "line": 47
+    },
+    {
+     "file": "tests/unit/standardize/test_cli.py",
+     "name": "test_main_negative_jobs_is_usage_error",
+     "line": 97
+    }
+   ]
+  },
+  {
+   "digest": "8936f0f2112b",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/build/test_builder.py",
+     "name": "_config",
+     "line": 48
+    },
+    {
+     "file": "tests/unit/pkg/stage/test_stager.py",
+     "name": "_config",
+     "line": 40
+    },
+    {
+     "file": "tests/unit/pkg/test_core.py",
+     "name": "_config",
+     "line": 45
+    }
+   ]
+  },
+  {
+   "digest": "a6e6ce92e7dd",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_name_property_reads_project_name",
+     "line": 50
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_version_uses_default_when_missing",
+     "line": 112
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_version_uses_default_when_explicit_empty",
+     "line": 117
+    }
+   ]
+  },
+  {
+   "digest": "78d8249aaada",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_is_elf_non_elf_returns_false",
+     "line": 44
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_short_file_returns_false",
+     "line": 63
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_pe.py",
+     "name": "test_is_pe_non_pe_returns_false",
+     "line": 45
+    }
+   ]
+  },
+  {
+   "digest": "6b71ce02879b",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/deps/test_pe.py",
+     "name": "setUp",
+     "line": 32
+    },
+    {
+     "file": "tests/unit/pkg/support/test_fs.py",
+     "name": "setUp",
+     "line": 30
+    },
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "setUp",
+     "line": 35
+    }
+   ]
+  },
+  {
+   "digest": "ae4712d2309f",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/formats/test_common.py",
+     "name": "_context",
+     "line": 39
+    },
+    {
+     "file": "tests/unit/pkg/formats/test_run.py",
+     "name": "_context",
+     "line": 36
+    },
+    {
+     "file": "tests/unit/pkg/formats/test_tar.py",
+     "name": "_context",
+     "line": 37
+    }
+   ]
+  },
+  {
+   "digest": "b99067142ba8",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/formats/test_run.py",
+     "name": "test_write_run_name_uses_tar_arch_slot",
+     "line": 58
+    },
+    {
+     "file": "tests/unit/pkg/formats/test_tar.py",
+     "name": "test_write_tar_name_uses_tar_arch_slot",
+     "line": 49
+    },
+    {
+     "file": "tests/unit/pkg/formats/test_zip.py",
+     "name": "test_write_zip_name_uses_tar_arch_slot",
+     "line": 119
+    }
+   ]
+  },
+  {
+   "digest": "6599122d5ead",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/support/test_command.py",
+     "name": "test_quiet_suppresses_log_output",
+     "line": 81
+    },
+    {
+     "file": "tests/unit/pkg/support/test_command.py",
+     "name": "test_warn_writes_to_stderr",
+     "line": 89
+    },
+    {
+     "file": "tests/unit/pkg/support/test_command.py",
+     "name": "test_emit_writes_stdout_even_when_quiet",
+     "line": 97
+    }
+   ]
+  },
+  {
+   "digest": "ee69a1b069de",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_duplicate_table_header_raises_with_line",
+     "line": 74
+    },
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_duplicate_nested_table_header_raises",
+     "line": 81
+    },
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_inline_table_cannot_be_extended_by_header",
+     "line": 95
+    }
+   ]
+  },
+  {
+   "digest": "c6a9191ab295",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_inline_table_cannot_be_extended_by_child_header",
+     "line": 102
+    },
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_nested_inline_table_cannot_be_extended",
+     "line": 107
+    },
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_inline_table_must_be_on_single_line",
+     "line": 143
+    }
+   ]
+  },
+  {
+   "digest": "84c92929f85a",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_paths_prebuilt_missing_binary_raises",
+     "line": 62
+    },
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_paths_build_source_missing_raises",
+     "line": 79
+    },
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_paths_qt_prefix_missing_raises",
+     "line": 135
+    }
+   ]
+  },
+  {
+   "digest": "bb15df3abd45",
+   "modules": [
+    "tests/integration/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/integration/audit/test_build_flow.py",
+     "name": "test_build_asan_cmake_copies_output_to_configured_path",
+     "line": 130
+    },
+    {
+     "file": "tests/integration/audit/test_build_flow.py",
+     "name": "test_build_ubsan_cmake_copies_output_to_configured_path",
+     "line": 157
+    }
+   ]
+  },
+  {
+   "digest": "3250e56da50d",
+   "modules": [
+    "tests/integration/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/integration/audit/test_platform_flow.py",
+     "name": "test_windows_build_asan_returns_config_error",
+     "line": 68
+    },
+    {
+     "file": "tests/integration/audit/test_platform_flow.py",
+     "name": "test_windows_build_ubsan_returns_config_error",
+     "line": 78
+    }
+   ]
+  },
+  {
+   "digest": "ff98f44cbd73",
+   "modules": [
+    "tests/integration/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/integration/pkg/test_build_package.py",
+     "name": "setUp",
+     "line": 30
+    },
+    {
+     "file": "tests/integration/pkg/test_install_modes.py",
+     "name": "setUp",
+     "line": 31
+    }
+   ]
+  },
+  {
+   "digest": "f021272cf0c1",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/integration/pkg/test_install_modes.py",
+     "name": "_app_member",
+     "line": 70
+    },
+    {
+     "file": "tests/unit/pkg/test_core.py",
+     "name": "_archive_member",
+     "line": 61
+    }
+   ]
+  },
+  {
+   "digest": "1cae1dad24e6",
+   "modules": [
+    "tests/integration/pkg",
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/integration/pkg/test_install_modes.py",
+     "name": "install_effect",
+     "line": 116
+    },
+    {
+     "file": "tests/unit/pkg/build/test_builder.py",
+     "name": "install_effect",
+     "line": 187
+    }
+   ]
+  },
+  {
+   "digest": "bdea652f89fb",
+   "modules": [
+    "tests/integration/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/integration/standardize/test_builtin_extensions_flow.py",
+     "name": "_run",
+     "line": 21
+    },
+    {
+     "file": "tests/integration/standardize/test_standardize_pipeline.py",
+     "name": "_run",
+     "line": 24
+    }
+   ]
+  },
+  {
+   "digest": "f579a1e45d59",
+   "modules": [
+    "tests/integration/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/integration/standardize/test_extension_flow.py",
+     "name": "test_check_runs_only_check_argv_in_project_root",
+     "line": 51
+    },
+    {
+     "file": "tests/integration/standardize/test_extension_flow.py",
+     "name": "test_apply_runs_apply_argv_without_requiring_staging",
+     "line": 56
+    }
+   ]
+  },
+  {
+   "digest": "28700960d203",
+   "modules": [
+    "tests/integration/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/integration/standardize/test_extension_flow.py",
+     "name": "test_check_failure_returns_one",
+     "line": 61
+    },
+    {
+     "file": "tests/integration/standardize/test_extension_flow.py",
+     "name": "test_apply_failure_returns_two",
+     "line": 94
+    }
+   ]
+  },
+  {
+   "digest": "f7cd11067be4",
+   "modules": [
+    "tests/probes/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/probes/pkg/test_windows_native.py",
+     "name": "tearDown",
+     "line": 322
+    },
+    {
+     "file": "tests/probes/pkg/test_windows_native.py",
+     "name": "tearDown",
+     "line": 500
+    }
+   ]
+  },
+  {
+   "digest": "3f61663ed2d2",
+   "modules": [
+    "tests/smoke/ci",
+    "tests/smoke/root"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/smoke/ci/test_ci_cli.py",
+     "name": "_decode",
+     "line": 25
+    },
+    {
+     "file": "tests/smoke/test_check_entry.py",
+     "name": "_decode",
+     "line": 32
+    }
+   ]
+  },
+  {
+   "digest": "b0bec19dde8f",
+   "modules": [
+    "tests/smoke/ci"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/smoke/ci/test_ci_cli.py",
+     "name": "test_help_exits_zero",
+     "line": 55
+    },
+    {
+     "file": "tests/smoke/ci/test_ci_cli.py",
+     "name": "test_version_exits_zero",
+     "line": 60
+    }
+   ]
+  },
+  {
+   "digest": "5512f8dadecf",
+   "modules": [
+    "tests/smoke/pkg",
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/smoke/pkg/test_cli.py",
+     "name": "setUp",
+     "line": 39
+    },
+    {
+     "file": "tests/unit/pkg/test_core.py",
+     "name": "setUp",
+     "line": 39
+    }
+   ]
+  },
+  {
+   "digest": "5079476ffc77",
+   "modules": [
+    "tests/smoke/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/smoke/pkg/test_cli.py",
+     "name": "test_malformed_toml_fails_cleanly",
+     "line": 86
+    },
+    {
+     "file": "tests/smoke/pkg/test_cli.py",
+     "name": "test_missing_project_name_fails_cleanly",
+     "line": 98
+    }
+   ]
+  },
+  {
+   "digest": "acc37d8eb04b",
+   "modules": [
+    "tests/smoke/root"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/smoke/test_check_entry.py",
+     "name": "test_failed_stage_returns_one",
+     "line": 101
+    },
+    {
+     "file": "tests/smoke/test_check_entry.py",
+     "name": "test_config_error_dominates",
+     "line": 109
+    }
+   ]
+  },
+  {
+   "digest": "1552f83b76ae",
+   "modules": [
+    "tests/support/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/support/pkg/elf.py",
+     "name": "build_elf",
+     "line": 18
+    },
+    {
+     "file": "tests/support/pkg/elf.py",
+     "name": "build_elf64_big_endian",
+     "line": 83
+    }
+   ]
+  },
+  {
+   "digest": "78399c33eb70",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_asan.py",
+     "name": "test_unavailable_reason_posix_returns_none",
+     "line": 71
+    },
+    {
+     "file": "tests/unit/audit/checks/test_asan.py",
+     "name": "test_unavailable_reason_windows_returns_reason",
+     "line": 80
+    }
+   ]
+  },
+  {
+   "digest": "328ec5f1111a",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_check_file_nested_enum_class_is_not_reported",
+     "line": 62
+    },
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_check_file_member_template_is_not_reported",
+     "line": 77
+    }
+   ]
+  },
+  {
+   "digest": "acd210a74bcc",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_run_compat_unknown_rule_returns_failure",
+     "line": 149
+    },
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_run_compat_empty_rules_returns_failure",
+     "line": 158
+    }
+   ]
+  },
+  {
+   "digest": "6005724b057e",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_operator_index_is_not_lambda",
+     "line": 203
+    },
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_nested_template_parameter_is_not_variadic",
+     "line": 225
+    }
+   ]
+  },
+  {
+   "digest": "e19237776a99",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_lambda_in_expression_still_detected",
+     "line": 210
+    },
+    {
+     "file": "tests/unit/audit/checks/test_compat.py",
+     "name": "test_class_final_specifier_is_cxx11",
+     "line": 232
+    }
+   ]
+  },
+  {
+   "digest": "adb270587270",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_lifecycle.py",
+     "name": "runner",
+     "line": 286
+    },
+    {
+     "file": "tests/unit/audit/checks/test_lifecycle.py",
+     "name": "runner",
+     "line": 296
+    }
+   ]
+  },
+  {
+   "digest": "6470843f914c",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_run_tidy_strips_gch_include",
+     "line": 346
+    },
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_run_tidy_strips_target_like_missing_include",
+     "line": 357
+    }
+   ]
+  },
+  {
+   "digest": "debdb764b75d",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_value_with_gch_or_pch_suffix_is_pch",
+     "line": 594
+    },
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_missing_pch_like_name_is_stripped",
+     "line": 637
+    }
+   ]
+  },
+  {
+   "digest": "2c238912de87",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_source_errors_do_not_trigger_advice",
+     "line": 668
+    },
+    {
+     "file": "tests/unit/audit/checks/test_tidy.py",
+     "name": "test_too_few_framework_errors_do_not_trigger",
+     "line": 682
+    }
+   ]
+  },
+  {
+   "digest": "c27c94c5f26b",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/checks/test_ubsan.py",
+     "name": "test_run_ubsan_without_target_returns_error",
+     "line": 97
+    },
+    {
+     "file": "tests/unit/audit/checks/test_valgrind.py",
+     "name": "test_run_valgrind_without_target_returns_error",
+     "line": 100
+    }
+   ]
+  },
+  {
+   "digest": "fc7ee7e5e289",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/config/test_model.py",
+     "name": "test_run_config_default_timeout_is_60",
+     "line": 34
+    },
+    {
+     "file": "tests/unit/audit/config/test_model.py",
+     "name": "test_cpd_config_default_min_tokens",
+     "line": 70
+    }
+   ]
+  },
+  {
+   "digest": "dde3fc292b8c",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/config/test_model.py",
+     "name": "test_tools_config_default_make_is_make",
+     "line": 37
+    },
+    {
+     "file": "tests/unit/audit/config/test_model.py",
+     "name": "test_valgrind_config_default_tool_is_memcheck",
+     "line": 64
+    }
+   ]
+  },
+  {
+   "digest": "669540760936",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_missing_file_raises_file_not_found",
+     "line": 32
+    },
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_missing_file_raises_oserror",
+     "line": 219
+    }
+   ]
+  },
+  {
+   "digest": "6cffc01bb167",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_ubsan_multi_target_qmake_raises",
+     "line": 163
+    },
+    {
+     "file": "tests/unit/audit/config/test_parse.py",
+     "name": "test_load_config_qmake_multi_target_raises",
+     "line": 231
+    }
+   ]
+  },
+  {
+   "digest": "f71f03b992eb",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/config/test_validate.py",
+     "name": "test_check_project_root_existing_passes",
+     "line": 37
+    },
+    {
+     "file": "tests/unit/audit/config/test_validate.py",
+     "name": "test_require_project_file_existing_passes",
+     "line": 58
+    }
+   ]
+  },
+  {
+   "digest": "f84bd2bbddf6",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_build.py",
+     "name": "test_builder_build_asan_project_root_dir_raises",
+     "line": 181
+    },
+    {
+     "file": "tests/unit/audit/test_build.py",
+     "name": "test_builder_build_asan_outside_root_raises",
+     "line": 193
+    }
+   ]
+  },
+  {
+   "digest": "ea2580738cb0",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_build.py",
+     "name": "fake_run",
+     "line": 161
+    },
+    {
+     "file": "tests/unit/audit/test_build.py",
+     "name": "fake_run",
+     "line": 589
+    }
+   ]
+  },
+  {
+   "digest": "58f49310e4a3",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_build.py",
+     "name": "fake_run",
+     "line": 427
+    },
+    {
+     "file": "tests/unit/audit/test_build.py",
+     "name": "fake_run",
+     "line": 461
+    }
+   ]
+  },
+  {
+   "digest": "f43578abdfa3",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_cli.py",
+     "name": "test_cmd_build_ubsan_failure_returns_2",
+     "line": 209
+    },
+    {
+     "file": "tests/unit/audit/test_cli.py",
+     "name": "test_cmd_build_failure_returns_2",
+     "line": 227
+    }
+   ]
+  },
+  {
+   "digest": "116ae645fc4f",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_non_compiler_recipes_are_skipped",
+     "line": 231
+    },
+    {
+     "file": "tests/unit/audit/test_compile_db.py",
+     "name": "test_generated_sources_that_do_not_exist_are_skipped",
+     "line": 242
+    }
+   ]
+  },
+  {
+   "digest": "7d3d3de61bc8",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_errors.py",
+     "name": "test_config_error_is_value_error",
+     "line": 22
+    },
+    {
+     "file": "tests/unit/audit/test_errors.py",
+     "name": "test_build_error_is_runtime_error",
+     "line": 25
+    }
+   ]
+  },
+  {
+   "digest": "e94440c7e95c",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_host.py",
+     "name": "_windows_only",
+     "line": 25
+    },
+    {
+     "file": "tests/unit/audit/test_host.py",
+     "name": "_posix_only",
+     "line": 30
+    }
+   ]
+  },
+  {
+   "digest": "9fb3fa6aa43e",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_host.py",
+     "name": "test_exe_suffix_windows_returns_exe",
+     "line": 38
+    },
+    {
+     "file": "tests/unit/audit/test_host.py",
+     "name": "test_exe_suffix_posix_returns_empty",
+     "line": 42
+    }
+   ]
+  },
+  {
+   "digest": "677b261df7af",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_paths.py",
+     "name": "test_find_executable_searches_bin_subdirectory",
+     "line": 89
+    },
+    {
+     "file": "tests/unit/audit/test_paths.py",
+     "name": "test_find_executable_rglob_fallback_finds_nested_path",
+     "line": 107
+    }
+   ]
+  },
+  {
+   "digest": "a412d9359929",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_paths.py",
+     "name": "test_find_executable_missing_target_returns_none",
+     "line": 98
+    },
+    {
+     "file": "tests/unit/audit/test_paths.py",
+     "name": "test_find_executable_empty_target_returns_none",
+     "line": 103
+    }
+   ]
+  },
+  {
+   "digest": "3c637e78d124",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_registry.py",
+     "name": "test_every_check_run_is_callable",
+     "line": 50
+    },
+    {
+     "file": "tests/unit/audit/test_registry.py",
+     "name": "test_every_check_exposes_describe_callable",
+     "line": 54
+    }
+   ]
+  },
+  {
+   "digest": "d3f3936cbd12",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_registry.py",
+     "name": "test_asan_unsupported_is_none_on_posix",
+     "line": 106
+    },
+    {
+     "file": "tests/unit/audit/test_registry.py",
+     "name": "test_asan_unsupported_reason_on_windows",
+     "line": 113
+    }
+   ]
+  },
+  {
+   "digest": "984d332e9d75",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_rules.py",
+     "name": "test_asan_checks_expose_supported_names",
+     "line": 32
+    },
+    {
+     "file": "tests/unit/audit/test_rules.py",
+     "name": "test_valgrind_checks_expose_supported_names",
+     "line": 54
+    }
+   ]
+  },
+  {
+   "digest": "285e628a704e",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_invalid_number_forms_raise",
+     "line": 125
+    },
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_inline_table_rejects_invalid_forms",
+     "line": 160
+    }
+   ]
+  },
+  {
+   "digest": "99e4747b347e",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_parent_table_after_subtable_is_allowed",
+     "line": 139
+    },
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_subtable_before_parent_table_is_allowed",
+     "line": 254
+    }
+   ]
+  },
+  {
+   "digest": "b1e6c018c022",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_unsupported_toml_syntax_is_rejected_with_line",
+     "line": 181
+    },
+    {
+     "file": "tests/unit/audit/test_toml_parser.py",
+     "name": "test_inline_table_cannot_be_extended_by_header",
+     "line": 236
+    }
+   ]
+  },
+  {
+   "digest": "ea073650bbd5",
+   "modules": [
+    "tests/unit/audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/audit/test_toolchain.py",
+     "name": "test_require_build_tools_qmake_with_make_passes",
+     "line": 149
+    },
+    {
+     "file": "tests/unit/audit/test_toolchain.py",
+     "name": "test_require_build_tools_qmake_without_make_passes",
+     "line": 159
+    }
+   ]
+  },
+  {
+   "digest": "0407e33e13a9",
+   "modules": [
+    "tests/unit/ci"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_cli.py",
+     "name": "test_main_skips_unselected_stages",
+     "line": 94
+    },
+    {
+     "file": "tests/unit/ci/test_cli.py",
+     "name": "test_main_jobs_zero_uses_default",
+     "line": 105
+    }
+   ]
+  },
+  {
+   "digest": "a1ff6d94d0dd",
+   "modules": [
+    "tests/unit/ci"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "setUp",
+     "line": 23
+    },
+    {
+     "file": "tests/unit/ci/test_preflight.py",
+     "name": "setUp",
+     "line": 24
+    }
+   ]
+  },
+  {
+   "digest": "ad140c52362e",
+   "modules": [
+    "tests/unit/ci"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "_load",
+     "line": 33
+    },
+    {
+     "file": "tests/unit/ci/test_preflight.py",
+     "name": "_config",
+     "line": 33
+    }
+   ]
+  },
+  {
+   "digest": "a9c34704fb86",
+   "modules": [
+    "tests/unit/ci"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "test_load_rejects_custom_build_with_test_project",
+     "line": 66
+    },
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "test_load_requires_real_framework_for_test_project",
+     "line": 122
+    }
+   ]
+  },
+  {
+   "digest": "a63bdd2f6167",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_config.py",
+     "name": "test_load_hooks_requires_post_and_valid_timeout",
+     "line": 158
+    },
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "test_load_extensions_rejects_invalid_builtin_options",
+     "line": 356
+    }
+   ]
+  },
+  {
+   "digest": "75d249ad7d16",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_errors.py",
+     "name": "test_config_error_is_exception_with_message",
+     "line": 21
+    },
+    {
+     "file": "tests/unit/standardize/test_errors.py",
+     "name": "test_standardize_error_is_exception_with_message",
+     "line": 21
+    }
+   ]
+  },
+  {
+   "digest": "348516e0fed2",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_host.py",
+     "name": "test_preferred_encoding_is_non_empty",
+     "line": 80
+    },
+    {
+     "file": "tests/unit/standardize/test_host.py",
+     "name": "test_preferred_encoding_is_non_empty",
+     "line": 56
+    }
+   ]
+  },
+  {
+   "digest": "e6fd4d2cbc5e",
+   "modules": [
+    "tests/unit/ci"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/ci/test_preflight.py",
+     "name": "test_check_config_skipped_stage_does_not_require_tools",
+     "line": 44
+    },
+    {
+     "file": "tests/unit/ci/test_preflight.py",
+     "name": "test_check_config_no_tests_does_not_require_ctest",
+     "line": 49
+    }
+   ]
+  },
+  {
+   "digest": "3d140edb356f",
+   "modules": [
+    "tests/unit/common"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/common/test_exit_codes.py",
+     "name": "test_interrupted_matches_shell_convention",
+     "line": 21
+    },
+    {
+     "file": "tests/unit/common/test_exit_codes.py",
+     "name": "test_command_missing_matches_shell_convention",
+     "line": 24
+    }
+   ]
+  },
+  {
+   "digest": "61fc50a6bc06",
+   "modules": [
+    "tests/unit/common"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/common/test_toml_parser.py",
+     "name": "test_load_file_with_bom_and_invalid_toml_raises",
+     "line": 66
+    },
+    {
+     "file": "tests/unit/common/test_toml_parser.py",
+     "name": "test_load_file_rejects_non_utf8_bytes",
+     "line": 73
+    }
+   ]
+  },
+  {
+   "digest": "4234293d5415",
+   "modules": [
+    "tests/unit/common"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/common/test_toml_parser.py",
+     "name": "test_dotted_table_name_allows_spaces_around_dots",
+     "line": 93
+    },
+    {
+     "file": "tests/unit/common/test_toml_parser.py",
+     "name": "test_dotted_assignment_keys_nest",
+     "line": 137
+    }
+   ]
+  },
+  {
+   "digest": "8367a44c9182",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_path_property_returns_absolute_path",
+     "line": 40
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_base_dir_property_is_config_directory",
+     "line": 45
+    }
+   ]
+  },
+  {
+   "digest": "15244eb183da",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_get_returns_raw_toml_string",
+     "line": 55
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_build_install_keys_have_builtin_defaults",
+     "line": 223
+    }
+   ]
+  },
+  {
+   "digest": "c316f1fe8cfd",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_get_bool_uses_key_default_for_empty_value",
+     "line": 75
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_get_bool_missing_key_returns_caller_default",
+     "line": 217
+    }
+   ]
+  },
+  {
+   "digest": "7cffcdc3bacc",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_get_list_splits_comma_and_semicolon",
+     "line": 82
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_get_list_uses_key_default_for_empty_value",
+     "line": 90
+    }
+   ]
+  },
+  {
+   "digest": "ec929af5ac49",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_unknown_section_raises_config_error",
+     "line": 187
+    },
+    {
+     "file": "tests/unit/pkg/config/test_reader.py",
+     "name": "test_unknown_key_raises_config_error",
+     "line": 193
+    }
+   ]
+  },
+  {
+   "digest": "d70951c91fcd",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/deps/test_collector.py",
+     "name": "_config",
+     "line": 41
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_windows.py",
+     "name": "_config",
+     "line": 38
+    }
+   ]
+  },
+  {
+   "digest": "a513a60b0018",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_ldd_map_raises_on_unresolved_dependency",
+     "line": 88
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_ldd_map_not_found_with_extra_spaces",
+     "line": 235
+    }
+   ]
+  },
+  {
+   "digest": "8275a6f037d5",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_machine_arch_maps_aarch64",
+     "line": 95
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_machine_arch_unknown_machine_returns_unknown",
+     "line": 101
+    }
+   ]
+  },
+  {
+   "digest": "89c24628cfd4",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_truncated_elf64_header_returns_false",
+     "line": 108
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_huge_section_count_returns_false",
+     "line": 182
+    }
+   ]
+  },
+  {
+   "digest": "14410627e1f3",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_elf32_big_endian_returns_true",
+     "line": 126
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_has_dynamic_section_elf32_big_endian_static_returns_false",
+     "line": 133
+    }
+   ]
+  },
+  {
+   "digest": "f9a6c97d114d",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_machine_arch_skips_lines_before_machine",
+     "line": 252
+    },
+    {
+     "file": "tests/unit/pkg/deps/test_elf.py",
+     "name": "test_machine_arch_without_machine_line_returns_unknown",
+     "line": 260
+    }
+   ]
+  },
+  {
+   "digest": "7277d61112d9",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/formats/test_common.py",
+     "name": "test_payload_tar_creates_payload_archive",
+     "line": 70
+    },
+    {
+     "file": "tests/unit/pkg/formats/test_tar.py",
+     "name": "test_write_tar_creates_archive_with_stage_files",
+     "line": 42
+    }
+   ]
+  },
+  {
+   "digest": "017d03cab4cd",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/formats/test_deb.py",
+     "name": "setUp",
+     "line": 30
+    },
+    {
+     "file": "tests/unit/pkg/formats/test_rpm.py",
+     "name": "setUp",
+     "line": 30
+    }
+   ]
+  },
+  {
+   "digest": "1556f11a3927",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/formats/test_deb.py",
+     "name": "test_write_deb_missing_tool_raises_config_error",
+     "line": 155
+    },
+    {
+     "file": "tests/unit/pkg/formats/test_rpm.py",
+     "name": "test_write_rpm_missing_tool_raises_config_error",
+     "line": 180
+    }
+   ]
+  },
+  {
+   "digest": "bd6928c6af76",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/formats/test_run.py",
+     "name": "setUp",
+     "line": 27
+    },
+    {
+     "file": "tests/unit/pkg/formats/test_tar.py",
+     "name": "setUp",
+     "line": 28
+    }
+   ]
+  },
+  {
+   "digest": "afe9291d90fa",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/qt/test_deployer.py",
+     "name": "test_supplement_platform_plugins_honours_custom_names",
+     "line": 94
+    },
+    {
+     "file": "tests/unit/pkg/qt/test_deployer.py",
+     "name": "test_supplement_platform_plugins_ignores_blank_names",
+     "line": 303
+    }
+   ]
+  },
+  {
+   "digest": "6a56e3a89b07",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/stage/test_stager.py",
+     "name": "test_split_extra_item_posix_source_with_colon",
+     "line": 148
+    },
+    {
+     "file": "tests/unit/pkg/stage/test_stager.py",
+     "name": "test_split_extra_item_posix_multiple_colons",
+     "line": 157
+    }
+   ]
+  },
+  {
+   "digest": "4f9b840dffa3",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/stage/test_stager.py",
+     "name": "test_split_extra_item_posix_falls_back_to_first_colon",
+     "line": 166
+    },
+    {
+     "file": "tests/unit/pkg/stage/test_stager.py",
+     "name": "test_split_extra_item_windows_drive_source",
+     "line": 174
+    }
+   ]
+  },
+  {
+   "digest": "4423cef3af01",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/stage/test_stager.py",
+     "name": "test_copy_extra_posix_source_with_colon",
+     "line": 183
+    },
+    {
+     "file": "tests/unit/pkg/stage/test_stager.py",
+     "name": "test_copy_extra_trailing_slash_keeps_basename",
+     "line": 218
+    }
+   ]
+  },
+  {
+   "digest": "b29f87f3c0ae",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/stage/test_stager.py",
+     "name": "test_copy_extra_posix_colon_source_still_rejects_escape",
+     "line": 195
+    },
+    {
+     "file": "tests/unit/pkg/stage/test_stager.py",
+     "name": "test_copy_extra_escape_raises_config_error",
+     "line": 229
+    }
+   ]
+  },
+  {
+   "digest": "6a0a3291965d",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/support/test_command.py",
+     "name": "test_run_returns_output_and_returncode",
+     "line": 39
+    },
+    {
+     "file": "tests/unit/pkg/support/test_command.py",
+     "name": "test_run_decodes_non_utf8_output_with_replacement",
+     "line": 65
+    }
+   ]
+  },
+  {
+   "digest": "c64eb7c4ac89",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/support/test_command.py",
+     "name": "test_run_output_without_trailing_newline_is_logged",
+     "line": 147
+    },
+    {
+     "file": "tests/unit/pkg/support/test_command.py",
+     "name": "test_run_skips_blank_lines_when_echoing",
+     "line": 154
+    }
+   ]
+  },
+  {
+   "digest": "c26b6e277da8",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/support/test_command.py",
+     "name": "test_windows_quoted_path_with_spaces",
+     "line": 213
+    },
+    {
+     "file": "tests/unit/pkg/support/test_command.py",
+     "name": "test_windows_separated_define_keeps_backslashes",
+     "line": 222
+    }
+   ]
+  },
+  {
+   "digest": "65ef54cddf78",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/support/test_fs.py",
+     "name": "test_toml_quote_escapes_windows_path",
+     "line": 34
+    },
+    {
+     "file": "tests/unit/pkg/support/test_fs.py",
+     "name": "test_toml_quote_escapes_quotes_and_control_characters",
+     "line": 39
+    }
+   ]
+  },
+  {
+   "digest": "0cdd4f4d9c85",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_table_name_allows_whitespace_around_dots",
+     "line": 112
+    },
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_dotted_assignment_keys_nest",
+     "line": 154
+    }
+   ]
+  },
+  {
+   "digest": "dffed7119dca",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_duplicate_table_detected_with_crlf",
+     "line": 124
+    },
+    {
+     "file": "tests/unit/pkg/support/test_toml_parser.py",
+     "name": "test_duplicate_key_still_raises",
+     "line": 130
+    }
+   ]
+  },
+  {
+   "digest": "a669e89e4dbc",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_cli.py",
+     "name": "test_jobs_zero_uses_default",
+     "line": 165
+    },
+    {
+     "file": "tests/unit/pkg/test_cli.py",
+     "name": "test_jobs_valid_value_passes",
+     "line": 171
+    }
+   ]
+  },
+  {
+   "digest": "cd51838e99fc",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_core.py",
+     "name": "test_constructor_windows_rejects_linux_install_dir",
+     "line": 254
+    },
+    {
+     "file": "tests/unit/pkg/test_core.py",
+     "name": "test_constructor_windows_rejects_linux_format",
+     "line": 261
+    }
+   ]
+  },
+  {
+   "digest": "859bc7e94e2e",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_core.py",
+     "name": "test_run_filesystem_error_is_pack_error",
+     "line": 396
+    },
+    {
+     "file": "tests/unit/pkg/test_core.py",
+     "name": "test_work_dir_creation_failure_is_config_error",
+     "line": 415
+    }
+   ]
+  },
+  {
+   "digest": "0b0d136774a0",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_errors.py",
+     "name": "test_pack_error_message_is_preserved",
+     "line": 21
+    },
+    {
+     "file": "tests/unit/pkg/test_errors.py",
+     "name": "test_config_error_message_is_preserved",
+     "line": 26
+    }
+   ]
+  },
+  {
+   "digest": "58bc91c01f1f",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_detect_system_auto_finds_cmake",
+     "line": 74
+    },
+    {
+     "file": "tests/unit/pkg/test_layout.py",
+     "name": "test_detect_system_auto_finds_qmake",
+     "line": 80
+    }
+   ]
+  },
+  {
+   "digest": "efd287a98326",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_paths_windows_qmldir_missing_raises",
+     "line": 141
+    },
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_paths_windows_override_points_to_install_prefix",
+     "line": 347
+    }
+   ]
+  },
+  {
+   "digest": "1ba3385884b8",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_paths_rejects_invalid_install_mode",
+     "line": 330
+    },
+    {
+     "file": "tests/unit/pkg/test_preflight.py",
+     "name": "test_validate_paths_rejects_relative_install_prefix",
+     "line": 338
+    }
+   ]
+  },
+  {
+   "digest": "ed238a4bf54d",
+   "modules": [
+    "tests/unit/pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/pkg/test_report.py",
+     "name": "test_human_size_formats_bytes",
+     "line": 44
+    },
+    {
+     "file": "tests/unit/pkg/test_report.py",
+     "name": "test_human_size_formats_kilobytes",
+     "line": 48
+    }
+   ]
+  },
+  {
+   "digest": "8c9c14cf2087",
+   "modules": [
+    "tests/unit/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/standardize/test_cli.py",
+     "name": "test_main_help_exits_zero",
+     "line": 32
+    },
+    {
+     "file": "tests/unit/standardize/test_cli.py",
+     "name": "test_main_keep_stage_without_apply_is_usage_error",
+     "line": 37
+    }
+   ]
+  },
+  {
+   "digest": "6888d31c4861",
+   "modules": [
+    "tests/unit/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/standardize/test_compile_commands.py",
+     "name": "test_stale_database_suggestion_mentions_cmake",
+     "line": 483
+    },
+    {
+     "file": "tests/unit/standardize/test_compile_commands.py",
+     "name": "test_stale_database_suggestion_mentions_qmake",
+     "line": 495
+    }
+   ]
+  },
+  {
+   "digest": "b194b89ae733",
+   "modules": [
+    "tests/unit/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "test_load_rejects_invalid_clang_tidy_candidates",
+     "line": 115
+    },
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "test_extends_rejects_invalid_values",
+     "line": 471
+    }
+   ]
+  },
+  {
+   "digest": "fd5c3fd38538",
+   "modules": [
+    "tests/unit/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "test_extends_detects_self_cycle",
+     "line": 448
+    },
+    {
+     "file": "tests/unit/standardize/test_config.py",
+     "name": "test_extends_missing_parent_is_rejected",
+     "line": 466
+    }
+   ]
+  },
+  {
+   "digest": "7388afbd1bd0",
+   "modules": [
+    "tests/unit/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/standardize/test_discover.py",
+     "name": "fake_isfile",
+     "line": 110
+    },
+    {
+     "file": "tests/unit/standardize/test_discover.py",
+     "name": "fake_isdir",
+     "line": 115
+    }
+   ]
+  },
+  {
+   "digest": "83db0311f05c",
+   "modules": [
+    "tests/unit/standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/unit/standardize/test_extension_text.py",
+     "name": "test_apply_preserving_newlines_keeps_crlf",
+     "line": 21
+    },
+    {
+     "file": "tests/unit/standardize/test_extension_text.py",
+     "name": "test_apply_preserving_newlines_keeps_lf",
+     "line": 26
+    }
+   ]
+  }
+ ]
+}
