@@ -16,8 +16,8 @@ command:
 """
 
 COMMANDS = {
-    "ci": "cxx_tools.ci",
-    "standardize": "cxx_tools.standardize",
+    "ci": "cxx_tools.ci.cli",
+    "standardize": "cxx_tools.standardize.cli",
     "audit": "cxx_tools.audit.cli",
     "pkg": "cxx_tools.pkg.cli",
 }
