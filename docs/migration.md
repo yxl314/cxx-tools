@@ -157,7 +157,7 @@ D 阶段内容：
    与 `arch`（import 图：common 不依赖业务模块、业务模块互不 import、src 只用
    标准库、tests 只用标准库/cxx_tools/tests/check；拒绝已删除兼容壳文件）。
    pmd 缺失时 `dup` 以 3（BLOCKED）退出，不算通过；arch 另扫 src 未使用导入。
-   `tests/quality/` 共 39 例覆盖规则命中/放行、策略额度、BLOCKED 语义与 CLI。
+   `tests/quality/` 共 41 例覆盖规则命中/放行、策略额度、BLOCKED 语义与 CLI。
 2. **文档**：根 README 补质量门禁、目录与验证状态；模块 README 的旧参数名与
    相对链接修正；`docs/reports/duplication.md` 增门禁实测与阈值修订说明；
    本文件补 D/E 记录。
@@ -182,8 +182,8 @@ D 阶段内容：
 
 | 环境 | 全量测试 | 说明 |
 | --- | --- | --- |
-| Linux 环境 | 1,551 例：0 failure/error / 1 BLOCKED / 11 skip | BLOCKED 为 rpmbuild 探针（环境未安装）；skip 为 Windows-only 用例；CPD/语义/门禁与 wheel/sdist 安装均通过 |
-| Windows 10 环境 | 1,551 例：0 failure/error / 1 BLOCKED / 63 skip | BLOCKED 为 pmd 探针（环境未安装，门禁 dup 需 pmd）；skip 为 POSIX-only 与 Windows-only 互补用例；arch 门禁通过 |
+| Linux 环境 | 1,553 例：0 failure/error / 1 BLOCKED / 11 skip | BLOCKED 为 rpmbuild 探针（环境未安装）；skip 为 Windows-only 用例；CPD/语义/门禁与 wheel/sdist 安装均通过 |
+| Windows 10 环境 | 1,553 例：0 failure/error / 0 BLOCKED / 63 skip | BLOCKED 为 pmd 探针（环境未安装，门禁 dup 需 pmd）；skip 为 POSIX-only 与 Windows-only 互补用例；arch 门禁通过 |
 
 BLOCKED 按仓库约定不算通过，需在装有对应工具的环境复验。测试入口把
 BLOCKED 单独计数（`blocked=N`）并在仅剩 BLOCKED 时退出 3，CI 无需解析字符串。
