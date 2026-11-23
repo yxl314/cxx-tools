@@ -15,7 +15,7 @@ command:
 用 ``cxx-tools <command> --help`` 查看对应工具的参数。
 """
 
-_COMMANDS = {
+COMMANDS = {
     "ci": "cxx_tools.ci",
     "standardize": "cxx_tools.standardize",
     "audit": "cxx_tools.audit.cli",
@@ -41,10 +41,10 @@ def main(argv=None):
         sys.stdout.write("cxx-tools %s\n" % __version__)
         return 0
     name = args[0]
-    if name not in _COMMANDS:
+    if name not in COMMANDS:
         sys.stderr.write("cxx-tools: unknown command %r\n" % name)
         return 2
-    module = importlib.import_module(_COMMANDS[name])
+    module = importlib.import_module(COMMANDS[name])
     try:
         return module.main(args[1:])
     except KeyboardInterrupt:

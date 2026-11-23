@@ -42,10 +42,42 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
 python3 tests/run.py
 ```
 
+## 质量门禁
+
+```bash
+python3 tools/quality.py arch   # import 图与已删除兼容壳的自检
+python3 tools/quality.py dup    # PMD CPD + 语义重复（需要 pmd）
+```
+
+`dup` 缺 pmd 时以 3（BLOCKED）退出，不把"没检查"当成通过；阈值与 allowlist
+见 `tools/quality.py` 的 `DUP_POLICY`，审查记录见
+[docs/reports/duplication.md](docs/reports/duplication.md)。
+
+## 目录
+
+| 路径 | 内容 |
+| --- | --- |
+| `src/cxx_tools/common/` | 公共基础设施（TOML、平台、进程、路径/文件、错误、日志、CLI 骨架） |
+| `src/cxx_tools/{audit,ci,standardize,pkg}/` | 四个工具包，彼此不 import |
+| `tests/` | unit / integration / smoke / probes / quality 五级测试 |
+| `tools/` | 重复度统计、语义重复扫描与质量门禁 |
+| `examples/` | 四个工具的配置样例 |
+| `docs/` | 迁移记录、模块文档、重复度审查报告 |
+
 ## 状态
 
 由 `cxx_audit` / `cxx_ci` / `cxx_pkg` 三仓快照合并而来，见
-[docs/migration.md](docs/migration.md)。当前版本 1.0.0。
+[docs/migration.md](docs/migration.md)。当前版本 1.0.0：四个工具共享
+`common` 一层基础设施，单发行包 `cxx-tools`，五个入口命令。
+
+验证记录（细节见迁移记录）：
+
+- Linux 环境：全量 1,543 例，0 error；仅 rpmbuild 探针因环境未安装记
+  BLOCKED（按约定不算通过）。
+- Windows 10 环境：全量 1,543 例，0 error；仅 pmd 探针因环境未安装记
+  BLOCKED；POSIX/Windows 专属用例按平台 skip。
+- 发行包：wheel 与 sdist 都能在干净 venv 安装，五个入口命令与
+  `cxx-tools` 分发器均输出 1.0.0。
 
 ## 许可证
 

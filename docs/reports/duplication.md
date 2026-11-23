@@ -172,12 +172,12 @@ tokens、tests 261 块 / 15,846 tokens，总量与合并前一致。
 
 | 指标 | B 基线 | C 后 | 变化 |
 | --- | --- | --- | --- |
-| src CPD min=80 | 2 块 / 2,682 tok | 1 块 / 80 tok | -97% |
-| src CPD min=50 | 8 块 / 3,057 tok | 3 块 / 206 tok | -93% |
-| src CPD min=30 | 36 块 / 4,043 tok | 27 块 / 1,080 tok | -73% |
+| src CPD min=80 | 2 块 / 2,682 tok | 0 块 / 0 tok | -100% |
+| src CPD min=50 | 8 块 / 3,057 tok | 3 块 / 205 tok | -93% |
+| src CPD min=30 | 36 块 / 4,043 tok | 26 块 / 1,055 tok | -74% |
 | 跨模块 src（CPD min=30） | 13 块 / 3,131 tok | 3 块 / 108 tok | -97% |
 | tests CPD min=80 | 25 块 / 2,427 tok | 21 块 / 2,043 tok | -16% |
-| tests CPD min=50 | 261 块 / 15,846 tok | 252 块 / 15,140 tok | -4% |
+| tests CPD min=50 | 261 块 / 15,846 tok | 257 块 / 15,422 tok | -3% |
 | src 语义跨模块同构可调用体 | 10 组 | 2 组 | -80% |
 
 C 阶段消除的重复主体：TOML 解析器 3 份合一（2,559 tok）、host/平台层四合一、
@@ -197,3 +197,26 @@ C 阶段消除的重复主体：TOML 解析器 3 份合一（2,559 tok）、host
 D 阶段门禁目标按复测结果修订：src min=80 已 ≤500 tok；tests min=50 距 6,000 tok
 仍远，主要靠 tests 集成 fixture 共享（tests min=80 已降到 2,043 tok，说明大块
 样板基本消除，剩余以 50~80 tok 的夹具碎片为主）。
+
+## 10. D 阶段门禁落地与验收
+
+- 门禁工具：`tools/quality.py dup|arch`（策略、allowlist 与原因写在同一文件的
+  `DUP_POLICY` / `DUP_ALLOWLIST` / `SEMANTIC_ALLOWLIST`，可诊断、可收紧）。
+- 指标定义：CPD 三档（src min=80、跨模块 src min=30、tests min=80）+ 语义扫描
+  的跨模块同构可调用体组；arch 另扫 import 图与已删除兼容壳清单。
+- 实测（D 阶段收尾）：
+
+| 门禁项 | 实测 | 阈值 | 结果 |
+| --- | --- | --- | --- |
+| src CPD min=80 | 0 tok | ≤ 500 tok | PASS |
+| 跨模块 src min=30（allowlist 之外） | 0 tok | 0 | PASS（登记 `audit + common` 77、`ci + standardize` 31） |
+| tests CPD min=80 | 2,043 tok | ≤ 2,500 tok | PASS |
+| 跨模块同构可调用体 | 0 组 | 0 | PASS（登记入口薄壳、resolve 相邻实现各 1 组） |
+| arch | 0 违规 | 0 | PASS |
+
+- 阈值修订说明：B 阶段目标里的 tests min=50（≤6,000 tok）与现状差距来自
+  40+ 个测试文件的 fixture 样板，属于 C13；D 阶段先用 tests min=80（大块样板）
+  锁定回归，避免"为过阈值把测试拆碎"。当前 tests min=80 已从 2,427 降到
+  2,043 tok，后续 C13 收口后再把 min=50 纳入棘轮。
+- 证据文件：`docs/reports/cpd-*-c.csv`、`docs/reports/semantic-*-c.json`
+  （复测时点同步刷新）。

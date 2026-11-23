@@ -1,10 +1,10 @@
 lines,tokens,occurrences
-12,80,2,7,src/cxx_tools/audit/checks/asan.py,6,src/cxx_tools/audit/checks/ubsan.py
+13,79,2,7,src/cxx_tools/audit/checks/asan.py,6,src/cxx_tools/audit/checks/ubsan.py
 9,68,2,267,src/cxx_tools/pkg/qt/deployer.py,317,src/cxx_tools/pkg/qt/deployer.py
 6,58,3,146,src/cxx_tools/audit/config/model.py,183,src/cxx_tools/audit/config/model.py,216,src/cxx_tools/audit/config/model.py
+7,49,2,9,src/cxx_tools/audit/checks/asan.py,9,src/cxx_tools/audit/checks/valgrind.py
+7,49,2,8,src/cxx_tools/audit/checks/ubsan.py,9,src/cxx_tools/audit/checks/valgrind.py
 6,47,2,44,src/cxx_tools/standardize/formatting.py,79,src/cxx_tools/standardize/formatting.py
-6,46,2,9,src/cxx_tools/audit/checks/asan.py,9,src/cxx_tools/audit/checks/valgrind.py
-6,46,2,8,src/cxx_tools/audit/checks/ubsan.py,9,src/cxx_tools/audit/checks/valgrind.py
 6,44,2,402,src/cxx_tools/standardize/compile_commands.py,760,src/cxx_tools/standardize/compile_commands.py
 5,43,2,348,src/cxx_tools/audit/config/parse.py,113,src/cxx_tools/common/config.py
 6,43,2,186,src/cxx_tools/common/process.py,208,src/cxx_tools/common/process.py
@@ -22,7 +22,6 @@ lines,tokens,occurrences
 3,32,2,347,src/cxx_tools/pkg/build/builder.py,513,src/cxx_tools/pkg/build/builder.py
 3,32,2,303,src/cxx_tools/pkg/preflight.py,159,src/cxx_tools/pkg/qt/deployer.py
 5,31,2,132,src/cxx_tools/ci/hooks.py,185,src/cxx_tools/standardize/cli.py
-7,30,2,15,src/cxx_tools/audit/checks/asan.py,15,src/cxx_tools/audit/checks/valgrind.py
-2,30,3,150,src/cxx_tools/audit/checks/asan.py,107,src/cxx_tools/audit/checks/ubsan.py,79,src/cxx_tools/audit/checks/valgrind.py
+2,30,3,151,src/cxx_tools/audit/checks/asan.py,108,src/cxx_tools/audit/checks/ubsan.py,80,src/cxx_tools/audit/checks/valgrind.py
 5,30,2,96,src/cxx_tools/pkg/deps/pe.py,129,src/cxx_tools/pkg/deps/pe.py
 4,30,2,104,src/cxx_tools/pkg/layout.py,198,src/cxx_tools/pkg/layout.py

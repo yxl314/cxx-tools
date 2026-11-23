@@ -1,5 +1,5 @@
 {
- "files": 168,
+ "files": 175,
  "directories": [
   "tests"
  ],
@@ -1567,6 +1567,17 @@
    "shared_grams": 120
   },
   {
+   "a": "tests/probes/ci/test_tool_probes.py",
+   "b": "tests/quality/test_arch_gate.py",
+   "modules": [
+    "tests/probes/ci",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.3151,
+   "shared_grams": 46
+  },
+  {
    "a": "tests/unit/ci/test_command.py",
    "b": "tests/unit/standardize/test_tool_run.py",
    "modules": [
@@ -1607,6 +1618,17 @@
    "same_module": false,
    "containment": 0.3082,
    "shared_grams": 86
+  },
+  {
+   "a": "tests/probes/ci/test_tool_probes.py",
+   "b": "tests/quality/test_dup_gate.py",
+   "modules": [
+    "tests/probes/ci",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.3082,
+   "shared_grams": 45
   },
   {
    "a": "tests/probes/ci/test_tool_probes.py",
@@ -2011,6 +2033,28 @@
    "modules": [
     "tests/integration/audit",
     "tests/probes/ci"
+   ],
+   "same_module": false,
+   "containment": 0.2877,
+   "shared_grams": 42
+  },
+  {
+   "a": "tests/probes/ci/test_tool_probes.py",
+   "b": "tests/quality/test_examples.py",
+   "modules": [
+    "tests/probes/ci",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.2877,
+   "shared_grams": 42
+  },
+  {
+   "a": "tests/probes/ci/test_tool_probes.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/probes/ci",
+    "tests/quality"
    ],
    "same_module": false,
    "containment": 0.2877,
@@ -2444,6 +2488,28 @@
   },
   {
    "a": "tests/probes/audit/test_tool_probes.py",
+   "b": "tests/quality/test_arch_gate.py",
+   "modules": [
+    "tests/probes/audit",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.2733,
+   "shared_grams": 44
+  },
+  {
+   "a": "tests/probes/audit/test_tool_probes.py",
+   "b": "tests/quality/test_dup_gate.py",
+   "modules": [
+    "tests/probes/audit",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.2733,
+   "shared_grams": 44
+  },
+  {
+   "a": "tests/probes/audit/test_tool_probes.py",
    "b": "tests/unit/audit/test_build.py",
    "modules": [
     "tests/probes/audit",
@@ -2776,6 +2842,28 @@
   },
   {
    "a": "tests/probes/audit/test_tool_probes.py",
+   "b": "tests/quality/test_examples.py",
+   "modules": [
+    "tests/probes/audit",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.2609,
+   "shared_grams": 42
+  },
+  {
+   "a": "tests/probes/audit/test_tool_probes.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/probes/audit",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.2609,
+   "shared_grams": 42
+  },
+  {
+   "a": "tests/probes/audit/test_tool_probes.py",
    "b": "tests/unit/audit/checks/test_valgrind.py",
    "modules": [
     "tests/probes/audit",
@@ -2872,6 +2960,16 @@
    "same_module": false,
    "containment": 0.2605,
    "shared_grams": 81
+  },
+  {
+   "a": "tests/quality/test_arch_gate.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/quality"
+   ],
+   "same_module": true,
+   "containment": 0.26,
+   "shared_grams": 52
   },
   {
    "a": "tests/integration/pkg/test_build_package.py",
@@ -3219,6 +3317,16 @@
    "shared_grams": 243
   },
   {
+   "a": "tests/quality/test_examples.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/quality"
+   ],
+   "same_module": true,
+   "containment": 0.25,
+   "shared_grams": 50
+  },
+  {
    "a": "tests/integration/audit/test_run_flow.py",
    "b": "tests/probes/audit/test_tool_probes.py",
    "modules": [
@@ -3372,6 +3480,17 @@
    "shared_grams": 85
   },
   {
+   "a": "tests/probes/pkg/test_tool_probes.py",
+   "b": "tests/quality/test_examples.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.2477,
+   "shared_grams": 53
+  },
+  {
    "a": "tests/unit/ci/stages/test_configure.py",
    "b": "tests/unit/pkg/formats/test_tar.py",
    "modules": [
@@ -3414,6 +3533,71 @@
    "same_module": false,
    "containment": 0.2454,
    "shared_grams": 175
+  },
+  {
+   "a": "tests/integration/audit/test_checks_flow.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.245,
+   "shared_grams": 49
+  },
+  {
+   "a": "tests/integration/audit/test_platform_flow.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.245,
+   "shared_grams": 49
+  },
+  {
+   "a": "tests/quality/test_dup_gate.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/quality"
+   ],
+   "same_module": true,
+   "containment": 0.245,
+   "shared_grams": 49
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/checks/test_valgrind.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.245,
+   "shared_grams": 49
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/test_preflight.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.245,
+   "shared_grams": 49
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/test_toolchain.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.245,
+   "shared_grams": 49
   },
   {
    "a": "tests/integration/audit/test_preflight_flow.py",
@@ -3583,6 +3767,39 @@
    "shared_grams": 91
   },
   {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/test_build.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.24,
+   "shared_grams": 48
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/test_registry.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.24,
+   "shared_grams": 48
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/test_report.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.24,
+   "shared_grams": 48
+  },
+  {
    "a": "tests/smoke/standardize/test_extension_entry.py",
    "b": "tests/unit/pkg/test_preflight.py",
    "modules": [
@@ -3698,6 +3915,50 @@
    "same_module": true,
    "containment": 0.2351,
    "shared_grams": 118
+  },
+  {
+   "a": "tests/integration/audit/test_build_flow.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.235,
+   "shared_grams": 47
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/config/test_parse.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.235,
+   "shared_grams": 47
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/test_compile_db.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.235,
+   "shared_grams": 47
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/common/test_cli.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/common"
+   ],
+   "same_module": false,
+   "containment": 0.235,
+   "shared_grams": 47
   },
   {
    "a": "tests/unit/ci/stages/test_clean.py",
@@ -3925,6 +4186,94 @@
    "shared_grams": 143
   },
   {
+   "a": "tests/integration/audit/test_preflight_flow.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.23,
+   "shared_grams": 46
+  },
+  {
+   "a": "tests/integration/audit/test_run_flow.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/integration/audit",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.23,
+   "shared_grams": 46
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/checks/test_asan.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.23,
+   "shared_grams": 46
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/checks/test_cpd.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.23,
+   "shared_grams": 46
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/checks/test_lifecycle.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.23,
+   "shared_grams": 46
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/checks/test_tidy.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.23,
+   "shared_grams": 46
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/checks/test_ubsan.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.23,
+   "shared_grams": 46
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/test_cli.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.23,
+   "shared_grams": 46
+  },
+  {
    "a": "tests/integration/audit/test_platform_flow.py",
    "b": "tests/unit/audit/test_toolchain.py",
    "modules": [
@@ -4132,17 +4481,6 @@
    "shared_grams": 86
   },
   {
-   "a": "tests/unit/audit/test_build.py",
-   "b": "tests/unit/common/test_preflight.py",
-   "modules": [
-    "tests/unit/audit",
-    "tests/unit/common"
-   ],
-   "same_module": false,
-   "containment": 0.2268,
-   "shared_grams": 100
-  },
-  {
    "a": "tests/integration/pkg/test_qt_deploy.py",
    "b": "tests/unit/common/test_fs.py",
    "modules": [
@@ -4174,6 +4512,28 @@
    "same_module": false,
    "containment": 0.2258,
    "shared_grams": 63
+  },
+  {
+   "a": "tests/probes/pkg/test_tool_probes.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.225,
+   "shared_grams": 45
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/common/test_errors.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/common"
+   ],
+   "same_module": false,
+   "containment": 0.225,
+   "shared_grams": 45
   },
   {
    "a": "tests/unit/standardize/test_formatting.py",
@@ -4347,6 +4707,16 @@
    "shared_grams": 158
   },
   {
+   "a": "tests/quality/test_arch_gate.py",
+   "b": "tests/quality/test_dup_gate.py",
+   "modules": [
+    "tests/quality"
+   ],
+   "same_module": true,
+   "containment": 0.2211,
+   "shared_grams": 67
+  },
+  {
    "a": "tests/unit/pkg/formats/test_common.py",
    "b": "tests/unit/pkg/test_cli.py",
    "modules": [
@@ -4398,6 +4768,94 @@
    "same_module": false,
    "containment": 0.2202,
    "shared_grams": 157
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/checks/test_compat.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.22,
+   "shared_grams": 44
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/config/test_model.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.22,
+   "shared_grams": 44
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/config/test_validate.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.22,
+   "shared_grams": 44
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/test_sources.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.22,
+   "shared_grams": 44
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/test_types.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.22,
+   "shared_grams": 44
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/common/test_host.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/common"
+   ],
+   "same_module": false,
+   "containment": 0.22,
+   "shared_grams": 44
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/common/test_preflight.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/common"
+   ],
+   "same_module": false,
+   "containment": 0.22,
+   "shared_grams": 44
+  },
+  {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/common/test_process.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/common"
+   ],
+   "same_module": false,
+   "containment": 0.22,
+   "shared_grams": 44
   },
   {
    "a": "tests/unit/pkg/test_layout.py",
@@ -4747,6 +5205,17 @@
    "shared_grams": 46
   },
   {
+   "a": "tests/quality/test_quality_cli.py",
+   "b": "tests/unit/audit/test_rules.py",
+   "modules": [
+    "tests/quality",
+    "tests/unit/audit"
+   ],
+   "same_module": false,
+   "containment": 0.215,
+   "shared_grams": 43
+  },
+  {
    "a": "tests/integration/pkg/test_rpm_package.py",
    "b": "tests/unit/pkg/test_cli.py",
    "modules": [
@@ -5089,17 +5558,6 @@
    "shared_grams": 101
   },
   {
-   "a": "tests/unit/audit/test_compile_db.py",
-   "b": "tests/unit/common/test_preflight.py",
-   "modules": [
-    "tests/unit/audit",
-    "tests/unit/common"
-   ],
-   "same_module": false,
-   "containment": 0.2063,
-   "shared_grams": 91
-  },
-  {
    "a": "tests/integration/pkg/test_failure_modes.py",
    "b": "tests/unit/pkg/qt/test_deployer.py",
    "modules": [
@@ -5325,6 +5783,28 @@
    "same_module": false,
    "containment": 0.2058,
    "shared_grams": 50
+  },
+  {
+   "a": "tests/probes/pkg/test_tool_probes.py",
+   "b": "tests/quality/test_arch_gate.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.2056,
+   "shared_grams": 44
+  },
+  {
+   "a": "tests/probes/pkg/test_tool_probes.py",
+   "b": "tests/quality/test_dup_gate.py",
+   "modules": [
+    "tests/probes/pkg",
+    "tests/quality"
+   ],
+   "same_module": false,
+   "containment": 0.2056,
+   "shared_grams": 44
   },
   {
    "a": "tests/probes/pkg/test_tool_probes.py",
@@ -5558,6 +6038,17 @@
    "shared_grams": 99
   },
   {
+   "a": "tests/unit/audit/test_build.py",
+   "b": "tests/unit/common/test_preflight.py",
+   "modules": [
+    "tests/unit/audit",
+    "tests/unit/common"
+   ],
+   "same_module": false,
+   "containment": 0.2022,
+   "shared_grams": 94
+  },
+  {
    "a": "tests/unit/pkg/formats/test_deb.py",
    "b": "tests/unit/pkg/stage/test_stager.py",
    "modules": [
@@ -5783,6 +6274,16 @@
    "same_module": false,
    "containment": 0.2004,
    "shared_grams": 98
+  },
+  {
+   "a": "tests/quality/test_packaging.py",
+   "b": "tests/quality/test_quality_cli.py",
+   "modules": [
+    "tests/quality"
+   ],
+   "same_module": true,
+   "containment": 0.2,
+   "shared_grams": 40
   },
   {
    "a": "tests/unit/common/test_fs.py",
@@ -6532,6 +7033,40 @@
      "file": "tests/unit/standardize/test_extensions.py",
      "name": "test_align_comments_supports_other_doxygen_commands",
      "line": 265
+    }
+   ]
+  },
+  {
+   "digest": "80867cba9126",
+   "modules": [
+    "tests/quality"
+   ],
+   "count": 5,
+   "entries": [
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_common_importing_business_is_violation",
+     "line": 46
+    },
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_business_cross_import_is_violation",
+     "line": 52
+    },
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_src_third_party_import_is_violation",
+     "line": 58
+    },
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_tests_third_party_import_is_violation",
+     "line": 72
+    },
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_compat_shim_is_violation",
+     "line": 78
     }
    ]
   },
@@ -7441,6 +7976,101 @@
      "file": "tests/probes/pkg/test_windows_native.py",
      "name": "tearDown",
      "line": 501
+    }
+   ]
+  },
+  {
+   "digest": "91d507943348",
+   "modules": [
+    "tests/quality"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_cmd_arch_returns_zero_for_repository",
+     "line": 84
+    },
+    {
+     "file": "tests/quality/test_dup_gate.py",
+     "name": "test_repository_dup_gate_passes",
+     "line": 133
+    }
+   ]
+  },
+  {
+   "digest": "4a2f72d0e7fb",
+   "modules": [
+    "tests/quality"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/quality/test_dup_gate.py",
+     "name": "test_src_tokens_over_limit_fails",
+     "line": 74
+    },
+    {
+     "file": "tests/quality/test_dup_gate.py",
+     "name": "test_tests_tokens_over_limit_fails",
+     "line": 102
+    }
+   ]
+  },
+  {
+   "digest": "c489d9d9f73f",
+   "modules": [
+    "tests/quality"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/quality/test_dup_gate.py",
+     "name": "test_allowlisted_cross_module_passes",
+     "line": 88
+    },
+    {
+     "file": "tests/quality/test_dup_gate.py",
+     "name": "test_allowlisted_cross_module_over_budget_fails",
+     "line": 95
+    }
+   ]
+  },
+  {
+   "digest": "72946535634e",
+   "modules": [
+    "tests/quality"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/quality/test_dup_gate.py",
+     "name": "test_unregistered_callable_group_fails",
+     "line": 107
+    },
+    {
+     "file": "tests/quality/test_dup_gate.py",
+     "name": "test_allowlisted_callable_group_passes",
+     "line": 116
+    }
+   ]
+  },
+  {
+   "digest": "2b93ea373c56",
+   "modules": [
+    "tests/quality"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "tests/quality/test_quality_cli.py",
+     "name": "test_help_exits_zero",
+     "line": 26
+    },
+    {
+     "file": "tests/quality/test_quality_cli.py",
+     "name": "test_unknown_subcommand_is_usage_error",
+     "line": 32
     }
    ]
   },

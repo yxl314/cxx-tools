@@ -1,6 +1,6 @@
-# cxx_tools
+# cxx-ci / cxx-standardize
 
-C++ / Qt 项目的构建测试与代码风格工具。
+C++ / Qt 项目的构建测试与代码风格工具（同一个 `cxx_tools` 仓库里的两个工具）。
 
 - `cxx-ci`：`clean -> configure -> build -> test` 流水线
 - `cxx-standardize`：基于 clang-format / clang-tidy 的批量排版与风格处理
@@ -36,7 +36,7 @@ paths = ["src", "include"]
 exclude = ["third_party", "generated/**"]
 ```
 
-完整字段见 [CI 文档](docs/ci.md) 与 [standardize 文档](docs/standardize.md)。
+完整字段见 [CI 文档](ci.md) 与 [standardize 文档](standardize.md)。
 
 ## 常用命令
 
@@ -67,8 +67,8 @@ python3 check.py style --root /path/to/project -- --jobs 8
 
 `--ci-config` / `--style-config` 分别传给 `cxx-ci` / `cxx-standardize`，相对路径
 按 `--root` 解析；`--` 之后的参数追加到所选阶段命令。`--jobs 0` 表示本机逻辑
-核数；定位 cxx_tools 的顺序为 `--cxx-ci`、`CXX_CI_HOME`、脚本所在目录、项目根的
-`../cxx_tools`。
+核数；定位 cxx_tools 的顺序为 `--cxx-tools`、`CXX_TOOLS_HOME`、脚本所在目录、
+项目根的 `../cxx_tools`。
 
 ## 退出码
 
@@ -81,10 +81,10 @@ python3 check.py style --root /path/to/project -- --jobs 8
 
 ## 文档与示例
 
-- [CI 文档](docs/ci.md)
-- [standardize 文档](docs/standardize.md)
-- [Windows 支持](docs/windows.md)
-- 配置模板与可运行工程：[examples/](examples/)
+- [CI 文档](ci.md)
+- [standardize 文档](standardize.md)
+- [Windows 支持](windows.md)
+- 配置模板与可运行工程：[../../../examples/](../../../examples/)
 
 ## 许可证
 

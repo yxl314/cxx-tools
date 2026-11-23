@@ -58,6 +58,7 @@ lines,tokens,occurrences
 5,65,2,108,tests/unit/standardize/test_tidy_fixit.py,143,tests/unit/standardize/test_tidy_fixit.py
 16,64,3,4,tests/integration/pkg/test_build_package.py,4,tests/integration/pkg/test_install_layout.py,4,tests/integration/pkg/test_install_modes.py
 6,64,4,32,tests/integration/pkg/test_build_package.py,36,tests/integration/pkg/test_cli_packaging.py,34,tests/integration/pkg/test_install_layout.py,33,tests/integration/pkg/test_install_modes.py
+14,64,2,5,tests/quality/test_arch_gate.py,5,tests/quality/test_quality_cli.py
 12,64,2,9,tests/smoke/audit/test_audit_flow.py,10,tests/smoke/audit/test_interrupt_flow.py
 9,64,2,126,tests/unit/audit/checks/test_asan.py,161,tests/unit/audit/checks/test_asan.py
 15,64,3,7,tests/unit/audit/test_build.py,5,tests/unit/audit/test_toolchain.py,5,tests/unit/common/test_preflight.py
@@ -118,6 +119,8 @@ lines,tokens,occurrences
 11,58,2,11,tests/unit/pkg/stage/test_stager.py,16,tests/unit/pkg/test_core.py
 8,58,2,139,tests/unit/pkg/stage/test_stager.py,186,tests/unit/pkg/stage/test_stager.py
 7,58,2,422,tests/unit/standardize/test_compile_commands.py,483,tests/unit/standardize/test_compile_commands.py
+9,57,2,10,tests/quality/test_arch_gate.py,9,tests/quality/test_dup_gate.py
+13,57,2,6,tests/quality/test_examples.py,5,tests/quality/test_packaging.py
 9,57,2,179,tests/unit/audit/test_preflight.py,190,tests/unit/audit/test_preflight.py
 5,57,2,117,tests/unit/pkg/test_cli.py,223,tests/unit/pkg/test_core.py
 6,57,2,194,tests/unit/pkg/test_core.py,211,tests/unit/pkg/test_core.py
@@ -152,6 +155,7 @@ lines,tokens,occurrences
 11,54,2,9,tests/integration/pkg/test_build_package.py,10,tests/unit/pkg/test_preflight.py
 11,54,2,14,tests/integration/pkg/test_cli_packaging.py,10,tests/unit/pkg/test_preflight.py
 14,54,2,7,tests/integration/standardize/test_standardize_pipeline.py,5,tests/unit/standardize/test_staging.py
+9,54,2,9,tests/quality/test_dup_gate.py,10,tests/quality/test_quality_cli.py
 9,54,6,11,tests/unit/audit/checks/test_asan.py,9,tests/unit/audit/checks/test_compat.py,10,tests/unit/audit/checks/test_cpd.py,12,tests/unit/audit/checks/test_lifecycle.py,15,tests/unit/audit/checks/test_tidy.py,11,tests/unit/audit/checks/test_ubsan.py
 8,54,2,260,tests/unit/audit/checks/test_lifecycle.py,272,tests/unit/audit/checks/test_lifecycle.py
 11,54,4,11,tests/unit/audit/test_build.py,8,tests/unit/audit/test_sources.py,17,tests/unit/common/test_host.py,13,tests/unit/common/test_process.py
@@ -235,6 +239,7 @@ lines,tokens,occurrences
 10,50,2,16,tests/integration/pkg/test_qt_deploy.py,11,tests/unit/pkg/deps/test_collector.py
 12,50,4,11,tests/integration/pkg/test_rpm_package.py,8,tests/probes/ci/test_check_sh.py,5,tests/smoke/standardize/test_extension_entry.py,5,tests/smoke/standardize/test_standardize_cli.py
 12,50,10,7,tests/integration/standardize/test_builtin_extensions_flow.py,7,tests/integration/standardize/test_extension_flow.py,9,tests/integration/standardize/test_standardize_pipeline.py,8,tests/unit/standardize/test_cli.py,6,tests/unit/standardize/test_config.py,5,tests/unit/standardize/test_diff.py,6,tests/unit/standardize/test_discover.py,5,tests/unit/standardize/test_process.py,7,tests/unit/standardize/test_staging.py,6,tests/unit/standardize/test_tidy_fixit.py
+11,50,4,8,tests/quality/test_arch_gate.py,8,tests/quality/test_examples.py,7,tests/quality/test_packaging.py,8,tests/quality/test_quality_cli.py
 8,50,2,9,tests/smoke/audit/test_audit_flow.py,10,tests/unit/audit/test_py38_compat.py
 9,50,3,69,tests/unit/audit/checks/test_asan.py,68,tests/unit/audit/checks/test_ubsan.py,60,tests/unit/audit/checks/test_valgrind.py
 6,50,2,105,tests/unit/audit/checks/test_lifecycle.py,140,tests/unit/audit/checks/test_lifecycle.py

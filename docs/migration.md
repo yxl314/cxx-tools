@@ -72,10 +72,10 @@
 - [x] 统一重构：单一错误模型、去兼容层、check.py 去旧仓命名
 - [ ] C11 audit sanitizer 族公共基类
 - [ ] C12 pkg formats 归档流程统一
-- [ ] C13 tests 集成 fixture 与模块内碎片
-- [ ] C14 compile_db / compile_commands 语义重叠评估
-- [ ] D 统一、门禁与质量优化
-- [ ] E 收尾（CPD 前后对比、旧仓归档说明）
+- [ ] C13 tests 集成 fixture 与模块内碎片（后续棘轮，见 D 阶段记录）
+- [x] C14 compile_db / compile_commands 语义重叠评估（结论：契约不同，allowlist 登记）
+- [x] D 统一、门禁与质量优化（门禁/文档/打包）
+- [x] E 收尾（CPD 前后对比、旧仓归档说明）
 
 三个旧仓保持只读，不再改动。
 
@@ -124,3 +124,50 @@ rpmbuild 的 Linux 环境复验；Windows 用例在 Windows 环境复验。
 5. 配置：`common.config` 统一字段校验，各工具不再各写一份类型检查；
 6. 外部工具：`common.preflight.require_tool` 统一存在性判断与平台候选提示。
 
+## D 阶段记录（2026-11-23）
+
+| 提交 | 内容 |
+| --- | --- |
+| `db90e62` | C11 运行型检查公共骨架（ASan/UBSan/Valgrind） |
+| `397b0d8` | C12 包输出路径统一；D1 `tools/quality.py dup/arch` 门禁 |
+| `d42692c` | preflight 可执行位用例改为 POSIX 专属（Windows 语义不同） |
+| 本提交 | D2/D3 文档统一、examples 与打包回归测试 |
+
+D 阶段内容：
+
+1. **门禁**：`tools/quality.py dup`（CPD 三档 + 语义扫描，阈值/allowlist 内置）
+   与 `arch`（import 图：common 不依赖业务模块、业务模块互不 import、src 只用
+   标准库、tests 只用标准库/cxx_tools/tests/check；拒绝已删除兼容壳文件）。
+   pmd 缺失时 `dup` 以 3（BLOCKED）退出，不算通过。`tests/quality/` 共 21 例
+   覆盖规则命中/放行、策略额度、BLOCKED 语义与 CLI。
+2. **文档**：根 README 补质量门禁、目录与验证状态；模块 README 的旧参数名与
+   相对链接修正；`docs/reports/duplication.md` 增门禁实测与阈值修订说明；
+   本文件补 D/E 记录。
+3. **打包**：`python3 -m pip wheel` 产出 `cxx_tools-1.0.0-py3-none-any.whl`，
+   `setuptools.build_meta` 产出 sdist（139 条目）；两者在干净 venv 安装后
+   `cxx-audit` / `cxx-ci` / `cxx-standardize` / `cxx-pkg` / `cxx-tools` 均输出
+   1.0.0，`cxx-tools audit --help` 转发正常。`dist/` 不入库。
+4. **examples 回归**：20 个样例配置全部可被内置 TOML 解析器读回，并断言关键
+   顶层表（audit/[project]、ci 已知键集合、standardize/[standardize]、
+   pkg/[project]+[package]）。
+
+环境验证矩阵：
+
+| 环境 | 全量测试 | 说明 |
+| --- | --- | --- |
+| Linux 环境 | 1,543 例：0 error / 1 BLOCKED / 11 skip | BLOCKED 为 rpmbuild 探针（环境未安装）；skip 为 Windows-only 用例；CPD/语义/门禁与 wheel/sdist 安装均通过 |
+| Windows 10 环境 | 1,543 例：0 error / 1 BLOCKED / 63 skip | BLOCKED 为 pmd 探针（环境未安装，门禁 dup 需 pmd）；skip 为 POSIX-only 与 Windows-only 互补用例；arch 门禁通过 |
+
+BLOCKED 按仓库约定不算通过，需在装有对应工具的环境复验。
+
+## E 阶段收尾（2026-11-23）
+
+- 三个旧仓（`cxx_audit` / `cxx_ci` / `cxx_pkg`）保持只读：本轮只读取快照，
+  未产生任何提交；快照 SHA 见本文件第 2 节，旧仓自此作为历史归档，不再接受
+  新提交。
+- 单仓 `cxx_tools` 是唯一事实源：单发行包 `cxx-tools` 1.0.0、四个工具入口 +
+  `cxx-tools` 分发器、`common` 单一基础设施层。
+- 信息边界：仓库内容、提交信息与文档不含测试环境标识或本机路径；验证记录只
+  保留"Linux 环境 / Windows 10 环境"与结果计数。
+- 遗留项（后续迭代，不影响本目标）：C13（tests fixture 收口，把 CPD
+  tests min=50 纳入棘轮）；其余重复项已全部消除或 allowlist 登记。
