@@ -42,6 +42,20 @@ class TestCli(unittest.TestCase):
         code = cli.main(["--root", str(self.root),
                          "-c", str(self.root / "missing.toml")])
         self.assertEqual(code, 2)
+    def test_main_invalid_config_returns_two_with_prefix(self):
+        """配置字段非法时统一按配置错误退出 2，文案带工具前缀。"""
+        import contextlib
+        import io
+        config_path = self.root / "bad.toml"
+        config_path.write_text('[standardize]\njobs = "many"\n',
+                               encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = cli.main(["--root", str(self.root),
+                             "-c", str(config_path)])
+        self.assertEqual(code, 2)
+        self.assertIn("[cxx-standardize] error:", err.getvalue())
+
 
     def _tool_arguments(self, tool):
         """读取 FakeTool 记录的 argv（JSON 行）并摊平成参数列表。

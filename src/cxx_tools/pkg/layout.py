@@ -268,8 +268,8 @@ INSTALL_MODES = ("auto", "true", "false")
 def install_mode(config):
     """返回 ``[build] install`` 归一化后的值。
 
-    接受 TOML 布尔归一化后的 ``true``/``false`` 和 ``auto``；显式空值按
-    "未设置"处理，回退默认 ``true``。非法取值报配置错误。
+    配置加载期已严格校验：``[build] install`` 只接受 TOML 布尔或字符串
+    ``"auto"``，这里把布尔归一化为 ``true``/``false``。缺省值为 ``true``。
 
     Args:
         config (Config): 项目配置。
@@ -280,7 +280,7 @@ def install_mode(config):
     Raises:
         ConfigError: 取值不在 :data:`INSTALL_MODES` 内。
     """
-    value = (config.get("build", "install", "true") or "true").strip().lower()
+    value = config.get_choice("build", "install")
     if value not in INSTALL_MODES:
         raise ConfigError(
             "unsupported [build] install: %s; choose %s"

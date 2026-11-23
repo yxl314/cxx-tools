@@ -13,7 +13,6 @@ from ..common.cli import (add_config_argument, add_jobs_argument,
 from .build import Builder, target_names
 from .errors import BuildError
 from ..common.errors import ConfigError
-from ..common.toml import TomlError
 from .types import is_failure, result_label
 from .config.parse import load_config
 from .preflight import check_config, print_plan
@@ -244,7 +243,7 @@ def _run(argv: list[str] | None = None) -> int:
         parser.error("a command is required")
     try:
         cfg = _config(args)
-    except (ConfigError, OSError, TomlError) as exc:
+    except (ConfigError, OSError) as exc:
         print(f"[cxx-audit] config error: {exc}", file=sys.stderr)
         return 2
     # 命令行覆盖用 dataclasses.replace 生成新配置，而不是就地改写：

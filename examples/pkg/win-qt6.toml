@@ -27,18 +27,18 @@ cmake_args = "-G Ninja"
 
 [package]
 # Windows 可用格式：zip / tar.gz；deb/rpm/run 仅 POSIX
-formats = "zip"
+formats = ["zip"]
 out_dir = "dist-win"
 checksums = true
 # Windows 包是自包含目录：install_dir 留空（或 .），包内布局就是 staging 根目录。
 # install_dir =
 #
 # 额外载荷按原样放进包（源相对配置文件目录，目标相对包根目录）：
-# files = "LICENSE:LICENSE"
-# dirs = "bin/realesrgan:bin/realesrgan"
+# files = ["LICENSE:LICENSE"]
+# dirs = ["bin/realesrgan:bin/realesrgan"]
 
 [qt]
-# auto：应用实际链接 Qt 时部署；false/0/no/off 关闭 Qt 运行时部署
+# auto：应用实际链接 Qt 时部署；enabled = false 关闭 Qt 运行时部署
 enabled = "auto"
 # MSYS2 UCRT64 的 Qt 安装前缀：windeployqt 查找、DLL 搜索与 CMake 查找都用它
 prefix = "C:/msys64/ucrt64"

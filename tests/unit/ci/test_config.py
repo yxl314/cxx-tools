@@ -72,7 +72,7 @@ class TestConfig(unittest.TestCase):
         from unittest import mock
         path = self.root / "unreadable.toml"
         path.write_text("", encoding="utf-8")
-        with mock.patch("cxx_tools.ci.config.load_file",
+        with mock.patch("cxx_tools.common.config.load_file",
                         side_effect=OSError("denied")):
             with self.assertRaises(ConfigError):
                 config.load_config(str(path))

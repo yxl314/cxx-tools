@@ -9,6 +9,7 @@ import unittest
 
 
 from cxx_tools.standardize import config
+from cxx_tools.common.errors import ConfigError
 from cxx_tools.standardize.errors import StandardizeError
 
 
@@ -60,7 +61,7 @@ class TestConfig(unittest.TestCase):
 
     def test_load_rejects_invalid_tidy_apply(self):
         for value in ('"false"', '1'):
-            with self.assertRaises(StandardizeError):
+            with self.assertRaises(ConfigError):
                 self._load(
                     "[standardize]\ntidy_apply = {0}\n".format(value))
 
@@ -90,7 +91,7 @@ class TestConfig(unittest.TestCase):
                      'clang_tidy_config = "tools/missing.yaml"',
                      'clang_format_config = ""',
                      'clang_tidy_config = 3'):
-            with self.assertRaises(StandardizeError):
+            with self.assertRaises(ConfigError):
                 self._load("[standardize]\n" + line + "\n")
 
     def test_load_clang_tidy_string_keeps_single_candidate(self):
@@ -108,7 +109,7 @@ class TestConfig(unittest.TestCase):
 
     def test_load_rejects_invalid_clang_tidy_candidates(self):
         for value in ('[]', '[""]', '[1]', '3', '{ name = "x" }'):
-            with self.assertRaises(StandardizeError):
+            with self.assertRaises(ConfigError):
                 self._load('[standardize]\nclang_tidy = {0}\n'.format(value))
 
     def test_resolve_clang_tidy_uses_first_existing_candidate(self):
@@ -142,9 +143,9 @@ class TestConfig(unittest.TestCase):
                 "/fake/tidy")
 
     def test_load_rejects_invalid_compile_database_arguments(self):
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             self._load('[standardize]\nqmake_args = "CONFIG-=x"\n')
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             self._load('[standardize]\ncmake_args = [1]\n')
 
     def test_load_explicit_values(self):
@@ -159,45 +160,45 @@ class TestConfig(unittest.TestCase):
         self.assertFalse(cfg["auto_compile_commands"])
 
     def test_load_empty_paths_is_rejected(self):
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             self._load("[standardize]\npaths = []\n")
 
     def test_load_unknown_key_is_rejected(self):
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             self._load("[standardize]\nunknown = true\n")
 
     def test_load_stage_dir_that_is_a_file_is_rejected(self):
         (self.root / ".standardize").write_text("x\n", encoding="utf-8")
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             self._load('[standardize]\nstage_dir = ".standardize"\n')
 
     def test_load_config_rejects_invalid_documents(self):
         path = self.root / "standardize.toml"
         path.write_text("bad = [", encoding="utf-8")
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             config.load_config(str(path), str(self.root))
         path.write_text("[other]\nx = 1\n", encoding="utf-8")
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             config.load_config(str(path), str(self.root))
         path.write_text("", encoding="utf-8")
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             config.load_config(str(path), str(self.root))
         path.write_text("standardize = 1\n", encoding="utf-8")
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             config.load_config(str(path), str(self.root))
 
     def test_load_config_rejects_unreadable_file_and_missing_paths(self):
         from unittest import mock
         path = self.root / "standardize.toml"
         path.write_text("[standardize]\n", encoding="utf-8")
-        with mock.patch("cxx_tools.standardize.config.load_file",
+        with mock.patch("cxx_tools.common.config.load_file",
                         side_effect=OSError("denied")):
-            with self.assertRaises(StandardizeError):
+            with self.assertRaises(ConfigError):
                 config.load_config(str(path), str(self.root))
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             config.load_config(str(self.root / "missing.toml"),
                                str(self.root))
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             config.load_config(None, str(self.root / "missing"))
 
     def test_load_config_rejects_invalid_fields(self):
@@ -217,7 +218,7 @@ class TestConfig(unittest.TestCase):
         for text in cases:
             path = self.root / "bad.toml"
             path.write_text(text, encoding="utf-8")
-            with self.assertRaises(StandardizeError):
+            with self.assertRaises(ConfigError):
                 config.load_config(str(path), str(self.root))
 
     def test_load_config_rejects_paths_with_wrong_types(self):
@@ -225,16 +226,16 @@ class TestConfig(unittest.TestCase):
         path = self.root / "bad.toml"
         path.write_text('[standardize]\nbuild_dir = "build-file"\n',
                        encoding="utf-8")
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             config.load_config(str(path), str(self.root))
         path.write_text('[standardize]\nstage_dir = "build-file"\n',
                         encoding="utf-8")
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             config.load_config(str(path), str(self.root))
         (self.root / "diff-dir").mkdir()
         path.write_text('[standardize]\ndiff = "diff-dir"\n',
                         encoding="utf-8")
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             config.load_config(str(path), str(self.root))
 
     def test_load_config_skips_path_existence_for_apply(self):
@@ -285,7 +286,7 @@ class TestConfig(unittest.TestCase):
         path = self.root / "standardize.toml"
         path.write_text('[standardize]\npaths = ["missing"]\n',
                         encoding="utf-8")
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             config.load_config(str(path), str(self.root))
 
     def test_load_extensions_defaults_to_empty(self):
@@ -332,7 +333,7 @@ class TestConfig(unittest.TestCase):
                 '[standardize]\nextensions = ["align_comments"]\n',
                 '[standardize]\nextensions = [{ name = "align_comments", '
                 'tab_width = 4 }]\n'):
-            with self.assertRaisesRegex(StandardizeError, "was removed"):
+            with self.assertRaisesRegex(ConfigError, "was removed"):
                 self._load(text)
 
     def test_load_extensions_rejects_non_table_entries(self):
@@ -340,11 +341,11 @@ class TestConfig(unittest.TestCase):
                 '[standardize]\nextensions = ["missing"]\n',
                 '[standardize]\nextensions = [1]\n',
                 '[standardize]\nextensions = [true]\n'):
-            with self.assertRaises(StandardizeError):
+            with self.assertRaises(ConfigError):
                 self._load(text)
 
     def test_load_extensions_rejects_duplicate_names(self):
-        with self.assertRaisesRegex(StandardizeError, "duplicate extension"):
+        with self.assertRaisesRegex(ConfigError, "duplicate extension"):
             self._load(
                 '[standardize]\nextensions = [\n'
                 '  { name = "x", check = ["a"], apply = ["a"] },\n'
@@ -356,7 +357,7 @@ class TestConfig(unittest.TestCase):
                 '{ name = "x", check = ["x"], apply = ["x"], tab_width = 4 }',
                 '{ name = "x", check = ["x"], apply = ["x"], kind = "command" }',
                 '{ name = "x", check = ["x"], apply = ["x"], options = {} }'):
-            with self.assertRaises(StandardizeError):
+            with self.assertRaises(ConfigError):
                 self._load('[standardize]\nextensions = [' + body + ']\n')
 
     def test_load_extensions_rejects_invalid_command_entries(self):
@@ -370,7 +371,7 @@ class TestConfig(unittest.TestCase):
                 '{}',
         )
         for body in bodies:
-            with self.assertRaises(StandardizeError):
+            with self.assertRaises(ConfigError):
                 self._load('[standardize]\nextensions = [' + body + ']\n')
 
 
@@ -437,12 +438,12 @@ class TestConfigExtends(unittest.TestCase):
     def test_extends_detects_cycle(self):
         self._write("a.toml", '[standardize]\nextends = "b.toml"\n')
         self._write("b.toml", '[standardize]\nextends = "a.toml"\n')
-        with self.assertRaises(StandardizeError) as caught:
+        with self.assertRaises(ConfigError) as caught:
             self._load('[standardize]\nextends = "a.toml"\n')
         self.assertIn("cycle", str(caught.exception))
 
     def test_extends_detects_self_cycle(self):
-        with self.assertRaises(StandardizeError) as caught:
+        with self.assertRaises(ConfigError) as caught:
             self._load('[standardize]\nextends = "standardize.toml"\n')
         self.assertIn("cycle", str(caught.exception))
 
@@ -455,30 +456,30 @@ class TestConfigExtends(unittest.TestCase):
                 text = ('[standardize]\nextends = "f{0}.toml"\n'.format(
                     index + 1))
             self._write("chain/f{0}.toml".format(index), text)
-        with self.assertRaises(StandardizeError) as caught:
+        with self.assertRaises(ConfigError) as caught:
             self._load('[standardize]\nextends = "chain/f0.toml"\n')
         self.assertIn("too deep", str(caught.exception))
 
     def test_extends_missing_parent_is_rejected(self):
-        with self.assertRaises(StandardizeError) as caught:
+        with self.assertRaises(ConfigError) as caught:
             self._load('[standardize]\nextends = "tools/missing.toml"\n')
         self.assertIn("config file not found", str(caught.exception))
 
     def test_extends_rejects_invalid_values(self):
         for value in ('""', '[]', '[1]', '3', '{}'):
-            with self.assertRaises(StandardizeError):
+            with self.assertRaises(ConfigError):
                 self._load('[standardize]\nextends = {0}\n'.format(value))
 
     def test_extends_rejects_unknown_key_in_parent(self):
         self._write("tools/base.toml",
                     '[standardize]\nunknown_parent_key = 1\n')
-        with self.assertRaises(StandardizeError) as caught:
+        with self.assertRaises(ConfigError) as caught:
             self._load('[standardize]\nextends = "tools/base.toml"\n')
         self.assertIn("unknown_parent_key", str(caught.exception))
 
     def test_extends_requires_standardize_table_in_parent(self):
         self._write("tools/base.toml", "[other]\nx = 1\n")
-        with self.assertRaises(StandardizeError):
+        with self.assertRaises(ConfigError):
             self._load('[standardize]\nextends = "tools/base.toml"\n')
 
     def test_extends_replaces_extensions_array(self):

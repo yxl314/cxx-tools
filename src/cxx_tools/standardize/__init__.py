@@ -9,6 +9,7 @@
 from ..common.cli import run_main
 from .cli import main as _main
 from .config import load_config
+from ..common.errors import ConfigError
 from .errors import StandardizeError
 
 
@@ -24,4 +25,4 @@ def main(argv=None):
     return run_main(_main, argv, "[cxx-standardize]")
 
 
-__all__ = ["main", "load_config", "StandardizeError"]
+__all__ = ["main", "load_config", "ConfigError", "StandardizeError"]

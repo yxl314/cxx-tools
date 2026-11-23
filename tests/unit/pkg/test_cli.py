@@ -40,7 +40,7 @@ class TestCli(unittest.TestCase):
         self.config = write_text(
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'no_build= true\nbinary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'no_build= true\nbinary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             "%s" % (toml_quote(self.binary), install_line))
 
     def _main(self, argv):
@@ -185,7 +185,7 @@ class TestCli(unittest.TestCase):
         path = write_text(
             os.path.join(self.tmp, "glibc.toml"),
             '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
-            'binary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'binary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             'install_dir= "/opt/demo"\nmax_glibc= "2.28"\n'
             % toml_quote(self.binary))
         status, _out, _err = self._main(["--config", path, "--quiet"])
@@ -200,7 +200,7 @@ class TestCli(unittest.TestCase):
         path = write_text(
             os.path.join(self.tmp, "broken.toml"),
             '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
-            'binary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'binary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             'install_dir= ""\n' % toml_quote(broken))
         status, _out, _err = self._main(["--config", path, "--quiet"])
         self.assertEqual(1, status)

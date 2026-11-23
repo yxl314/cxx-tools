@@ -220,8 +220,8 @@ def _write_config(root, name, source="project", cmake_args="", lib_dirs="",
         'cmake_args= %s\n' % toml_quote(cmake_args),
     ]
     if lib_dirs:
-        lines.append('lib_dirs= %s\n' % toml_quote(lib_dirs))
-    lines.extend(["", "[package]", 'formats= "%s"\n' % formats])
+        lines.append('lib_dirs= [%s]\n' % toml_quote(lib_dirs))
+    lines.extend(["", "[package]", 'formats= ["%s"]\n' % formats])
     if install_dir:
         lines.append('install_dir= %s\n' % toml_quote(install_dir))
     lines.append('out_dir= "dist"\n')

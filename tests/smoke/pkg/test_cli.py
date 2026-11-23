@@ -47,7 +47,7 @@ class TestCli(unittest.TestCase):
         return write_text(
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "%s"\n\n[build]\nno_build= true\n'
-            'binary= %s\n\n[package]\nformats= "tar.gz"\n%s'
+            'binary= %s\n\n[package]\nformats= ["tar.gz"]\n%s'
             % (name, toml_quote(self.binary), install_line))
 
     def test_help_exits_zero(self):

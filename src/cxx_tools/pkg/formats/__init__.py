@@ -36,7 +36,7 @@ def _validate_deb(config):
     validate_deb_metadata(
         config.name, config.version,
         config.get("package", "maintainer", "unknown"),
-        config.get("package", "depends", ""))
+        ", ".join(config.get_list("package", "depends")))
 
 
 def _validate_rpm(config):

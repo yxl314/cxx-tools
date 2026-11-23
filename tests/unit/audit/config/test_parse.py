@@ -8,7 +8,6 @@ from pathlib import Path
 
 from cxx_tools.audit.config.parse import load_config
 from cxx_tools.common.errors import ConfigError
-from cxx_tools.common.toml import TomlError
 from tests.support.audit.project import load_config_text, prepare_project, write_text
 from tests.support.audit.project import temp_project
 
@@ -21,9 +20,9 @@ def _disable_checks():
 class TestParse(unittest.TestCase):
     """TOML 配置解析与格式/范围校验。"""
 
-    def test_load_config_missing_file_raises_file_not_found(self):
+    def test_load_config_missing_file_raises_config_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(FileNotFoundError):
+            with self.assertRaises(ConfigError):
                 load_config(Path(tmp) / "missing.toml")
 
     def test_load_config_unknown_key_raises_config_error(self):
@@ -336,11 +335,11 @@ class TestParse(unittest.TestCase):
             cfg = load_config(path)
         self.assertEqual(cfg.project.name, "demo")
 
-    def test_load_config_invalid_toml_raises_toml_error(self):
+    def test_load_config_invalid_toml_raises_config_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_text(Path(tmp) / "audit.toml",
                               "not valid toml = [\n")
-            with self.assertRaises(TomlError):
+            with self.assertRaises(ConfigError):
                 load_config(path)
 
 if __name__ == "__main__":
@@ -350,9 +349,8 @@ class TestConfigTomlStrictness(unittest.TestCase):
     """重复表头等非法 TOML 不能被静默合并。"""
 
     def test_duplicate_table_header_raises(self):
-        from cxx_tools.common.toml import TomlError
         with temp_project() as root:
-            with self.assertRaises(TomlError) as ctx:
+            with self.assertRaises(ConfigError) as ctx:
                 load_config_text(
                     root,
                     '[project]\nname = "demo"\nroot = "."\n'

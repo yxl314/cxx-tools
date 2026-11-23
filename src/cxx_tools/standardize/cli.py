@@ -18,6 +18,7 @@ from .compile_commands import (prepare_compile_commands,
 from .config import DEFAULT_JOBS, load_config, resolve_clang_tidy
 from .formatting import validate_style
 from .. import __version__
+from ..common.errors import ConfigError
 from .errors import StandardizeError
 from .process import finalize_header_steps, process_file
 from .tidy_fixit import framework_header_advice
@@ -38,7 +39,8 @@ def _load(args):
         dict: 完整 standardize 配置。
 
     Raises:
-        StandardizeError: 根目录或覆盖路径非法，或配置文件非法。
+        ConfigError: 配置文件、字段或路径非法。
+        StandardizeError: 根目录或命令行覆盖路径非法。
     """
     root = os.path.abspath(args.root)
     if not os.path.isdir(root):
@@ -497,7 +499,7 @@ def main(argv=None):
         if args.apply:
             return apply(cfg, args.keep_stage)
         return run(cfg, args.check)
-    except (StandardizeError, OSError) as exc:
+    except (ConfigError, StandardizeError, OSError) as exc:
         # 配置/工具错误和文件系统错误都以统一前缀收尾，不打印 traceback。
         print("[cxx-standardize] error: {0}".format(exc), file=sys.stderr)
         return 2

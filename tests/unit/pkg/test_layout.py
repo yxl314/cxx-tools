@@ -142,7 +142,7 @@ class TestLayout(unittest.TestCase):
     def test_config_lib_dirs_resolves_relative_entries(self):
         """lib_dirs 的相对项按配置文件目录解析，绝对项原样保留。"""
         config = self._config(
-            '[build]\nlib_dirs= "libs,/opt/system-libs"\n')
+            '[build]\nlib_dirs= ["libs", "/opt/system-libs"]\n')
         self.assertEqual([os.path.join(self.tmp, "libs"), "/opt/system-libs"],
                          layout.config_lib_dirs(config, "build"))
 
@@ -388,10 +388,9 @@ class TestLayout(unittest.TestCase):
         self.assertEqual("true", layout.install_mode(self._config("")))
 
     def test_install_mode_rejects_unknown_value(self):
-        """拼写错误不当成 true/false 静默处理，按配置错误报出。"""
-        config = self._config('[build]\ninstall= "maybe"\n')
+        """拼写错误不当成 true/false 静默处理，加载期按配置错误报出。"""
         with self.assertRaises(ConfigError):
-            layout.install_mode(config)
+            self._config('[build]\ninstall= "maybe"\n')
 
     def test_resolve_install_prefix_prefers_explicit_value(self):
         """显式 install_prefix 优先于平台默认。"""

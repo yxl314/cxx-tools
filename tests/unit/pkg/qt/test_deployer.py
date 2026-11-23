@@ -177,20 +177,23 @@ class TestDeployer(unittest.TestCase):
         self.assertFalse(deployer.deploy())
 
     def test_deploy_false_values_disable_deployment(self):
-        """enabled 为 false/0/no/off 时关闭部署。"""
+        """enabled = false 时关闭部署；旧的 "off"/"no" 写法不再是合法值。"""
         prefix = self._qt_tree()
         app_dir = self._app_dir()
         app = os.path.join(app_dir, "app")
         write_text(app, "placeholder")
-        for value in ("false", "0", "no", "off"):
-            config = self._config(
-                '[qt]\nprefix= %s\nenabled= "%s"\n'
-                % (toml_quote(prefix), value))
-            with fake_host(False):
-                deployer = QtDeployer(config, {"libQt5Core.so.5"}, app_dir,
-                                      os.path.join(app_dir, "plugins"),
-                                      StubCollector(), app)
-                self.assertFalse(deployer.deploy(), value)
+        config = self._config(
+            '[qt]\nprefix= %s\nenabled= false\n' % toml_quote(prefix))
+        with fake_host(False):
+            deployer = QtDeployer(config, {"libQt5Core.so.5"}, app_dir,
+                                  os.path.join(app_dir, "plugins"),
+                                  StubCollector(), app)
+            self.assertFalse(deployer.deploy())
+        for value in ("off", "no", "0"):
+            with self.assertRaises(ConfigError):
+                self._config(
+                    '[qt]\nprefix= %s\nenabled= "%s"\n'
+                    % (toml_quote(prefix), value))
 
     def test_deploy_missing_qt_plugins_raises_config_error(self):
         """检测到 Qt 但找不到插件根目录是配置错误。"""

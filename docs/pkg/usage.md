@@ -39,12 +39,20 @@ TOML 子集解析器读取）。
 
 ### 读取规则
 
-- 配置文件为 TOML，UTF-8 编码，允许 BOM；语法与严格校验规则见
-  [仓库根 README](../../README.md)。
+- 配置文件为 TOML，UTF-8 编码，允许 BOM；语法与四工具共用的严格校验规则见
+  [仓库根 README 的"配置约定"](../../README.md#配置约定)。
 - 未知配置段/键、语法错误、非 UTF-8 都按配置错误退出（2）。
-- 显式空值按"未设置"处理，回退该键默认值。
-- 标量与数组按字符串读取；列表键接受 TOML 数组（`["tar.gz", "deb"]`）或
-  逗号分隔字符串（`"tar.gz,deb"`）。
+- 已知键在加载期按 TOML 原生类型严格校验：
+  - 布尔键（`no_build`、`checksums`、`cross.enabled`）只接受 `true`/`false`，
+    不再接受 `"true"` 这类字符串；
+  - 列表键（`formats`、`lib_dirs`、`files`、`dirs`、`depends`、
+    `extra_plugins`、`platform_plugins`）只接受 TOML 数组，不接受逗号分隔
+    字符串；
+  - 三态键 `[build].install` 与 `[qt].enabled` 接受 TOML 布尔或字符串
+    `"auto"`。
+- `cmake_args`、`make_args` 是"命令参数文本"（单个字符串，按宿主平台引号
+  规则拆分），不是列表键。
+- 显式空字符串按"未设置"处理，回退该键默认值；显式空数组表示真正的空列表。
 - 相对路径按配置文件所在目录解析。例外：`[package].install_dir` 在 POSIX
   上必须是绝对路径，在 Windows 上只允许留空或 `.`；`[build].project_file`
   相对 `[build].source` 解析。
@@ -66,38 +74,38 @@ TOML 子集解析器读取）。
 | build | `qmake` | `""` | qmake 命令；空值时按 prefix/PATH 查找 |
 | build | `make` | `"make"` | make 命令 |
 | build | `cmake` | `"cmake"` | cmake 命令 |
-| build | `cmake_args` | `""` | 追加给 cmake configure 的参数 |
-| build | `make_args` | `"-j4"` | 追加给 make 的参数；`-jN` 被 `--jobs` 覆盖 |
-| build | `lib_dirs` | `""` | 依赖搜索目录，逗号或数组 |
-| build | `no_build` | `"false"` | `true` 跳过构建 |
-| build | `install` | `"true"` | `true`/`false`/`auto`，安装阶段策略 |
+| build | `cmake_args` | `""` | 追加给 cmake configure 的参数文本，按平台引号规则拆分 |
+| build | `make_args` | `"-j4"` | 追加给 make 的参数文本；`-jN` 被 `--jobs` 覆盖 |
+| build | `lib_dirs` | `[]` | 依赖搜索目录，TOML 数组 |
+| build | `no_build` | `false` | `true` 跳过构建 |
+| build | `install` | `true` | `true`/`false`/`"auto"`，安装阶段策略 |
 | build | `install_prefix` | `""` | 显式安装前缀：绝对、已规范化、不含 `..` |
-| package | `formats` | `"tar.gz"` | 输出格式，逗号或数组 |
+| package | `formats` | `["tar.gz"]` | 输出格式，TOML 数组 |
 | package | `install_dir` | `""` | 目标机安装目录；POSIX 默认 `/opt/<name>` |
 | package | `out_dir` | `"dist"` | 产物目录 |
 | package | `arch` | `"auto"` | `auto` 按产物探测；显式值用于包名 |
-| package | `depends` | `""` | 仅写入 deb 的 `Depends`，逗号连接 |
+| package | `depends` | `[]` | 仅写入 deb 的 `Depends`，数组元素用 `, ` 连接 |
 | package | `maintainer` | `"unknown"` | deb `Maintainer`；空值按 `unknown` |
 | package | `description` | `""` | 包描述；空时用项目名；rpm `Summary` 取其首行 |
 | package | `license` | `"Proprietary"` | 仅写入 rpm 的 `License` |
-| package | `files` | `""` | 额外文件，`源:目标`，可重复 |
-| package | `dirs` | `""` | 额外目录，`源:目标`，可重复 |
-| package | `lib_dirs` | `""` | 额外依赖搜索目录 |
-| package | `checksums` | `"true"` | 是否为产物写 `SHA256SUMS` |
+| package | `files` | `[]` | 额外文件数组，每项 `源:目标` |
+| package | `dirs` | `[]` | 额外目录数组，每项 `源:目标` |
+| package | `lib_dirs` | `[]` | 额外依赖搜索目录，TOML 数组 |
+| package | `checksums` | `true` | 是否为产物写 `SHA256SUMS` |
 | package | `max_glibc` | `""` | 允许的最高 GLIBC，形如 `2.28`；超出即失败 |
-| qt | `enabled` | `"auto"` | `false`/`0`/`no`/`off` 关闭 Qt 部署 |
+| qt | `enabled` | `"auto"` | `false` 关闭 Qt 部署；`auto` 表示链接 Qt 时部署 |
 | qt | `prefix` | `""` | Qt 安装前缀 |
 | qt | `qmldir` | `""` | 仅 Windows：传给 windeployqt `--qmldir` 的 QML 源码目录 |
 | qt | `plugins` | `""` | 插件根目录，覆盖 prefix 推导 |
 | qt | `translations` | `""` | 翻译目录；Windows 配置后保留翻译部署 |
-| qt | `extra_plugins` | `""` | POSIX 追加插件类别；Windows 不生效 |
-| qt | `platform_plugins` | `"libqxcb.so,libqoffscreen.so,libqminimal.so"` | POSIX 平台插件名；Windows 补充部署其中的 `.dll` |
+| qt | `extra_plugins` | `[]` | POSIX 追加插件类别数组；Windows 不生效 |
+| qt | `platform_plugins` | `["libqxcb.so", "libqoffscreen.so", "libqminimal.so"]` | POSIX 平台插件名数组；Windows 补充部署其中的 `.dll` |
 | qt | `windeployqt` | `""` | Windows：windeployqt 路径或命令名 |
-| cross | `enabled` | `"false"` | 启用交叉编译；Windows 忽略整段 |
+| cross | `enabled` | `false` | 启用交叉编译；Windows 忽略整段 |
 | cross | `toolchain` | `""` | CMake toolchain 文件 |
 | cross | `sysroot` | `""` | 目标 sysroot |
 | cross | `readelf` | `"readelf"` | 目标 readelf |
-| cross | `lib_dirs` | `""` | 目标库搜索目录 |
+| cross | `lib_dirs` | `[]` | 目标库搜索目录，TOML 数组 |
 | cross | `qmake_spec` | `""` | qmake 交叉编译 `-spec` 值 |
 | cross | `arch` | `""` | 交叉模式下的显式架构 |
 

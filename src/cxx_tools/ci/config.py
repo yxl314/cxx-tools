@@ -4,12 +4,10 @@
 import os
 
 from cxx_tools.common.paths import is_within, resolve
-from cxx_tools.common.toml import TomlError, load_file
 
 from .constants import BUILD_SYSTEMS, TOP_KEYS
+from ..common.config import Reader, load_toml, reject_jobs_args
 from ..common.errors import ConfigError
-from ..common.config import (as_string, check_keys, string_map, reject_jobs_args,
-                     string, string_list)
 from .hooks import parse_hooks
 from .paths import resolve_clean_targets
 from .project import (checked_build_dir, detect_build_system, parse_build,
@@ -30,23 +28,17 @@ def load_config(path):
         ConfigError: 文件不存在、TOML 非法或字段校验失败。
     """
     config_path = os.path.abspath(path)
-    if not os.path.isfile(config_path):
-        raise ConfigError('config file not found: {0}'.format(path))
-    try:
-        data = load_file(config_path)
-    except TomlError as exc:
-        raise ConfigError('invalid TOML in {0}: {1}'.format(config_path, exc))
-    except OSError as exc:
-        raise ConfigError('cannot read config {0}: {1}'.format(config_path, exc))
-    check_keys(data, TOP_KEYS, "config")
+    data = load_toml(config_path)
+    root_reader = Reader(data, "config")
+    root_reader.check_keys(TOP_KEYS)
 
     config_dir = os.path.dirname(config_path)
-    project_root = string(data, "project_root", ".", "config")
+    project_root = root_reader.string("project_root", ".")
     root = resolve(config_dir, project_root)
     if not os.path.isdir(root):
         raise ConfigError('project_root is not a directory: {0}'.format(root))
 
-    source = resolve(root, string(data, "source_dir", ".", "config"))
+    source = resolve(root, root_reader.string("source_dir", "."))
     if not os.path.isdir(source):
         raise ConfigError('source_dir is not a directory: {0}'.format(source))
 
@@ -56,38 +48,39 @@ def load_config(path):
         raise ConfigError('source_dir must be inside project_root: {0}'.format(source))
 
     build = checked_build_dir(
-        string(data, "build_dir", "build/ci", "config"), root, root_real,
+        root_reader.string("build_dir", "build/ci"), root, root_real,
         "build_dir", [(root_real, "project_root"), (source_real, "source_dir")])
     build_real = os.path.realpath(build)
 
     build_config = parse_build(data, root)
     if build_config["mode"] != "auto":
-        if "test_project" in data:
+        if root_reader.has("test_project"):
             raise ConfigError(
                 "custom build mode cannot be combined with test_project; "
                 "the build script/command owns all builds")
         build_system = "custom"
         project_file = None
     else:
-        if "build_system" in data:
-            build_system = as_string(data["build_system"], "config.build_system")
+        if root_reader.has("build_system"):
+            build_system = root_reader.string("build_system", "")
             if build_system not in BUILD_SYSTEMS:
                 raise ConfigError("build_system must be 'cmake' or 'qmake'")
-        elif "project_file" in data:
-            raw_project = as_string(data["project_file"], "config.project_file")
+        elif root_reader.has("project_file"):
+            raw_project = root_reader.string("project_file", "")
             if not raw_project:
                 raise ConfigError("project_file must not be empty")
             build_system = "qmake" if raw_project.lower().endswith(".pro") else "cmake"
         else:
             build_system = detect_build_system(source)
-        project_file = resolve_project_file(data, root, source, build_system, "config")
+        project_file = resolve_project_file(
+            root_reader, root, source, build_system)
 
     default_name = os.path.basename(root.rstrip(os.sep))
     if not default_name:
         default_name = os.path.basename(config_path)
 
-    configure_args = string_list(data, "configure_args", [], "config")
-    build_args = string_list(data, "build_args", [], "config")
+    configure_args = root_reader.string_list("configure_args", [])
+    build_args = root_reader.string_list("build_args", [])
     reject_jobs_args(build_args, "build_args")
     main_info = {
         "source": source,
@@ -102,7 +95,7 @@ def load_config(path):
     test = parse_test(data, root, build, test_project)
     output_config = parse_output(data, root)
 
-    raw_clean = [build] + string_list(data, "clean_paths", [], "config")
+    raw_clean = [build] + root_reader.string_list("clean_paths", [])
     protected_sources = [source]
     if test_project is not None:
         if test is None or test["framework"] == "none":
@@ -115,7 +108,7 @@ def load_config(path):
 
     # 返回 dict 只放运行期消费的键：配置路径与源码目录在加载期已用完，不暴露。
     return {
-        "name": string(data, "name", default_name, "config"),
+        "name": root_reader.string("name", default_name),
         "root": root,
         "build": build,
         "build_system": build_system,
@@ -125,7 +118,7 @@ def load_config(path):
         "build_args": build_args,
         "build_config": build_config,
         "output": output_config,
-        "env": string_map(data, "env", "config"),
+        "env": root_reader.string_map("env"),
         "tools": parse_tools(data),
         "test": test,
         "test_project": test_project,

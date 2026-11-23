@@ -9,6 +9,7 @@ import unittest
 
 
 from cxx_tools.ci import project
+from cxx_tools.common.config import Reader
 from cxx_tools.common.errors import ConfigError
 
 
@@ -139,27 +140,28 @@ class TestProject(unittest.TestCase):
 
     def test_resolve_project_file_validates_explicit_value(self):
         with self.assertRaises(ConfigError):
-            project.resolve_project_file({"project_file": ""}, str(self.root),
-                                         str(self.root), "cmake", "config")
+            project.resolve_project_file(
+                Reader({"project_file": ""}, "config"),
+                str(self.root), str(self.root), "cmake")
         with self.assertRaises(ConfigError):
-            project.resolve_project_file({"project_file": "nope"},
-                                         str(self.root), str(self.root),
-                                         "cmake", "config")
+            project.resolve_project_file(
+                Reader({"project_file": "nope"}, "config"),
+                str(self.root), str(self.root), "cmake")
 
     def test_resolve_project_file_requires_cmake_entry(self):
         with self.assertRaises(ConfigError):
-            project.resolve_project_file({}, str(self.root), str(self.root),
-                                         "cmake", "config")
+            project.resolve_project_file(
+                Reader({}, "config"), str(self.root), str(self.root), "cmake")
 
     def test_resolve_project_file_requires_single_qmake_entry(self):
         with self.assertRaises(ConfigError):
-            project.resolve_project_file({}, str(self.root), str(self.root),
-                                         "qmake", "config")
+            project.resolve_project_file(
+                Reader({}, "config"), str(self.root), str(self.root), "qmake")
         (self.root / "a.pro").write_text("SOURCES += a.cpp\n", encoding="utf-8")
         (self.root / "b.pro").write_text("SOURCES += b.cpp\n", encoding="utf-8")
         with self.assertRaises(ConfigError):
-            project.resolve_project_file({}, str(self.root), str(self.root),
-                                         "qmake", "config")
+            project.resolve_project_file(
+                Reader({}, "config"), str(self.root), str(self.root), "qmake")
 
     def test_parse_tools_accepts_explicit_non_qmake_tool(self):
         tools = project.parse_tools({"tools": {"cmake": "cmake-custom",

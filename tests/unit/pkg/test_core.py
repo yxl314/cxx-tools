@@ -49,7 +49,7 @@ class TestCore(unittest.TestCase):
                         if install_dir else "")
         return self._config(
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'no_build= true\nbinary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'no_build= true\nbinary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             "%s%s\n%s" % (toml_quote(self.binary), install_line,
                           package_extra, extra))
 
@@ -69,7 +69,7 @@ class TestCore(unittest.TestCase):
         return self._config(
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
             'system= "cmake"\nsource= "project"\ntarget= "demo"\n\n'
-            '[package]\nformats= "tar.gz"\ninstall_dir= %s\n%s'
+            '[package]\nformats= ["tar.gz"]\ninstall_dir= %s\n%s'
             % (toml_quote(install_dir), extra))
 
     def _dist_entries(self):
@@ -176,7 +176,7 @@ class TestCore(unittest.TestCase):
             return self._config(
                 '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
                 'no_build= true\nbinary= %s\n\n[package]\n'
-                'formats= "tar.gz"\ninstall_dir= ""\n'
+                'formats= ["tar.gz"]\ninstall_dir= ""\n'
                 % toml_quote(broken))
         self.chain.runner.version_info_output = "Name: GLIBC_2.34\n"
         return self._prebuilt(package_extra='max_glibc= "2.28"\n')
@@ -267,7 +267,7 @@ class TestCore(unittest.TestCase):
             config = self._config(
                 '[project]\nname= %s\nversion= "1.0.0"\n\n[build]\n'
                 'no_build= true\nbinary= %s\n\n[package]\n'
-                'formats= "tar.gz"\ninstall_dir= %s\n'
+                'formats= ["tar.gz"]\ninstall_dir= %s\n'
                 % (toml_quote(name), toml_quote(self.binary),
                    toml_quote(default_install_dir() or "/opt/demo")))
             with self.assertRaises(ConfigError, msg=name):
@@ -281,7 +281,7 @@ class TestCore(unittest.TestCase):
             config = self._config(
                 '[project]\nname= "demo"\nversion= %s\n\n[build]\n'
                 'no_build= true\nbinary= %s\n\n[package]\n'
-                'formats= "tar.gz"\ninstall_dir= %s\n'
+                'formats= ["tar.gz"]\ninstall_dir= %s\n'
                 % (toml_quote(version), toml_quote(self.binary),
                    toml_quote(default_install_dir() or "/opt/demo")))
             with self.assertRaises(ConfigError, msg=version):
@@ -291,7 +291,7 @@ class TestCore(unittest.TestCase):
         """Windows 文件名非法字符在构造期拒绝（POSIX 仅路径分隔符受限）。"""
         config = self._config(
             '[project]\nname= "demo:bad"\nversion= "1.0.0"\n\n[build]\n'
-            'no_build= true\nbinary= %s\n\n[package]\nformats= "zip"\n'
+            'no_build= true\nbinary= %s\n\n[package]\nformats= ["zip"]\n'
             % toml_quote(self.binary))
         with fake_host(True):
             with self.assertRaises(ConfigError):
@@ -301,7 +301,7 @@ class TestCore(unittest.TestCase):
         """包文件名允许空格（SHA256SUMS 的两空格格式已覆盖）。"""
         config = self._config(
             '[project]\nname= "my app"\nversion= "1.0.0"\n\n[build]\n'
-            'no_build= true\nbinary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'no_build= true\nbinary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             % toml_quote(self.binary))
         packager = Packager(config, formats=["tar.gz"], quiet=True)
         self.assertEqual("my app", packager._name)
@@ -312,7 +312,7 @@ class TestCore(unittest.TestCase):
         config = self._config(
             '[project]\nname= "Bad Name"\nversion= "1.0.0"\n\n'
             '[build]\nno_build= true\nbinary= "%s"\n\n'
-            '[package]\nformats= "deb"\ninstall_dir= "/opt/demo"\n'
+            '[package]\nformats= ["deb"]\ninstall_dir= "/opt/demo"\n'
             % self.binary)
         with self.assertRaises(ConfigError):
             Packager(config, formats=["deb"])
@@ -354,7 +354,7 @@ class TestCore(unittest.TestCase):
         binary = write_elf(os.path.join(self.tmp, "prebuilt-elf"))
         config = self._config(
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'no_build= true\nbinary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'no_build= true\nbinary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             'install_dir= "/opt/demo"\n' % toml_quote(binary))
         with fake_host(False):
             outputs = Packager(config, formats=["tar.gz"],
@@ -366,7 +366,7 @@ class TestCore(unittest.TestCase):
         binary = write_elf(os.path.join(self.tmp, "prebuilt-elf-list"))
         config = self._config(
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'no_build= true\nbinary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'no_build= true\nbinary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             'install_dir= "/opt/demo"\n' % toml_quote(binary))
         out = io.StringIO()
         with fake_host(False):

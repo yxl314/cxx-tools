@@ -243,7 +243,7 @@ class Packager(object):
             stage_root=self._stage_root, work_dir=self._work_dir,
             out_dir=self._out_dir, install_dir=self._install_dir,
             arch=arch,
-            depends=self._config.get("package", "depends", ""),
+            depends=", ".join(self._config.get_list("package", "depends")),
             description=self._config.get(
                 "package", "description", self._name),
             maintainer=self._config.get(

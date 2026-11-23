@@ -46,7 +46,7 @@ class TestCliInterrupt(unittest.TestCase):
         config = write_text(
             os.path.join(tmp, "cxx_pkg.toml"),
             '[project]\nname= "sigint"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\n\n[package]\nformats= "tar.gz"\n'
+            'source= "project"\n\n[package]\nformats= ["tar.gz"]\n'
             'install_dir= "/opt/sigint"\n')
         env = subprocess_env()
         env["PATH"] = fake_bin + os.pathsep + env.get("PATH", "")

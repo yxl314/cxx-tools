@@ -157,8 +157,8 @@ class QtDeployer(object):
         """
         if not self.major:
             return False
-        enabled = self.config.get("qt", "enabled", "auto").strip().lower()
-        if enabled in ("false", "0", "no", "off"):
+        enabled = self.config.get_choice("qt", "enabled")
+        if enabled == "false":
             return False
         if host.is_windows():
             return self._deploy_windows()

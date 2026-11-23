@@ -1,135 +1,164 @@
 # -*- coding: utf-8 -*-
 """cxx_tools.pkg 的 TOML 配置读取模块。
 
-仅导出 :class:`Config`；解析器对象和转换辅助函数保持私有，
-调用方只依赖文档化的访问方法。
+仅导出 :class:`Config`。配置文件的读取、字段位置与类型校验统一由
+:mod:`cxx_tools.common.config` 提供：
+
+- ``load_toml`` 负责读文件，文件缺失/读不出来/TOML 非法都报 ``ConfigError``；
+- 已知键在加载期按 TOML 原生类型严格校验：布尔键只接受 ``true``/``false``，
+  列表键只接受字符串数组，整数键只接受整数；不再把 ``"true"``、``"1,2"``
+  这类字符串当合法值；
+- 未知配置段/键一律报 ``ConfigError``；
+- 两个三态键（``[build].install``、``[qt].enabled``）接受 TOML 布尔或
+  字符串 ``"auto"``，通过 :meth:`Config.get_choice` 读取。
+
+加载后仍是惰性字符串视图：调用方按需用 ``get``/``get_bool``/``get_list``/
+``get_choice``/``path_value`` 取值。显式空字符串按"未设置"处理（回退默认），
+显式空数组表示真正的空列表。
 """
 
 import os
 
-from ...common.toml import TomlError, load_file
+from ...common.config import Reader, load_toml
 from ...common.errors import ConfigError
 
 __all__ = ["Config"]
 
 
-_DEFAULTS = {
+# 每个配置段的键 → (类型, 默认值)。类型决定加载期的严格校验与访问器口径：
+#   string  标量字符串
+#   bool    TOML 布尔
+#   list    字符串数组
+#   switch  TOML 布尔或字符串 "auto"（三态开关）
+_SCHEMA = {
     "project": {
-        "name": "",
-        "version": "1.0.0",
+        "name": ("string", ""),
+        "version": ("string", "1.0.0"),
     },
     "build": {
-        "system": "auto",
-        "source": ".",
-        "build_dir": "build",
-        "target": "",
-        "project_file": "",
-        "binary": "",
-        "qmake": "",
-        "make": "make",
-        "cmake": "cmake",
-        "cmake_args": "",
-        "make_args": "-j4",
-        "lib_dirs": "",
-        "no_build": "false",
+        "system": ("string", "auto"),
+        "source": ("string", "."),
+        "build_dir": ("string", "build"),
+        "target": ("string", ""),
+        "project_file": ("string", ""),
+        "binary": ("string", ""),
+        "qmake": ("string", ""),
+        "make": ("string", "make"),
+        "cmake": ("string", "cmake"),
+        "cmake_args": ("string", ""),
+        "make_args": ("string", "-j4"),
+        "lib_dirs": ("list", []),
+        "no_build": ("bool", False),
         # 安装阶段开关：true（默认，保持既有行为）/false（跳过 install，
         # 直接收构建产物）/auto（构建后探测构建系统是否真的有 install 目标）。
-        "install": "true",
+        "install": ("switch", True),
         # 安装前缀；空值表示平台默认（Windows "/"，POSIX 用 package.install_dir）。
-        "install_prefix": "",
+        "install_prefix": ("string", ""),
     },
     "package": {
-        "formats": "tar.gz",
-        "install_dir": "",
-        "out_dir": "dist",
-        "arch": "auto",
-        "depends": "",
-        "maintainer": "unknown",
-        "description": "",
+        "formats": ("list", ["tar.gz"]),
+        "install_dir": ("string", ""),
+        "out_dir": ("string", "dist"),
+        "arch": ("string", "auto"),
+        "depends": ("list", []),
+        "maintainer": ("string", "unknown"),
+        "description": ("string", ""),
         # rpm spec 的 License 字段；默认保持既有的 Proprietary。其他格式
         # 目前不写许可证元数据，这个键只影响 rpm。
-        "license": "Proprietary",
-        "files": "",
-        "dirs": "",
-        "lib_dirs": "",
-        "checksums": "true",
-        "max_glibc": "",
+        "license": ("string", "Proprietary"),
+        "files": ("list", []),
+        "dirs": ("list", []),
+        "lib_dirs": ("list", []),
+        "checksums": ("bool", True),
+        "max_glibc": ("string", ""),
     },
     "qt": {
-        "enabled": "auto",
-        "prefix": "",
+        "enabled": ("switch", "auto"),
+        "prefix": ("string", ""),
         # QML 源码目录：传给 windeployqt --qmldir，决定 QtQuick/Controls
         # 等 QML 模块是否随包部署。
-        "qmldir": "",
-        "plugins": "",
-        "translations": "",
-        "extra_plugins": "",
-        "platform_plugins": "libqxcb.so,libqoffscreen.so,libqminimal.so",
+        "qmldir": ("string", ""),
+        "plugins": ("string", ""),
+        "translations": ("string", ""),
+        "extra_plugins": ("list", []),
+        "platform_plugins": (
+            "list",
+            ["libqxcb.so", "libqoffscreen.so", "libqminimal.so"]),
         # Windows 专用：windeployqt 的显式路径/命令名。
-        "windeployqt": "",
+        "windeployqt": ("string", ""),
     },
     "cross": {
-        "enabled": "false",
-        "toolchain": "",
-        "sysroot": "",
-        "readelf": "readelf",
-        "lib_dirs": "",
-        "qmake_spec": "",
-        "arch": "",
+        "enabled": ("bool", False),
+        "toolchain": ("string", ""),
+        "sysroot": ("string", ""),
+        "readelf": ("string", "readelf"),
+        "lib_dirs": ("list", []),
+        "qmake_spec": ("string", ""),
+        "arch": ("string", ""),
     },
 }
 
 
-def _as_bool(value):
-    """将配置字符串转换为布尔值。
+def _read_switch(table, key, default):
+    """读取三态开关：TOML 布尔或字符串 ``"auto"``。
 
     Args:
-        value: 待解析的配置值。
+        table (Reader): 当前配置段。
+        key (str): 字段名。
+        default: 字段缺失时的默认值。
 
     Returns:
-        bool: ``true`` 返回 True，其余返回 False。
-    """
-    return str(value).strip().lower() == "true"
-
-
-def _as_list(value):
-    """将逗号或分号分隔的配置值转换为去空白的列表。
-
-    Args:
-        value: 待解析的配置值。
-
-    Returns:
-        list[str]: 去除空白项后的值列表。
-    """
-    text = (value or "").strip()
-    if not text:
-        return []
-    return [item.strip() for item in text.replace(";", ",").split(",")
-            if item.strip()]
-
-
-def _value_text(value, where):
-    """把 TOML 标量/数组归一化为配置内部使用的字符串。
-
-    Args:
-        value: TOML 解析出的值。
-        where (str): 错误信息里的配置位置。
-
-    Returns:
-        str: 文本值；布尔为 ``true``/``false``，数组用逗号连接。
+        bool | str: 布尔值或 ``"auto"``。
 
     Raises:
-        ConfigError: 值是表等无法归一化的类型。
+        ConfigError: 取值既不是布尔也不是 ``"auto"``。
     """
-    if isinstance(value, str):
-        return value
+    if not table.has(key):
+        return default
+    value = table.data[key]
     if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (int, float)):
-        return str(value)
-    if isinstance(value, list):
-        return ",".join(_value_text(item, where) for item in value)
-    raise ConfigError("config value must be scalar or array: %s" % where)
+        return value
+    if value == "auto":
+        return "auto"
+    raise ConfigError(
+        "{0}.{1} must be a boolean or \"auto\"".format(table.where, key))
+
+
+def _read_field(table, key, kind, default):
+    """按类型严格读取一个已知键。
+
+    Args:
+        table (Reader): 当前配置段。
+        key (str): 字段名。
+        kind (str): 字段类型（``string``/``bool``/``list``/``switch``）。
+        default: 字段缺失时的默认值。
+
+    Returns:
+        object: 校验后的原生值。
+
+    Raises:
+        ConfigError: 类型与配置不符。
+    """
+    if kind == "bool":
+        return table.boolean(key, default)
+    if kind == "list":
+        return table.string_list(key, default)
+    if kind == "switch":
+        return _read_switch(table, key, default)
+    return table.string(key, default)
+
+
+def _spec(section, key):
+    """返回 ``(类型, 默认值)``；未声明的键返回 None。
+
+    Args:
+        section (str): 配置段名。
+        key (str): 配置项名。
+
+    Returns:
+        tuple | None: 字段规格。
+    """
+    return _SCHEMA.get(section, {}).get(key)
 
 
 class Config(object):
@@ -148,47 +177,36 @@ class Config(object):
             path (str): 配置文件路径。
 
         Raises:
-            ConfigError: 配置文件不存在、读不出来、TOML 语法有误，或存在
-                未知段/键。
+            ConfigError: 配置文件不存在、读不出来、TOML 语法有误、存在
+                未知段/键，或已知键的类型与 TOML 原生类型不符。
         """
         self._path = os.path.abspath(path)
         self.base_dir = os.path.dirname(self._path)
-        if not os.path.isfile(self._path):
-            raise ConfigError("config not found: %s" % self._path)
-        try:
-            raw = load_file(self._path)
-        except TomlError as exc:
-            raise ConfigError("config is malformed: %s: %s" % (self._path, exc))
-        except OSError as exc:
-            raise ConfigError("config could not be read: %s: %s"
-                              % (self._path, exc))
-        self._data = {}
-        self._unknown = []
-        self._load(raw)
-        self._reject_unknown()
+        raw = load_toml(self._path)
+        self._data = self._parse(raw)
 
-    def _load(self, raw):
-        """把 TOML 顶层表转换为字符串配置表。
+    def _parse(self, raw):
+        """按 schema 严格校验并保存原生值。
 
         Args:
             raw (dict): TOML 解析结果。
-        """
-        for section, values in raw.items():
-            if section not in _DEFAULTS or not isinstance(values, dict):
-                self._unknown.append("unknown config section: %s" % section)
-                continue
-            self._data[section] = {}
-            for key, value in values.items():
-                where = "%s.%s" % (section, key)
-                if key not in _DEFAULTS[section]:
-                    self._unknown.append("unknown config key: %s" % where)
-                    continue
-                self._data[section][key] = _value_text(value, where)
 
-    def _reject_unknown(self):
-        """未知段/键一律报配置错误。"""
-        if self._unknown:
-            raise ConfigError("; ".join(self._unknown))
+        Returns:
+            dict[str, dict]: 段名到字段原生值的映射。
+
+        Raises:
+            ConfigError: 未知段/键或字段类型不符。
+        """
+        root = Reader(raw, "config")
+        root.check_keys(_SCHEMA)
+        data = {}
+        for section, kinds in _SCHEMA.items():
+            table = root.table(section)
+            table.check_keys(kinds)
+            data[section] = {}
+            for key, (kind, default) in kinds.items():
+                data[section][key] = _read_field(table, key, kind, default)
+        return data
 
     @property
     def path(self):
@@ -216,10 +234,38 @@ class Config(object):
             str: 配置中的版本；未配置或显式空值（按"未设置"处理）时返回
                 内置默认值。
         """
-        return self.get("project", "version") or _DEFAULTS["project"]["version"]
+        return self.get("project", "version") or "1.0.0"
+
+    def _require(self, section, key, kind):
+        """校验访问器与字段类型匹配，避免用错 API 静默读出意外值。
+
+        Args:
+            section (str): 配置段名。
+            key (str): 配置项名。
+            kind (str): 期望的类型。
+
+        Returns:
+            tuple | None: 字段规格；未声明的键返回 None。
+
+        Raises:
+            ValueError: 调用方用错访问器。
+        """
+        spec = _spec(section, key)
+        if spec is None:
+            return None
+        actual = spec[0]
+        if actual != kind:
+            raise ValueError(
+                "config {0}.{1} is {2}; use the matching accessor".format(
+                    section, key, actual))
+        return spec
 
     def get(self, section, key, default=None):
-        """读取去除首尾空白后的字符串配置值。
+        """读取字符串字段（去除首尾空白）。
+
+        布尔/列表字段请用 :meth:`get_bool`/:meth:`get_list`，三态字段请用
+        :meth:`get_choice`；用错访问器抛 ``ValueError``（属于编程错误，不是
+        配置错误）。
 
         Args:
             section (str): 配置段名。
@@ -228,18 +274,27 @@ class Config(object):
 
         Returns:
             str: 配置值、显式默认值或内置默认值。
+
+        Raises:
+            ValueError: 该键不是字符串/三态字段。
         """
-        if key in self._data.get(section, {}):
-            return self._data[section][key].strip()
+        spec = _spec(section, key)
+        if spec is not None:
+            kind = spec[0]
+            if kind == "string":
+                return self._data[section][key].strip()
+            # 三态键也允许按文本读取（调用方需要 "true"/"false"/"auto"）。
+            if kind == "switch":
+                return self.get_choice(section, key)
+            raise ValueError(
+                "config {0}.{1} is {2}; use get_bool/get_list".format(
+                    section, key, kind))
         if default is not None:
             return default
-        return _DEFAULTS.get(section, {}).get(key, "")
+        return ""
 
     def get_bool(self, section, key, default=False):
-        """按 TOML 布尔值读取配置。
-
-        显式空值按"未设置"处理，回退该键的默认值；没有默认值时返回
-        ``default``。
+        """读取布尔字段。
 
         Args:
             section (str): 配置段名。
@@ -247,32 +302,54 @@ class Config(object):
             default (bool): 配置项缺失且没有内置默认值时的布尔值。
 
         Returns:
-            bool: 解析后的布尔值。
+            bool: 配置值或内置默认值。
+
+        Raises:
+            ValueError: 该键不是布尔字段。
         """
-        value = self.get(section, key, "")
-        if not value:
-            value = _DEFAULTS.get(section, {}).get(key, "")
-        if not value:
+        spec = self._require(section, key, "bool")
+        if spec is None:
             return bool(default)
-        return _as_bool(value)
+        return self._data[section][key]
 
     def get_list(self, section, key):
-        """读取 TOML 数组或逗号/分号分隔的配置列表。
-
-        显式空值按"未设置"处理：有内置默认值的键（例如 ``platform_plugins``）
-        回退默认列表，其余返回空列表。
+        """读取字符串数组字段。
 
         Args:
             section (str): 配置段名。
             key (str): 配置项名。
 
         Returns:
-            list[str]: 去除空白项后的值列表。
+            list[str]: 配置值副本或内置默认值副本。
+
+        Raises:
+            ValueError: 该键不是列表字段。
         """
-        value = self.get(section, key, "")
-        if not value:
-            value = _DEFAULTS.get(section, {}).get(key, "")
-        return _as_list(value)
+        spec = self._require(section, key, "list")
+        if spec is None:
+            return []
+        return list(self._data[section][key])
+
+    def get_choice(self, section, key):
+        """读取三态开关，归一化为 ``true``/``false``/``auto``。
+
+        Args:
+            section (str): 配置段名。
+            key (str): 配置项名。
+
+        Returns:
+            str: 归一化后的开关文本。
+
+        Raises:
+            ValueError: 该键不是三态开关。
+        """
+        if self._require(section, key, "switch") is None:
+            raise ValueError(
+                "config {0}.{1} is not a known switch".format(section, key))
+        value = self._data[section][key]
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return value
 
     def path_value(self, section, key, default=""):
         """读取路径配置，并把相对路径解析到配置文件目录。

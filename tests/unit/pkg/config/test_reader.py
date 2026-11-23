@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.pkg.config.reader`` 的单元测试：公开的 Config 访问契约。"""
 
-import contextlib
-import io
 import os
 from pathlib import Path
 import shutil
@@ -46,45 +44,65 @@ class TestReader(unittest.TestCase):
         config = self._config('[project]\nname= "demo"\n')
         self.assertEqual("demo", config.name)
 
-    def test_get_returns_raw_toml_string(self):
-        """get() 返回 TOML 原始字符串，不做类型转换。"""
+    def test_get_returns_string_field(self):
+        """get() 返回字符串字段并去除首尾空白。"""
         config = self._config(
             '[project]\nname= "demo"\n\n[package]\n'
-            'formats= "tar.gz,deb"\nchecksums= false\n')
-        self.assertEqual("tar.gz,deb", config.get("package", "formats"))
-        self.assertEqual("false", config.get("package", "checksums"))
+            'description= " demo app "\nlicense= "MIT"\n')
+        self.assertEqual("demo app", config.get("package", "description"))
+        self.assertEqual("MIT", config.get("package", "license"))
 
     def test_get_returns_explicit_default(self):
-        """get() 对缺失键返回调用方给出的默认值。"""
+        """get() 对未声明键返回调用方给出的默认值。"""
         config = self._config('[project]\nname= "demo"\n')
         self.assertEqual("fallback", config.get("build", "missing", "fallback"))
 
-    def test_get_bool_parses_toml_booleans(self):
-        """get_bool 只把 TOML true 解析为真。"""
+    def test_get_rejects_typed_accessors(self):
+        """get() 不负责把布尔/列表字段伪装成字符串。"""
+        config = self._config(
+            '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
+            '[package]\nformats= ["tar.gz"]\n')
+        with self.assertRaises(ValueError):
+            config.get("build", "no_build")
+        with self.assertRaises(ValueError):
+            config.get("package", "formats")
+
+    def test_get_bool_reads_native_booleans(self):
+        """get_bool 只接受 TOML 布尔值。"""
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nno_build= true\n')
         self.assertTrue(config.get_bool("build", "no_build"))
         self.assertFalse(config.get_bool("cross", "enabled"))
 
-    def test_get_bool_uses_key_default_for_empty_value(self):
-        """显式空值按"未设置"处理，回退该键默认值。"""
-        config = self._config(
-            '[project]\nname= "demo"\n\n[package]\nchecksums= ""\n')
-        self.assertTrue(config.get_bool("package", "checksums", True))
+    def test_get_bool_uses_builtin_default(self):
+        """缺键时使用该键的内置默认值。"""
+        config = self._config('[project]\nname= "demo"\n')
         self.assertTrue(config.get_bool("package", "checksums"))
+        self.assertFalse(config.get_bool("build", "no_build"))
 
-    def test_get_list_splits_comma_and_semicolon(self):
-        """get_list 同时接受逗号与分号分隔。"""
+    def test_get_bool_missing_key_returns_caller_default(self):
+        """未声明的键返回调用方给的默认值。"""
+        config = self._config('[project]\nname= "demo"\n')
+        self.assertTrue(config.get_bool("missing", "flag", True))
+        self.assertFalse(config.get_bool("missing", "flag"))
+
+    def test_get_list_reads_arrays(self):
+        """get_list 只接受 TOML 数组。"""
         config = self._config(
             '[project]\nname= "demo"\n\n[package]\n'
-            'formats= "tar.gz, deb; rpm"\n')
-        self.assertEqual(["tar.gz", "deb", "rpm"],
+            'formats= ["tar.gz", "deb"]\n')
+        self.assertEqual(["tar.gz", "deb"],
                          config.get_list("package", "formats"))
 
-    def test_get_list_uses_key_default_for_empty_value(self):
-        """显式空列表回退该键默认值（platform_plugins 的三插件）。"""
+    def test_get_list_explicit_empty_array_is_empty(self):
+        """显式空数组表示真正的空列表，不回退默认值。"""
         config = self._config(
-            '[project]\nname= "demo"\n\n[qt]\nplatform_plugins= ""\n')
+            '[project]\nname= "demo"\n\n[qt]\nplatform_plugins= []\n')
+        self.assertEqual([], config.get_list("qt", "platform_plugins"))
+
+    def test_get_list_uses_default_when_missing(self):
+        """缺键时使用该键的内置默认列表。"""
+        config = self._config('[project]\nname= "demo"\n')
         self.assertEqual(
             ["libqxcb.so", "libqoffscreen.so", "libqminimal.so"],
             config.get_list("qt", "platform_plugins"))
@@ -195,9 +213,8 @@ class TestReader(unittest.TestCase):
         config = self._config('[project]\nname= "demo"\n')
         self.assertFalse(hasattr(config, "get_path"))
 
-
-    def test_toml_native_values_are_normalized(self):
-        """TOML 布尔/数组/整数直接可用，数组归一化为逗号列表。"""
+    def test_toml_native_values_are_used_directly(self):
+        """TOML 布尔/数组/整数直接可用。"""
         with open(self.path, "w", encoding="utf-8") as stream:
             stream.write(
                 '[project]\nname= "demo"\nversion= "2"\n\n'
@@ -208,11 +225,25 @@ class TestReader(unittest.TestCase):
         self.assertEqual(["tar.gz", "deb"], config.get_list("package", "formats"))
         self.assertTrue(config.get_bool("package", "checksums"))
 
-    def test_get_bool_missing_key_returns_caller_default(self):
-        """缺键且无内置默认值时返回调用方给的默认值。"""
-        config = self._config('[project]\nname= "demo"\n')
-        self.assertTrue(config.get_bool("missing", "flag", True))
-        self.assertFalse(config.get_bool("missing", "flag"))
+    def test_string_values_for_typed_keys_are_rejected(self):
+        """布尔/列表键的字符串写法（旧习惯）在加载期报配置错误。"""
+        cases = [
+            '[project]\nname= "demo"\n\n[build]\nno_build= "true"\n',
+            '[project]\nname= "demo"\n\n[package]\nchecksums= "false"\n',
+            '[project]\nname= "demo"\n\n[package]\nformats= "tar.gz,deb"\n',
+            '[project]\nname= "demo"\n\n[package]\nfiles= "a:b"\n',
+            '[project]\nname= "demo"\n\n[cross]\nenabled= "false"\n',
+        ]
+        for text in cases:
+            with self.assertRaises(ConfigError, msg=text):
+                self._config(text)
+
+    def test_unknown_tables_in_list_values_are_rejected(self):
+        """列表元素必须是字符串，不能是内联表。"""
+        with self.assertRaises(ConfigError):
+            self._config(
+                '[project]\nname= "demo"\n\n[package]\n'
+                'formats= [{ name = "x" }]\n')
 
     def test_build_install_keys_have_builtin_defaults(self):
         """[build] install/install_prefix 有内置默认值，缺省即保持既有安装行为。"""
@@ -220,12 +251,28 @@ class TestReader(unittest.TestCase):
         self.assertEqual("true", config.get("build", "install"))
         self.assertEqual("", config.get("build", "install_prefix"))
 
-    def test_build_install_keys_are_known(self):
-        """[build] install/install_prefix 是已知键。"""
+    def test_choice_keys_accept_bool_or_auto(self):
+        """三态开关接受 TOML 布尔或 "auto"。"""
         config = self._config(
-            '[project]\nname= "demo"\n\n[build]\ninstall= "auto"\n'
-            'install_prefix= "/opt/stage"\n')
-        self.assertEqual("auto", config.get("build", "install"))
+            '[project]\nname= "demo"\n\n[build]\ninstall= false\n'
+            '[qt]\nenabled= "auto"\n')
+        self.assertEqual("false", config.get_choice("build", "install"))
+        self.assertEqual("auto", config.get_choice("qt", "enabled"))
+
+    def test_choice_keys_reject_other_strings(self):
+        """三态开关不再接受 "off"/"no" 这类自由字符串。"""
+        for text in ('[build]\ninstall= "off"\n',
+                     '[qt]\nenabled= "no"\n'):
+            with self.assertRaises(ConfigError, msg=text):
+                self._config('[project]\nname= "demo"\n\n' + text)
+
+    def test_depends_is_a_string_array(self):
+        """[package].depends 是字符串数组。"""
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\n'
+            'depends= ["libc6 (>= 2.17)", "libstdc++6"]\n')
+        self.assertEqual(["libc6 (>= 2.17)", "libstdc++6"],
+                         config.get_list("package", "depends"))
 
 
 if __name__ == "__main__":

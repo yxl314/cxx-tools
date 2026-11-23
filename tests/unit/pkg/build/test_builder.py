@@ -66,7 +66,7 @@ class TestBuilder(unittest.TestCase):
         return self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
             'source= "project"\ntarget= "demo"\n%s\n'
-            '[package]\nformats= "tar.gz"\n' % extra)
+            '[package]\nformats= ["tar.gz"]\n' % extra)
 
     def _write_build_files(self, ninja_text=None, makefile_text=None):
         """在构建目录写生成器文件，供 ``install = auto`` 探测。"""
@@ -236,15 +236,15 @@ class TestBuilder(unittest.TestCase):
         self.assertIn("--parallel", build)
 
     def test_build_cmake_invalid_install_mode_raises_config_error(self):
-        """install 取值非法时构建阶段按配置错误报出。"""
+        """install 取值非法时在加载期按配置错误报出。"""
         with self.assertRaises(ConfigError):
-            self._builder(self._cmake_config('install= "maybe"\n')).build()
+            self._cmake_config('install= "maybe"\n')
 
     def test_build_prebuilt_copies_binary_into_staging(self):
         """no_build 模式把配置的二进制复制进 staging。"""
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
-            'binary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'binary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             % toml_quote(self.prebuilt))
         builder = self._builder(config, no_build=True)
         path = builder.build()
@@ -265,7 +265,7 @@ class TestBuilder(unittest.TestCase):
             effect=write_install_effect(default_install_dir(), "demo"))
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\ntarget= "demo"\n\n[package]\nformats= "tar.gz"\n')
+            'source= "project"\ntarget= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
         self.assertEqual(executable_name("demo"), os.path.basename(path))
@@ -282,7 +282,7 @@ class TestBuilder(unittest.TestCase):
             effect=write_install_effect(default_install_dir(), "demo"))
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\ntarget= "demo"\n\n[package]\nformats= "tar.gz"\n')
+            'source= "project"\ntarget= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         self._builder(config).build()
         install_calls = [call for call in self.chain.calls()
                          if "install" in call.command]
@@ -293,7 +293,7 @@ class TestBuilder(unittest.TestCase):
         """jobs 通过 cmake --parallel N 传递（CMake >= 3.12 契约）。"""
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\ntarget= "demo"\n\n[package]\nformats= "tar.gz"\n')
+            'source= "project"\ntarget= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call) and "install" in call.command),
             effect=write_install_effect(default_install_dir(), "demo"))
@@ -310,7 +310,7 @@ class TestBuilder(unittest.TestCase):
             effect=write_install_effect(default_install_dir(), "demo"))
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\ntarget= "demo"\n\n[package]\nformats= "tar.gz"\n')
+            'source= "project"\ntarget= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         self._builder(config, jobs=2).build()
         build = [command for command in self.chain.runner.commands()
                  if "--build" in command and "install" not in command][0]
@@ -324,7 +324,7 @@ class TestBuilder(unittest.TestCase):
                    "CMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n")
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\ntarget= "demo"\n\n[package]\nformats= "tar.gz"\n')
+            'source= "project"\ntarget= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call) and "install" in call.command),
             effect=write_install_effect(default_install_dir(), "demo"))
@@ -347,7 +347,7 @@ class TestBuilder(unittest.TestCase):
             returncode=1)
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\ntarget= "demo"\n\n[package]\nformats= "tar.gz"\n')
+            'source= "project"\ntarget= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
         self.assertEqual(executable_name("demo"), os.path.basename(path))
@@ -360,7 +360,7 @@ class TestBuilder(unittest.TestCase):
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\n'
             'source= "project"\nproject_file= "app.pro"\ntarget= "demo"\n\n'
-            '[package]\nformats= "tar.gz"\n')
+            '[package]\nformats= ["tar.gz"]\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
         commands = self.chain.runner.commands()
@@ -377,7 +377,7 @@ class TestBuilder(unittest.TestCase):
         self.chain.bin.remove("cmake")
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\ntarget= "demo"\n\n[package]\nformats= "tar.gz"\n')
+            'source= "project"\ntarget= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         with self.assertRaises(ConfigError):
             self._builder(config).build()
 

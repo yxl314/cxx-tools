@@ -46,7 +46,7 @@ class TestPreflight(unittest.TestCase):
                         if install_dir else "")
         return self._config(
             '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
-            'binary= %s\n\n[package]\nformats= "tar.gz"\n%s%s'
+            'binary= %s\n\n[package]\nformats= ["tar.gz"]\n%s%s'
             % (toml_quote(self.binary), install_line, extra))
 
     def test_validate_paths_prebuilt_ok(self):
@@ -102,7 +102,7 @@ class TestPreflight(unittest.TestCase):
         os.makedirs(data)
         write_text(os.path.join(data, "payload.txt"), "payload\n")
         config = self._prebuilt(
-            'files= %s\n' % toml_quote(data + ":../outside"))
+            'files= [%s]\n' % toml_quote(data + ":../outside"))
         with self.assertRaises(ConfigError):
             preflight.validate_paths(config, no_build=True)
 
@@ -221,7 +221,7 @@ class TestPreflight(unittest.TestCase):
         arch_line = 'arch= "x86_64"\n' if arch else ""
         return self._config(
             '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
-            'binary= %s\n\n[package]\nformats= "tar.gz"\n%s'
+            'binary= %s\n\n[package]\nformats= ["tar.gz"]\n%s'
             % (toml_quote(binary), arch_line))
 
     @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
@@ -322,12 +322,11 @@ class TestPreflight(unittest.TestCase):
         self.assertNotEqual("", output.getvalue())
 
     def test_validate_paths_rejects_invalid_install_mode(self):
-        """[build] install 取值非法时预检直接报配置错误。"""
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
-            'binary= %s\ninstall= "maybe"\n' % toml_quote(self.binary))
+        """[build] install 取值非法时加载期直接报配置错误。"""
         with self.assertRaises(ConfigError):
-            preflight.validate_paths(config, no_build=True)
+            self._config(
+                '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
+                'binary= %s\ninstall= "maybe"\n' % toml_quote(self.binary))
 
     def test_validate_paths_rejects_relative_install_prefix(self):
         """[build] install_prefix 必须是绝对路径。"""

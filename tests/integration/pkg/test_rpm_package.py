@@ -36,7 +36,7 @@ class TestRpmPackage(unittest.TestCase):
         path = write_text(
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'no_build= true\nbinary= %s\n\n[package]\nformats= "rpm"\n'
+            'no_build= true\nbinary= %s\n\n[package]\nformats= ["rpm"]\n'
             'install_dir= "/opt/demo"\n' % toml_quote(self.binary))
         return Config(path)
 
@@ -64,7 +64,7 @@ class TestRpmPackage(unittest.TestCase):
         path = write_text(
             os.path.join(self.tmp, "license.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'no_build= true\nbinary= %s\n\n[package]\nformats= "rpm"\n'
+            'no_build= true\nbinary= %s\n\n[package]\nformats= ["rpm"]\n'
             'install_dir= "/opt/demo"\nlicense= "MIT"\n'
             'description= "demo app"\n' % toml_quote(self.binary))
         Packager(Config(path), formats=["rpm"], quiet=True,

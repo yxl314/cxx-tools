@@ -10,5 +10,5 @@ build_dir = "build"
 target = "myapp"
 
 [package]
-formats = "tar.gz"
+formats = ["tar.gz"]
 install_dir = "/opt/myapp"

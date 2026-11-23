@@ -36,7 +36,7 @@ class TestWindows(unittest.TestCase):
     def _libs_config(self):
         """把装有测试 DLL 的目录加入 [build] lib_dirs。"""
         return self._config(
-            '[project]\nname= "pedeps"\n\n[build]\nlib_dirs= "libs"\n')
+            '[project]\nname= "pedeps"\n\n[build]\nlib_dirs= ["libs"]\n')
 
     def test_search_directories_include_qt_bin_and_build_dir(self):
         """搜索目录按优先级包含 Qt bin、lib_dirs 与构建目录。"""
@@ -45,7 +45,7 @@ class TestWindows(unittest.TestCase):
         os.makedirs(os.path.join(self.tmp, "build"))
         config = self._config(
             '[project]\nname= "pedeps"\n\n[build]\nbuild_dir= "build"\n'
-            'lib_dirs= "libs"\n\n[qt]\nprefix= "qt"\n')
+            'lib_dirs= ["libs"]\n\n[qt]\nprefix= "qt"\n')
         directories = search_directories(config)
         self.assertIn(os.path.join(qt, "bin"), directories)
         self.assertIn(self.libdir, directories)

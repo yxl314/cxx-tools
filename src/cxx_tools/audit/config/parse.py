@@ -4,6 +4,9 @@
 取值的类型校验与范围校验都在这里完成；"这份配置能不能用"（路径是否存在、
 工具是否可用）属于 validate.py，两者不重叠。
 
+读取统一走 :mod:`cxx_tools.common.config`：``load_toml`` 负责读文件与统一
+错误，``Reader`` 负责带位置的字段校验；这里不再维护字段读取 helper。
+
 默认值只在 model.py 里定义，这里从默认实例取值：同一个默认值写两遍，迟早
 会有一遍忘了改。允许的键集合从 dataclass 字段推导：新增一个配置字段时，
 解析器和模型不会各自为政。各检查报告的默认文件名同样取自对应配置段的
@@ -15,8 +18,7 @@ from __future__ import annotations
 from dataclasses import fields
 from pathlib import Path
 
-from ...common import toml
-from ...common import config as config_fields
+from ...common.config import Reader, load_toml
 from ...common.errors import ConfigError
 from ..rules import (ASAN_CHECKS, COMPAT_RULES, DB_STALE_POLICIES,
                      TIDY_GROUPS, UBSAN_CHECKS, VALGRIND_CHECKS)
@@ -74,8 +76,8 @@ def _path(base: Path, value: str) -> Path:
     return path if path.is_absolute() else (base / path).resolve()
 
 
-def _report_path(base: Path, table: dict, reports_dir: Path,
-                 filename: str, where: str) -> Path:
+def _report_path(base: Path, table: Reader, reports_dir: Path,
+                 filename: str) -> Path:
     """解析检查项报告路径。
 
     未显式配置时使用 ``[reports].dir`` 作为默认目录；显式配置的 ``report``
@@ -83,50 +85,17 @@ def _report_path(base: Path, table: dict, reports_dir: Path,
 
     Args:
         base (Path): 配置文件所在目录。
-        table (dict): 对应配置段。
+        table (Reader): 对应配置段。
         reports_dir (Path): ``[reports].dir`` 解析后的绝对路径。
         filename (str): 默认报告文件名。
-        where (str): 错误信息里的配置位置。
 
     Returns:
         Path: 报告路径。
     """
-    explicit = _string(table, "report", "", where)
+    explicit = table.string("report", "")
     if explicit:
         return _path(base, explicit)
     return reports_dir / filename
-
-
-# 字段读取原语统一在 common.config：这里只保留审计侧的短别名，不维护第二份
-# 实现。任何字段语义变化（如空字符串口径）都只改 common.config 一处。
-_table = config_fields.table_value
-_check_keys = config_fields.check_keys
-_string = config_fields.string
-def _string_list(table: dict, key: str, default: list[str], where: str,
-                 allow_empty: bool = True) -> list[str]:
-    """audit 的字符串列表口径：拒绝空字符串元素（比 ci 更严格）。"""
-    return config_fields.string_list(
-        table, key, default, where, allow_empty=allow_empty, reject_blank=True)
-
-
-def _string_or_list(table: dict, key: str, default: list[str], where: str,
-                    allow_empty: bool = True) -> list[str]:
-    """audit 的"字符串或列表"口径：单字符串与列表元素都不允许为空。"""
-    if key not in table:
-        return list(default)
-    value = table[key]
-    if isinstance(value, str):
-        if not value.strip():
-            raise ConfigError('{0}.{1} must not be empty'.format(where, key))
-        return [value]
-    return _string_list(table, key, default, where, allow_empty=allow_empty)
-
-
-_bool = config_fields.boolean
-_int_or_none = config_fields.integer_or_none
-_int = config_fields.integer
-_map_lists = config_fields.string_list_map
-_map = config_fields.string_map
 
 
 def _detect_build_system(root: Path) -> str:
@@ -147,12 +116,12 @@ def _detect_build_system(root: Path) -> str:
     return "cmake"
 
 
-def _project_file(table: dict, root: Path, build_system: str,
+def _project_file(table: Reader, root: Path, build_system: str,
                   default: str) -> str:
     """解析构建系统入口文件名。
 
     Args:
-        table (dict): ``[project]`` 表。
+        table (Reader): ``[project]`` 表。
         root (Path): 项目根目录。
         build_system (str): ``cmake`` 或 ``qmake``。
         default (str): CMake 工程缺失该键时的默认入口文件名。
@@ -160,7 +129,7 @@ def _project_file(table: dict, root: Path, build_system: str,
     Returns:
         str: 配置值，或按构建系统推导出的入口文件名。
     """
-    configured = _string(table, "project_file", "", "project").strip()
+    configured = table.string("project_file", "").strip()
     if configured:
         return configured
     if build_system == "qmake":
@@ -176,11 +145,11 @@ def _project_file(table: dict, root: Path, build_system: str,
     return default
 
 
-def _project_config(raw: dict, base: Path) -> ProjectConfig:
+def _project_config(root: Reader, base: Path) -> ProjectConfig:
     """解析 ``[project]`` 段。
 
     Args:
-        raw (dict): 根配置表。
+        root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
 
     Returns:
@@ -189,26 +158,26 @@ def _project_config(raw: dict, base: Path) -> ProjectConfig:
     Raises:
         ConfigError: 字段类型、范围或构建系统取值非法。
     """
-    table = _table(raw, "project")
-    _check_keys(table, _PROJECT_KEYS, "project")
+    table = root.table("project")
+    table.check_keys(_PROJECT_KEYS)
     defaults = ProjectConfig()
-    root = _path(base, _string(
-        table, "root", str(defaults.root), "project", empty=False))
-    build_system = _string(table, "build_system", "", "project").strip()
+    project_root = _path(base, table.string(
+        "root", str(defaults.root), empty=False))
+    build_system = table.string("build_system", "").strip()
     if build_system and build_system not in ("cmake", "qmake"):
         raise ConfigError("project.build_system must be 'cmake' or 'qmake'")
     if not build_system:
-        build_system = _detect_build_system(root)
-    if "sources" in table:
-        sources = _string_list(
-            table, "sources", defaults.sources, "project", allow_empty=False)
+        build_system = _detect_build_system(project_root)
+    if table.has("sources"):
+        sources = table.string_list(
+            "sources", defaults.sources, allow_empty=False)
     else:
         # 默认只扫 model 里声明的源码目录；它不存在时退回项目根（例如
         # 源码直接放在根目录的老项目），避免默认配置直接报路径不存在。
-        sources = (list(defaults.sources) if (root / defaults.sources[0]).is_dir()
-                   else ["."])
-    configure_args = _string_list(
-        table, "configure_args", defaults.configure_args, "project")
+        sources = (list(defaults.sources) if (
+            project_root / defaults.sources[0]).is_dir() else ["."])
+    configure_args = table.string_list(
+        "configure_args", defaults.configure_args)
     for item in configure_args:
         if "cmake_export_compile_commands" in item.lower():
             # 编译数据库由工具自己在 configure 时导出；允许覆盖会让
@@ -217,40 +186,38 @@ def _project_config(raw: dict, base: Path) -> ProjectConfig:
                 "project.configure_args must not override "
                 "CMAKE_EXPORT_COMPILE_COMMANDS: {0}".format(item))
     return ProjectConfig(
-        name=_string(table, "name", defaults.name, "project", empty=False),
-        root=root,
+        name=table.string("name", defaults.name, empty=False),
+        root=project_root,
         sources=sources,
-        excludes=_string_list(
-            table, "excludes", defaults.excludes, "project"),
+        excludes=table.string_list("excludes", defaults.excludes),
         build_system=build_system,
         project_file=_project_file(
-            table, root, build_system, defaults.project_file),
-        build_dir=_path(base, _string(
-            table, "build_dir", str(defaults.build_dir), "project",
-            empty=False)),
-        target=_string(table, "target", defaults.target, "project"),
-        qmake=_string(
-            table, "qmake", defaults.qmake, "project", empty=False),
+            table, project_root, build_system, defaults.project_file),
+        build_dir=_path(base, table.string(
+            "build_dir", str(defaults.build_dir), empty=False)),
+        target=table.string("target", defaults.target),
+        qmake=table.string("qmake", defaults.qmake, empty=False),
         configure_args=configure_args,
     )
 
 
-def _compat_config(raw: dict, base: Path,
-                    report_dir: Path) -> CompatConfig:
+def _compat_config(root: Reader, base: Path,
+                   report_dir: Path) -> CompatConfig:
     """解析 ``[compat]`` 段。
 
     Args:
-        raw (dict): 根配置表。
+        root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
+        report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
         CompatConfig: 兼容性检查配置。
     """
-    table = _table(raw, "compat")
-    _check_keys(table, _COMPAT_KEYS, "compat")
+    table = root.table("compat")
+    table.check_keys(_COMPAT_KEYS)
     defaults = CompatConfig()
-    enabled = _bool(table, "enabled", defaults.enabled, "compat")
-    rules = _string_list(table, "rules", defaults.rules, "compat")
+    enabled = table.boolean("enabled", defaults.enabled)
+    rules = table.string_list("rules", defaults.rules)
     # 只校验启用中的检查：禁用的检查不该拦住其他检查（与路径校验同一策略）。
     # 被强制运行时（cxx-audit compat），空规则/未知规则由 run_compat 判失败。
     if enabled:
@@ -264,12 +231,11 @@ def _compat_config(raw: dict, base: Path,
     return CompatConfig(
         enabled=enabled,
         rules=rules,
-        report=_report_path(
-            base, table, report_dir, defaults.report.name, "compat"),
+        report=_report_path(base, table, report_dir, defaults.report.name),
     )
 
 
-def _tidy_groups(table: dict, defaults: TidyConfig) -> dict[str, bool]:
+def _tidy_groups(table: Reader, defaults: TidyConfig) -> dict[str, bool]:
     """解析 ``[tidy.groups]``。
 
     没有 groups 表时使用保守默认组；一旦显式写了 groups 表，只打开表中
@@ -277,7 +243,7 @@ def _tidy_groups(table: dict, defaults: TidyConfig) -> dict[str, bool]:
     这里不暴露逐项配置。
 
     Args:
-        table (dict): ``[tidy]`` 表。
+        table (Reader): ``[tidy]`` 表。
         defaults (TidyConfig): 默认配置。
 
     Returns:
@@ -286,30 +252,26 @@ def _tidy_groups(table: dict, defaults: TidyConfig) -> dict[str, bool]:
     Raises:
         ConfigError: groups 不是表、包含未知组或值不是布尔。
     """
-    value = table.get("groups")
-    if value is None:
+    if not table.has("groups"):
         return dict(defaults.groups)
-    if not isinstance(value, dict):
-        raise ConfigError("tidy.groups must be a table")
+    groups_table = table.table("groups")
     groups = {name: False for name in TIDY_GROUPS}
-    for name, enabled in value.items():
+    for name in groups_table.data:
         if name not in TIDY_GROUPS:
             raise ConfigError(
                 "unknown tidy group {0!r}; choose from {1}".format(
                     name, ", ".join(TIDY_GROUPS)))
-        if not isinstance(enabled, bool):
-            raise ConfigError(
-                "tidy.groups.{0} must be a boolean".format(name))
-        groups[name] = enabled
+        groups[name] = groups_table.boolean(name, False)
     return groups
 
 
-def _tidy_config(raw: dict, base: Path, report_dir: Path) -> TidyConfig:
+def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
     """解析 ``[tidy]`` 段。
 
     Args:
-        raw (dict): 根配置表。
+        root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
+        report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
         TidyConfig: clang-tidy 配置。
@@ -317,15 +279,15 @@ def _tidy_config(raw: dict, base: Path, report_dir: Path) -> TidyConfig:
     Raises:
         ConfigError: ``jobs`` 小于 1 或字段类型非法。
     """
-    table = _table(raw, "tidy")
-    _check_keys(table, _TIDY_KEYS, "tidy")
+    table = root.table("tidy")
+    table.check_keys(_TIDY_KEYS)
     defaults = TidyConfig()
-    compile_commands = _string(table, "compile_commands", "", "tidy")
-    enabled = _bool(table, "enabled", defaults.enabled, "tidy")
+    compile_commands = table.string("compile_commands", "")
+    enabled = table.boolean("enabled", defaults.enabled)
     groups = _tidy_groups(table, defaults)
     if enabled and not any(groups.values()):
         raise ConfigError("tidy.groups must enable at least one group")
-    extra_args = _string_list(table, "extra_args", defaults.extra_args, "tidy")
+    extra_args = table.string_list("extra_args", defaults.extra_args)
     for item in extra_args:
         if item.startswith(("--config", "--checks", "--header-filter",
                             "-config", "-checks", "-header-filter")):
@@ -334,9 +296,8 @@ def _tidy_config(raw: dict, base: Path, report_dir: Path) -> TidyConfig:
             raise ConfigError(
                 "tidy.extra_args must not override "
                 "--config/--checks/--header-filter: {0}".format(item))
-    db_stale_policy = _string(
-        table, "db_stale_policy", defaults.db_stale_policy, "tidy",
-        empty=False)
+    db_stale_policy = table.string(
+        "db_stale_policy", defaults.db_stale_policy, empty=False)
     if db_stale_policy not in DB_STALE_POLICIES:
         raise ConfigError(
             "tidy.db_stale_policy must be one of: {0}".format(
@@ -344,61 +305,58 @@ def _tidy_config(raw: dict, base: Path, report_dir: Path) -> TidyConfig:
     return TidyConfig(
         enabled=enabled,
         # 字符串=单个命令；数组=按序探测的候选列表（与 cxx_tools.ci 同名字段一致）。
-        clang_tidy=_string_or_list(
-            table, "clang_tidy", defaults.clang_tidy, "tidy",
-            allow_empty=False),
+        clang_tidy=table.string_or_list(
+            "clang_tidy", defaults.clang_tidy, allow_empty=False),
         compile_commands=(
             _path(base, compile_commands) if compile_commands else None),
         extra_args=extra_args,
-        jobs=_int(table, "jobs", defaults.jobs, "tidy", minimum=1),
-        report=_report_path(
-            base, table, report_dir, defaults.report.name, "tidy"),
-        fail_on_warnings=_bool(
-            table, "fail_on_warnings", defaults.fail_on_warnings, "tidy"),
+        jobs=table.integer("jobs", defaults.jobs, minimum=1),
+        report=_report_path(base, table, report_dir, defaults.report.name),
+        fail_on_warnings=table.boolean(
+            "fail_on_warnings", defaults.fail_on_warnings),
         db_stale_policy=db_stale_policy,
         groups=groups,
     )
 
 
-def _lifecycle_fields(table: dict, where: str,
+def _lifecycle_fields(table: Reader,
                       defaults: LifecycleConfig) -> dict:
     """读取 ASan/UBSan 与 Valgrind 共有的生命周期字段。
 
     Args:
-        table (dict): 对应配置段。
-        where (str): 错误信息里的配置位置。
+        table (Reader): 对应配置段。
         defaults (LifecycleConfig): 该配置段的默认值。
 
     Returns:
         dict: 可直接展开给 dataclass 的字段字典。
     """
     return {
-        "timeout_sec": _int_or_none(table, "timeout_sec", where, minimum=1),
-        "warmup_sec": _int_or_none(table, "warmup_sec", where, minimum=0),
-        "stop": _string_list(table, "stop", defaults.stop, where),
-        "pre": _string_list(table, "pre", defaults.pre, where),
-        "post": _string_list(table, "post", defaults.post, where),
-        "command": _string_or_list(
-            table, "command", defaults.command, where),
-        "env": _map(table, "env", where),
+        "timeout_sec": table.integer_or_none("timeout_sec", minimum=1),
+        "warmup_sec": table.integer_or_none("warmup_sec", minimum=0),
+        "stop": table.string_list("stop", defaults.stop),
+        "pre": table.string_list("pre", defaults.pre),
+        "post": table.string_list("post", defaults.post),
+        "command": table.string_or_list("command", defaults.command),
+        "env": table.string_map("env"),
     }
 
 
-def _asan_config(raw: dict, base: Path, report_dir: Path) -> AsanConfig:
+def _asan_config(root: Reader, base: Path, report_dir: Path) -> AsanConfig:
     """解析 ``[asan]`` 段。
 
     Args:
-        raw (dict): 根配置表。
+        root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
+        report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
         AsanConfig: ASan 配置。
     """
-    table = _table(raw, "asan")
-    _check_keys(table, _ASAN_KEYS, "asan")
+    table = root.table("asan")
+    table.check_keys(_ASAN_KEYS)
     defaults = AsanConfig()
-    output = _string(table, "output", "", "asan")
-    checks = _string_list(table, "checks", defaults.checks, "asan")
+    output = table.string("output", "")
+    checks = table.string_list("checks", defaults.checks)
     # 枚举值即使检查被禁用也校验：asan 的执行路径不会忽略未知检查项，提前
     # 拒绝才能避免"强制运行时静默少查"。路径/工具可用性则按本次要运行的
     # 检查在预检阶段裁剪（见 config.validate 与 registry 的 validate）。
@@ -408,29 +366,27 @@ def _asan_config(raw: dict, base: Path, report_dir: Path) -> AsanConfig:
             "unknown asan check(s): {0}; choose from {1}".format(
                 ", ".join(unknown), ", ".join(sorted(ASAN_CHECKS))))
     return AsanConfig(
-        enabled=_bool(table, "enabled", defaults.enabled, "asan"),
-        build_dir=_path(base, _string(
-            table, "build_dir", str(defaults.build_dir), "asan", empty=False)),
+        enabled=table.boolean("enabled", defaults.enabled),
+        build_dir=_path(base, table.string(
+            "build_dir", str(defaults.build_dir), empty=False)),
         output=_path(base, output) if output else None,
-        targets=_string_list(table, "targets", defaults.targets, "asan"),
-        target_args=_map_lists(table, "target_args", "asan"),
-        compiler=_string(
-            table, "compiler", defaults.compiler, "asan", empty=False),
-        cxxflags=_string_list(table, "cxxflags", defaults.cxxflags, "asan"),
-        ldflags=_string_list(table, "ldflags", defaults.ldflags, "asan"),
+        targets=table.string_list("targets", defaults.targets),
+        target_args=table.string_list_map("target_args"),
+        compiler=table.string("compiler", defaults.compiler, empty=False),
+        cxxflags=table.string_list("cxxflags", defaults.cxxflags),
+        ldflags=table.string_list("ldflags", defaults.ldflags),
         checks=checks,
-        options=_map(table, "options", "asan"),
-        report=_report_path(
-            base, table, report_dir, defaults.report.name, "asan"),
-        **_lifecycle_fields(table, "asan", defaults),
+        options=table.string_map("options"),
+        report=_report_path(base, table, report_dir, defaults.report.name),
+        **_lifecycle_fields(table, defaults),
     )
 
 
-def _ubsan_config(raw: dict, base: Path, report_dir: Path) -> UbsanConfig:
+def _ubsan_config(root: Reader, base: Path, report_dir: Path) -> UbsanConfig:
     """解析 ``[ubsan]`` 段。
 
     Args:
-        raw (dict): 根配置表。
+        root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
         report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
@@ -440,50 +396,48 @@ def _ubsan_config(raw: dict, base: Path, report_dir: Path) -> UbsanConfig:
     Raises:
         ConfigError: sanitizer 组未知或为空，或字段类型非法。
     """
-    table = _table(raw, "ubsan")
-    _check_keys(table, _UBSAN_KEYS, "ubsan")
+    table = root.table("ubsan")
+    table.check_keys(_UBSAN_KEYS)
     defaults = UbsanConfig()
-    output = _string(table, "output", "", "ubsan")
-    checks = _string_list(
-        table, "checks", defaults.checks, "ubsan", allow_empty=False)
+    output = table.string("output", "")
+    checks = table.string_list(
+        "checks", defaults.checks, allow_empty=False)
     unknown = sorted(set(checks) - UBSAN_CHECKS)
     if unknown:
         raise ConfigError(
             "unknown ubsan check(s): {0}; choose from {1}".format(
                 ", ".join(unknown), ", ".join(sorted(UBSAN_CHECKS))))
-    options = _map(table, "options", "ubsan")
+    options = table.string_map("options")
     if "log_path" in options:
         # 工具从运行期 stderr 收诊断；允许覆盖 log_path 会让恢复模式的
         # 日志写到别处，检查读到空日志后误判通过。
         raise ConfigError(
             "ubsan.options.log_path is controlled by cxx-audit")
     return UbsanConfig(
-        enabled=_bool(table, "enabled", defaults.enabled, "ubsan"),
-        build_dir=_path(base, _string(
-            table, "build_dir", str(defaults.build_dir), "ubsan",
-            empty=False)),
+        enabled=table.boolean("enabled", defaults.enabled),
+        build_dir=_path(base, table.string(
+            "build_dir", str(defaults.build_dir), empty=False)),
         output=_path(base, output) if output else None,
-        targets=_string_list(table, "targets", defaults.targets, "ubsan"),
-        target_args=_map_lists(table, "target_args", "ubsan"),
-        compiler=_string(
-            table, "compiler", defaults.compiler, "ubsan", empty=False),
-        cxxflags=_string_list(table, "cxxflags", defaults.cxxflags, "ubsan"),
-        ldflags=_string_list(table, "ldflags", defaults.ldflags, "ubsan"),
+        targets=table.string_list("targets", defaults.targets),
+        target_args=table.string_list_map("target_args"),
+        compiler=table.string("compiler", defaults.compiler, empty=False),
+        cxxflags=table.string_list("cxxflags", defaults.cxxflags),
+        ldflags=table.string_list("ldflags", defaults.ldflags),
         checks=checks,
         options=options,
-        report=_report_path(
-            base, table, report_dir, defaults.report.name, "ubsan"),
-        **_lifecycle_fields(table, "ubsan", defaults),
+        report=_report_path(base, table, report_dir, defaults.report.name),
+        **_lifecycle_fields(table, defaults),
     )
 
 
-def _valgrind_config(raw: dict, base: Path,
-                         report_dir: Path) -> ValgrindConfig:
+def _valgrind_config(root: Reader, base: Path,
+                     report_dir: Path) -> ValgrindConfig:
     """解析 ``[valgrind]`` 段。
 
     Args:
-        raw (dict): 根配置表。
+        root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
+        report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
         ValgrindConfig: Valgrind 配置。
@@ -491,23 +445,22 @@ def _valgrind_config(raw: dict, base: Path,
     Raises:
         ConfigError: 工具名不在允许范围内，或字段类型非法。
     """
-    table = _table(raw, "valgrind")
-    _check_keys(table, _VALGRIND_KEYS, "valgrind")
+    table = root.table("valgrind")
+    table.check_keys(_VALGRIND_KEYS)
     defaults = ValgrindConfig()
-    output = _string(table, "output", "", "valgrind")
-    tool = _string(table, "tool", defaults.tool, "valgrind", empty=False)
+    output = table.string("output", "")
+    tool = table.string("tool", defaults.tool, empty=False)
     if tool not in ("memcheck", "helgrind", "drd"):
         raise ConfigError(
             "valgrind.tool must be one of: memcheck, helgrind, drd")
-    checks = _string_list(table, "checks", defaults.checks, "valgrind")
+    checks = table.string_list("checks", defaults.checks)
     # 与 asan 同理：未知检查项在加载期拒绝，不留给执行期静默忽略。
     unknown = sorted(set(checks) - VALGRIND_CHECKS)
     if unknown:
         raise ConfigError(
             "unknown valgrind check(s): {0}; choose from {1}".format(
                 ", ".join(unknown), ", ".join(sorted(VALGRIND_CHECKS))))
-    extra_args = _string_list(
-        table, "extra_args", defaults.extra_args, "valgrind")
+    extra_args = table.string_list("extra_args", defaults.extra_args)
     for item in extra_args:
         if item.startswith("--tool") or item.startswith("--log-file"):
             # 这两项由工具控制；允许覆盖会让报告/判定读到别处。
@@ -515,33 +468,29 @@ def _valgrind_config(raw: dict, base: Path,
                 "valgrind.extra_args must not override --tool or --log-file: "
                 "{0}".format(item))
     return ValgrindConfig(
-        enabled=_bool(table, "enabled", defaults.enabled, "valgrind"),
-        build_dir=_path(base, _string(
-            table, "build_dir", str(defaults.build_dir), "valgrind",
-            empty=False)),
+        enabled=table.boolean("enabled", defaults.enabled),
+        build_dir=_path(base, table.string(
+            "build_dir", str(defaults.build_dir), empty=False)),
         output=_path(base, output) if output else None,
-        targets=_string_list(
-            table, "targets", defaults.targets, "valgrind"),
-        target_args=_map_lists(table, "target_args", "valgrind"),
-        compiler=_string(
-            table, "compiler", defaults.compiler, "valgrind", empty=False),
-        cxxflags=_string_list(
-            table, "cxxflags", defaults.cxxflags, "valgrind"),
+        targets=table.string_list("targets", defaults.targets),
+        target_args=table.string_list_map("target_args"),
+        compiler=table.string("compiler", defaults.compiler, empty=False),
+        cxxflags=table.string_list("cxxflags", defaults.cxxflags),
         tool=tool,
         checks=checks,
         extra_args=extra_args,
-        report=_report_path(
-            base, table, report_dir, defaults.report.name, "valgrind"),
-        **_lifecycle_fields(table, "valgrind", defaults),
+        report=_report_path(base, table, report_dir, defaults.report.name),
+        **_lifecycle_fields(table, defaults),
     )
 
 
-def _cpd_config(raw: dict, base: Path, report_dir: Path) -> CpdConfig:
+def _cpd_config(root: Reader, base: Path, report_dir: Path) -> CpdConfig:
     """解析 ``[cpd]`` 段。
 
     Args:
-        raw (dict): 根配置表。
+        root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
+        report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
         CpdConfig: CPD 配置。
@@ -549,32 +498,29 @@ def _cpd_config(raw: dict, base: Path, report_dir: Path) -> CpdConfig:
     Raises:
         ConfigError: ``dirs`` 为空或 ``min_tokens`` 小于 1。
     """
-    table = _table(raw, "cpd")
-    _check_keys(table, _CPD_KEYS, "cpd")
+    table = root.table("cpd")
+    table.check_keys(_CPD_KEYS)
     defaults = CpdConfig()
     return CpdConfig(
-        enabled=_bool(table, "enabled", defaults.enabled, "cpd"),
-        dirs=_string_list(
-            table, "dirs", defaults.dirs, "cpd", allow_empty=False),
-        excludes=_string_list(table, "excludes", defaults.excludes, "cpd"),
-        min_tokens=_int(
-            table, "min_tokens", defaults.min_tokens, "cpd", minimum=1),
-        ignore_identifiers=_bool(
-            table, "ignore_identifiers", defaults.ignore_identifiers, "cpd"),
-        ignore_literals=_bool(
-            table, "ignore_literals", defaults.ignore_literals, "cpd"),
-        language=_string(
-            table, "language", defaults.language, "cpd", empty=False),
-        report=_report_path(
-            base, table, report_dir, defaults.report.name, "cpd"),
+        enabled=table.boolean("enabled", defaults.enabled),
+        dirs=table.string_list("dirs", defaults.dirs, allow_empty=False),
+        excludes=table.string_list("excludes", defaults.excludes),
+        min_tokens=table.integer(
+            "min_tokens", defaults.min_tokens, minimum=1),
+        ignore_identifiers=table.boolean(
+            "ignore_identifiers", defaults.ignore_identifiers),
+        ignore_literals=table.boolean(
+            "ignore_literals", defaults.ignore_literals),
+        language=table.string("language", defaults.language, empty=False),
+        report=_report_path(base, table, report_dir, defaults.report.name),
     )
 
 
-def _run_config(raw: dict) -> RunConfig:
+def _run_config(root: Reader) -> RunConfig:
     """解析 ``[run]`` 段。
 
     Args:
-        raw (dict): 根配置表。
+        root (Reader): 根配置表。
 
     Returns:
         RunConfig: 运行生命周期配置。
@@ -582,31 +528,30 @@ def _run_config(raw: dict) -> RunConfig:
     Raises:
         ConfigError: 超时值小于允许的最小值。
     """
-    table = _table(raw, "run")
-    _check_keys(table, _RUN_KEYS, "run")
+    table = root.table("run")
+    table.check_keys(_RUN_KEYS)
     defaults = RunConfig()
     return RunConfig(
-        command=_string_or_list(table, "command", defaults.command, "run"),
-        args=_string_list(table, "args", defaults.args, "run"),
-        env=_map(table, "env", "run"),
-        timeout_sec=_int(
-            table, "timeout_sec", defaults.timeout_sec, "run", minimum=1),
-        warmup_sec=_int(
-            table, "warmup_sec", defaults.warmup_sec, "run", minimum=0),
-        pre=_string_list(table, "pre", defaults.pre, "run"),
-        post=_string_list(table, "post", defaults.post, "run"),
-        stop=_string_list(table, "stop", defaults.stop, "run"),
-        stop_timeout_sec=_int(
-            table, "stop_timeout_sec", defaults.stop_timeout_sec, "run",
-            minimum=1),
+        command=table.string_or_list("command", defaults.command),
+        args=table.string_list("args", defaults.args),
+        env=table.string_map("env"),
+        timeout_sec=table.integer(
+            "timeout_sec", defaults.timeout_sec, minimum=1),
+        warmup_sec=table.integer(
+            "warmup_sec", defaults.warmup_sec, minimum=0),
+        pre=table.string_list("pre", defaults.pre),
+        post=table.string_list("post", defaults.post),
+        stop=table.string_list("stop", defaults.stop),
+        stop_timeout_sec=table.integer(
+            "stop_timeout_sec", defaults.stop_timeout_sec, minimum=1),
     )
 
 
-def _tools_config(raw: dict) -> ToolsConfig:
+def _tools_config(root: Reader) -> ToolsConfig:
     """解析 ``[tools]`` 段。
 
     Args:
-        raw (dict): 根配置表。
+        root (Reader): 根配置表。
 
     Returns:
         ToolsConfig: 外部工具覆盖配置。
@@ -614,29 +559,29 @@ def _tools_config(raw: dict) -> ToolsConfig:
     Raises:
         ConfigError: 字段类型非法或值为空。
     """
-    table = _table(raw, "tools")
-    _check_keys(table, _TOOLS_KEYS, "tools")
+    table = root.table("tools")
+    table.check_keys(_TOOLS_KEYS)
     defaults = ToolsConfig()
     return ToolsConfig(
-        make=_string(table, "make", defaults.make, "tools", empty=False))
+        make=table.string("make", defaults.make, empty=False))
 
 
-def _reports_config(raw: dict, base: Path) -> ReportConfig:
+def _reports_config(root: Reader, base: Path) -> ReportConfig:
     """解析 ``[reports]`` 段。
 
     Args:
-        raw (dict): 根配置表。
+        root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
 
     Returns:
         ReportConfig: 报告目录配置。
     """
-    table = _table(raw, "reports")
-    _check_keys(table, _REPORT_KEYS, "reports")
+    table = root.table("reports")
+    table.check_keys(_REPORT_KEYS)
     defaults = ReportConfig()
     return ReportConfig(
-        dir=_path(base, _string(
-            table, "dir", str(defaults.dir), "reports", empty=False)))
+        dir=_path(base, table.string(
+            "dir", str(defaults.dir), empty=False)))
 
 
 def _check_target_combinations(project: ProjectConfig, asan: AsanConfig,
@@ -687,33 +632,31 @@ def load_config(path: str | Path) -> Config:
         Config: 解析后的配置对象。
 
     Raises:
-        FileNotFoundError: 配置文件不存在。
-        toml.TomlError: TOML 语法错误（含编码非法/BOM 处理失败）。
-        ConfigError: 未知键、类型错误或非法范围。
+        ConfigError: 配置文件不存在、读不了、TOML 语法错误、未知键、类型
+            错误或非法范围。
     """
     cfg_path = Path(path).expanduser().resolve()
-    if not cfg_path.is_file():
-        raise FileNotFoundError(f"config not found: {cfg_path}")
-    raw = toml.load_file(cfg_path)
+    raw = load_toml(cfg_path)
     base = cfg_path.parent
 
-    _check_keys(raw, _TOP_KEYS, "config")
-    reports = _reports_config(raw, base)
-    project = _project_config(raw, base)
-    asan = _asan_config(raw, base, reports.dir)
-    ubsan = _ubsan_config(raw, base, reports.dir)
-    valgrind = _valgrind_config(raw, base, reports.dir)
+    root = Reader(raw, "config")
+    root.check_keys(_TOP_KEYS)
+    reports = _reports_config(root, base)
+    project = _project_config(root, base)
+    asan = _asan_config(root, base, reports.dir)
+    ubsan = _ubsan_config(root, base, reports.dir)
+    valgrind = _valgrind_config(root, base, reports.dir)
     _check_target_combinations(project, asan, ubsan, valgrind)
     return Config(
         path=cfg_path,
         project=project,
-        compat=_compat_config(raw, base, reports.dir),
-        tidy=_tidy_config(raw, base, reports.dir),
+        compat=_compat_config(root, base, reports.dir),
+        tidy=_tidy_config(root, base, reports.dir),
         asan=asan,
         ubsan=ubsan,
         valgrind=valgrind,
-        cpd=_cpd_config(raw, base, reports.dir),
-        run=_run_config(raw),
-        tools=_tools_config(raw),
+        cpd=_cpd_config(root, base, reports.dir),
+        run=_run_config(root),
+        tools=_tools_config(root),
         reports=reports,
     )

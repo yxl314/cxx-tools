@@ -6,39 +6,12 @@ import sys
 
 from cxx_tools.common.process import run_script
 
+from ..common.config import Reader
 from ..common.errors import ConfigError
 
 
 _HOOK_KEYS = frozenset(("post", "timeout_sec"))
 _DEFAULT_TIMEOUT = 300
-
-
-def _argv(value, where):
-    """读取非空 argv 数组。
-
-    Args:
-        value (object): 配置值。
-        where (str): 错误信息中的配置位置。
-
-    Returns:
-        list[str]: argv。
-
-    Raises:
-        ConfigError: 不是非空字符串数组。
-    """
-    if not isinstance(value, list) or not value:
-        raise ConfigError(
-            "{0} must be a non-empty list of strings".format(where))
-    result = []
-    for index, item in enumerate(value):
-        if not isinstance(item, str):
-            raise ConfigError(
-                "{0}[{1}] must be a string".format(where, index))
-        if not item:
-            raise ConfigError(
-                "{0}[{1}] must not be empty".format(where, index))
-        result.append(item)
-    return result
 
 
 def parse_hooks(data):
@@ -53,23 +26,17 @@ def parse_hooks(data):
     Raises:
         ConfigError: 表结构、命令或超时非法。
     """
-    if "hooks" not in data:
+    root_reader = Reader(data, "config")
+    if not root_reader.has("hooks"):
         return None
-    value = data["hooks"]
-    if not isinstance(value, dict):
-        raise ConfigError("config.hooks must be a table")
-    for key in value:
-        if key not in _HOOK_KEYS:
-            raise ConfigError("unknown key {0!r} in hooks".format(key))
-    if "post" not in value:
+    value = root_reader.table("hooks")
+    value.check_keys(_HOOK_KEYS)
+    if not value.has("post"):
         raise ConfigError("hooks.post is required")
-    timeout = value.get("timeout_sec", _DEFAULT_TIMEOUT)
-    if (not isinstance(timeout, int) or isinstance(timeout, bool)
-            or timeout <= 0):
-        raise ConfigError("hooks.timeout_sec must be a positive integer")
     return {
-        "post": _argv(value["post"], "hooks.post"),
-        "timeout_sec": timeout,
+        "post": value.string_list("post", allow_empty=False),
+        "timeout_sec": value.integer(
+            "timeout_sec", _DEFAULT_TIMEOUT, minimum=1),
     }
 
 

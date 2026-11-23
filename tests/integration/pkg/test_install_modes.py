@@ -40,7 +40,7 @@ class TestInstallModes(unittest.TestCase):
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
             'system= "cmake"\nsource= "project"\ntarget= "app"\n'
-            '%s\n[package]\nformats= "tar.gz"\n%s'
+            '%s\n[package]\nformats= ["tar.gz"]\n%s'
             % (install_line, install_dir_line))
         return Config(path)
 

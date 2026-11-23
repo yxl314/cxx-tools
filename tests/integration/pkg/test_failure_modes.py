@@ -35,7 +35,7 @@ class TestFailureModes(unittest.TestCase):
         path = write_text(
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
-            'binary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'binary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             'install_dir= "/opt/demo"\n%s'
             % (toml_quote(self.binary), extra))
         return Config(path)
@@ -46,7 +46,7 @@ class TestFailureModes(unittest.TestCase):
             os.path.join(self.tmp, "build.toml"),
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
             'source= "project"\ntarget= "demo"\n\n[package]\n'
-            'formats= "tar.gz"\ninstall_dir= "/opt/demo"\n')
+            'formats= ["tar.gz"]\ninstall_dir= "/opt/demo"\n')
         return Config(path)
 
     @posix_only("平台不适用: Windows 用 PE，没有 patchelf/RPATH 重写")
@@ -74,7 +74,7 @@ class TestFailureModes(unittest.TestCase):
         config = Config(write_text(
             os.path.join(self.tmp, "ambiguous.toml"),
             '[project]\nname= "demo"\n\n[build]\nsystem= "auto"\n\n'
-            '[package]\nformats= "tar.gz"\n'))
+            '[package]\nformats= ["tar.gz"]\n'))
         with self.assertRaises(ConfigError):
             Packager(config).run()
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "dist")))
@@ -85,7 +85,7 @@ class TestFailureModes(unittest.TestCase):
         os.makedirs(data)
         write_text(os.path.join(data, "payload.txt"), "payload\n")
         config = self._prebuilt_config(
-            'files= %s\n' % toml_quote(data + ":../outside"))
+            'files= [%s]\n' % toml_quote(data + ":../outside"))
         with self.assertRaises(ConfigError):
             Packager(config, quiet=True).check_config()
         with self.assertRaises(ConfigError):
@@ -98,7 +98,7 @@ class TestFailureModes(unittest.TestCase):
         config = Config(write_text(
             os.path.join(self.tmp, "non-elf.toml"),
             '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
-            'binary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'binary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             'install_dir= "/opt/demo"\n' % toml_quote(path)))
         with self.assertRaises(ConfigError):
             Packager(config, quiet=True).run()

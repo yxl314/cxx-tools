@@ -1,13 +1,19 @@
 # -*- coding: utf-8 -*-
-"""standardize.toml 配置读取和默认值。"""
+"""standardize.toml 配置读取和默认值。
+
+读取统一走 :mod:`cxx_tools.common.config`：``load_toml`` 负责读文件与统一
+错误，``Reader`` 负责带位置的字段校验；配置错误统一为 ``ConfigError``。
+工具缺失等运行期问题仍用 :class:`StandardizeError`。
+"""
 
 import os
 import shutil
 
+from cxx_tools.common.config import Reader, load_toml
 from cxx_tools.common.paths import resolve
-from cxx_tools.common.toml import TomlError, load_file
 
 from ..common import host
+from ..common.errors import ConfigError
 from .errors import StandardizeError
 
 
@@ -53,144 +59,6 @@ _REMOVED_BUILTIN_EXTENSIONS = frozenset(
     ("order_header_sections", "align_comments"))
 
 
-def _check_keys(data, where, allowed=None):
-    """检查配置表是否包含未知键。
-
-    Args:
-        data (dict): 待检查的配置表。
-        where (str): 错误信息中的配置位置。
-        allowed (frozenset | None): 允许键集合；None 表示标准顶层键。
-
-    Raises:
-        StandardizeError: 存在未知键。
-    """
-    for key in data:
-        if key not in (allowed if allowed is not None else _KEYS):
-            raise StandardizeError(
-                "unknown key {0!r} in {1}".format(key, where))
-
-
-def _string(data, key, default, where):
-    """读取字符串字段。
-
-    Args:
-        data (dict): 当前配置表。
-        key (str): 字段名。
-        default (str): 字段缺失时的默认值。
-        where (str): 错误信息中的配置位置。
-
-    Returns:
-        str: 字段值或默认值。
-
-    Raises:
-        StandardizeError: 值不是字符串或为空。
-    """
-    value = data.get(key, default)
-    if not isinstance(value, str):
-        raise StandardizeError(
-            "{0}.{1} must be a string".format(where, key))
-    if not value:
-        raise StandardizeError(
-            "{0}.{1} must not be empty".format(where, key))
-    return value
-
-
-def _string_items(value, where, key, allow_empty):
-    """校验字符串列表并返回副本。
-
-    Args:
-        value (object): 待校验的值。
-        where (str): 错误信息中的配置位置。
-        key (str): 字段名。
-        allow_empty (bool): 是否允许空列表。
-
-    Returns:
-        list[str]: 校验后的字符串列表。
-
-    Raises:
-        StandardizeError: 不是字符串列表、含空字符串，或不允许空列表时为空。
-    """
-    expected = "a list of strings" if allow_empty else "a non-empty list of strings"
-    if not isinstance(value, list) or (not allow_empty and not value):
-        raise StandardizeError(
-            "{0}.{1} must be {2}".format(where, key, expected))
-    result = []
-    for index, item in enumerate(value):
-        if not isinstance(item, str):
-            raise StandardizeError(
-                "{0}.{1}[{2}] must be a string".format(where, key, index))
-        if not item:
-            raise StandardizeError(
-                "{0}.{1}[{2}] must not be empty".format(where, key, index))
-        result.append(item)
-    return result
-
-
-def _string_list(data, key, default, where):
-    """读取字符串列表字段。
-
-    Args:
-        data (dict): 当前配置表。
-        key (str): 字段名。
-        default (list[str]): 字段缺失时的默认列表。
-        where (str): 错误信息中的配置位置。
-
-    Returns:
-        list[str]: 字段值或默认值的副本。
-
-    Raises:
-        StandardizeError: 值不是字符串列表或含空字符串。
-    """
-    return _string_items(data.get(key, default), where, key, True)
-
-
-def _integer(data, key, default, where):
-    """读取整数字段。
-
-    Args:
-        data (dict): 当前配置表。
-        key (str): 字段名。
-        default (int): 字段缺失时的默认值。
-        where (str): 错误信息中的配置位置。
-
-    Returns:
-        int: 字段值或默认值。
-
-    Raises:
-        StandardizeError: 值不是整数或为负数。
-    """
-    value = data.get(key, default)
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise StandardizeError(
-            "{0}.{1} must be an integer".format(where, key))
-    if value < 0:
-        raise StandardizeError(
-            "{0}.{1} must not be negative".format(where, key))
-    return value
-
-
-def _boolean(data, key, default, where):
-    """读取布尔字段。
-
-    Args:
-        data (dict): 当前配置表。
-        key (str): 字段名。
-        default (bool): 字段缺失时的默认值。
-        where (str): 错误信息中的配置位置。
-
-    Returns:
-        bool: 字段值或默认值。
-
-    Raises:
-        StandardizeError: 值不是布尔。
-    """
-    value = data.get(key, default)
-    if not isinstance(value, bool):
-        raise StandardizeError(
-            "{0}.{1} must be a boolean".format(where, key))
-    return value
-
-
 def _require_directory(path, label):
     """要求配置路径在存在时是目录。
 
@@ -199,34 +67,34 @@ def _require_directory(path, label):
         label (str): 错误信息里的配置项名。
 
     Raises:
-        StandardizeError: 路径存在但不是目录。
+        ConfigError: 路径存在但不是目录。
     """
     if os.path.lexists(path) and not os.path.isdir(path):
-        raise StandardizeError("{0} is not a directory: {1}".format(label, path))
+        raise ConfigError("{0} is not a directory: {1}".format(label, path))
 
 
 def _require_file_target(path, label):
     """要求配置路径可作为文件写入目标。
 
     路径本身或父目录若已被目录占用，后续 open() 会抛 OSError；在加载阶段
-    拦住，调用方拿到的仍是统一的 StandardizeError，而不是 traceback。
+    拦住，调用方拿到的仍是统一的 ConfigError，而不是 traceback。
 
     Args:
         path (str): 已解析的绝对路径。
         label (str): 错误信息里的配置项名。
 
     Raises:
-        StandardizeError: 路径是目录，或父路径不是目录。
+        ConfigError: 路径是目录，或父路径不是目录。
     """
     if os.path.isdir(path):
-        raise StandardizeError("{0} is a directory: {1}".format(label, path))
+        raise ConfigError("{0} is a directory: {1}".format(label, path))
     parent = os.path.dirname(path)
     if parent and os.path.lexists(parent) and not os.path.isdir(parent):
-        raise StandardizeError(
+        raise ConfigError(
             "{0} parent is not a directory: {1}".format(label, parent))
 
 
-def _clang_tidy_config(raw):
+def _clang_tidy_config(table):
     """解析 clang_tidy 配置：单个命令名，或按序探测的候选列表。
 
     字符串形式保持现状兼容（只用一个命令）；数组形式按顺序交给
@@ -234,35 +102,16 @@ def _clang_tidy_config(raw):
     :func:`resolve_clang_tidy` 报错并列出已试候选。
 
     Args:
-        raw (dict): ``[standardize]`` 表。
+        table (Reader): ``[standardize]`` 表。
 
     Returns:
         tuple[str, list[str]]: 兼容旧接口的首选命令名、候选列表。
 
     Raises:
-        StandardizeError: 类型非法、空列表或含空字符串。
+        ConfigError: 类型非法、空列表或含空字符串。
     """
-    value = raw.get("clang_tidy", _DEFAULTS["clang_tidy"])
-    if isinstance(value, str):
-        if not value:
-            raise StandardizeError("standardize.clang_tidy must not be empty")
-        return value, [value]
-    if not isinstance(value, list):
-        raise StandardizeError(
-            "standardize.clang_tidy must be a string or a non-empty list of "
-            "strings")
-    if not value:
-        raise StandardizeError(
-            "standardize.clang_tidy must not be an empty list")
-    candidates = []
-    for index, item in enumerate(value):
-        if not isinstance(item, str):
-            raise StandardizeError(
-                "standardize.clang_tidy[{0}] must be a string".format(index))
-        if not item:
-            raise StandardizeError(
-                "standardize.clang_tidy[{0}] must not be empty".format(index))
-        candidates.append(item)
+    candidates = table.string_or_list(
+        "clang_tidy", [_DEFAULTS["clang_tidy"]], allow_empty=False)
     return candidates[0], candidates
 
 
@@ -294,7 +143,7 @@ def resolve_clang_tidy(cfg):
             ", ".join(candidates)))
 
 
-def _optional_config_file(raw, key, root, where):
+def _optional_config_file(table, key, root):
     """读取可选的工具配置文件路径。
 
     ``clang_format_config`` / ``clang_tidy_config`` 指定集中存放的
@@ -302,43 +151,36 @@ def _optional_config_file(raw, key, root, where):
     存在；未配置时返回 None，运行期仍读项目根的默认文件。
 
     Args:
-        raw (dict): ``[standardize]`` 表。
+        table (Reader): ``[standardize]`` 表。
         key (str): 字段名。
         root (str): 项目根目录。
-        where (str): 错误信息中的配置位置。
 
     Returns:
         str | None: 已解析的绝对路径；未配置时为 None。
 
     Raises:
-        StandardizeError: 值不是非空字符串，或路径不存在。
+        ConfigError: 值不是非空字符串，或路径不存在。
     """
-    if key not in raw:
+    if not table.has(key):
         return None
-    value = raw[key]
-    if not isinstance(value, str):
-        raise StandardizeError(
-            "{0}.{1} must be a string".format(where, key))
-    if not value:
-        raise StandardizeError(
-            "{0}.{1} must not be empty".format(where, key))
+    value = table.string(key, "", empty=False)
     path = resolve(root, value)
     if not os.path.isfile(path):
-        raise StandardizeError(
-            "{0}.{1} not found: {2}".format(where, key, path))
+        raise ConfigError("{0}.{1} not found: {2}".format(
+            table.where, key, path))
     return path
 
 
-def _resolved_qmake(raw):
+def _resolved_qmake(table):
     """解析 qmake 配置（缺省值走平台探测，显式名字走 Windows 别名）。
 
     Args:
-        raw (dict): ``[standardize]`` 表。
+        table (Reader): ``[standardize]`` 表。
 
     Returns:
         str: 实际使用的 qmake 命令名。
     """
-    qmake = _string(raw, "qmake", host.default_qmake(), "standardize")
+    qmake = table.string("qmake", host.default_qmake(), empty=False)
     if not host.is_windows() or os.path.basename(qmake) != qmake:
         return qmake
     if shutil.which(qmake) is not None:
@@ -367,60 +209,61 @@ def _removed_builtin_error(name, where):
         "format is enabled; remove this entry".format(where, name))
 
 
-def _extensions(raw, where):
+def _extensions(table):
     """解析外部命令扩展列表，默认空。
 
     每项是内联表 ``{ name, check, apply, timeout_sec = 300 }``：``check``/
     ``apply`` 为非空 argv 数组，不经过 shell，cwd 为项目根。
 
     Args:
-        raw (dict): ``[standardize]`` 表。
-        where (str): 错误信息中的配置位置。
+        table (Reader): ``[standardize]`` 表。
 
     Returns:
         list[dict]: 扩展描述列表。
 
     Raises:
-        StandardizeError: 列表类型、扩展项或命令非法。
+        ConfigError: 列表类型、扩展项或命令非法。
     """
-    value = raw.get("extensions", [])
+    if not table.has("extensions"):
+        return []
+    value = table.data["extensions"]
     if not isinstance(value, list):
-        raise StandardizeError("{0}.extensions must be a list".format(where))
+        raise ConfigError(
+            "{0}.extensions must be a list".format(table.where))
     result = []
     seen = set()
     for index, item in enumerate(value):
-        item_where = "{0}.extensions[{1}]".format(where, index)
+        item_where = "{0}.extensions[{1}]".format(table.where, index)
         if isinstance(item, str):
             if item in _REMOVED_BUILTIN_EXTENSIONS:
-                raise StandardizeError(
-                    _removed_builtin_error(item, item_where))
-            raise StandardizeError(
+                raise ConfigError(_removed_builtin_error(item, item_where))
+            raise ConfigError(
                 "{0} must be an inline table".format(item_where))
         if not isinstance(item, dict):
-            raise StandardizeError(
+            raise ConfigError(
                 "{0} must be an inline table".format(item_where))
-        name = item.get("name")
+        item_reader = Reader(item, item_where)
+        name = item_reader.required("name")
         if not isinstance(name, str) or not name:
-            raise StandardizeError(
+            raise ConfigError(
                 "{0}.name must be a non-empty string".format(item_where))
         if (name in _REMOVED_BUILTIN_EXTENSIONS
-                and "check" not in item and "apply" not in item):
-            raise StandardizeError(_removed_builtin_error(name, item_where))
-        _check_keys(item, item_where, _EXTENSION_KEYS)
+                and not item_reader.has("check")
+                and not item_reader.has("apply")):
+            raise ConfigError(_removed_builtin_error(name, item_where))
+        item_reader.check_keys(_EXTENSION_KEYS)
         if name in seen:
-            raise StandardizeError(
-                "duplicate extension {0!r} in {1}".format(name, where))
+            raise ConfigError(
+                "duplicate extension {0!r} in {1}".format(name, table.where))
         seen.add(name)
-        timeout = _integer(item, "timeout_sec", 300, item_where)
+        timeout = item_reader.integer("timeout_sec", 300)
         if timeout <= 0:
-            raise StandardizeError(
+            raise ConfigError(
                 "{0}.timeout_sec must be positive".format(item_where))
         result.append({
             "name": name,
-            "check": _string_items(
-                item.get("check"), item_where, "check", False),
-            "apply": _string_items(
-                item.get("apply"), item_where, "apply", False),
+            "check": item_reader.string_list("check", allow_empty=False),
+            "apply": item_reader.string_list("apply", allow_empty=False),
             "timeout_sec": timeout,
         })
     return result
@@ -433,66 +276,41 @@ def _read_standardize_table(path):
         path (str): 配置文件路径。
 
     Returns:
-        dict: ``[standardize]`` 表副本（已确认是表）。
+        Reader: ``[standardize]`` 表读取器。
 
     Raises:
-        StandardizeError: 文件读不了、TOML 非法、顶层键非法或缺少
+        ConfigError: 文件读不了、TOML 非法、顶层键非法或缺少
             ``[standardize]``。
     """
-    try:
-        data = load_file(path)
-    except TomlError as exc:
-        raise StandardizeError(
-            "invalid TOML in {0}: {1}".format(path, exc))
-    except OSError as exc:
-        raise StandardizeError(
-            "cannot read config {0}: {1}".format(path, exc))
+    data = load_toml(path)
     unknown = sorted(set(data) - set(["standardize"]))
     if unknown:
-        raise StandardizeError(
+        raise ConfigError(
             "unknown top-level key(s) in config {0}: {1}".format(
                 path, ", ".join(unknown)))
     if "standardize" not in data:
-        raise StandardizeError(
+        raise ConfigError(
             "config must contain [standardize]: {0}".format(path))
-    if not isinstance(data["standardize"], dict):
-        raise StandardizeError(
-            "[cxx-standardize] must be a table: {0}".format(path))
-    return dict(data["standardize"])
+    return Reader(data, "").table("standardize")
 
 
-def _extends_list(value):
+def _extends_list(value, where):
     """把 extends 值解析为非空字符串列表。
+
+    ``extends`` 是"单个父配置或父配置数组"字段：字符串等价于单元素列表。
 
     Args:
         value (object): ``extends`` 的原始值（字符串或字符串数组）。
+        where (str): 错误信息中的配置位置。
 
     Returns:
         list[str]: 父配置文件路径（未解析）。
 
     Raises:
-        StandardizeError: 类型非法、空列表或含空字符串。
+        ConfigError: 类型非法、空列表或含空字符串。
     """
-    if isinstance(value, str):
-        if not value:
-            raise StandardizeError(
-                "standardize.extends must not be empty")
-        return [value]
-    if not isinstance(value, list):
-        raise StandardizeError(
-            "standardize.extends must be a string or a non-empty list of "
-            "strings")
-    if not value:
-        raise StandardizeError(
-            "standardize.extends must not be an empty list")
-    result = []
-    for index, item in enumerate(value):
-        if not isinstance(item, str) or not item:
-            raise StandardizeError(
-                "standardize.extends[{0}] must be a non-empty string".format(
-                    index))
-        result.append(item)
-    return result
+    return Reader({"extends": value}, where).string_or_list(
+        "extends", allow_empty=False)
 
 
 def _load_standardize_raw(path, depth=1, stack=None):
@@ -509,31 +327,30 @@ def _load_standardize_raw(path, depth=1, stack=None):
         stack (list[str] | None): 祖先配置的 realpath 链，用于环检测。
 
     Returns:
-        dict: 合并后的 ``[standardize]`` 原始表（含 ``extends`` 以外的键）。
+        dict: 合并后的 ``[standardize]`` 原始表。
 
     Raises:
-        StandardizeError: 文件缺失、层级超限或出现继承环。
+        ConfigError: 文件缺失、层级超限、未知键或出现继承环。
     """
     stack = list(stack or [])
     absolute = os.path.abspath(path)
     identity = os.path.realpath(absolute)
     if identity in stack:
         chain = " -> ".join(stack + [identity])
-        raise StandardizeError(
+        raise ConfigError(
             "config inheritance cycle detected: {0}".format(chain))
     if depth > MAX_EXTENDS_DEPTH:
-        raise StandardizeError(
+        raise ConfigError(
             "config inheritance too deep (limit {0}): {1}".format(
                 MAX_EXTENDS_DEPTH, absolute))
-    if not os.path.isfile(absolute):
-        raise StandardizeError("config file not found: {0}".format(absolute))
-    raw = _read_standardize_table(absolute)
+    table = _read_standardize_table(absolute)
+    table.check_keys(_KEYS | frozenset(("extends",)))
+    raw = dict(table.data)
     extends = raw.pop("extends", None)
-    _check_keys(raw, "standardize")
     parents = []
     if extends is not None:
         base_dir = os.path.dirname(absolute)
-        for item in _extends_list(extends):
+        for item in _extends_list(extends, "standardize"):
             parent_path = resolve(base_dir, item)
             parents.append(_load_standardize_raw(
                 parent_path, depth + 1, stack + [identity]))
@@ -559,72 +376,68 @@ def load_config(path, root=None, require_paths=True):
         dict: 完整 standardize 配置。
 
     Raises:
-        StandardizeError: 配置文件、字段类型或工具配置非法。
+        ConfigError: 配置文件、字段类型或工具配置非法。
     """
     raw = {}
     if path and os.path.isfile(path):
         raw = _load_standardize_raw(path)
     elif path:
-        raise StandardizeError("config file not found: {0}".format(path))
+        raise ConfigError("config file not found: {0}".format(path))
 
-    _check_keys(raw, "standardize")
+    table = Reader(raw, "standardize")
+    table.check_keys(_KEYS)
     if root is None:
         root = os.path.dirname(os.path.abspath(path)) if path else os.getcwd()
     root = os.path.abspath(root)
     if not os.path.isdir(root):
-        raise StandardizeError("root is not a directory: {0}".format(root))
+        raise ConfigError("root is not a directory: {0}".format(root))
 
-    _clang_tidy_choice = _clang_tidy_config(raw)
+    clang_tidy_choice = _clang_tidy_config(table)
     result = {
         "root": root,
-        "paths": _string_list(raw, "paths", _DEFAULTS["paths"], "standardize"),
-        "exclude": _string_list(
-            raw, "exclude", _DEFAULTS["exclude"], "standardize"),
-        "jobs": _integer(raw, "jobs", _DEFAULTS["jobs"], "standardize"),
+        "paths": table.string_list("paths", _DEFAULTS["paths"]),
+        "exclude": table.string_list("exclude", _DEFAULTS["exclude"]),
+        "jobs": table.integer("jobs", _DEFAULTS["jobs"], minimum=0),
         "build_dir": resolve(
-            root, _string(raw, "build_dir", _DEFAULTS["build_dir"], "standardize")),
+            root, table.string("build_dir", _DEFAULTS["build_dir"])),
         "diff": resolve(
-            root, _string(raw, "diff", _DEFAULTS["diff"], "standardize")),
+            root, table.string("diff", _DEFAULTS["diff"])),
         "stage_dir": resolve(
-            root, _string(raw, "stage_dir", _DEFAULTS["stage_dir"], "standardize")),
-        "clang_format": _string(
-            raw, "clang_format", _DEFAULTS["clang_format"], "standardize"),
-        "clang_tidy": _clang_tidy_choice[0],
-        "clang_tidy_candidates": _clang_tidy_choice[1],
+            root, table.string("stage_dir", _DEFAULTS["stage_dir"])),
+        "clang_format": table.string(
+            "clang_format", _DEFAULTS["clang_format"], empty=False),
+        "clang_tidy": clang_tidy_choice[0],
+        "clang_tidy_candidates": clang_tidy_choice[1],
         "clang_format_config": _optional_config_file(
-            raw, "clang_format_config", root, "standardize"),
+            table, "clang_format_config", root),
         "clang_tidy_config": _optional_config_file(
-            raw, "clang_tidy_config", root, "standardize"),
-        "tidy_extra_args": _string_list(
-            raw, "tidy_extra_args", _DEFAULTS["tidy_extra_args"],
-            "standardize"),
-        "cmake": _string(raw, "cmake", _DEFAULTS["cmake"], "standardize"),
-        "qmake": _resolved_qmake(raw),
-        "cmake_args": _string_list(
-            raw, "cmake_args", _DEFAULTS["cmake_args"], "standardize"),
-        "qmake_args": _string_list(
-            raw, "qmake_args", _DEFAULTS["qmake_args"], "standardize"),
-        "compiledb": _string(
-            raw, "compiledb", _DEFAULTS["compiledb"], "standardize"),
-        "bear": _string(raw, "bear", _DEFAULTS["bear"], "standardize"),
-        "make": _string(raw, "make", _DEFAULTS["make"], "standardize"),
-        "project_file": raw.get(
+            table, "clang_tidy_config", root),
+        "tidy_extra_args": table.string_list(
+            "tidy_extra_args", _DEFAULTS["tidy_extra_args"]),
+        "cmake": table.string("cmake", _DEFAULTS["cmake"], empty=False),
+        "qmake": _resolved_qmake(table),
+        "cmake_args": table.string_list(
+            "cmake_args", _DEFAULTS["cmake_args"]),
+        "qmake_args": table.string_list(
+            "qmake_args", _DEFAULTS["qmake_args"]),
+        "compiledb": table.string(
+            "compiledb", _DEFAULTS["compiledb"], empty=False),
+        "bear": table.string("bear", _DEFAULTS["bear"], empty=False),
+        "make": table.string("make", _DEFAULTS["make"], empty=False),
+        "project_file": table.string(
             "project_file", _DEFAULTS["project_file"]),
-        "auto_compile_commands": _boolean(
-            raw, "auto_compile_commands",
-            _DEFAULTS["auto_compile_commands"], "standardize"),
-        "tidy": _boolean(raw, "tidy", _DEFAULTS["tidy"], "standardize"),
-        "tidy_apply": _boolean(
-            raw, "tidy_apply", _DEFAULTS["tidy_apply"], "standardize"),
-        "format": _boolean(raw, "format", _DEFAULTS["format"], "standardize"),
-        "extensions": _extensions(raw, "standardize"),
+        "auto_compile_commands": table.boolean(
+            "auto_compile_commands", _DEFAULTS["auto_compile_commands"]),
+        "tidy": table.boolean("tidy", _DEFAULTS["tidy"]),
+        "tidy_apply": table.boolean(
+            "tidy_apply", _DEFAULTS["tidy_apply"]),
+        "format": table.boolean("format", _DEFAULTS["format"]),
+        "extensions": _extensions(table),
     }
-    if not isinstance(result["project_file"], str):
-        raise StandardizeError("standardize.project_file must be a string")
     if result["project_file"]:
         result["project_file"] = resolve(root, result["project_file"])
         if not os.path.isfile(result["project_file"]):
-            raise StandardizeError(
+            raise ConfigError(
                 "standardize.project_file not found: {0}".format(
                     result["project_file"]))
     else:
@@ -635,12 +448,12 @@ def load_config(path, root=None, require_paths=True):
     _require_file_target(result["diff"], "standardize.diff")
 
     if not result["paths"]:
-        raise StandardizeError("standardize.paths must not be empty")
+        raise ConfigError("standardize.paths must not be empty")
     resolved_paths = []
     for item in result["paths"]:
         absolute = resolve(root, item)
         if require_paths and not os.path.exists(absolute):
-            raise StandardizeError("path does not exist: {0}".format(absolute))
+            raise ConfigError("path does not exist: {0}".format(absolute))
         resolved_paths.append(absolute)
     result["paths"] = resolved_paths
     return result

@@ -300,8 +300,8 @@ def _validate_windows_tools(config, formats, no_build):
             raise ConfigError(
                 "package format '%s' is not supported on Windows; use %s"
                 % (fmt, " or ".join(WINDOWS_FORMATS)))
-    enabled = config.get("qt", "enabled", "auto").strip().lower()
-    if enabled in ("false", "0", "no", "off"):
+    enabled = config.get_choice("qt", "enabled")
+    if enabled == "false":
         return
     hint = (config.get("qt", "windeployqt", "") or
             config.path_value("qt", "prefix", ""))
@@ -397,7 +397,7 @@ def print_plan(config, formats, no_build, jobs, install_dir):
             "(cmake default)"))
     if host.is_windows():
         log("plan dependencies=PE imports+windeployqt qt=%s" % (
-            config.get("qt", "enabled", "auto")))
+            config.get_choice("qt", "enabled")))
         log("plan windeployqt=%s" % (find_windeployqt(config) or "not found"))
         log("plan dll_search=%s" % (
             os.pathsep.join(search_directories(config)) or "none"))
@@ -405,7 +405,7 @@ def print_plan(config, formats, no_build, jobs, install_dir):
         dependencies = ("readelf" if config.get_bool("cross", "enabled")
                         else "readelf+ldd")
         log("plan dependencies=%s qt=%s max_glibc=%s" % (
-            dependencies, config.get("qt", "enabled", "auto"),
+            dependencies, config.get_choice("qt", "enabled"),
             config.get("package", "max_glibc", "") or "none"))
     # 工作目录每次运行独占（带随机后缀），dry-run 不创建它，只能报出形状而
     # 不是确定路径；写死旧路径会是假话。

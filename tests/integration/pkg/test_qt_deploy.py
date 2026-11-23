@@ -46,7 +46,7 @@ class TestQtDeploy(unittest.TestCase):
         path = write_text(
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'no_build= true\nbinary= %s\n\n[package]\nformats= "tar.gz"\n'
+            'no_build= true\nbinary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             'install_dir= "/opt/demo"\n\n[qt]\nprefix= %s\nplugins= %s\n'
             'translations= %s\n' % (
                 toml_quote(self.binary), toml_quote(self.qt),

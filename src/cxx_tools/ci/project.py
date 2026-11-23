@@ -10,8 +10,8 @@ from cxx_tools.common.paths import is_within, resolve, same_path
 from ..common import host
 from .constants import (BUILD_KEYS, BUILD_MODES, OUTPUT_BUILD_MODES,
                         OUTPUT_KEYS, OUTPUT_TEST_MODES, TOOL_KEYS)
+from ..common.config import Reader
 from ..common.errors import ConfigError
-from ..common.config import as_string, check_keys, command_value, string
 
 
 def _pro_files(source):
@@ -76,15 +76,14 @@ def _find_project_file(source):
     return candidates[0]
 
 
-def resolve_project_file(data, root, source, build_system, where):
+def resolve_project_file(table, root, source, build_system):
     """解析 CMake/qmake 的构建入口文件。
 
     Args:
-        data (dict): 当前配置表。
+        table (Reader): 当前配置表。
         root (str): 项目根目录。
         source (str): 源码目录。
         build_system (str): ``cmake`` 或 ``qmake``。
-        where (str): 错误信息中的配置位置。
 
     Returns:
         str: 构建入口文件绝对路径。
@@ -92,13 +91,15 @@ def resolve_project_file(data, root, source, build_system, where):
     Raises:
         ConfigError: 入口文件缺失或配置为空。
     """
-    if "project_file" in data:
-        raw = as_string(data["project_file"], '{0}.project_file'.format(where))
+    if table.has("project_file"):
+        raw = table.string("project_file", "")
         if not raw:
-            raise ConfigError('{0}.project_file must not be empty'.format(where))
+            raise ConfigError(
+                '{0}.project_file must not be empty'.format(table.where))
         path = resolve(root, raw)
         if not os.path.isfile(path):
-            raise ConfigError('{0}.project_file not found: {1}'.format(where, path))
+            raise ConfigError(
+                '{0}.project_file not found: {1}'.format(table.where, path))
         return path
     if build_system == "cmake":
         path = os.path.join(source, "CMakeLists.txt")
@@ -183,10 +184,8 @@ def parse_tools(data):
     Raises:
         ConfigError: ``[tools]`` 不是表、含未知键或值为空。
     """
-    value = data.get("tools", {})
-    if not isinstance(value, dict):
-        raise ConfigError("config.tools must be a table")
-    check_keys(value, TOOL_KEYS, "tools")
+    value = Reader(data, "config").table("tools")
+    value.check_keys(TOOL_KEYS)
     result = {
         "cmake": "cmake",
         "qmake": host.default_qmake(),
@@ -194,8 +193,8 @@ def parse_tools(data):
         "ctest": "ctest",
     }
     for key in TOOL_KEYS:
-        if key in value:
-            command = as_string(value[key], 'tools.{0}'.format(key))
+        if value.has(key):
+            command = value.string(key, "")
             if not command:
                 raise ConfigError('tools.{0} must not be empty'.format(key))
             if key == "qmake":
@@ -217,16 +216,14 @@ def parse_build(data, root):
     Raises:
         ConfigError: 模式、脚本或命令配置非法。
     """
-    value = data.get("build", {})
-    if not isinstance(value, dict):
-        raise ConfigError("config.build must be a table")
-    check_keys(value, BUILD_KEYS, "build")
-    mode = string(value, "mode", "auto", "build")
+    value = Reader(data, "config").table("build")
+    value.check_keys(BUILD_KEYS)
+    mode = value.string("mode", "auto")
     if mode not in BUILD_MODES:
         raise ConfigError(
             'build.mode must be one of: {0}'.format(', '.join(BUILD_MODES)))
-    has_script = "script" in value
-    has_command = "command" in value
+    has_script = value.has("script")
+    has_command = value.has("command")
     if mode == "auto":
         if has_script or has_command:
             raise ConfigError(
@@ -237,7 +234,7 @@ def parse_build(data, root):
             raise ConfigError("build.script and build.command are mutually exclusive")
         if not has_script:
             raise ConfigError("build.mode=script requires build.script")
-        raw_script = as_string(value["script"], "build.script")
+        raw_script = value.string("script", "")
         if not raw_script:
             raise ConfigError("build.script must not be empty")
         script = resolve(root, raw_script)
@@ -250,8 +247,7 @@ def parse_build(data, root):
         raise ConfigError("build.script and build.command are mutually exclusive")
     if not has_command:
         raise ConfigError("build.mode=command requires build.command")
-    return {"mode": "command", "command": command_value(
-        value["command"], "build.command")}
+    return {"mode": "command", "command": value.command("command")}
 
 
 def parse_output(data, root):
@@ -267,19 +263,17 @@ def parse_output(data, root):
     Raises:
         ConfigError: ``[output]`` 不是表、含未知键或取值非法。
     """
-    value = data.get("output", {})
-    if not isinstance(value, dict):
-        raise ConfigError("config.output must be a table")
-    check_keys(value, OUTPUT_KEYS, "output")
-    build_mode = string(value, "build", "all", "output")
+    value = Reader(data, "config").table("output")
+    value.check_keys(OUTPUT_KEYS)
+    build_mode = value.string("build", "all")
     if build_mode not in OUTPUT_BUILD_MODES:
         raise ConfigError(
             'output.build must be one of: {0}'.format(', '.join(OUTPUT_BUILD_MODES)))
-    test_mode = string(value, "test", "all", "output")
+    test_mode = value.string("test", "all")
     if test_mode not in OUTPUT_TEST_MODES:
         raise ConfigError(
             'output.test must be one of: {0}'.format(', '.join(OUTPUT_TEST_MODES)))
-    raw_dir = string(value, "dir", "ci-logs", "output")
+    raw_dir = value.string("dir", "ci-logs")
     if not raw_dir:
         raise ConfigError("output.dir must not be empty")
     return {

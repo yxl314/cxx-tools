@@ -1,78 +1,213 @@
 # -*- coding: utf-8 -*-
-"""common/config 配置字段校验的单元测试。"""
+"""common/config 统一配置读取层（load_toml + Reader）的单元测试。"""
 
+import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+import unittest.mock as mock
 
 
-from cxx_tools.common import config as fields
+from cxx_tools.common.config import (Reader, command_value, load_toml,
+                                     reject_jobs_args)
 from cxx_tools.common.errors import ConfigError
+from tests.support.pkg.fs import write_text
 
 
-class TestFields(unittest.TestCase):
-    """字段读取与类型校验的公开行为。"""
+class TestLoadToml(unittest.TestCase):
+    """load_toml：读文件与错误文案的统一入口。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-config-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(
+            self.tmp, ignore_errors=True))
+
+    def test_load_toml_parses_utf8_and_bom(self):
+        path = write_text(os.path.join(self.tmp, "a.toml"),
+                          '[config]\nname= "demo"\n')
+        self.assertEqual({"config": {"name": "demo"}}, load_toml(path))
+        bom_path = os.path.join(self.tmp, "bom.toml")
+        with open(bom_path, "wb") as stream:
+            stream.write(b"\xef\xbb\xbf[config]\nname = \"bom\"\n")
+        self.assertEqual("bom", load_toml(bom_path)["config"]["name"])
+
+    def test_load_toml_missing_file_message(self):
+        with self.assertRaises(ConfigError) as caught:
+            load_toml(os.path.join(self.tmp, "missing.toml"))
+        self.assertIn("config file not found", str(caught.exception))
+
+    def test_load_toml_invalid_message(self):
+        path = write_text(os.path.join(self.tmp, "bad.toml"), "bad = [\n")
+        with self.assertRaises(ConfigError) as caught:
+            load_toml(path)
+        self.assertIn("invalid TOML in", str(caught.exception))
+
+    def test_load_toml_unreadable_message(self):
+        path = write_text(os.path.join(self.tmp, "ok.toml"), "")
+        with mock.patch("cxx_tools.common.toml.open",
+                        side_effect=OSError("denied"), create=True):
+            with self.assertRaises(ConfigError) as caught:
+                load_toml(path)
+        self.assertIn("cannot read config", str(caught.exception))
+
+
+class TestReader(unittest.TestCase):
+    """Reader 字段读取与带位置的错误信息。"""
+
+    def _reader(self, data, where="config"):
+        return Reader(data, where)
 
     def test_string_uses_default_and_rejects_wrong_type(self):
-        self.assertEqual(fields.string({}, "k", "d", "where"), "d")
+        reader = self._reader({})
+        self.assertEqual("d", reader.string("k", "d"))
+        with self.assertRaises(ConfigError) as caught:
+            self._reader({"k": 1}).string("k", "d")
+        self.assertIn("config.k must be a string", str(caught.exception))
+
+    def test_string_rejects_empty_when_required(self):
         with self.assertRaises(ConfigError):
-            fields.string({"k": 1}, "k", "d", "where")
+            self._reader({"k": ""}).string("k", "d", empty=False)
+        with self.assertRaises(ConfigError):
+            self._reader({"k": "   "}).string("k", "d", empty=False)
+
+    def test_string_list_only_accepts_arrays(self):
+        reader = self._reader({"k": ["a", "b"]})
+        self.assertEqual(["a", "b"], reader.string_list("k"))
+        with self.assertRaises(ConfigError):
+            self._reader({"k": "a,b"}).string_list("k")
+        with self.assertRaises(ConfigError):
+            self._reader({"k": ["a", 1]}).string_list("k")
+
+    def test_string_list_rejects_blank_items_and_empty(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._reader({"k": ["a", ""]}).string_list("k")
+        self.assertIn("config.k[1] must not be empty", str(caught.exception))
+        with self.assertRaises(ConfigError):
+            self._reader({"k": []}).string_list("k", allow_empty=False)
+
+    def test_string_list_copies_default(self):
+        default = ["a"]
+        result = self._reader({}).string_list("k", default)
+        self.assertEqual(["a"], result)
+        self.assertIsNot(result, default)
+
+    def test_string_or_list_accepts_single_command(self):
+        self.assertEqual(["tidy"],
+                         self._reader({"k": "tidy"}).string_or_list("k"))
+        self.assertEqual(["a", "b"],
+                         self._reader({"k": ["a", "b"]}).string_or_list("k"))
+        with self.assertRaises(ConfigError):
+            self._reader({"k": "  "}).string_or_list("k")
+        with self.assertRaises(ConfigError):
+            self._reader({"k": []}).string_or_list("k", allow_empty=False)
+
+    def test_boolean_requires_toml_bool(self):
+        self.assertTrue(self._reader({"k": True}).boolean("k", False))
+        self.assertFalse(self._reader({}).boolean("k", False))
+        with self.assertRaises(ConfigError) as caught:
+            self._reader({"k": "true"}).boolean("k", False)
+        self.assertIn("config.k must be a boolean", str(caught.exception))
+
+    def test_integer_requires_toml_int(self):
+        self.assertEqual(3, self._reader({"k": 3}).integer("k", 0))
+        self.assertEqual(0, self._reader({}).integer("k", 0))
+        with self.assertRaises(ConfigError):
+            self._reader({"k": "3"}).integer("k", 0)
+        with self.assertRaises(ConfigError):
+            self._reader({"k": True}).integer("k", 0)
+        with self.assertRaises(ConfigError) as caught:
+            self._reader({"k": 0}).integer("k", 0, minimum=1)
+        self.assertIn("config.k must be >= 1", str(caught.exception))
+
+    def test_integer_or_none_defaults_to_none(self):
+        self.assertIsNone(self._reader({}).integer_or_none("k"))
+        self.assertEqual(2, self._reader({"k": 2}).integer_or_none("k"))
+        with self.assertRaises(ConfigError):
+            self._reader({"k": -1}).integer_or_none("k", minimum=0)
+
+    def test_string_map(self):
+        self.assertEqual({"A": "b"},
+                         self._reader({"k": {"A": "b"}}).string_map("k"))
+        self.assertEqual({}, self._reader({}).string_map("k"))
+        with self.assertRaises(ConfigError):
+            self._reader({"k": {"A": 1}}).string_map("k")
+        with self.assertRaises(ConfigError):
+            self._reader({"k": ["A"]}).string_map("k")
+
+    def test_string_list_map(self):
+        self.assertEqual({"t": ["a"]},
+                         self._reader({"k": {"t": ["a"]}}).string_list_map("k"))
+        self.assertEqual({}, self._reader({}).string_list_map("k"))
+        with self.assertRaises(ConfigError):
+            self._reader({"k": {"t": "a"}}).string_list_map("k")
+        with self.assertRaises(ConfigError):
+            self._reader({"k": {"t": [1]}}).string_list_map("k")
+
+    def test_table_returns_context_reader(self):
+        reader = self._reader({"sub": {"k": 1}})
+        table = reader.table("sub")
+        self.assertEqual("config.sub", table.where)
+        self.assertEqual({"k": 1}, table.data)
+        self.assertEqual("config.missing", reader.table("missing").where)
+        with self.assertRaises(ConfigError):
+            reader.table("sub", required=True).check_keys(())
+        with self.assertRaises(ConfigError):
+            self._reader({"sub": []}).table("sub")
+
+    def test_table_required(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._reader({}).table("sub", required=True)
+        self.assertIn("config.sub is required", str(caught.exception))
 
     def test_check_keys_rejects_unknown_key(self):
-        fields.check_keys({"ok": 1}, frozenset(("ok",)), "where")
-        with self.assertRaises(ConfigError):
-            fields.check_keys({"bad": 1}, frozenset(("ok",)), "where")
+        self._reader({"ok": 1}).check_keys(frozenset(("ok",)))
+        with self.assertRaises(ConfigError) as caught:
+            self._reader({"bad": 1}).check_keys(frozenset(("ok",)))
+        self.assertIn("unknown key 'bad' in config", str(caught.exception))
 
-    def test_command_value_keeps_string_and_tuple(self):
-        self.assertEqual(fields.command_value("make all", "where"), "make all")
-        self.assertEqual(fields.command_value(["make", "-j2"], "where"),
-                         ["make", "-j2"])
+    def test_required(self):
+        self.assertEqual(1, self._reader({"k": 1}).required("k"))
+        with self.assertRaises(ConfigError):
+            self._reader({}).required("k")
+
+    def test_has(self):
+        self.assertTrue(self._reader({"k": None}).has("k"))
+        self.assertFalse(self._reader({}).has("k"))
+
+    def test_command_value_keeps_string_and_argv(self):
+        self.assertEqual("make all", command_value("make all", "where"))
+        self.assertEqual(["make", "-j2"], command_value(["make", "-j2"], "where"))
+        with self.assertRaises(ConfigError):
+            command_value("", "where")
+        with self.assertRaises(ConfigError):
+            command_value([], "where")
+        with self.assertRaises(ConfigError):
+            command_value(["a", 1], "where")
+        with self.assertRaises(ConfigError):
+            command_value(42, "where")
+
+    def test_command_and_commands(self):
+        self.assertEqual(["sh", "-c", "true"],
+                         self._reader({"c": ["sh", "-c", "true"]}).command("c"))
+        self.assertEqual("make", self._reader({"c": "make"}).command("c"))
+        with self.assertRaises(ConfigError):
+            self._reader({}).command("c")
+        self.assertEqual("fallback", self._reader({}).command("c", "fallback"))
+        self.assertEqual([], self._reader({}).commands("c"))
+        self.assertEqual(["sh", ["make", "all"]],
+                         self._reader({"c": ["sh", ["make", "all"]]}).commands("c"))
+        with self.assertRaises(ConfigError):
+            self._reader({"c": "sh"}).commands("c")
+        with self.assertRaises(ConfigError):
+            self._reader({"c": ["  "]}).commands("c")
+        with self.assertRaises(ConfigError):
+            self._reader({"c": [42]}).commands("c")
 
     def test_reject_jobs_args_raises(self):
+        reject_jobs_args(["--", "all"], "build_args")
         with self.assertRaises(ConfigError):
-            fields.reject_jobs_args(["--", "-j4"], "build_args")
-
-    def test_string_map_requires_string_values(self):
-        self.assertEqual(fields.string_map({"env": {"A": "b"}}, "env", "config"),
-                         {"A": "b"})
-        with self.assertRaises(ConfigError):
-            fields.string_map({"env": {"A": 1}}, "env", "config")
-
-    def test_string_list_copies_default_and_validates_items(self):
-        default = ["a"]
-        result = fields.string_list({}, "k", default, "where")
-        self.assertEqual(result, ["a"])
-        self.assertIsNot(result, default)
-        self.assertEqual(fields.string_list({"k": ["x"]}, "k", [], "w"), ["x"])
-        with self.assertRaises(ConfigError):
-            fields.string_list({"k": "x"}, "k", [], "w")
-        with self.assertRaises(ConfigError):
-            fields.string_list({"k": ["x", 1]}, "k", [], "w")
-
-    def test_string_map_rejects_non_table(self):
-        with self.assertRaises(ConfigError):
-            fields.string_map({"env": ["A=b"]}, "env", "config")
-
-    def test_command_value_rejects_invalid_shapes(self):
-        with self.assertRaises(ConfigError):
-            fields.command_value("", "where")
-        with self.assertRaises(ConfigError):
-            fields.command_value([], "where")
-        with self.assertRaises(ConfigError):
-            fields.command_value(["a", 1], "where")
-        with self.assertRaises(ConfigError):
-            fields.command_value(42, "where")
-
-    def test_commands_validates_list_and_items(self):
-        self.assertEqual(fields.commands({}, "test"), [])
-        self.assertEqual(fields.commands({"commands": [["sh", "-c", "true"]]},
-                                         "test"), [["sh", "-c", "true"]])
-        with self.assertRaises(ConfigError):
-            fields.commands({"commands": "sh"}, "test")
-        with self.assertRaises(ConfigError):
-            fields.commands({"commands": ["  "]}, "test")
-        with self.assertRaises(ConfigError):
-            fields.commands({"commands": [42]}, "test")
+            reject_jobs_args(["-j4"], "build_args")
 
 
 if __name__ == "__main__":

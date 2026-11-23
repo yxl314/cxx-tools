@@ -58,13 +58,14 @@ class TestInstallLayout(unittest.TestCase):
         install_dir = default_install_dir()
         install_line = ('install_dir= %s\n' % toml_quote(install_dir)
                         if install_dir else "")
+        formats_line = "[%s]" % ", ".join('"%s"' % item for item in formats)
         path = write_text(
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
             'system= "cmake"\nsource= "project"\ntarget= "app"\n\n'
-            '[package]\nformats= "%s"\n%s'
-            'files= %s\n'
-            % (formats, install_line,
+            '[package]\nformats= %s\n%s'
+            'files= [%s]\n'
+            % (formats_line, install_line,
                toml_quote(self.data + ":etc/app.conf")))
         return Config(path)
 
@@ -76,7 +77,7 @@ class TestInstallLayout(unittest.TestCase):
                           os.path.basename(call.command[0]).lower().startswith(
                               "cmake")),
             effect=self._layout_effect())
-        outputs = Packager(self._config("tar.gz,run"), quiet=True).run()
+        outputs = Packager(self._config(["tar.gz", "run"]), quiet=True).run()
         self.assertEqual(2, len(outputs))
         with tarfile.open(outputs[0], "r:gz") as archive:
             names = archive.getnames()
@@ -92,7 +93,7 @@ class TestInstallLayout(unittest.TestCase):
                           os.path.basename(call.command[0]).lower().startswith(
                               "cmake")),
             effect=self._layout_effect())
-        outputs = Packager(self._config("tar.gz"), quiet=True).run()
+        outputs = Packager(self._config(["tar.gz"]), quiet=True).run()
         self.assertEqual(1, len(outputs))
         with tarfile.open(outputs[0], "r:gz") as archive:
             names = archive.getnames()
@@ -113,7 +114,7 @@ class TestInstallLayout(unittest.TestCase):
             lambda call: any(os.path.basename(item) == "dpkg-deb"
                              for item in call.command),
             effect=write_deb_effect())
-        outputs = Packager(self._config("deb"), quiet=True).run()
+        outputs = Packager(self._config(["deb"]), quiet=True).run()
         self.assertEqual(1, len(outputs))
         self.assertTrue(outputs[0].endswith(".deb"))
         self.assertTrue(os.path.isfile(outputs[0]))

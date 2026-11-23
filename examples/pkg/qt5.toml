@@ -1,4 +1,4 @@
-# Qt5 qmake 项目：enabled 默认 auto（链接 Qt 时部署），false/0/no/off 关闭
+# Qt5 qmake 项目：enabled 默认 auto（链接 Qt 时部署），enabled = false 关闭
 [project]
 name = "myapp"
 version = "1.0.0"

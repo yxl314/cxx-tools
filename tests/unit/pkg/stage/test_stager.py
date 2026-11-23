@@ -133,7 +133,7 @@ class TestStager(unittest.TestCase):
         source = write_text(os.path.join(self.tmp, "config.toml"), "x")
         stager = self._stager()
         config = self._config(
-            '[project]\nname= "demo"\n\n[package]\nfiles= %s\n'
+            '[project]\nname= "demo"\n\n[package]\nfiles= [%s]\n'
             % toml_quote(source + ":etc/app.conf"))
         stager.copy_extra(config)
         self.assertTrue(os.path.isfile(
@@ -180,7 +180,7 @@ class TestStager(unittest.TestCase):
         source = write_text(os.path.join(self.tmp, "a:b.txt"), "x")
         stager = self._stager()
         config = self._config(
-            '[project]\nname= "demo"\n\n[package]\nfiles= %s\n'
+            '[project]\nname= "demo"\n\n[package]\nfiles= [%s]\n'
             % toml_quote(source + ":etc/app.conf"))
         stager.copy_extra(config)
         self.assertTrue(os.path.isfile(
@@ -192,7 +192,7 @@ class TestStager(unittest.TestCase):
         source = write_text(os.path.join(self.tmp, "a:b.txt"), "x")
         stager = self._stager()
         config = self._config(
-            '[project]\nname= "demo"\n\n[package]\nfiles= %s\n'
+            '[project]\nname= "demo"\n\n[package]\nfiles= [%s]\n'
             % toml_quote(source + ":../outside"))
         with self.assertRaises(ConfigError):
             stager.copy_extra(config)
@@ -204,7 +204,7 @@ class TestStager(unittest.TestCase):
         write_text(os.path.join(source, "nested", "file.txt"), "x")
         stager = self._stager()
         config = self._config(
-            '[project]\nname= "demo"\n\n[package]\ndirs= %s\n'
+            '[project]\nname= "demo"\n\n[package]\ndirs= [%s]\n'
             % toml_quote(source + ":share/demo"))
         stager.copy_extra(config)
         self.assertTrue(os.path.isfile(
@@ -215,7 +215,7 @@ class TestStager(unittest.TestCase):
         source = write_text(os.path.join(self.tmp, "payload.txt"), "x")
         stager = self._stager()
         config = self._config(
-            '[project]\nname= "demo"\n\n[package]\nfiles= %s\n'
+            '[project]\nname= "demo"\n\n[package]\nfiles= [%s]\n'
             % toml_quote(source + ":share/"))
         stager.copy_extra(config)
         self.assertTrue(os.path.isfile(
@@ -226,7 +226,7 @@ class TestStager(unittest.TestCase):
         source = write_text(os.path.join(self.tmp, "payload.txt"), "x")
         stager = self._stager()
         config = self._config(
-            '[project]\nname= "demo"\n\n[package]\nfiles= %s\n'
+            '[project]\nname= "demo"\n\n[package]\nfiles= [%s]\n'
             % toml_quote(source + ":../outside"))
         with self.assertRaises(ConfigError):
             stager.copy_extra(config)
@@ -236,7 +236,7 @@ class TestStager(unittest.TestCase):
         stager = self._stager()
         config = self._config(
             '[project]\nname= "demo"\n\n[package]\n'
-            'files= "/definitely/missing:etc/app.conf"\n')
+            'files= ["/definitely/missing:etc/app.conf"]\n')
         with self.assertRaises(ConfigError):
             stager.copy_extra(config)
 
