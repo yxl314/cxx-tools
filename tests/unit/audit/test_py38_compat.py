@@ -5,18 +5,11 @@
 加载只能静态检查。这里把检查固化进测试，避免以后新增代码时悄悄把基线拉高。
 """
 
+from tests.support.bootstrap import PROJECT_ROOT
 import ast
 import sys
 import unittest
 from pathlib import Path
-
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 REPO_ROOT = Path(PROJECT_ROOT)
 
@@ -24,13 +17,11 @@ REPO_ROOT = Path(PROJECT_ROOT)
 _BUILTIN_GENERICS = frozenset(
     ("list", "dict", "tuple", "set", "frozenset", "type"))
 
-
 def _python_files():
     """返回需要检查的 Python 文件（src 与 tests）。"""
     files = list((REPO_ROOT / "src").rglob("*.py"))
     files.extend((REPO_ROOT / "tests").rglob("*.py"))
     return sorted(files)
-
 
 def _has_future_annotations(tree):
     """判断模块是否有 ``from __future__ import annotations``。"""
@@ -39,7 +30,6 @@ def _has_future_annotations(tree):
             if any(alias.name == "annotations" for alias in node.names):
                 return True
     return False
-
 
 def _risky_annotation(node):
     """判断注解表达式是否只在 3.9+/3.10+ 下可求值。"""
@@ -51,7 +41,6 @@ def _risky_annotation(node):
                 and sub.value.id in _BUILTIN_GENERICS):
             return True
     return False
-
 
 def _annotations_of(node):
     """取出函数/赋值节点的注解表达式列表。"""
@@ -67,7 +56,6 @@ def _annotations_of(node):
     if isinstance(node, ast.AnnAssign):
         return [node.annotation]
     return []
-
 
 class TestPython38Compatibility(unittest.TestCase):
     """仓库代码应能在 Python 3.8 上解析与导入。"""
@@ -110,7 +98,6 @@ class TestPython38Compatibility(unittest.TestCase):
                             "{0}:{1} 使用 3.9+ 注解但缺少 "
                             "'from __future__ import annotations'".format(
                                 path.relative_to(REPO_ROOT), node.lineno))
-
 
 if __name__ == "__main__":
     unittest.main()

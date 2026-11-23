@@ -7,12 +7,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from tests.support.pkg.fs import toml_quote, write_text
 from cxx_tools.common.toml import load_file

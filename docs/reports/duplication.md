@@ -210,13 +210,15 @@ D 阶段门禁目标按复测结果修订：src min=80 已 ≤500 tok；tests mi
 | --- | --- | --- | --- |
 | src CPD min=80 | 81 tok | ≤ 500 tok | PASS（asan/ubsan 相同的 import 头） |
 | 跨模块 src min=30（allowlist 之外） | 0 tok | 0 | PASS（登记 `audit + common` 77、`ci + standardize` 31） |
-| tests CPD min=80 | 2,043 tok | ≤ 2,500 tok | PASS |
+| tests CPD min=50 | 5,846 tok | ≤ 6,000 tok | PASS（C13 收尾后） |
+| tests CPD min=80 | 948 tok | ≤ 1,200 tok | PASS（C13 收尾后） |
 | 跨模块同构可调用体 | 0 组 | 0 | PASS（登记入口薄壳、resolve 相邻实现各 1 组） |
 | arch | 0 违规 | 0 | PASS |
 
-- 阈值修订说明：B 阶段目标里的 tests min=50（≤6,000 tok）与现状差距来自
-  40+ 个测试文件的 fixture 样板，属于 C13；D 阶段先用 tests min=80（大块样板）
-  锁定回归，避免"为过阈值把测试拆碎"。当前 tests min=80 已从 2,427 降到
-  2,043 tok，后续 C13 收口后再把 min=50 纳入棘轮。
+- C13 收口：tests 重复从 min=50 的 15,846 tok / 261 块降到 5,846 tok / 97 块
+  （-63%），达到 B 阶段 ≤6,000 tok 目标并纳入门禁。主要手段：测试启动样板集中
+  到 `tests` 包（不再每个文件推导仓库根/装 sys.path）；临时工程、包格式、
+  audit CLI 流程、编译数据库等夹具抽成基类/辅助函数。tests min=80 同步从
+  2,427 降到 948 tok（-61%）。
 - 证据文件：`docs/reports/cpd-*-c.csv`、`docs/reports/semantic-*-c.json`
   （复测时点同步刷新）。

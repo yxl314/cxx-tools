@@ -9,14 +9,6 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.audit.compile_db import (check_staleness, describe_db_problems,
                                   entry_arguments, entry_include_dirs,
                                   format_staleness, load_entries,
@@ -26,7 +18,7 @@ from cxx_tools.audit.compile_db import (check_staleness, describe_db_problems,
 from cxx_tools.audit.compile_db import _compile_command_tokens, _recipe_tokens
 from tests.support.audit.project import (load_config_text, prepare_project,
                                    write_text)
-
+from tests.support.audit.project import temp_project
 
 class TestMojibakeDetection(unittest.TestCase):
     """latin-1 乱码特征识别。"""
@@ -44,7 +36,6 @@ class TestMojibakeDetection(unittest.TestCase):
 
     def test_ascii_path_is_not_flagged(self):
         self.assertFalse(looks_like_mojibake("/home/user/project/src/a.cpp"))
-
 
 class TestEntryHelpers(unittest.TestCase):
     """条目参数与 -I 目录提取。"""
@@ -64,7 +55,6 @@ class TestEntryHelpers(unittest.TestCase):
         self.assertEqual(entry_include_dirs(arguments),
                          ["inc", "glued", "sys", "glued"])
 
-
 class TestValidateCompileDb(unittest.TestCase):
     """数据库健全性校验。"""
 
@@ -75,9 +65,7 @@ class TestValidateCompileDb(unittest.TestCase):
         return path
 
     def test_valid_database_has_no_problems(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             (root / "include").mkdir()
             source = root / "src" / "a.cpp"
             path = self._write_db(root, [{
@@ -99,9 +87,7 @@ class TestValidateCompileDb(unittest.TestCase):
         self.assertTrue(any("file 不存在" in item for item in problems))
 
     def test_missing_include_directory_is_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             source = root / "src" / "a.cpp"
             path = self._write_db(root, [{
                 "directory": str(root),
@@ -113,9 +99,7 @@ class TestValidateCompileDb(unittest.TestCase):
                             for item in problems))
 
     def test_mojibake_command_is_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             source = root / "src" / "a.cpp"
             path = self._write_db(root, [{
                 "directory": str(root),
@@ -147,9 +131,7 @@ class TestValidateCompileDb(unittest.TestCase):
 
     def test_latin1_paths_in_complete_database_are_not_reported(self):
         # 合法的 latin-1 路径（单个重音字符）不能被当成乱码。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             source = root / "src" / "a.cpp"
             path = self._write_db(root, [{
                 "directory": str(root),
@@ -183,14 +165,11 @@ class TestValidateCompileDb(unittest.TestCase):
             # 中文必须按 UTF-8 原样写出，而不是 \uXXXX 转义。
             self.assertIn("中文", path.read_text(encoding="utf-8"))
 
-
 class TestParseMakeDryRun(unittest.TestCase):
     """make -n -B 日志的 UTF-8 原生解析。"""
 
     def test_simple_compile_command_is_parsed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             build_dir.mkdir()
             entries = parse_make_dry_run(
@@ -203,9 +182,7 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(entry["arguments"][0], "g++")
 
     def test_cd_prefix_sets_entry_directory(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             nested = build_dir / "sub"
             nested.mkdir(parents=True)
@@ -218,9 +195,7 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(Path(entries[0]["directory"]), nested.resolve())
 
     def test_line_continuation_is_joined(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             build_dir.mkdir()
             entries = parse_make_dry_run(
@@ -229,9 +204,7 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertIn("../src/a.cpp", entries[0]["arguments"])
 
     def test_non_compiler_recipes_are_skipped(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             build_dir.mkdir()
             entries = parse_make_dry_run(
@@ -240,9 +213,7 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(entries, [])
 
     def test_generated_sources_that_do_not_exist_are_skipped(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             build_dir.mkdir()
             entries = parse_make_dry_run(
@@ -250,9 +221,7 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(entries, [])
 
     def test_ccache_wrapper_is_treated_as_compiler(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             build_dir.mkdir()
             entries = parse_make_dry_run(
@@ -261,9 +230,7 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(entries[0]["arguments"][0], "g++")
 
     def test_duplicate_commands_are_deduplicated(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             build_dir.mkdir()
             entries = parse_make_dry_run(
@@ -272,9 +239,7 @@ class TestParseMakeDryRun(unittest.TestCase):
 
     def test_trailing_shell_operators_are_stripped(self):
         # make 干跑日志里编译命令后可能跟 &&/; 等 shell 控制符，不能进 argv。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             build_dir.mkdir()
             entries = parse_make_dry_run(
@@ -282,9 +247,7 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(entries[0]["arguments"], ["g++", "-c", "../src/a.cpp"])
 
     def test_shell_redirection_is_stripped(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             build_dir.mkdir()
             entries = parse_make_dry_run(
@@ -292,9 +255,7 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(entries[0]["arguments"], ["g++", "-c", "../src/a.cpp"])
 
     def test_recipe_prefixes_are_stripped(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             build_dir.mkdir()
             entries = parse_make_dry_run(
@@ -302,9 +263,7 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(entries[0]["arguments"], ["g++", "-c", "../src/a.cpp"])
 
     def test_relative_source_can_resolve_against_project_root(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             build_dir = root / "build"
             build_dir.mkdir()
             entries = parse_make_dry_run(
@@ -312,7 +271,6 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(Path(entries[0]["file"]),
                          (root / "src" / "a.cpp").resolve())
-
 
 class TestStaleness(unittest.TestCase):
     """编译数据库与项目文件的新鲜度比对。"""
@@ -388,8 +346,6 @@ class TestStaleness(unittest.TestCase):
         self.assertIn(str(db), message)
         self.assertIn("项目文件", message)
 
-
-
 class TestRecipeTokenizationPlatform(unittest.TestCase):
     """make -n recipe 分词按平台规则（bug-hunt task-18，Windows 反斜杠吃字符）。"""
 
@@ -434,7 +390,6 @@ class TestRecipeTokenizationPlatform(unittest.TestCase):
         self.assertEqual(_compile_command_tokens(tokens),
                          ["g++", "-c", "a.cpp"])
 
-
 class TestCompileDbBom(unittest.TestCase):
     """Windows 工具可能给 compile_commands.json 加 UTF-8 BOM（bug-hunt task-18）。"""
 
@@ -462,7 +417,6 @@ class TestCompileDbBom(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
 
 class TestCommandFormQuoting(unittest.TestCase):
     """command 字段含引号/空格时不能按 str.split() 拆坏（bug-hunt 2026-11-21）。"""
@@ -500,7 +454,6 @@ class TestCommandFormQuoting(unittest.TestCase):
                 "command": 'g++ -I"include dir" -c src/a.cpp',
             }]), encoding="utf-8")
             self.assertEqual(validate_compile_db(path), [])
-
 
 class TestMissingArgumentsUnsupported(unittest.TestCase):
     """缺少 command/arguments 的数据库条目按结构问题报出（bug-hunt 2026-11-21）。"""

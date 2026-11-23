@@ -8,12 +8,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from cxx_tools.common import paths
 from cxx_tools.common.paths import (EXECUTABLE_BITS, display_path,
@@ -73,7 +67,6 @@ class TestPaths(unittest.TestCase):
             # POSIX 上反斜杠是合法文件名字符，不能当绝对路径。
             self.assertFalse(paths.is_absolute_path("\\rooted"))
             self.assertTrue(paths.is_absolute_path("/rooted"))
-
 
 
 class TestPathHelpers(unittest.TestCase):
@@ -168,7 +161,6 @@ class TestPathHelpers(unittest.TestCase):
             exe.write_text("fake\n", encoding="utf-8")
             exe.chmod(0o755)
             self.assertEqual(find_executable(root, "demo"), exe.resolve())
-
 
 
 if __name__ == "__main__":

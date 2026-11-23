@@ -9,16 +9,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
+from tests.support.bootstrap import subprocess_env
 
-from tests.support.bootstrap import setup, subprocess_env
-
-setup()
-
+from tests.support.audit.cli_flow import read_summary
 from tests.support.audit.fakes import write_fake_tool
 from tests.support.audit.project import prepare_project, write_text
+from tests.support.audit.project import temp_project
 
 BODY = """
 [project]
@@ -46,14 +42,11 @@ dirs = ["src"]
 report = "reports/cpd.txt"
 """
 
-
 class TestAuditFlow(unittest.TestCase):
     """core happy path：all 全流程退出码 0。"""
 
     def test_all_checks_pass_returns_zero_and_writes_reports(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "audit.toml", BODY)
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -67,14 +60,12 @@ class TestAuditFlow(unittest.TestCase):
                 stderr=subprocess.PIPE, text=True)
             stdout, stderr = proc.communicate(timeout=60)
             self.assertEqual(proc.returncode, 0, stderr)
-            summary = json.loads(
-                (root / "reports" / "summary.json").read_text(encoding="utf-8"))
+            summary = read_summary(root)
             self.assertTrue(summary["ok"])
             self.assertTrue((root / "reports" / "compat.txt").is_file())
             self.assertTrue((root / "reports" / "cpd.txt").is_file())
             self.assertNotIn("Traceback", stderr)
             self.assertTrue(stdout.strip())
-
 
 if __name__ == "__main__":
     unittest.main()

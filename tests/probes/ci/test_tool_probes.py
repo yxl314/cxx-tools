@@ -4,13 +4,6 @@
 from pathlib import Path
 import sys
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from tests.support.probe_factory import compiledb_argv, register
 

@@ -8,30 +8,17 @@ import sys
 import tempfile
 import unittest
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from tests.support.pkg.fs import write_text
+
+from tests.support.pkg.formats_case import FormatTestCase
 
 from cxx_tools.pkg.formats.context import PackageContext
 from cxx_tools.pkg.formats.run import write_run
 
-
-class TestRun(unittest.TestCase):
+class TestRun(FormatTestCase):
     """write_run 生成的脚本头与载荷。"""
 
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-run-")
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.stage = os.path.join(self.tmp, "stage")
-        os.makedirs(os.path.join(self.stage, "opt", "demo"))
-        write_text(os.path.join(self.stage, "opt", "demo", "app"), "app\n")
-        self.out = os.path.join(self.tmp, "dist")
-        os.makedirs(self.out)
+    prefix = "cxx-pkg-run-"
 
     def _context(self):
         """构造打包上下文。"""
@@ -60,7 +47,6 @@ class TestRun(unittest.TestCase):
         output = write_run(self._context())
         self.assertEqual("demo-1.0.0-x86_64.run",
                          os.path.basename(output))
-
 
 if __name__ == "__main__":
     unittest.main()

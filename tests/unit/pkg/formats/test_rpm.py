@@ -8,36 +8,22 @@ import sys
 import tempfile
 import unittest
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from tests.support.pkg.fake_command import (tool, use_fake_toolchain,
                                         write_rpm_effect)
 from tests.support.pkg.fs import ensure_parent, write_text
+
+from tests.support.pkg.formats_case import FormatTestCase
 
 from cxx_tools.pkg import ConfigError, PackError
 from cxx_tools.pkg.formats.context import PackageContext
 from cxx_tools.pkg.formats.rpm import RPM_SUMMARY_LIMIT, write_rpm
 
-
-class TestRpm(unittest.TestCase):
+class TestRpm(FormatTestCase):
     """rpm 产物与 spec 的 %files 契约。"""
 
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-rpm-")
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.stage = os.path.join(self.tmp, "stage")
-        os.makedirs(os.path.join(self.stage, "opt", "demo"))
-        write_text(os.path.join(self.stage, "opt", "demo", "app"), "app\n")
-        self.work = os.path.join(self.tmp, "work")
-        os.makedirs(self.work)
-        self.out = os.path.join(self.tmp, "dist")
-        os.makedirs(self.out)
-        self.chain = use_fake_toolchain(self, self.tmp)
+    prefix = "cxx-pkg-rpm-"
+    with_work = True
+    with_chain = True
 
     def _context(self, extra_paths=None, **kwargs):
         """构造打包上下文。"""
@@ -59,12 +45,6 @@ class TestRpm(unittest.TestCase):
         path = os.path.join(self.work, "rpmbuild", "SPECS", "demo.spec")
         with open(path, "r", encoding="utf-8") as stream:
             return stream.read()
-
-    def _restrict_path_to_fake_bin(self):
-        """把 PATH 收窄到假 bin 目录，用于模拟工具缺失。"""
-        old_path = os.environ.get("PATH", "")
-        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
-        os.environ["PATH"] = self.chain.bin.bindir
 
     def test_write_rpm_creates_package_and_spec(self):
         """调用 rpmbuild 产出包，spec 含公开元数据。"""
@@ -179,11 +159,10 @@ class TestRpm(unittest.TestCase):
 
     def test_write_rpm_missing_tool_raises_config_error(self):
         """缺 rpmbuild 时报配置错误。"""
-        self._restrict_path_to_fake_bin()
+        self.restrict_path_to_fake_bin()
         self.chain.bin.remove("rpmbuild")
         with self.assertRaises(ConfigError):
             write_rpm(self._context())
-
 
 if __name__ == "__main__":
     unittest.main()

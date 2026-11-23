@@ -12,8 +12,8 @@
     "audit"
    ],
    "same_module": true,
-   "containment": 0.3426,
-   "shared_grams": 235
+   "containment": 0.3445,
+   "shared_grams": 237
   },
   {
    "a": "src/cxx_tools/audit/checks/ubsan.py",
@@ -22,8 +22,8 @@
     "audit"
    ],
    "same_module": true,
-   "containment": 0.3119,
-   "shared_grams": 213
+   "containment": 0.3139,
+   "shared_grams": 215
   },
   {
    "a": "src/cxx_tools/audit/checks/asan.py",
@@ -32,8 +32,8 @@
     "audit"
    ],
    "same_module": true,
-   "containment": 0.2826,
-   "shared_grams": 193
+   "containment": 0.2847,
+   "shared_grams": 195
   },
   {
    "a": "src/cxx_tools/audit/config/parse.py",

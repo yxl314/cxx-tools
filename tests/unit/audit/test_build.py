@@ -10,19 +10,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.audit.build import Builder, target_names
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.process import CommandResult
 from cxx_tools.audit.toolchain import make_executable
 from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import temp_project
 
 OK = CommandResult([], 0, "", "", 0.0)
 
@@ -80,7 +73,6 @@ output = "artifacts/ubsan-demo"
 checks = ["undefined", "integer"]
 """
 
-
 QMAKE_TIDY = """
 [project]
 name = "qmake-demo"
@@ -125,21 +117,17 @@ enabled = false
 enabled = false
 """
 
-
 def _touch_executable(path):
     """写一个可执行的假产物。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("fake-binary\n", encoding="utf-8")
     path.chmod(0o755)
 
-
 class TestBuild(unittest.TestCase):
     """Builder 公开方法与 target 解析。"""
 
     def test_builder_build_asan_copies_output(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             _touch_executable(root / "build/asan/demo")
             cfg = load_config_text(root, CMAKE)
             with mock.patch("cxx_tools.audit.build.run_command", return_value=OK):
@@ -151,9 +139,7 @@ class TestBuild(unittest.TestCase):
                 self.assertTrue(output.stat().st_mode & 0o111)
 
     def test_builder_build_ubsan_copies_output_and_passes_sanitizer_flags(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             _touch_executable(root / "build/ubsan/demo")
             cfg = load_config_text(root, UBSAN)
             commands = []
@@ -179,9 +165,7 @@ class TestBuild(unittest.TestCase):
             for item in configure))
 
     def test_builder_build_asan_project_root_dir_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(
                 root, CMAKE.replace('build_dir = "build/asan"',
                                     'build_dir = "."'))
@@ -191,9 +175,7 @@ class TestBuild(unittest.TestCase):
                     Builder(cfg).build_asan()
 
     def test_builder_build_asan_outside_root_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(
                 root, CMAKE.replace('build_dir = "build/asan"',
                                     'build_dir = "../outside"'))
@@ -203,16 +185,12 @@ class TestBuild(unittest.TestCase):
                     Builder(cfg).build_asan()
 
     def test_target_names_uses_project_target_when_targets_empty(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE)
             self.assertEqual(target_names(cfg, cfg.asan), ["demo"])
 
     def test_target_names_missing_target_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE)
             empty = dataclasses.replace(
                 cfg, project=dataclasses.replace(cfg.project, target=""))
@@ -220,18 +198,14 @@ class TestBuild(unittest.TestCase):
                 target_names(empty, empty.asan)
 
     def test_builder_ensure_compile_commands_explicit_missing_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE)
             with self.assertRaises(BuildError):
                 Builder(cfg).ensure_compile_commands()
 
     def test_ensure_compile_commands_explicit_rejects_mojibake_db(self):
         # #2：显式数据库也要健全性校验，坏编码给出可操作提示。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             entry = [{
                 "directory": str(root),
                 "file": str(root / "src" / "a.cpp"),
@@ -247,9 +221,7 @@ class TestBuild(unittest.TestCase):
         self.assertIn("非 ASCII", message)
 
     def test_ensure_compile_commands_explicit_rejects_missing_include(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             entry = [{
                 "directory": str(root),
                 "file": str(root / "src" / "a.cpp"),
@@ -263,9 +235,7 @@ class TestBuild(unittest.TestCase):
         self.assertIn("-I/-isystem 目录不存在", str(context.exception))
 
     def test_ensure_compile_commands_explicit_rejects_missing_entry_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             entry = [{
                 "directory": str(root),
                 "file": str(root / "missing.cpp"),
@@ -280,9 +250,7 @@ class TestBuild(unittest.TestCase):
 
     def test_ensure_compile_commands_cmake_bad_db_falls_back_to_make_log(self):
         # #2：cmake 导出的数据库校验失败时，自己按 UTF-8 解析 make -n 日志。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
             build_dir = root / "build" / "audit"
             source = (root / "src" / "a.cpp").resolve()
@@ -320,9 +288,7 @@ class TestBuild(unittest.TestCase):
                             for note in builder.compile_db_notes))
 
     def test_ensure_compile_commands_cmake_bad_db_and_fallback_fail_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
             build_dir = root / "build" / "audit"
 
@@ -347,9 +313,7 @@ class TestBuild(unittest.TestCase):
 
     def test_ensure_compile_commands_qmake_bad_compiledb_falls_back(self):
         # #2：compiledb 在非 ASCII 路径上写出乱码数据库时回退到原生解析。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(root, QMAKE_TIDY)
             build_dir = root / "build" / "audit"
@@ -392,9 +356,7 @@ class TestBuild(unittest.TestCase):
 
     def test_ensure_compile_commands_reuses_fresh_existing_db(self):
         # #8：自动生成路径下，与项目文件同步的既有数据库直接复用。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
             build_dir = root / "build" / "audit"
             build_dir.mkdir(parents=True)
@@ -412,9 +374,7 @@ class TestBuild(unittest.TestCase):
 
     def test_ensure_compile_commands_stale_db_is_regenerated_with_warning(self):
         # #8：过期数据库在默认 warn 策略下输出显著 WARNING 并重新生成。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
             build_dir = root / "build" / "audit"
             build_dir.mkdir(parents=True)
@@ -443,9 +403,7 @@ class TestBuild(unittest.TestCase):
         self.assertTrue(any("重新生成" in note for note in notes))
 
     def test_ensure_compile_commands_regenerate_policy_ignores_fresh_db(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
             cfg = dataclasses.replace(
                 cfg, tidy=dataclasses.replace(
@@ -474,9 +432,7 @@ class TestBuild(unittest.TestCase):
         self.assertTrue(any("regenerate" in note for note in notes))
 
     def test_ensure_compile_commands_ignore_policy_reuses_stale_db(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
             cfg = dataclasses.replace(
                 cfg, tidy=dataclasses.replace(
@@ -497,9 +453,7 @@ class TestBuild(unittest.TestCase):
         self.assertFalse(any(note.startswith("WARNING") for note in notes))
 
     def test_ensure_compile_commands_explicit_stale_db_warns(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             entry = [{
                 "directory": str(root),
                 "file": str(root / "src" / "a.cpp"),
@@ -519,9 +473,7 @@ class TestBuild(unittest.TestCase):
         self.assertTrue(any("不会自动重写" in note for note in notes))
 
     def test_builder_ensure_compile_commands_cmake_returns_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
 
             def fake_run(command, **kwargs):
@@ -540,9 +492,7 @@ class TestBuild(unittest.TestCase):
 
     def test_builder_build_debug_qmake_passes_target_variable(self):
         # qmake 命令行里的 TARGET=/QMAKE_CXX= 是 qmake 的对外调用契约。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(root, QMAKE)
             # Windows 上 make 名由 host.default_make() 决定（mingw32-make/
@@ -565,9 +515,7 @@ class TestBuild(unittest.TestCase):
             self.assertTrue(any("QMAKE_CXX=clang++" in cmd for cmd in commands))
 
     def test_builder_ensure_compile_commands_qmake_without_tools_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(
                 root, QMAKE.replace("[tidy]\nenabled = false\n",
@@ -579,9 +527,7 @@ class TestBuild(unittest.TestCase):
 
     def test_builder_build_asan_passes_configured_compiler(self):
         # cmake 命令行里的 -DCMAKE_CXX_COMPILER= 是 cmake 的对外调用契约。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             _touch_executable(root / "build/asan/demo")
             cfg = load_config_text(root, CMAKE)
             commands = []
@@ -597,11 +543,8 @@ class TestBuild(unittest.TestCase):
         self.assertTrue(any("-DCMAKE_CXX_COMPILER=clang++" in cmd
                             for cmd in commands))
 
-
     def test_ensure_compile_commands_cmake_configure_failure_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
             with mock.patch("cxx_tools.audit.build.run_command",
                             return_value=CommandResult(["cmake"], 1, "", "e", 0.0)):
@@ -609,18 +552,14 @@ class TestBuild(unittest.TestCase):
                     Builder(cfg).ensure_compile_commands()
 
     def test_ensure_compile_commands_cmake_missing_db_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
             with mock.patch("cxx_tools.audit.build.run_command", return_value=OK):
                 with self.assertRaises(BuildError):
                     Builder(cfg).ensure_compile_commands()
 
     def test_ensure_compile_commands_unsupported_system_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
             broken = dataclasses.replace(
                 cfg, project=dataclasses.replace(cfg.project,
@@ -629,9 +568,7 @@ class TestBuild(unittest.TestCase):
                 Builder(broken).ensure_compile_commands()
 
     def test_ensure_compile_commands_qmake_configure_failure_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(root, QMAKE_TIDY)
             with mock.patch("cxx_tools.audit.build.run_command",
@@ -640,9 +577,7 @@ class TestBuild(unittest.TestCase):
                     Builder(cfg).ensure_compile_commands()
 
     def test_ensure_compile_commands_qmake_bear_success_removes_stale_db(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             build_dir = root / "build/audit"
             build_dir.mkdir(parents=True)
@@ -663,9 +598,7 @@ class TestBuild(unittest.TestCase):
             self.assertEqual(path, build_dir / "compile_commands.json")
 
     def test_ensure_compile_commands_qmake_compiledb_fallback_succeeds(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             build_dir = root / "build/audit"
             cfg = load_config_text(root, QMAKE_TIDY)
@@ -689,9 +622,7 @@ class TestBuild(unittest.TestCase):
             self.assertEqual(path, build_dir / "compile_commands.json")
 
     def test_ensure_compile_commands_qmake_bear_only_succeeds(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             build_dir = root / "build/audit"
             cfg = load_config_text(root, QMAKE_TIDY)
@@ -710,9 +641,7 @@ class TestBuild(unittest.TestCase):
             self.assertEqual(path, build_dir / "compile_commands.json")
 
     def test_ensure_compile_commands_qmake_generators_fail_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             build_dir = root / "build/audit"
             cfg = load_config_text(root, QMAKE_TIDY)
@@ -733,9 +662,7 @@ class TestBuild(unittest.TestCase):
 
     def test_ensure_compile_commands_cmake_passes_configure_args(self):
         # 自动生成编译数据库时，project.configure_args 追加到 cmake configure。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(
                 root,
                 CMAKE_GENERATE_DB.replace(
@@ -761,9 +688,7 @@ class TestBuild(unittest.TestCase):
 
     def test_ensure_compile_commands_qmake_passes_configure_args(self):
         # qmake PCH 冲突的推荐解法：-after CONFIG-=precompile_header 原样透传。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             build_dir = root / "build/audit"
             cfg = load_config_text(
@@ -793,7 +718,6 @@ class TestBuild(unittest.TestCase):
         configure = next(cmd for cmd in commands if cmd[0] == "qmake")
         self.assertIn("-after", configure)
         self.assertIn("CONFIG-=precompile_header", configure)
-
 
 if __name__ == "__main__":
     unittest.main()

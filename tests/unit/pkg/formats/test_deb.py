@@ -8,36 +8,22 @@ import sys
 import tempfile
 import unittest
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from tests.support.pkg.fake_command import (any_tool, use_fake_toolchain,
                                         write_deb_effect)
 from tests.support.pkg.fs import write_text
+
+from tests.support.pkg.formats_case import FormatTestCase
 
 from cxx_tools.pkg import ConfigError
 from cxx_tools.pkg.formats.context import PackageContext
 from cxx_tools.pkg.formats.deb import write_deb
 
-
-class TestDeb(unittest.TestCase):
+class TestDeb(FormatTestCase):
     """deb 产物与 control 文件（对外 Deb822 契约）。"""
 
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-deb-")
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.stage = os.path.join(self.tmp, "stage")
-        os.makedirs(os.path.join(self.stage, "opt", "demo"))
-        write_text(os.path.join(self.stage, "opt", "demo", "app"), "app\n")
-        self.work = os.path.join(self.tmp, "work")
-        os.makedirs(self.work)
-        self.out = os.path.join(self.tmp, "dist")
-        os.makedirs(self.out)
-        self.chain = use_fake_toolchain(self, self.tmp)
+    prefix = "cxx-pkg-deb-"
+    with_work = True
+    with_chain = True
 
     def _context(self, description="", depends="", maintainer="unknown"):
         """构造打包上下文。"""
@@ -46,12 +32,6 @@ class TestDeb(unittest.TestCase):
                               ("x86_64", "amd64", "x86_64"),
                               depends=depends, description=description,
                               maintainer=maintainer)
-
-    def _restrict_path_to_fake_bin(self):
-        """把 PATH 收窄到假 bin 目录，用于模拟工具缺失。"""
-        old_path = os.environ.get("PATH", "")
-        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
-        os.environ["PATH"] = self.chain.bin.bindir
 
     def test_write_deb_creates_package_and_control(self):
         """调用 dpkg-deb 产出包，control 含公开元数据字段。"""
@@ -154,20 +134,18 @@ class TestDeb(unittest.TestCase):
 
     def test_write_deb_missing_tool_raises_config_error(self):
         """缺 dpkg-deb 时报配置错误。"""
-        self._restrict_path_to_fake_bin()
+        self.restrict_path_to_fake_bin()
         self.chain.bin.remove("dpkg-deb")
         with self.assertRaises(ConfigError):
             write_deb(self._context())
 
-
     def test_write_deb_without_fakeroot_calls_dpkg_directly(self):
         """机器没有 fakeroot 时直接调用 dpkg-deb 并产出包文件。"""
-        self._restrict_path_to_fake_bin()
+        self.restrict_path_to_fake_bin()
         self.chain.runner.expect(any_tool("dpkg-deb"),
                                  effect=write_deb_effect())
         output = write_deb(self._context())
         self.assertTrue(os.path.isfile(output))
-
 
 if __name__ == "__main__":
     unittest.main()

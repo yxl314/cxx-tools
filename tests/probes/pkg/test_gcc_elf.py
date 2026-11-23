@@ -8,12 +8,6 @@ import sys
 import tempfile
 import unittest
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from tests.support.pkg.platform import posix_only
 from tests.support.requirements import needs_tool

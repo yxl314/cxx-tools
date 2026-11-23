@@ -8,12 +8,6 @@ import sys
 import tempfile
 import unittest
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from tests.support.pkg.fake_collector import StubCollector
 from tests.support.pkg.fake_command import use_fake_toolchain, write_windeployqt_effect
@@ -39,6 +33,24 @@ class TestDeployer(unittest.TestCase):
         """写一份配置并加载。"""
         return Config(write_text(os.path.join(self.tmp, "cxx_pkg.toml"),
                                  '[project]\nname= "demo"\n' + text))
+
+    def _expect_windeployqt(self, create_plugin, gui):
+        """准备假 windeployqt 并登记期望，返回其可执行文件路径。
+
+        Args:
+            create_plugin (bool): 是否写出 Qt 插件。
+            gui (bool): 是否写 Qt GUI 依赖。
+
+        Returns:
+            str: windeployqt 假工具路径。
+        """
+        path = os.path.join(self.tmp, "windeployqt.exe")
+        write_text(path, "placeholder\n")
+        self.chain.runner.expect(
+            lambda call: "windeployqt" in os.path.basename(call.command[0]),
+            effect=write_windeployqt_effect(create_plugin=create_plugin,
+                                           gui=gui))
+        return path
 
     def _app_dir(self):
         """创建应用目录并返回路径。"""

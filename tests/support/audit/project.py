@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """测试用临时工程与配置文本构造（非替身，供单元/集成共用）。"""
 
+import contextlib
 from pathlib import Path
+import tempfile
 
 from cxx_tools.audit.config.parse import load_config
 
@@ -46,3 +48,19 @@ def prepare_project(root: Path) -> Path:
     write_text(root / "src" / "a.cpp", "int main() { return 0; }\n")
     write_text(root / "CMakeLists.txt", "project(demo CXX)\n")
     return root
+
+
+@contextlib.contextmanager
+def temp_project():
+    """临时目录 + 最小工程 fixture 的上下文管理器。
+
+    用例只写 ``with temp_project() as root:``，不再重复三段式启动样板；
+    退出时自动清理临时目录。
+
+    Yields:
+        Path: 已准备好的最小项目根目录。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        prepare_project(root)
+        yield root

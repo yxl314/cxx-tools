@@ -5,15 +5,12 @@
 解析、文件解码（BOM/编码）、严格表语义与解析器内容护栏。
 """
 
+from tests.support.bootstrap import PROJECT_ROOT
 import hashlib
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
 
 # 解析器内容护栏：解析器是单仓唯一实现，任何改动都必须同步更新此常量。
 TOML_PARSER_SHA256 = (
@@ -21,14 +18,9 @@ TOML_PARSER_SHA256 = (
 TOML_PARSER_PATH = (Path(PROJECT_ROOT) / "src" / "cxx_tools" / "common"
                     / "toml.py")
 
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.common.toml import TomlError, load_file, loads
 
 EXAMPLES_DIR = Path(PROJECT_ROOT) / "examples" / "audit"
-
 
 class TestLoads(unittest.TestCase):
     """TOML 文本解析。"""
@@ -195,14 +187,12 @@ class TestLoads(unittest.TestCase):
         with self.assertRaises(TomlError):
             loads(text)
 
-
     def test_brackets_inside_strings_are_not_structural(self):
         data = loads(
             'array = ["[", "]", "x, y"]\n'
             'table = { key = "[not a bracket]" }\n')
         self.assertEqual(data["array"], ["[", "]", "x, y"])
         self.assertEqual(data["table"], {"key": "[not a bracket]"})
-
 
 class TestLoadFile(unittest.TestCase):
     """文件读取、BOM 与编码处理。"""
@@ -241,7 +231,6 @@ class TestLoadFile(unittest.TestCase):
                 data = load_file(path)
                 self.assertIsInstance(data, dict)
 
-
     def test_load_file_with_bom_and_invalid_toml_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "bad.toml"
@@ -273,7 +262,6 @@ class TestStrictTableSemantics(unittest.TestCase):
     def test_subtable_before_parent_table_is_allowed(self):
         data = loads("[a.b]\nx = 1\n[a]\ny = 2\n")
         self.assertEqual(data, {"a": {"b": {"x": 1}, "y": 2}})
-
 
     def test_duplicate_table_header_reports_message_and_line(self):
         with self.assertRaises(TomlError) as ctx:
@@ -321,7 +309,6 @@ class TestParserHashGuard(unittest.TestCase):
         head = content[:2048].decode("utf-8", "replace")
         self.assertIn("单仓唯一实现", head)
         self.assertIn("哈希常量", head)
-
 
 if __name__ == "__main__":
     unittest.main()

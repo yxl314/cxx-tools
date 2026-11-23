@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """POSIX 薄壳 check.sh 的探针：需要真实 sh，工具缺失时 blocked 失败。"""
 
+from tests.support.bootstrap import PROJECT_ROOT
 from pathlib import Path
 import os
 import shutil
@@ -9,16 +10,8 @@ import sys
 import tempfile
 import unittest
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from tests.support.ci.fakes import FakeTool
 from tests.support.requirements import needs_tool
-
 
 class TestCheckSh(unittest.TestCase):
     """check.sh 在真实 POSIX shell 下能从其它目录定位项目根。"""
@@ -48,7 +41,6 @@ class TestCheckSh(unittest.TestCase):
             _stdout, stderr = process.communicate(timeout=60)
         self.assertEqual(process.returncode, 0,
                          (stderr or b"").decode("utf-8", "replace"))
-
 
 if __name__ == "__main__":
     unittest.main()

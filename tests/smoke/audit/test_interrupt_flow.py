@@ -10,16 +10,11 @@ import time
 import unittest
 from pathlib import Path
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup, subprocess_env
-
-setup()
+from tests.support.bootstrap import subprocess_env
 
 from tests.support.audit.fakes import write_fake_python_tool
 from tests.support.audit.project import prepare_project, write_text
+from tests.support.audit.project import temp_project
 
 BODY = """
 [project]
@@ -43,16 +38,13 @@ dirs = ["src"]
 report = "reports/cpd.txt"
 """
 
-
 @unittest.skipIf(os.name == "nt",
                  "Windows 没有 POSIX 的进程内 SIGINT 语义，中断由控制台事件处理")
 class TestInterruptFlow(unittest.TestCase):
     """收到 SIGINT 时打印一行提示并退出 130。"""
 
     def test_python_dash_m_exits_130_on_sigint(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "audit.toml", BODY)
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -82,7 +74,6 @@ class TestInterruptFlow(unittest.TestCase):
         self.assertEqual(proc.returncode, 130)
         self.assertIn("[cxx-audit] interrupted", stdout)
         self.assertNotIn("Traceback", stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

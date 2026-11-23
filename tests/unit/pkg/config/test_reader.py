@@ -11,12 +11,6 @@ import tempfile
 import unittest
 import unittest.mock as mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from tests.support.pkg.fs import write_bytes, write_text
 

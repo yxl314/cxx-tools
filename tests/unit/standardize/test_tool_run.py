@@ -6,12 +6,6 @@ import sys
 import unittest
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from cxx_tools.standardize import tool_run
 from tests.support.ci.fakes import FakeProcess

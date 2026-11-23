@@ -6,13 +6,6 @@ import sys
 import unittest
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[2])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from tests.support.quality_gate import REPO_ROOT, load_tool
 from tests.support.requirements import needs_tool
@@ -30,6 +23,8 @@ def _cpd(tokens, cross_pairs=()):
             "pairs": [{"modules": modules, "blocks": 1, "tokens": value}
                       for modules, value in cross_pairs],
         },
+        "tests_min50": {"tokens": tokens.get("tests50", tokens["tests"]),
+                        "blocks": 0},
         "tests_min80": {"tokens": tokens["tests"], "blocks": 0},
     }
 
@@ -66,7 +61,7 @@ class TestDupPolicy(unittest.TestCase):
     def test_baseline_passes(self):
         """当前仓库的测得值应全部通过。"""
         report = self.evaluate(
-            _cpd({"src": 120, "tests": 2000},
+            _cpd({"src": 120, "tests": 900, "tests50": 5000},
                  [("audit + common", 77), ("ci + standardize", 31)]),
             _semantic())
         self.assertTrue(all(check["ok"] for check in report["checks"]))
@@ -101,8 +96,14 @@ class TestDupPolicy(unittest.TestCase):
 
     def test_tests_tokens_over_limit_fails(self):
         """tests min=80 超过阈值失败。"""
-        report = self.evaluate(_cpd({"src": 0, "tests": 2501}), _semantic())
+        report = self.evaluate(_cpd({"src": 0, "tests": 1201}), _semantic())
         self.assertFalse(self.checks(report)["tests_min80_tokens"]["ok"])
+
+    def test_tests_min50_over_limit_fails(self):
+        """tests min=50 超过 6,000 token 失败。"""
+        report = self.evaluate(
+            _cpd({"src": 0, "tests": 0, "tests50": 6001}), _semantic())
+        self.assertFalse(self.checks(report)["tests_min50_tokens"]["ok"])
 
     def test_unregistered_callable_group_fails(self):
         """未登记的跨模块同构可调用体失败。"""

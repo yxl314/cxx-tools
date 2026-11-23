@@ -9,12 +9,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from cxx_tools.standardize import compile_commands
 from tests.support.ci.fakes import FakeTool, FakeWindowsHost
@@ -35,6 +29,39 @@ class TestCompileCommands(unittest.TestCase):
         path.write_text(json.dumps(entries), encoding="utf-8")
         return str(self.root)
 
+    def _prepare_tidy(self, directory):
+        """以 POSIX 宿主身份准备 tidy 数据库。
+
+        Args:
+            directory (str): 已有 compile_commands.json 的目录。
+
+        Returns:
+            str: prepare_tidy_compile_commands 的结果。
+        """
+        with FakeWindowsHost(compile_commands.host, False):
+            return compile_commands.prepare_tidy_compile_commands(directory)
+
+    def _read_tidy_entry(self, result):
+        """读取生成的 tidy 数据库首个 entry。
+
+        Args:
+            result (str): 数据库目录。
+
+        Returns:
+            dict: 首个 compile_commands 条目。
+        """
+        path = Path(result) / "compile_commands.json"
+        return json.loads(path.read_text(encoding="utf-8"))[0]
+
+    def _qmake_compiledb_cfg(self):
+        """准备 qmake + compiledb 假工具工程，返回 (build 目录, 配置)。"""
+        build, cfg = self._qmake_compiledb_cfg()
+
+    def _makefile_project(self):
+        """准备带 Makefile 的已有构建目录与 make 假工具，返回 (build, make)。"""
+        build, make = self._makefile_project()
+        return build, make
+
     def test_prepare_tidy_compile_commands_strips_gcc_only_args_on_posix(self):
         # 清洗平台无关：POSIX 上也要剔除 clang 不认的 GCC 专有参数。
         directory = self._write_database([{
@@ -43,12 +70,9 @@ class TestCompileCommands(unittest.TestCase):
             "arguments": ["g++", "-c", "-fno-keep-inline-dllexport",
                           "a.cpp"],
         }])
-        with FakeWindowsHost(compile_commands.host, False):
-            result = compile_commands.prepare_tidy_compile_commands(directory)
+        result = self._prepare_tidy(directory)
         self.assertEqual(result, str(self.root / "clang-tidy-db"))
-        with open(str(Path(result) / "compile_commands.json"),
-                  encoding="utf-8") as stream:
-            entry = json.load(stream)[0]
+        entry = self._read_tidy_entry(result)
         self.assertEqual(entry["arguments"], ["g++", "-c", "a.cpp"])
 
     def test_prepare_tidy_compile_commands_keeps_clean_database_in_place(self):
@@ -57,8 +81,7 @@ class TestCompileCommands(unittest.TestCase):
             "file": str(self.root / "a.cpp"),
             "arguments": ["g++", "-c", "-O2", "a.cpp"],
         }])
-        with FakeWindowsHost(compile_commands.host, False):
-            result = compile_commands.prepare_tidy_compile_commands(directory)
+        result = self._prepare_tidy(directory)
         self.assertEqual(result, directory)
         self.assertFalse((self.root / "clang-tidy-db").exists())
 
@@ -72,12 +95,9 @@ class TestCompileCommands(unittest.TestCase):
             "arguments": ["g++", "-c", "-include", "myapp", "-o", "main.o",
                           "main.cpp"],
         }])
-        with FakeWindowsHost(compile_commands.host, False):
-            result = compile_commands.prepare_tidy_compile_commands(directory)
+        result = self._prepare_tidy(directory)
         self.assertEqual(result, str(self.root / "clang-tidy-db"))
-        with open(str(Path(result) / "compile_commands.json"),
-                  encoding="utf-8") as stream:
-            entry = json.load(stream)[0]
+        entry = self._read_tidy_entry(result)
         self.assertEqual(entry["arguments"],
                          ["g++", "-c", "-o", "main.o", "main.cpp"])
 
@@ -89,11 +109,8 @@ class TestCompileCommands(unittest.TestCase):
             "file": str(self.root / "main.cpp"),
             "arguments": ["g++", "-c", "-include", "myapp", "main.cpp"],
         }])
-        with FakeWindowsHost(compile_commands.host, False):
-            result = compile_commands.prepare_tidy_compile_commands(directory)
-        with open(str(Path(result) / "compile_commands.json"),
-                  encoding="utf-8") as stream:
-            entry = json.load(stream)[0]
+        result = self._prepare_tidy(directory)
+        entry = self._read_tidy_entry(result)
         self.assertEqual(entry["arguments"], ["g++", "-c", "main.cpp"])
 
     def test_prepare_tidy_compile_commands_keeps_real_header_include(self):
@@ -106,8 +123,7 @@ class TestCompileCommands(unittest.TestCase):
             "arguments": ["g++", "-c", "-include", "config.h",
                           "-include", "QtCore/qglobal.h", "main.cpp"],
         }])
-        with FakeWindowsHost(compile_commands.host, False):
-            result = compile_commands.prepare_tidy_compile_commands(directory)
+        result = self._prepare_tidy(directory)
         self.assertEqual(result, directory)
         self.assertFalse((self.root / "clang-tidy-db").exists())
 
@@ -122,9 +138,7 @@ class TestCompileCommands(unittest.TestCase):
         with FakeWindowsHost(compile_commands.host, False):
             result = compile_commands.prepare_tidy_compile_commands(
                 str(self.root))
-        with open(str(Path(result) / "compile_commands.json"),
-                  encoding="utf-8") as stream:
-            entry = json.load(stream)[0]
+        entry = self._read_tidy_entry(result)
         self.assertEqual(entry["command"], "g++ -c -o main.o main.cpp")
 
     def test_prepare_tidy_compile_commands_windows_strips_gcc_only_args(self):
@@ -136,9 +150,7 @@ class TestCompileCommands(unittest.TestCase):
         }])
         with FakeWindowsHost(compile_commands.host, True):
             result = compile_commands.prepare_tidy_compile_commands(directory)
-        with open(str(Path(result) / "compile_commands.json"),
-                  encoding="utf-8") as stream:
-            entry = json.load(stream)[0]
+        entry = self._read_tidy_entry(result)
         self.assertEqual(entry["arguments"], ["g++", "-c", "-O2", "src/a.cpp"])
 
     def test_tidy_target_arguments_posix_is_empty(self):

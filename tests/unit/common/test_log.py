@@ -11,12 +11,6 @@ import contextlib
 
 from pathlib import Path
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.log import (close_log_file, configure, emit, log,

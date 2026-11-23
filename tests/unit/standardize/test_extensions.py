@@ -5,12 +5,6 @@ from pathlib import Path
 import sys
 import unittest
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from cxx_tools.standardize.extensions import BUILTIN_EXTENSIONS, is_header
 from cxx_tools.standardize.extensions.align_comments import transform as align_comments

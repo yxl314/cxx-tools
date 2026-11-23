@@ -72,7 +72,7 @@
 - [x] 统一重构：单一错误模型、去兼容层、check.py 去旧仓命名
 - [ ] C11 audit sanitizer 族公共基类
 - [ ] C12 pkg formats 归档流程统一
-- [ ] C13 tests 集成 fixture 与模块内碎片（后续棘轮，见 D 阶段记录）
+- [x] C13 tests 集成 fixture 与模块内碎片（tests min=50 纳入门禁）
 - [x] C14 compile_db / compile_commands 语义重叠评估（结论：契约不同，allowlist 登记）
 - [x] D 统一、门禁与质量优化（门禁/文档/打包）
 - [x] E 收尾（CPD 前后对比、旧仓归档说明）
@@ -131,7 +131,7 @@ rpmbuild 的 Linux 环境复验；Windows 用例在 Windows 环境复验。
 | `db90e62` | C11 运行型检查公共骨架（ASan/UBSan/Valgrind） |
 | `397b0d8` | C12 包输出路径统一；D1 `tools/quality.py dup/arch` 门禁 |
 | `d42692c` | preflight 可执行位用例改为 POSIX 专属（Windows 语义不同） |
-| 本提交 | D2/D3 文档统一、examples 与打包回归测试 |
+| 本提交 | C13 测试夹具收口与 tests min=50 门禁；D 阶段文档收尾 |
 
 D 阶段内容：
 
@@ -150,13 +150,17 @@ D 阶段内容：
 4. **examples 回归**：20 个样例配置全部可被内置 TOML 解析器读回，并断言关键
    顶层表（audit/[project]、ci 已知键集合、standardize/[standardize]、
    pkg/[project]+[package]）。
+5. **C13 测试夹具收口**：测试启动样板集中到 `tests` 包；临时工程（audit）、
+   包格式（pkg）、audit CLI 流程、编译数据库（standardize）、fs 链接等夹具
+   抽成基类/辅助函数。tests CPD min=50 从 15,846 降到 5,846 tok，min=80 从
+   2,427 降到 948 tok，两者均纳入 `tools/quality.py` 门禁。
 
 环境验证矩阵：
 
 | 环境 | 全量测试 | 说明 |
 | --- | --- | --- |
-| Linux 环境 | 1,542 例：0 error / 1 BLOCKED / 11 skip | BLOCKED 为 rpmbuild 探针（环境未安装）；skip 为 Windows-only 用例；CPD/语义/门禁与 wheel/sdist 安装均通过 |
-| Windows 10 环境 | 1,542 例：0 error / 1 BLOCKED / 63 skip | BLOCKED 为 pmd 探针（环境未安装，门禁 dup 需 pmd）；skip 为 POSIX-only 与 Windows-only 互补用例；arch 门禁通过 |
+| Linux 环境 | 1,543 例：0 error / 1 BLOCKED / 11 skip | BLOCKED 为 rpmbuild 探针（环境未安装）；skip 为 Windows-only 用例；CPD/语义/门禁与 wheel/sdist 安装均通过 |
+| Windows 10 环境 | 1,543 例：0 error / 1 BLOCKED / 63 skip | BLOCKED 为 pmd 探针（环境未安装，门禁 dup 需 pmd）；skip 为 POSIX-only 与 Windows-only 互补用例；arch 门禁通过 |
 
 BLOCKED 按仓库约定不算通过，需在装有对应工具的环境复验。
 
@@ -169,5 +173,5 @@ BLOCKED 按仓库约定不算通过，需在装有对应工具的环境复验。
   `cxx-tools` 分发器、`common` 单一基础设施层。
 - 信息边界：仓库内容、提交信息与文档不含测试环境标识或本机路径；验证记录只
   保留"Linux 环境 / Windows 10 环境"与结果计数。
-- 遗留项（后续迭代，不影响本目标）：C13（tests fixture 收口，把 CPD
-  tests min=50 纳入棘轮）；其余重复项已全部消除或 allowlist 登记。
+- 遗留项：无。重复度（CPD src min=80、跨模块 src、tests min=50/80）与
+  语义同构可调用体均已达标或按 allowlist 登记；C14 评估结论已记录。

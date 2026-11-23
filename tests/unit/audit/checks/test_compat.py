@@ -6,16 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.audit.checks.compat import check_file, run_compat
 from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import temp_project
 
 BASE = """
 [project]
@@ -37,14 +30,12 @@ rules = ["nested_class"]
 report = "reports/compat.txt"
 """
 
-
 def _check(text, rules=("nested_class",)):
     """对一段源码执行检查并返回命中列表。"""
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "a.cpp"
         source.write_text(text, encoding="utf-8")
         return check_file(source, list(rules))
-
 
 class TestCompat(unittest.TestCase):
     """兼容性规则检测与检查流程。"""
@@ -121,9 +112,7 @@ class TestCompat(unittest.TestCase):
         self.assertTrue(findings)
 
     def test_run_compat_violation_returns_failure_and_writes_report(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "src" / "a.cpp",
                        "class Outer {\n class Inner {};\n};\n")
             cfg = load_config_text(root, BASE)
@@ -132,38 +121,29 @@ class TestCompat(unittest.TestCase):
             self.assertTrue((root / "reports/compat.txt").is_file())
 
     def test_run_compat_clean_project_returns_ok(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BASE)
             self.assertTrue(run_compat(cfg).ok)
 
     def test_run_compat_empty_source_dir_returns_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             (root / "src" / "a.cpp").unlink()
             cfg = load_config_text(root, BASE)
             self.assertFalse(run_compat(cfg).ok)
 
     def test_run_compat_unknown_rule_returns_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(
                 root, BASE.replace('rules = ["nested_class"]',
                                    'enabled = false\nrules = ["typo_rule"]'))
             self.assertFalse(run_compat(cfg).ok)
 
     def test_run_compat_empty_rules_returns_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(
                 root, BASE.replace('rules = ["nested_class"]',
                                    'enabled = false\nrules = []'))
             self.assertFalse(run_compat(cfg).ok)
-
 
     def test_check_file_all_rules_enabled_reports_constructs(self):
         text = ("enum class Color { Red };\n"
@@ -181,7 +161,6 @@ class TestCompat(unittest.TestCase):
                          "variadic_template", "std_concurrency", "cxx11"):
             self.assertIn(expected, rules)
 
-
     def test_check_file_rule_guard_skips_disabled_rule(self):
         # 防御性守卫：门槛判断通过、记录时规则已不在 enabled 里（用桩容器注入）。
         from tests.support.audit.fakes import FakeGuardedRuleList
@@ -192,10 +171,8 @@ class TestCompat(unittest.TestCase):
             findings = check_file(source, FakeGuardedRuleList(["lambda"]))
         self.assertEqual(findings, [])
 
-
 if __name__ == "__main__":
     unittest.main()
-
 
 class TestCompatRegressions(unittest.TestCase):
     """bug-hunt 2026-11-21 发现的规则误报/漏报回归。"""

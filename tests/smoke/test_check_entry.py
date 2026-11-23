@@ -5,6 +5,7 @@
 tests/support 的假构建工具，不依赖真实 cmake/make。
 """
 
+from tests.support.bootstrap import PROJECT_ROOT
 import contextlib
 import io
 import os
@@ -15,23 +16,16 @@ import sys
 import tempfile
 import unittest
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[2])
-sys.path.insert(0, PROJECT_ROOT)
-
 from tests.support.bootstrap import setup
 
 import check as check_entry
-
-setup()
 
 from tests.support.ci.fakes import FakeTool
 
 CHECK = Path(PROJECT_ROOT) / "check.py"
 
-
 def _decode(data):
     return (data or b"").decode("utf-8", "replace")
-
 
 def _run(args, cwd):
     process = subprocess.Popen(
@@ -39,7 +33,6 @@ def _run(args, cwd):
         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     stdout, stderr = process.communicate(timeout=60)
     return (process.returncode, _decode(stdout), _decode(stderr))
-
 
 def _write_ci_config(root, command):
     lines = [
@@ -55,7 +48,6 @@ def _write_ci_config(root, command):
     with open(path, "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines))
     return path
-
 
 class TestCheckEntry(unittest.TestCase):
     """check.py 的参数、分派与退出码合并。"""
@@ -249,7 +241,6 @@ class TestCheckEntry(unittest.TestCase):
             _stdout, stderr = process.communicate(timeout=60)
             self.assertTrue(os.path.isfile(os.path.join(tmp, "built.txt")))
         self.assertEqual(process.returncode, 0, _decode(stderr))
-
 
 if __name__ == "__main__":
     unittest.main()

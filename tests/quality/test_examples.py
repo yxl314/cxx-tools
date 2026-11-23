@@ -1,27 +1,18 @@
 # -*- coding: utf-8 -*-
 """``examples/`` 配置样例的回归测试：所有样例都必须能被内置 TOML 解析器读回。"""
 
+from tests.support.bootstrap import PROJECT_ROOT
 import glob
 import os
 from pathlib import Path
 import sys
 import unittest
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[2])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.common.toml import load_file
-
 
 def _examples(pattern):
     """返回匹配的样例文件（依赖仓库根定位，避免绝对路径）。"""
     return sorted(glob.glob(os.path.join(PROJECT_ROOT, pattern), recursive=True))
-
 
 class TestExamples(unittest.TestCase):
     """examples 目录下的样例配置。"""
@@ -76,7 +67,6 @@ class TestExamples(unittest.TestCase):
                 data = load_file(path)
                 self.assertIn("project", data)
                 self.assertIn("package", data)
-
 
 if __name__ == "__main__":
     unittest.main()

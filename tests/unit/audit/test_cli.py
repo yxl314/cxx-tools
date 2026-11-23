@@ -10,18 +10,12 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.audit.cli import (build_parser, cmd_all, cmd_build, cmd_check,
                            main)
+from tests.support.audit.cli_flow import read_summary
 from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import temp_project
 
 DISABLED = ("[tidy]\nenabled = false\n[cpd]\nenabled = false\n"
             "[asan]\nenabled = false\n[valgrind]\nenabled = false\n"
@@ -90,7 +84,6 @@ dirs = ["src"]
 report = "reports/cpd.txt"
 """)
 
-
 class TestCli(unittest.TestCase):
     """命令行入口、退出码与子命令分发。"""
 
@@ -141,9 +134,7 @@ class TestCli(unittest.TestCase):
             self.assertEqual(main(["compat"]), 130)
 
     def test_cmd_check_failed_compat_returns_1(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "src" / "a.cpp",
                        "enum class Color { Red };\n")
             cfg = load_config_text(root, COMPAT_ONLY)
@@ -151,15 +142,12 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(cmd_check(cfg, "compat"), 1)
 
     def test_cmd_all_all_skipped_returns_2(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CPD_ONLY)
             with mock.patch("cxx_tools.audit.checks.cpd.which", return_value=None), \
                  redirect_stdout(io.StringIO()):
                 code = cmd_all(cfg)
-            summary = json.loads(
-                (root / "reports" / "summary.json").read_text(encoding="utf-8"))
+            summary = read_summary(root)
         self.assertEqual(code, 2)
         self.assertTrue(summary["skipped_all"])
 
@@ -172,11 +160,8 @@ class TestCli(unittest.TestCase):
         self.assertEqual(
             parser.parse_args(["build", "--kind", "ubsan"]).kind, "ubsan")
 
-
     def test_cmd_build_asan_success_returns_0(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BUILD_OK)
             target = root / "build" / "asan" / "demo"
             with mock.patch("cxx_tools.audit.build.Builder.build_asan",
@@ -185,9 +170,7 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(cmd_build(cfg, "asan"), 0)
 
     def test_cmd_build_debug_success_returns_0(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BUILD_OK)
             target = root / "build" / "debug" / "demo"
             with mock.patch("cxx_tools.audit.build.Builder.build_debug",
@@ -196,9 +179,7 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(cmd_build(cfg, "debug"), 0)
 
     def test_cmd_build_ubsan_success_returns_0(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BUILD_OK)
             target = root / "build" / "ubsan" / "demo"
             with mock.patch("cxx_tools.audit.build.Builder.build_ubsan",
@@ -207,9 +188,7 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(cmd_build(cfg, "ubsan"), 0)
 
     def test_cmd_build_ubsan_failure_returns_2(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BUILD_OK)
             with mock.patch("cxx_tools.audit.build.Builder.build_ubsan",
                             side_effect=BuildError("boom")), \
@@ -217,17 +196,13 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(cmd_build(cfg, "ubsan"), 2)
 
     def test_cmd_build_missing_target_returns_2(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, COMPAT_ONLY)
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(cmd_build(cfg, "asan"), 2)
 
     def test_cmd_build_failure_returns_2(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BUILD_OK)
             with mock.patch("cxx_tools.audit.build.Builder.build_asan",
                             side_effect=BuildError("boom")), \
@@ -235,9 +210,7 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(cmd_build(cfg, "asan"), 2)
 
     def test_cmd_all_failed_check_returns_1(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "src" / "a.cpp",
                        "enum class Color { Red };\n")
             cfg = load_config_text(root, COMPAT_ONLY)
@@ -245,9 +218,7 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(cmd_all(cfg), 1)
 
     def test_cmd_all_passing_check_returns_0(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, COMPAT_ONLY)
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(cmd_all(cfg), 0)
@@ -262,7 +233,6 @@ class TestCli(unittest.TestCase):
                 code = main(["-c", str(path), "compat"])
         self.assertEqual(code, 2)
         self.assertIn("config error", stderr.getvalue())
-
 
 if __name__ == "__main__":
     unittest.main()

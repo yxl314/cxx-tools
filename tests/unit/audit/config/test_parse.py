@@ -6,25 +6,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.audit.config.parse import load_config
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.toml import TomlError
 from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import temp_project
 
 BASE = '[project]\nname = "demo"\nroot = "."\nbuild_system = "cmake"\n'
 def _disable_checks():
     """返回把可选检查都关掉的配置片段。"""
     return ("[tidy]\nenabled = false\n[cpd]\nenabled = false\n"
             "[asan]\nenabled = false\n[valgrind]\nenabled = false\n")
-
 
 class TestParse(unittest.TestCase):
     """TOML 配置解析与格式/范围校验。"""
@@ -351,19 +343,15 @@ class TestParse(unittest.TestCase):
             with self.assertRaises(TomlError):
                 load_config(path)
 
-
 if __name__ == "__main__":
     unittest.main()
-
 
 class TestConfigTomlStrictness(unittest.TestCase):
     """重复表头等非法 TOML 不能被静默合并。"""
 
     def test_duplicate_table_header_raises(self):
         from cxx_tools.common.toml import TomlError
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             with self.assertRaises(TomlError) as ctx:
                 load_config_text(
                     root,

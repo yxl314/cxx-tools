@@ -8,13 +8,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.process import CommandResult

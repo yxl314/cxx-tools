@@ -6,18 +6,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.audit.build import Builder
 from cxx_tools.audit.cli import main
 from tests.support.audit.fakes import fake_tool_env, write_fake_tool
 from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import temp_project
 
 QMAKE = """
 [project]
@@ -65,7 +58,6 @@ enabled = false
 enabled = false
 """
 
-
 UBSAN = """
 [project]
 name = "cmake-demo"
@@ -91,7 +83,6 @@ enabled = false
 enabled = false
 """
 
-
 class TestBuildFlow(unittest.TestCase):
     """构建命令与产物路径的复合流程。"""
 
@@ -99,9 +90,7 @@ class TestBuildFlow(unittest.TestCase):
                      "平台不适用: 假工具用 POSIX sh 脚本实现，Windows 用 probes 覆盖")
     def test_build_debug_qmake_uses_target_variable(self):
         # qmake 的 TARGET= 参数是 qmake 的对外调用契约（决定产物名）。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -128,9 +117,7 @@ class TestBuildFlow(unittest.TestCase):
     @unittest.skipIf(__import__("os").name == "nt",
                      "平台不适用: 假工具用 POSIX sh 脚本实现，Windows 用 probes 覆盖")
     def test_build_asan_cmake_copies_output_to_configured_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             bin_dir = root / "bin"
             bin_dir.mkdir()
             write_fake_tool(
@@ -155,9 +142,7 @@ class TestBuildFlow(unittest.TestCase):
     @unittest.skipIf(__import__("os").name == "nt",
                      "平台不适用: 假工具用 POSIX sh 脚本实现，Windows 用 probes 覆盖")
     def test_build_ubsan_cmake_copies_output_to_configured_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             bin_dir = root / "bin"
             bin_dir.mkdir()
             write_fake_tool(
@@ -182,9 +167,7 @@ class TestBuildFlow(unittest.TestCase):
     @unittest.skipIf(__import__("os").name == "nt",
                      "平台不适用: 假工具用 POSIX sh 脚本实现，Windows 用 probes 覆盖")
     def test_compile_commands_qmake_falls_back_to_compiledb_log(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -207,15 +190,12 @@ class TestBuildFlow(unittest.TestCase):
             self.assertTrue(path.is_file())
 
     def test_cli_build_asan_with_project_root_dir_returns_2(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = CMAKE.replace('build_dir = "build/asan"',
                                 'build_dir = "."')
             path = write_text(root / "audit.toml", cfg)
             self.assertEqual(
                 main(["-c", str(path), "build", "--kind", "asan"]), 2)
-
 
 if __name__ == "__main__":
     unittest.main()

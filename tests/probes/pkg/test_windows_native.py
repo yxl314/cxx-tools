@@ -17,12 +17,9 @@ import tempfile
 import unittest
 import zipfile
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
 
-from tests.support.bootstrap import setup, subprocess_env
+from tests.support.bootstrap import subprocess_env
 
-setup()
 
 from tests.support.pkg.fs import toml_quote, write_text
 from tests.support.pkg.pe import write_pe

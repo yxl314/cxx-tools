@@ -12,13 +12,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from cxx_tools.common import process
 from cxx_tools.common.process import (EXIT_COMMAND_MISSING, EXIT_TIMEOUT,

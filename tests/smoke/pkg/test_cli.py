@@ -14,12 +14,9 @@ import tempfile
 import time
 import unittest
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
 
-from tests.support.bootstrap import setup, subprocess_env
+from tests.support.bootstrap import subprocess_env
 
-setup()
 
 from tests.support.pkg.binaries import default_install_dir, write_binary
 from tests.support.pkg.fake_bin import write_fake_executable

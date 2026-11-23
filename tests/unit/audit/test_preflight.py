@@ -9,17 +9,10 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.audit.preflight import check_config, print_plan
 from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import temp_project
 
 TIDY = """
 [project]
@@ -126,7 +119,6 @@ enabled = false
 enabled = true
 """
 
-
 COMPAT_ONLY_BODY = """
 [project]
 name = "demo"
@@ -165,7 +157,6 @@ enabled = false
 enabled = false
 """
 
-
 class TestPreflight(unittest.TestCase):
     """配置预检与 dry-run 计划。"""
 
@@ -177,9 +168,7 @@ class TestPreflight(unittest.TestCase):
                 check_config(cfg, "all")
 
     def test_check_config_tidy_does_not_require_dot_clang_tidy(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "compile_commands.json", "[]\n")
             cfg = load_config_text(root, TIDY)
             with mock.patch("cxx_tools.audit.preflight.require_tool"), \
@@ -188,9 +177,7 @@ class TestPreflight(unittest.TestCase):
                 check_config(cfg, "tidy")
 
     def test_check_config_explicit_compile_db_skips_build_tool(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "compile_commands.json", "[]\n")
             cfg = load_config_text(root, TIDY)
             with mock.patch("cxx_tools.audit.preflight.require_tool"), \
@@ -203,9 +190,7 @@ class TestPreflight(unittest.TestCase):
     def test_check_config_qmake_tidy_allows_builtin_db_fallback(self):
         # #2：bear/compiledb 都不可用时也不能在预检拦路——运行期会回退到
         # 内置 make -n 解析器生成编译数据库。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(root, QMAKE_TIDY)
             with mock.patch("cxx_tools.audit.preflight.require_tool"), \
@@ -216,9 +201,7 @@ class TestPreflight(unittest.TestCase):
                 check_config(cfg, "tidy")
 
     def test_check_config_tidy_all_candidates_missing_lists_them(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "compile_commands.json", "[]\n")
             cfg = load_config_text(
                 root, TIDY.replace(
@@ -232,9 +215,7 @@ class TestPreflight(unittest.TestCase):
         self.assertIn("clang-tidy-17, clang-tidy", message)
 
     def test_check_config_tidy_second_candidate_available_passes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "compile_commands.json", "[]\n")
             cfg = load_config_text(
                 root, TIDY.replace(
@@ -249,9 +230,7 @@ class TestPreflight(unittest.TestCase):
                 check_config(cfg, "tidy")
 
     def test_check_config_selected_command_ignores_other_paths(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             body = (TIDY.replace(
                 'compile_commands = "compile_commands.json"', '')
                 .replace("[compat]\nenabled = false",
@@ -260,9 +239,7 @@ class TestPreflight(unittest.TestCase):
             check_config(cfg, "compat")
 
     def test_check_config_unsupported_asan_skips_build_env(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             body = TIDY.replace("[tidy]\nenabled = true\n"
                                 "compile_commands = \"compile_commands.json\"",
                                 "[tidy]\nenabled = false")
@@ -277,9 +254,7 @@ class TestPreflight(unittest.TestCase):
                 check_config(cfg, "asan")
 
     def test_check_config_build_asan_on_windows_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(
                 root, TIDY.replace("[tidy]\nenabled = true\n"
                                    "compile_commands = \"compile_commands.json\"",
@@ -289,9 +264,7 @@ class TestPreflight(unittest.TestCase):
                     check_config(cfg, "build", "asan")
 
     def test_check_config_unsupported_ubsan_skips_build_env(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, UBSAN_ONLY)
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  mock.patch("cxx_tools.audit.toolchain.require_build_tools",
@@ -301,29 +274,22 @@ class TestPreflight(unittest.TestCase):
                 check_config(cfg, "ubsan")
 
     def test_check_config_build_ubsan_on_windows_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, UBSAN_ONLY)
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
                 with self.assertRaises(ConfigError):
                     check_config(cfg, "build", "ubsan")
 
     def test_print_plan_does_not_create_build_or_reports(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, TIDY)
             with redirect_stdout(io.StringIO()):
                 print_plan(cfg, "tidy")
             self.assertFalse((root / "build").exists())
             self.assertFalse((root / "reports").exists())
 
-
     def test_check_config_optional_tool_missing_is_noted(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CPD_ONLY)
             with mock.patch("cxx_tools.common.host.is_windows", return_value=False), \
                  mock.patch("cxx_tools.audit.preflight.which", return_value=None), \
@@ -331,9 +297,7 @@ class TestPreflight(unittest.TestCase):
                 check_config(cfg, "cpd")
 
     def test_check_config_optional_tool_present_passes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, CPD_ONLY)
             with mock.patch("cxx_tools.common.host.is_windows", return_value=False), \
                  mock.patch("cxx_tools.audit.preflight.which",
@@ -342,31 +306,24 @@ class TestPreflight(unittest.TestCase):
                 check_config(cfg, "cpd")
 
     def test_print_plan_unsupported_check_is_marked(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, ASAN_ONLY)
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
                 print_plan(cfg, "asan")
 
     def test_print_plan_supported_check_is_described(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, COMPAT_ONLY_BODY)
             with redirect_stdout(io.StringIO()):
                 print_plan(cfg, "compat")
 
     def test_print_plan_build_calls_build_env_check(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, COMPAT_ONLY_BODY)
             with mock.patch("cxx_tools.audit.preflight.require_run_env"), \
                  redirect_stdout(io.StringIO()):
                 print_plan(cfg, "build", "debug")
-
 
     def test_print_plan_empty_description_is_skipped(self):
         from cxx_tools.audit.registry import CheckSpec
@@ -375,14 +332,11 @@ class TestPreflight(unittest.TestCase):
                          run=lambda cfg: None,
                          tools=lambda cfg: [],
                          describe=lambda cfg: "")
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, COMPAT_ONLY_BODY)
             with mock.patch("cxx_tools.audit.preflight.CHECKS", (spec,)), \
                  redirect_stdout(io.StringIO()):
                 print_plan(cfg, "compat")
-
 
 if __name__ == "__main__":
     unittest.main()

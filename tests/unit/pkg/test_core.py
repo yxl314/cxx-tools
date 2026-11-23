@@ -13,12 +13,6 @@ import unittest
 import unittest.mock as mock
 import zipfile
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from tests.support.pkg.binaries import (default_install_dir, executable_name,
                                     write_binary)

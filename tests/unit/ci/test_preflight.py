@@ -7,12 +7,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from cxx_tools.ci import config, preflight
 from cxx_tools.common.errors import ConfigError

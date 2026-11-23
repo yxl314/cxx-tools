@@ -7,17 +7,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.audit.checks.cpd import run_cpd
 from cxx_tools.common.process import CommandResult
 from tests.support.audit.project import load_config_text, prepare_project
+from tests.support.audit.project import temp_project
 
 BASE = """
 [project]
@@ -40,14 +33,11 @@ dirs = ["src"]
 report = "reports/cpd.txt"
 """
 
-
 class TestCpd(unittest.TestCase):
     """CPD 结果判定与缺件降级。"""
 
     def test_run_cpd_missing_pmd_returns_skipped(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BASE)
             with mock.patch("cxx_tools.audit.checks.cpd.which", return_value=None):
                 result = run_cpd(cfg)
@@ -55,9 +45,7 @@ class TestCpd(unittest.TestCase):
         self.assertFalse(result.ok)
 
     def test_run_cpd_duplicate_output_returns_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BASE)
             result_command = CommandResult(
                 ["pmd"], 0, "Found a 5 line (20 tokens) duplication", "", 0.0)
@@ -70,9 +58,7 @@ class TestCpd(unittest.TestCase):
             self.assertTrue((root / "reports/cpd.txt").is_file())
 
     def test_run_cpd_no_duplicate_output_returns_ok(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BASE)
             with mock.patch("cxx_tools.audit.checks.cpd.which",
                             return_value="/fake/pmd"), \
@@ -83,9 +69,7 @@ class TestCpd(unittest.TestCase):
 
     def test_run_cpd_nonzero_exit_is_failure_even_if_output_mentions_java(self):
         # 回归：旧实现把输出里含 "No java executable found" 的 rc=5 洗成 SKIPPED。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BASE)
             source_text = 'const char* hint = "No java executable found in PATH";'
             with mock.patch("cxx_tools.audit.checks.cpd.which",
@@ -98,9 +82,7 @@ class TestCpd(unittest.TestCase):
         self.assertFalse(result.ok)
 
     def test_run_cpd_empty_source_dir_returns_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             (root / "src" / "a.cpp").unlink()
             cfg = load_config_text(root, BASE)
             with mock.patch("cxx_tools.audit.checks.cpd.which",
@@ -143,11 +125,8 @@ class TestCpd(unittest.TestCase):
         self.assertFalse(result.skipped)
         self.assertTrue(result.ok)
 
-
     def test_run_cpd_pmd_disappears_after_precheck_returns_skipped(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(root, BASE)
             with mock.patch("cxx_tools.audit.checks.cpd.which",
                             side_effect=["/fake/pmd", None]):
@@ -156,9 +135,7 @@ class TestCpd(unittest.TestCase):
 
     def test_run_cpd_ignore_flags_and_excludes_are_passed(self):
         # 传给 pmd 的 argv 是外部工具调用契约（忽略标识符/字面量、排除路径）。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             body = BASE.replace(
                 "[cpd]\nenabled = true\ndirs = [\"src\"]\n",
                 "[cpd]\nenabled = true\ndirs = [\"src\"]\n"
@@ -181,7 +158,6 @@ class TestCpd(unittest.TestCase):
         self.assertIn("--ignore-literals", cmd)
         self.assertTrue(any(item.startswith("--exclude=") for item in cmd))
         self.assertTrue(result.ok)
-
 
 if __name__ == "__main__":
     unittest.main()

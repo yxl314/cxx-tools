@@ -9,14 +9,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.audit.checks.lifecycle import (collect_target_sections, pick,
                                         run_program,
                                         resolve_command, run_env,
@@ -27,6 +19,7 @@ from cxx_tools.common.process import (EXIT_TIMEOUT, CommandResult,
                                EXIT_COMMAND_MISSING)
 from tests.support.audit.fakes import FakePopen, FakeTimeoutPopen
 from tests.support.audit.project import load_config_text, prepare_project
+from tests.support.audit.project import temp_project
 
 BASE = """
 [project]
@@ -50,7 +43,6 @@ enabled = false
 [valgrind]
 enabled = false
 """
-
 
 class TestLifecycle(unittest.TestCase):
     """运行生命周期参数解析与流程收尾。"""
@@ -171,9 +163,7 @@ class TestLifecycle(unittest.TestCase):
         self.assertEqual(len(sections), 1)
 
     def test_run_env_merges_config_and_extra(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = load_config_text(
                 root, BASE.replace("[run]\npre",
                                    '[run]\nenv = { CFG = "1" }\npre'))
@@ -181,11 +171,8 @@ class TestLifecycle(unittest.TestCase):
         self.assertEqual(env["CFG"], "1")
         self.assertEqual(env["EXTRA"], "2")
 
-
     def test_run_env_windows_merges_case_insensitive(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             cfg = self._cfg(root)
             cfg.run.env["Path"] = "custom-path"
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
@@ -301,7 +288,6 @@ class TestLifecycle(unittest.TestCase):
             ["a"], Path("/tmp/asan.txt"), runner, "placeholder")
         self.assertEqual(failed, [])
         self.assertIn("placeholder", sections[0])
-
 
 if __name__ == "__main__":
     unittest.main()

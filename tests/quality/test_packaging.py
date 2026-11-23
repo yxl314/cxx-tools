@@ -1,18 +1,11 @@
 # -*- coding: utf-8 -*-
 """发行包元数据的一致性测试：单发行包 cxx-tools、五个入口、版本单一来源。"""
 
+from tests.support.bootstrap import PROJECT_ROOT
 import importlib
 from pathlib import Path
 import sys
 import unittest
-
-PROJECT_ROOT = str(Path(__file__).resolve().parents[2])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from cxx_tools import __version__
 from cxx_tools.common.toml import load_file
@@ -26,11 +19,9 @@ EXPECTED_SCRIPTS = {
 }
 EXPECTED_PACKAGES = ("common", "ci", "standardize", "audit", "pkg")
 
-
 def _pyproject():
     """读取仓库 pyproject.toml。"""
     return load_file(str(Path(PROJECT_ROOT) / "pyproject.toml"))
-
 
 class TestPackaging(unittest.TestCase):
     """发行包命名、入口与版本的一致性。"""
@@ -72,7 +63,6 @@ class TestPackaging(unittest.TestCase):
         from cxx_tools import __main__ as dispatcher
         self.assertEqual({"audit", "ci", "standardize", "pkg"},
                          set(dispatcher.COMMANDS))
-
 
 if __name__ == "__main__":
     unittest.main()

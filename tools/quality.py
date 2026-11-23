@@ -40,7 +40,9 @@ DUP_POLICY = {
                          "desc": "src CPD min=80 总重复 token"},
     "src_cross_min30": {"max": 0,
                         "desc": "跨模块 src CPD min=30 token（allowlist 之外必须为 0）"},
-    "tests_min80_tokens": {"max": 2500,
+    "tests_min50_tokens": {"max": 6000,
+                           "desc": "tests CPD min=50 总重复 token"},
+    "tests_min80_tokens": {"max": 1200,
                            "desc": "tests CPD min=80 总重复 token"},
     "src_cross_callables": {"max": 0,
                             "desc": "跨模块同构可调用体组数（allowlist 之外必须为 0）"},
@@ -117,6 +119,7 @@ def cpd_metrics(root=REPO_ROOT):
     for key, directories, minimum in (
             ("src_min80", ["src"], 80),
             ("src_cross_min30", ["src"], 30),
+            ("tests_min50", ["tests"], 50),
             ("tests_min80", ["tests"], 80)):
         text = dup.run_cpd(directories, minimum, root)
         blocks = dup.relativize(dup.parse_csv(text), root)
@@ -226,6 +229,11 @@ def evaluate_dup(root=REPO_ROOT):
          "observed": unallowed_tokens,
          "limit": DUP_POLICY["src_cross_min30"]["max"],
          "detail": "; ".join(cross_notes) or "无跨模块重复"},
+        {"name": "tests_min50_tokens",
+         "ok": metrics["tests_min50"]["tokens"] <= DUP_POLICY["tests_min50_tokens"]["max"],
+         "observed": metrics["tests_min50"]["tokens"],
+         "limit": DUP_POLICY["tests_min50_tokens"]["max"],
+         "detail": "{0} 块".format(metrics["tests_min50"]["blocks"])},
         {"name": "tests_min80_tokens",
          "ok": metrics["tests_min80"]["tokens"] <= DUP_POLICY["tests_min80_tokens"]["max"],
          "observed": metrics["tests_min80"]["tokens"],

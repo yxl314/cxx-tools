@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """测试启动支持：把仓库根与 ``src`` 加入 ``sys.path``。
 
-各测试模块只在头部保留"推导仓库根、导入本模块、调用 :func:`setup`"的最少
-步骤；仓库根与 ``src`` 的路径安装以及子进程的 ``PYTHONPATH`` 注入集中在这里，
-避免每个测试文件各复制一份启动逻辑。
+``tests`` 包被导入时自动调用 :func:`setup`，所以测试模块不需要在头部重复
+"推导仓库根、安装路径、调 setup"的样板；需要仓库根路径时从本模块
+import ``PROJECT_ROOT``。
 """
 
 import os
@@ -12,6 +12,9 @@ import sys
 REPO_ROOT = os.path.dirname(os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))))
 SRC_DIR = os.path.join(REPO_ROOT, "src")
+
+#: 仓库根别名，与旧测试里的 PROJECT_ROOT 同名，便于按需 import。
+PROJECT_ROOT = REPO_ROOT
 
 
 def setup():

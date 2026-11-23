@@ -10,13 +10,6 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from cxx_tools.audit.checks.lifecycle import run_lifecycle
 from cxx_tools.audit.errors import BuildError

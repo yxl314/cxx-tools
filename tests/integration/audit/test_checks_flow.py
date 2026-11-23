@@ -11,17 +11,11 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
-
 from cxx_tools.audit.cli import main
+from tests.support.audit.cli_flow import run_cli, read_summary, write_tidy_tool
 from tests.support.audit.fakes import fake_tool_env, write_fake_tool
 from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import temp_project
 
 DISABLED = ("[tidy]\nenabled = false\n[cpd]\nenabled = false\n"
             "[asan]\nenabled = false\n[valgrind]\nenabled = false\n")
@@ -113,13 +107,11 @@ enabled = false
 enabled = false
 """
 
-
 def _write_pmd_tools(bin_dir, body):
     """写假 pmd；Windows 上 pmd.bat 启动器还要求 PATH 里有 java。"""
     write_fake_tool(bin_dir, "pmd", body)
     if os.name == "nt":
         write_fake_tool(bin_dir, "java", "exit 0\n")
-
 
 def _tidy_project(root, fail_on_warnings=True, extra_source=None):
     """准备 tidy 集成工程。"""
@@ -136,7 +128,6 @@ def _tidy_project(root, fail_on_warnings=True, extra_source=None):
         root / "audit.toml",
         TIDY.format(fail_on_warnings=str(fail_on_warnings).lower()))
 
-
 class TestChecksFlow(unittest.TestCase):
     """检查项经 CLI 入口的完整数据流。"""
 
@@ -150,10 +141,7 @@ class TestChecksFlow(unittest.TestCase):
                 bin_dir, "clang-tidy",
                 'echo "src/a.cpp:1:1: warning: fake [check]"\nexit 0\n',
                 'echo "src/a.cpp:1:1: warning: fake [check]"\r\nexit 0')
-            env, clear = fake_tool_env(bin_dir)
-            with mock.patch.dict(os.environ, env, clear=clear), \
-                 redirect_stdout(io.StringIO()):
-                code = main(["-c", str(path), "tidy"])
+            code = run_cli(["-c", str(path), "tidy"], bin_dir)
             self.assertEqual(code, 1)
             self.assertTrue((root / "reports" / "clang-tidy.txt").is_file())
 
@@ -163,17 +151,8 @@ class TestChecksFlow(unittest.TestCase):
             root = Path(tmp)
             path = _tidy_project(root, fail_on_warnings=False,
                                  extra_source="b.cpp")
-            bin_dir = root / "bin"
-            bin_dir.mkdir()
-            calls = root / "tidy-calls.txt"
-            write_fake_tool(
-                bin_dir, "clang-tidy",
-                'echo "$@" >> "{0}"\nexit 0\n'.format(calls),
-                '@echo %* >> "{0}"\r\nexit 0'.format(calls))
-            env, clear = fake_tool_env(bin_dir)
-            with mock.patch.dict(os.environ, env, clear=clear), \
-                 redirect_stdout(io.StringIO()):
-                code = main(["-c", str(path), "tidy"])
+            calls, bin_dir = write_tidy_tool(root)
+            code = run_cli(["-c", str(path), "tidy"], bin_dir)
             invoked = calls.read_text(encoding="utf-8")
         self.assertEqual(code, 0)
         self.assertIn("a.cpp", invoked)
@@ -194,17 +173,8 @@ class TestChecksFlow(unittest.TestCase):
                 '[tidy.groups]\nnull_pointer = true\n'
                 '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
                 '[asan]\nenabled = false\n[valgrind]\nenabled = false\n')
-            bin_dir = root / "bin"
-            bin_dir.mkdir()
-            calls = root / "tidy-calls.txt"
-            write_fake_tool(
-                bin_dir, "clang-tidy",
-                'echo "$@" >> "{0}"\nexit 0\n'.format(calls),
-                '@echo %* >> "{0}"\r\nexit 0'.format(calls))
-            env, clear = fake_tool_env(bin_dir)
-            with mock.patch.dict(os.environ, env, clear=clear), \
-                 redirect_stdout(io.StringIO()):
-                code = main(["-c", str(path), "tidy"])
+            calls, bin_dir = write_tidy_tool(root)
+            code = run_cli(["-c", str(path), "tidy"], bin_dir)
             invoked = calls.read_text(encoding="utf-8")
             self.assertFalse((root / ".clang-tidy").exists())
         self.assertEqual(code, 0)
@@ -222,41 +192,25 @@ class TestChecksFlow(unittest.TestCase):
                 "[tidy]\nenabled = true\n"
                 'clang_tidy = ["clang-tidy-17", "clang-tidy"]\n')
             path.write_text(text, encoding="utf-8")
-            bin_dir = root / "bin"
-            bin_dir.mkdir()
-            calls = root / "tidy-calls.txt"
-            write_fake_tool(
-                bin_dir, "clang-tidy",
-                'echo "$@" >> "{0}"\nexit 0\n'.format(calls),
-                '@echo %* >> "{0}"\r\nexit 0'.format(calls))
-            env, clear = fake_tool_env(bin_dir)
-            with mock.patch.dict(os.environ, env, clear=clear), \
-                 redirect_stdout(io.StringIO()):
-                code = main(["-c", str(path), "tidy"])
+            calls, bin_dir = write_tidy_tool(root)
+            code = run_cli(["-c", str(path), "tidy"], bin_dir)
             invoked = calls.read_text(encoding="utf-8")
         self.assertEqual(code, 0)
         self.assertIn("--config=", invoked)
 
     def test_cli_cpd_duplicate_returns_1(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             path = write_text(root / "audit.toml", CPD)
             bin_dir = root / "bin"
             bin_dir.mkdir()
             _write_pmd_tools(
                 bin_dir,
                 'echo "Found a 5 line (20 tokens) duplication"\nexit 0\n')
-            env, clear = fake_tool_env(bin_dir)
-            with mock.patch.dict(os.environ, env, clear=clear), \
-                 redirect_stdout(io.StringIO()):
-                code = main(["-c", str(path), "cpd"])
+            code = run_cli(["-c", str(path), "cpd"], bin_dir)
             self.assertEqual(code, 1)
 
     def test_cli_compat_violation_returns_1_and_writes_report(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             write_text(root / "src" / "a.cpp",
                        "enum class Color { Red };\n")
             path = write_text(root / "audit.toml", COMPAT)
@@ -266,20 +220,14 @@ class TestChecksFlow(unittest.TestCase):
             self.assertTrue((root / "reports" / "compat.txt").is_file())
 
     def test_cli_all_with_passing_checks_returns_0_and_writes_summary(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             path = write_text(root / "audit.toml", ALL_PASS)
             bin_dir = root / "bin"
             bin_dir.mkdir()
             _write_pmd_tools(bin_dir,
                              'echo "No duplicates found"\nexit 0\n')
-            env, clear = fake_tool_env(bin_dir)
-            with mock.patch.dict(os.environ, env, clear=clear), \
-                 redirect_stdout(io.StringIO()):
-                code = main(["-c", str(path), "all"])
-            summary = json.loads(
-                (root / "reports" / "summary.json").read_text(encoding="utf-8"))
+            code = run_cli(["-c", str(path), "all"], bin_dir)
+            summary = read_summary(root)
         self.assertEqual(code, 0)
         self.assertTrue(summary["ok"])
         cpd_entry = next(item for item in summary["checks"]
@@ -288,9 +236,7 @@ class TestChecksFlow(unittest.TestCase):
 
     def test_cli_tidy_mingw_database_is_prepared_on_windows(self):
         # MinGW 兼容数据库（文件系统可观察）与 --extra-arg（clang-tidy 调用契约）。
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
+        with temp_project() as root:
             source = root / "src" / "a.cpp"
             entry = [{
                 "directory": str(root),
@@ -302,13 +248,7 @@ class TestChecksFlow(unittest.TestCase):
             path = write_text(
                 root / "audit.toml",
                 TIDY.format(fail_on_warnings="false"))
-            bin_dir = root / "bin"
-            bin_dir.mkdir()
-            calls = root / "tidy-calls.txt"
-            write_fake_tool(
-                bin_dir, "clang-tidy",
-                'echo "$@" >> "{0}"\nexit 0\n'.format(calls),
-                '@echo %* >> "{0}"\r\nexit 0'.format(calls))
+            calls, bin_dir = write_tidy_tool(root)
             env, clear = fake_tool_env(bin_dir)
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  mock.patch.dict(os.environ, env, clear=clear), \
@@ -320,9 +260,6 @@ class TestChecksFlow(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("--extra-arg=--target=x86_64-w64-windows-gnu", invoked)
         self.assertNotIn("-mthreads", prepared)
-
-
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,12 +9,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
-sys.path.insert(0, PROJECT_ROOT)
-
-from tests.support.bootstrap import setup
-
-setup()
 
 from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fs import ensure_parent, write_text
@@ -41,6 +35,27 @@ class TestFs(unittest.TestCase):
     def test_ensure_dir_on_existing_directory_is_noop(self):
         """已存在目录不报错。"""
         fs.ensure_dir(self.tmp)
+
+    def _library_link_fixture(self, with_destination=False):
+        """准备 ``src/lib.so -> lib.so.1`` 相对链接夹具。
+
+        Args:
+            with_destination (bool): 是否同时准备 ``dest/lib.so.1``。
+
+        Returns:
+            tuple[str | None, str]: (dest 目录或 None, 链接路径)。
+        """
+        destination_dir = None
+        if with_destination:
+            destination_dir = os.path.join(self.tmp, "dest")
+            fs.ensure_dir(destination_dir)
+            write_text(os.path.join(destination_dir, "lib.so.1"), "library\n")
+        source_dir = os.path.join(self.tmp, "src")
+        fs.ensure_dir(source_dir)
+        write_text(os.path.join(source_dir, "lib.so.1"), "library\n")
+        link = os.path.join(source_dir, "lib.so")
+        os.symlink("lib.so.1", link)
+        return destination_dir, link
 
     def test_copy_file_copies_regular_file(self):
         """常规文件按内容复制，必要时创建父目录。"""
@@ -136,12 +151,7 @@ class TestFs(unittest.TestCase):
     @posix_only("符号链接是 POSIX 语义")
     def test_copy_file_drops_unresolvable_relative_symlink(self):
         """相对链接的目标不在目标目录时复制实体内容。"""
-        source_dir = os.path.join(self.tmp, "src")
-        fs.ensure_dir(source_dir)
-        fs.ensure_dir(source_dir)
-        write_text(os.path.join(source_dir, "lib.so.1"), "library\n")
-        link = os.path.join(source_dir, "lib.so")
-        os.symlink("lib.so.1", link)
+        _source_dir, link = self._library_link_fixture()
         destination = os.path.join(self.tmp, "dest", "lib.so")
         fs.copy_file(link, destination)
         self.assertFalse(os.path.islink(destination))
@@ -151,15 +161,8 @@ class TestFs(unittest.TestCase):
     @posix_only("符号链接是 POSIX 语义")
     def test_copy_file_replaces_existing_destination_with_link(self):
         """目标已存在且链接可在新位置解开时，先删除再重建链接。"""
-        destination_dir = os.path.join(self.tmp, "dest")
-        fs.ensure_dir(destination_dir)
-        write_text(os.path.join(destination_dir, "lib.so.1"), "library\n")
-        source_dir = os.path.join(self.tmp, "src")
-        fs.ensure_dir(source_dir)
-        fs.ensure_dir(source_dir)
-        write_text(os.path.join(source_dir, "lib.so.1"), "library\n")
-        link = os.path.join(source_dir, "lib.so")
-        os.symlink("lib.so.1", link)
+        destination_dir, link = self._library_link_fixture(
+            with_destination=True)
         destination = os.path.join(destination_dir, "lib.so")
         write_text(destination, "stale\n")
         fs.copy_file(link, destination)
@@ -171,15 +174,8 @@ class TestFs(unittest.TestCase):
         """创建链接被拒绝时退化为复制实体，语义仍正确。"""
         import unittest.mock as mock
 
-        destination_dir = os.path.join(self.tmp, "dest")
-        fs.ensure_dir(destination_dir)
-        write_text(os.path.join(destination_dir, "lib.so.1"), "library\n")
-        source_dir = os.path.join(self.tmp, "src")
-        fs.ensure_dir(source_dir)
-        fs.ensure_dir(source_dir)
-        write_text(os.path.join(source_dir, "lib.so.1"), "library\n")
-        link = os.path.join(source_dir, "lib.so")
-        os.symlink("lib.so.1", link)
+        destination_dir, link = self._library_link_fixture(
+            with_destination=True)
         destination = os.path.join(destination_dir, "lib.so")
         with mock.patch("cxx_tools.common.fs.os.symlink",
                         side_effect=OSError("denied")):
