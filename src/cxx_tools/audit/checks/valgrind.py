@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from .. import host
+from ...common import host
 from ..build import Builder, target_names
 from ..config import Config
 from ..errors import BuildError

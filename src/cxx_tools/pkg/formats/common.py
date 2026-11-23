@@ -5,7 +5,7 @@ import os
 import stat
 import tarfile
 
-from .. import host
+from ...common import host
 
 # Windows 没有 POSIX 权限位，os.stat().st_mode 只反映只读属性（同一份文件
 # 可能是 0666 或 0777），写进归档既无意义又破坏可复现性。Windows 产物统一

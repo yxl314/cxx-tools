@@ -9,7 +9,7 @@
 import sys
 
 from ..common.exit_codes import EXIT_INTERRUPTED
-from . import host
+from ..common import host
 from .cli import main as _main
 from .config import load_config
 from .errors import ConfigError, StageError

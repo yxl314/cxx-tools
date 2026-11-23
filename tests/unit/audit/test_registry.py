@@ -96,7 +96,7 @@ class TestRegistry(unittest.TestCase):
 
     def test_cpd_tools_declare_pmd_optional(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             prepare_project(Path(tmp))
             cfg = load_config_text(Path(tmp), BASE)
             tools = find("cpd").tools(cfg)
@@ -105,14 +105,14 @@ class TestRegistry(unittest.TestCase):
 
     def test_asan_unsupported_is_none_on_posix(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             prepare_project(Path(tmp))
             cfg = load_config_text(Path(tmp), BASE)
             self.assertIsNone(find("asan").unsupported(cfg))
 
     def test_asan_unsupported_reason_on_windows(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             prepare_project(Path(tmp))
             cfg = load_config_text(Path(tmp), BASE)
             self.assertIsNotNone(find("asan").unsupported(cfg))

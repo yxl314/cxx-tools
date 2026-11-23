@@ -9,7 +9,7 @@ import shutil
 
 from cxx_tools.common.paths import is_abs_path
 
-from . import host
+from ..common import host
 from .discover import SOURCE_SUFFIXES
 from .errors import StandardizeError
 from .tool_run import run_tool

@@ -18,7 +18,7 @@ from tests.support.bootstrap import setup
 setup()
 
 from tests.support.pkg.binaries import default_install_dir, write_binary
-from cxx_tools.pkg import host
+from cxx_tools.common import host
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fs import toml_quote, write_text

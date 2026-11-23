@@ -8,7 +8,7 @@ dry-run 问每个阶段"将要执行什么"。阶段自己回答，这里只消�
 import os
 import shutil
 
-from . import host
+from ..common import host
 from .command import display_path
 from .errors import ConfigError
 from .stages import STAGES, select

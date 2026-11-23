@@ -6,7 +6,7 @@ import os
 
 from cxx_tools.common.paths import is_abs_path, is_within
 
-from . import host
+from ..common import host
 from .errors import StandardizeError
 
 

@@ -118,7 +118,7 @@ class TestLifecycle(unittest.TestCase):
             report = Path(tmp) / "reports" / "run.txt"
             with mock.patch("cxx_tools.audit.checks.lifecycle.subprocess.Popen",
                             return_value=FakeTimeoutPopen()), \
-                 mock.patch("cxx_tools.audit.host.terminate_process_tree") as term:
+                 mock.patch("cxx_tools.common.host.terminate_process_tree") as term:
                 result = run_lifecycle(cfg, ["demo"], {}, report, 1, 0, 1, 1,
                                        [], [], [])
         self.assertEqual(result.returncode, EXIT_TIMEOUT)
@@ -188,7 +188,7 @@ class TestLifecycle(unittest.TestCase):
             prepare_project(root)
             cfg = self._cfg(root)
             cfg.run.env["Path"] = "custom-path"
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True):
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
                 env = run_env(cfg, {})
         self.assertEqual(env["PATH"], "custom-path")
         self.assertNotIn("Path", env)
@@ -224,7 +224,7 @@ class TestLifecycle(unittest.TestCase):
             # 这里把进程树收尾也换成替身，保持用例只测生命周期主流程。
             with mock.patch("cxx_tools.audit.checks.lifecycle.subprocess.Popen",
                             return_value=FakePopen(poll_value=None)), \
-                 mock.patch("cxx_tools.audit.host.terminate_process_tree"):
+                 mock.patch("cxx_tools.common.host.terminate_process_tree"):
                 result = run_lifecycle(cfg, ["demo"], {}, report, 5, 1, 1, 1,
                                        [], [], [])
         self.assertEqual(result.returncode, 0)
@@ -238,7 +238,7 @@ class TestLifecycle(unittest.TestCase):
                             return_value=FakePopen(poll_value=None)), \
                  mock.patch("cxx_tools.audit.checks.lifecycle.run_shell_command",
                             return_value=CommandResult(["h"], 0, "", "", 0.0)), \
-                 mock.patch("cxx_tools.audit.host.terminate_process_tree"):
+                 mock.patch("cxx_tools.common.host.terminate_process_tree"):
                 result = run_lifecycle(cfg, ["demo"], {}, report, 5, 0, 1, 1,
                                        ["true"], [], [])
         self.assertEqual(result.returncode, 0)
@@ -252,7 +252,7 @@ class TestLifecycle(unittest.TestCase):
                             return_value=FakePopen(poll_value=None)), \
                  mock.patch("cxx_tools.audit.checks.lifecycle.run_shell_command",
                             return_value=CommandResult(["h"], 7, "", "", 0.0)), \
-                 mock.patch("cxx_tools.audit.host.terminate_process_tree"):
+                 mock.patch("cxx_tools.common.host.terminate_process_tree"):
                 with self.assertRaises(BuildError):
                     run_lifecycle(cfg, ["demo"], {}, report, 5, 0, 1, 1,
                                   ["exit 7"], [], [])

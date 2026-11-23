@@ -6,7 +6,7 @@ import re
 
 import shutil
 
-from .. import host
+from ...common import host
 from ..support.command import log, run, split_args, warn
 from ..support.fs import copy_file, find_executables, ensure_dir
 from ..errors import ConfigError, PackError

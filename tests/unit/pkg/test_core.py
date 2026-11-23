@@ -30,7 +30,8 @@ from tests.support.pkg.pe import write_pe
 from tests.support.pkg.platform import posix_only
 from tests.support.pkg.fs import toml_quote, write_text
 
-from cxx_tools.pkg import Config, ConfigError, PackError, Packager, host
+from cxx_tools.pkg import Config, ConfigError, PackError, Packager
+from cxx_tools.common import host
 
 
 class TestCore(unittest.TestCase):

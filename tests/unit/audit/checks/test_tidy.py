@@ -266,7 +266,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_mingw_args_are_prepared_on_windows(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             cfg = _prepare(root)
             entry = [{
@@ -318,7 +318,7 @@ class TestTidy(unittest.TestCase):
     def test_run_tidy_strips_qmake_pch_include_on_posix(self):
         # qmake precompile_header 的 -include <TARGET> 在 POSIX 上也要剔除。
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             result = self._run_with_arguments(root, ["-include", "demo"])
             prepared = json.loads(
@@ -333,7 +333,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_strips_gcc_only_args_on_posix(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             self._run_with_arguments(
                 root, ["-mthreads", "-Wa,-mbig-obj", "-fno-keep-inline-dllexport"])
@@ -345,7 +345,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_strips_gch_include(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             self._run_with_arguments(root, ["-include", "prebuilt.pch"])
             prepared = json.loads(
@@ -357,7 +357,7 @@ class TestTidy(unittest.TestCase):
     def test_run_tidy_strips_target_like_missing_include(self):
         # 不像头文件、又指向不存在文件的标识符值按 PCH 引用剔除。
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             self._run_with_arguments(
                 root, ["-include", "generated_pch_name"])
@@ -370,7 +370,7 @@ class TestTidy(unittest.TestCase):
     def test_run_tidy_keeps_real_include_file(self):
         # -include 指向真实存在的头文件时不能误删。
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             write_text(root / "real.h", "// real header\n")
             result = self._run_with_arguments(root, ["-include", "real.h"])
@@ -380,7 +380,7 @@ class TestTidy(unittest.TestCase):
     def test_run_tidy_keeps_missing_header_include(self):
         # 带 .h 后缀但文件暂不存在的 include 仍按真实头文件处理（保守）。
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             result = self._run_with_arguments(root, ["-include", "later.h"])
             self.assertFalse((root / "clang-tidy-db").exists())
@@ -389,7 +389,7 @@ class TestTidy(unittest.TestCase):
     def test_run_tidy_strips_win32_gch_sibling_include(self):
         # win32-g++ 形态：-include release/pch.h，同级有 release/pch.h.gch。
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             write_text(root / "release" / "pch.h", "#include <cstdio>\n")
             write_text(root / "release" / "pch.h.gch", "fake-gch")
@@ -404,7 +404,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_strips_bare_pch_header_with_sibling_gch(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             write_text(root / "pch.h", "#include <cstdio>\n")
             write_text(root / "pch.h.gch", "fake-gch")
@@ -418,7 +418,7 @@ class TestTidy(unittest.TestCase):
         # POSIX qmake 形态：-include <TARGET> + 构建目录 <TARGET>.gch 目录；
         # 同名的已构建可执行文件不应让判定误以为它是真实头文件。
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             (root / "demo.gch").mkdir()
             write_text(root / "demo", "fake-binary")

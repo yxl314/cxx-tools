@@ -25,7 +25,7 @@ from tests.support.pkg.binaries import default_install_dir, executable_name
 from tests.support.pkg.fake_command import use_fake_toolchain, write_install_effect
 from tests.support.pkg.fs import toml_quote, write_text
 
-from cxx_tools.pkg import host
+from cxx_tools.common import host
 from cxx_tools.pkg.cli import main
 
 

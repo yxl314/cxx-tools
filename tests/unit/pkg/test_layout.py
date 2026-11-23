@@ -22,7 +22,8 @@ from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fs import toml_quote, write_text
 from tests.support.pkg.pe import write_pe
 
-from cxx_tools.pkg import Config, ConfigError, PackError, host
+from cxx_tools.pkg import Config, ConfigError, PackError
+from cxx_tools.common import host
 from cxx_tools.pkg import layout
 
 

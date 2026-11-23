@@ -39,7 +39,7 @@ class TestPaths(unittest.TestCase):
     def test_is_absolute_path_windows_rooted_path(self):
         # CPython 3.13+ 的 ntpath.isabs 对 rooted path 返回 False；helper 要
         # 保持"UNIX 风格绝对路径 + Windows 根路径都算绝对"的语义。
-        with mock.patch("cxx_tools.audit.host.is_windows", return_value=True):
+        with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
             self.assertTrue(is_absolute_path("/opt/x"))
             self.assertTrue(is_absolute_path("\\tools\\clang"))
             self.assertTrue(is_absolute_path("C:/x"))
@@ -69,7 +69,7 @@ class TestPaths(unittest.TestCase):
 
     def test_find_executable_windows_branch_adds_exe_suffix(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             exe = root / "demo.exe"
             exe.write_text("fake\n", encoding="utf-8")
@@ -78,7 +78,7 @@ class TestPaths(unittest.TestCase):
 
     def test_find_executable_target_already_suffixed_is_not_doubled(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             exe = root / "demo.exe"
             exe.write_text("fake\n", encoding="utf-8")

@@ -23,7 +23,8 @@ from tests.support.pkg.fake_command import use_fake_toolchain, write_deb_effect
 from tests.support.pkg.platform import posix_only
 from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
 
-from cxx_tools.pkg import Config, Packager, host
+from cxx_tools.pkg import Config, Packager
+from cxx_tools.common import host
 
 
 class TestInstallLayout(unittest.TestCase):

@@ -6,7 +6,7 @@
 :mod:`cxx_tools.audit.checks.lifecycle`，那里直接用 subprocess.Popen。
 
 Windows 上的 hook 必须走 :func:`run_shell_command` 的字符串 + ``shell=True``
-路径（见 :func:`cxx_tools.audit.host.shell_invocation`），list 形式会被 list2cmdline
+路径（见 :func:`cxx_tools.common.host.shell_invocation`），list 形式会被 list2cmdline
 把内层引号转义坏。
 """
 
@@ -21,7 +21,7 @@ from pathlib import Path
 from dataclasses import dataclass
 from datetime import datetime
 
-from . import host
+from ..common import host
 from .paths import ensure_dir
 
 

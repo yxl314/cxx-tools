@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 
-from . import host
+from ..common import host
 from .config import Config
 from .config.model import LifecycleConfig
 from .errors import ConfigError

@@ -22,7 +22,8 @@ from tests.support.pkg.fake_command import (tool, use_fake_toolchain,
                                         write_install_effect)
 from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
 
-from cxx_tools.pkg import Config, Packager, host
+from cxx_tools.pkg import Config, Packager
+from cxx_tools.common import host
 
 
 class TestInstallModes(unittest.TestCase):

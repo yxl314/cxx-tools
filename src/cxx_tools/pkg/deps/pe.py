@@ -9,7 +9,7 @@
 import os
 import struct
 
-from .. import host
+from ...common import host
 from ..errors import PackError
 from ..support.command import warn
 

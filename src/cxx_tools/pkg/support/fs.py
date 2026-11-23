@@ -4,7 +4,7 @@
 import os
 import shutil
 
-from .. import host
+from ...common import host
 
 
 def ensure_dir(path):

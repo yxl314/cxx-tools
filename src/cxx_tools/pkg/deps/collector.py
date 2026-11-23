@@ -8,7 +8,7 @@
 import os
 import shutil
 
-from .. import host
+from ...common import host
 from ..support.command import log
 from ..layout import config_lib_dirs, readelf_command
 from .elf import has_dynamic_section, ldd_map, read_needed

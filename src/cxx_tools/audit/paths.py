@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from . import host
+from ..common import host
 
 EXECUTABLE_BITS = 0o111
 

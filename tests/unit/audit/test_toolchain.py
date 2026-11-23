@@ -82,21 +82,21 @@ class TestToolchain(unittest.TestCase):
 
     def test_make_executable_default_posix_returns_make(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             cfg = _config(Path(tmp))
             self.assertEqual(make_executable(cfg), "make")
 
     def test_make_executable_windows_default_uses_platform_make(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True), mock.patch(
-                "cxx_tools.audit.host.default_make", return_value="mingw32-make"):
+                "cxx_tools.common.host.is_windows", return_value=True), mock.patch(
+                "cxx_tools.common.host.default_make", return_value="mingw32-make"):
             cfg = _config(Path(tmp))
             self.assertEqual(make_executable(cfg), "mingw32-make")
 
     def test_make_executable_explicit_value_is_kept(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True), mock.patch(
-                "cxx_tools.audit.host.default_make",
+                "cxx_tools.common.host.is_windows", return_value=True), mock.patch(
+                "cxx_tools.common.host.default_make",
                 side_effect=AssertionError("显式配置不应再探测默认值")):
             cfg = _config(Path(tmp))
             explicit = dataclasses.replace(

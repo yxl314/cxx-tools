@@ -62,7 +62,7 @@ class TestProcess(unittest.TestCase):
     def test_run_command_windows_gbk_stdout_decodes(self):
         script = ("import sys; "
                   "sys.stdout.buffer.write('中文诊断'.encode('gbk'))")
-        with mock.patch("cxx_tools.audit.host.is_windows", return_value=True), \
+        with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
              mock.patch("cxx_tools.audit.process.locale.getpreferredencoding",
                         return_value="cp936"):
             result = run_command([sys.executable, "-c", script])

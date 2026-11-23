@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""宿主平台替身：替换 ``cxx_tools.pkg.host.is_windows`` 覆盖两条分支。
+"""宿主平台替身：替换 ``cxx_tools.common.host.is_windows`` 覆盖两条分支。
 
 产品代码通过 ``host.is_windows()`` 分叉；测试用本模块的上下文管理器临时
 替换该函数，退出时（含异常路径）恢复，避免进程级状态泄漏到其它用例。
@@ -7,7 +7,7 @@
 
 import contextlib
 
-from cxx_tools.pkg import host
+from cxx_tools.common import host
 
 
 @contextlib.contextmanager

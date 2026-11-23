@@ -8,7 +8,7 @@ POSIX 复制插件/翻译并生成 ``qt.conf``；Windows 调用 windeployqt，
 import os
 import shutil
 
-from .. import host
+from ...common import host
 from ..deps.pe import is_pe, read_imports
 from ..layout import find_qmake, find_windeployqt
 from ..support.command import log, warn, run

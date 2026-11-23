@@ -4,7 +4,7 @@
 import os
 import shutil
 
-from .. import host
+from ...common import host
 from ..deps.elf import has_dynamic_section, is_elf
 from ..support.command import log, run, warn
 from ..support.fs import copy_file, find_executables, copy_tree, ensure_dir, remove_tree

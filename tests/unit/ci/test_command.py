@@ -53,7 +53,7 @@ class TestCommand(unittest.TestCase):
 
     def test_display_command_windows_uses_list2cmdline_style(self):
         from tests.support.ci.fakes import FakeWindowsHost
-        from cxx_tools.ci import host
+        from cxx_tools.common import host
         with FakeWindowsHost(host, True):
             text = command.display_command(["C:\\a b\\tool.exe", "c"])
         self.assertEqual(text, '"C:\\a b\\tool.exe" c')

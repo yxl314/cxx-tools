@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable
 
-from .. import host
+from ...common import host
 from ..config import Config
 from ..config.model import LifecycleConfig
 from ..errors import BuildError
@@ -119,7 +119,7 @@ def _terminate(proc: subprocess.Popen, timeout: int) -> None:
     """结束被测进程及其子进程。
 
     GUI 程序常会再拉起子进程；只 terminate 直接子进程会把它们留在后台。
-    平台分叉收在 :mod:`cxx_tools.audit.host`：POSIX 向独立进程组发信号，Windows
+    平台分叉收在 :mod:`cxx_tools.common.host`：POSIX 向独立进程组发信号，Windows
     用 ``taskkill /T /F`` 结束整棵进程树（Windows 没有 ``os.killpg``）。
 
     Args:

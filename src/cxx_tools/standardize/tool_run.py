@@ -5,7 +5,7 @@ import subprocess
 
 from cxx_tools.common.exit_codes import EXIT_COMMAND_MISSING
 
-from . import host
+from ..common import host
 
 
 def run_tool(command, cwd, input_text=None):

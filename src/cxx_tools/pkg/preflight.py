@@ -16,7 +16,7 @@ Windows 上不要求 readelf/ldd/patchelf，改为检查 windeployqt 与格式�
 import os
 import shutil
 
-from . import host
+from ..common import host
 from .deps.collector import is_system_library
 from .deps.elf import has_dynamic_section, is_elf, read_needed
 from .deps.pe import is_pe

@@ -269,7 +269,7 @@ class TestPreflight(unittest.TestCase):
             body = body.replace("[asan]\nenabled = false",
                                 "[asan]\nenabled = true")
             cfg = load_config_text(root, body)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True), \
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  mock.patch("cxx_tools.audit.toolchain.require_build_tools",
                             side_effect=AssertionError("不应要求构建工具")), \
                  mock.patch("cxx_tools.audit.toolchain.require_tool"), \
@@ -284,7 +284,7 @@ class TestPreflight(unittest.TestCase):
                 root, TIDY.replace("[tidy]\nenabled = true\n"
                                    "compile_commands = \"compile_commands.json\"",
                                    "[tidy]\nenabled = false"))
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True):
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
                 with self.assertRaises(ConfigError):
                     check_config(cfg, "build", "asan")
 
@@ -293,7 +293,7 @@ class TestPreflight(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, UBSAN_ONLY)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True), \
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  mock.patch("cxx_tools.audit.toolchain.require_build_tools",
                             side_effect=AssertionError("不应要求构建工具")), \
                  mock.patch("cxx_tools.audit.toolchain.require_tool"), \
@@ -305,7 +305,7 @@ class TestPreflight(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, UBSAN_ONLY)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True):
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
                 with self.assertRaises(ConfigError):
                     check_config(cfg, "build", "ubsan")
 
@@ -325,7 +325,7 @@ class TestPreflight(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, CPD_ONLY)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=False), \
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=False), \
                  mock.patch("cxx_tools.audit.preflight.which", return_value=None), \
                  redirect_stdout(io.StringIO()):
                 check_config(cfg, "cpd")
@@ -335,7 +335,7 @@ class TestPreflight(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, CPD_ONLY)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=False), \
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=False), \
                  mock.patch("cxx_tools.audit.preflight.which",
                             return_value="/fake/pmd"), \
                  redirect_stdout(io.StringIO()):
@@ -346,7 +346,7 @@ class TestPreflight(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, ASAN_ONLY)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True), \
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
                 print_plan(cfg, "asan")
 

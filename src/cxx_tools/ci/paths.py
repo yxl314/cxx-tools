@@ -6,7 +6,7 @@ import os
 
 from cxx_tools.common.paths import is_within, resolve, same_path
 
-from . import host
+from ..common import host
 from .errors import ConfigError
 
 

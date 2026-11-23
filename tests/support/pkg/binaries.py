@@ -8,7 +8,7 @@ PE，包布局是自包含 staging 根；POSIX 用 ELF 与 install_dir 布局。
 
 import os
 
-from cxx_tools.pkg import host
+from cxx_tools.common import host
 from tests.support.pkg.elf import write_elf
 from tests.support.pkg.pe import write_pe
 

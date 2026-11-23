@@ -49,7 +49,7 @@ class TestRunFlow(unittest.TestCase):
     def test_terminate_process_tree_kills_grandchild(self):
         # 子进程拉起孙进程；收尾必须连孙进程一起收掉（先等孙进程就绪，再收尾，
         # 不用固定 sleep 同步）。
-        from cxx_tools.audit import host
+        from cxx_tools.common import host
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             survived = root / "survived"

@@ -310,7 +310,7 @@ class TestChecksFlow(unittest.TestCase):
                 'echo "$@" >> "{0}"\nexit 0\n'.format(calls),
                 '@echo %* >> "{0}"\r\nexit 0'.format(calls))
             env, clear = fake_tool_env(bin_dir)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True), \
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  mock.patch.dict(os.environ, env, clear=clear), \
                  redirect_stdout(io.StringIO()):
                 code = main(["-c", str(path), "tidy"])

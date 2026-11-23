@@ -7,7 +7,7 @@ import shutil
 
 from cxx_tools.common.paths import is_within, resolve, same_path
 
-from . import host
+from ..common import host
 from .constants import (BUILD_KEYS, BUILD_MODES, OUTPUT_BUILD_MODES,
                         OUTPUT_KEYS, OUTPUT_TEST_MODES, TOOL_KEYS)
 from .errors import ConfigError

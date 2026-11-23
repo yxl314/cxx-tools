@@ -56,7 +56,7 @@ class TestPlatformFlow(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             path = write_text(root / "audit.toml", BODY)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True), \
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
                 code = main(["-c", str(path), "all"])
             summary = json.loads(
@@ -70,7 +70,7 @@ class TestPlatformFlow(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             path = write_text(root / "audit.toml", BODY)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True), \
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(
                     main(["-c", str(path), "build", "--kind", "asan"]), 2)
@@ -80,7 +80,7 @@ class TestPlatformFlow(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             path = write_text(root / "audit.toml", BODY)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True), \
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(
                     main(["-c", str(path), "build", "--kind", "ubsan"]), 2)
@@ -90,7 +90,7 @@ class TestPlatformFlow(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             path = write_text(root / "audit.toml", BODY)
-            with mock.patch("cxx_tools.audit.host.is_windows", return_value=True), \
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(
                     main(["-c", str(path), "--dry-run", "all"]), 0)

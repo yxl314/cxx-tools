@@ -10,7 +10,7 @@ import posixpath
 from pathlib import Path
 import re
 
-from .. import host
+from ...common import host
 from ..build import Builder
 from ..compile_db import entry_arguments
 from ..config import Config

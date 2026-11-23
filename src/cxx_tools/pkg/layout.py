@@ -8,7 +8,7 @@ import glob
 import os
 import shutil
 
-from . import host
+from ..common import host
 from .deps.elf import machine_arch
 from .deps.pe import machine_arch as pe_machine_arch
 from .errors import ConfigError, PackError

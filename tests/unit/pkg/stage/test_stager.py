@@ -23,7 +23,8 @@ from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
 from tests.support.pkg.platform import posix_only
 
-from cxx_tools.pkg import Config, ConfigError, PackError, host
+from cxx_tools.pkg import Config, ConfigError, PackError
+from cxx_tools.common import host
 from cxx_tools.pkg.stage import stager as stager_module
 from cxx_tools.pkg.stage.stager import Stager
 

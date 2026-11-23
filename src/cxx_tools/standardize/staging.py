@@ -9,7 +9,7 @@ import tempfile
 
 from cxx_tools.common.paths import is_within, is_within_real
 
-from . import host
+from ..common import host
 from .errors import StandardizeError
 
 

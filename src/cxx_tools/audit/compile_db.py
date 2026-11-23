@@ -26,7 +26,7 @@ from pathlib import Path
 
 from .config import Config
 from .sources import TRANSLATION_UNIT_SUFFIXES, iter_sources
-from . import host
+from ..common import host
 
 # 单条数据库最多报多少个问题：坏数据库往往每条都坏，全部列出来会淹没终端。
 PROBLEM_LIMIT = 5

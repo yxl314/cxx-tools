@@ -21,7 +21,8 @@ from tests.support.pkg.fake_command import use_fake_toolchain, write_install_eff
 from tests.support.pkg.fs import toml_quote, write_text
 from tests.support.pkg.platform import posix_only
 
-from cxx_tools.pkg import Config, Packager, host
+from cxx_tools.pkg import Config, Packager
+from cxx_tools.common import host
 
 
 class TestBuildPackage(unittest.TestCase):

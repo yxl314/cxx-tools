@@ -11,7 +11,8 @@ import posixpath
 import re
 import tempfile
 
-from . import host, preflight, report
+from ..common import host
+from . import preflight, report
 from .build.builder import Builder
 from .deps.collector import make_collector
 from .deps.elf import is_elf

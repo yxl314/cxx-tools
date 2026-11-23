@@ -3,7 +3,7 @@
 
 import unittest
 
-from cxx_tools.pkg import host
+from cxx_tools.common import host
 
 
 def posix_only(reason):

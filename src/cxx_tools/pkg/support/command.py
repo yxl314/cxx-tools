@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import sys
 
-from .. import host
+from ...common import host
 from ..errors import ConfigError, PackError
 
 

@@ -4,7 +4,7 @@
 import difflib
 import os
 
-from . import host
+from ..common import host
 
 
 def make_diff(relative_path, original, result):

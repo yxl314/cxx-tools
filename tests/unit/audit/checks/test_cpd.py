@@ -115,7 +115,7 @@ class TestCpd(unittest.TestCase):
             return r"C:\pmd\bin\pmd.BAT" if name == "pmd" else None
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE)
@@ -130,7 +130,7 @@ class TestCpd(unittest.TestCase):
             return r"C:\pmd\bin\pmd.exe" if name == "pmd" else None
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE)

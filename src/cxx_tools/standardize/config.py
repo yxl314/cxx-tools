@@ -7,7 +7,7 @@ import shutil
 from cxx_tools.common.paths import resolve
 from cxx_tools.common.toml import TomlError, load_file
 
-from . import host
+from ..common import host
 from .errors import StandardizeError
 from .extensions import BUILTIN_EXTENSIONS
 

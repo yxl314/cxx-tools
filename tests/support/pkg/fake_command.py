@@ -10,7 +10,7 @@ unit / integration 测试统一通过 :class:`FakeToolchain` 注入，并在清�
 import importlib
 import os
 
-from cxx_tools.pkg import host
+from cxx_tools.common import host
 from cxx_tools.pkg.errors import PackError
 from tests.support.pkg.binaries import executable_name, write_binary
 from tests.support.pkg.elf import write_elf

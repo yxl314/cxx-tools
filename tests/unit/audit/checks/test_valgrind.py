@@ -61,7 +61,7 @@ class TestValgrind(unittest.TestCase):
 
     def test_unavailable_reason_posix_returns_none(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
@@ -69,7 +69,7 @@ class TestValgrind(unittest.TestCase):
 
     def test_unavailable_reason_windows_returns_reason(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
@@ -77,7 +77,7 @@ class TestValgrind(unittest.TestCase):
 
     def test_run_valgrind_windows_returns_skipped_without_build(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
@@ -87,7 +87,7 @@ class TestValgrind(unittest.TestCase):
 
     def test_run_valgrind_missing_tool_returns_skipped_without_build(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
@@ -99,7 +99,7 @@ class TestValgrind(unittest.TestCase):
 
     def test_run_valgrind_without_target_returns_error(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='""'))
@@ -122,7 +122,7 @@ class TestValgrind(unittest.TestCase):
 
     def test_run_valgrind_single_target_success_returns_ok(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False), \
+                "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_debug",
                         return_value=Path("/tmp/demo")), \
              mock.patch("cxx_tools.audit.checks.valgrind.which",
@@ -140,7 +140,7 @@ class TestValgrind(unittest.TestCase):
 
     def test_run_valgrind_single_target_missing_command_returns_skipped(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False), \
+                "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_debug",
                         return_value=Path("/tmp/demo")), \
              mock.patch("cxx_tools.audit.checks.valgrind.which",
@@ -158,7 +158,7 @@ class TestValgrind(unittest.TestCase):
 
     def test_run_valgrind_build_error_returns_failure(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False), \
+                "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_debug",
                         side_effect=BuildError("boom")), \
              mock.patch("cxx_tools.audit.checks.valgrind.which",
@@ -171,7 +171,7 @@ class TestValgrind(unittest.TestCase):
 
     def test_run_valgrind_multi_target_reports_failures(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False), \
+                "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_debug",
                         return_value=Path("/tmp/demo")), \
              mock.patch("cxx_tools.audit.checks.valgrind.which",

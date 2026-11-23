@@ -70,7 +70,7 @@ class TestAsan(unittest.TestCase):
 
     def test_unavailable_reason_posix_returns_none(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(
@@ -79,7 +79,7 @@ class TestAsan(unittest.TestCase):
 
     def test_unavailable_reason_windows_returns_reason(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(
@@ -88,7 +88,7 @@ class TestAsan(unittest.TestCase):
 
     def test_run_asan_windows_returns_skipped_without_build(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=True):
+                "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(
@@ -100,7 +100,7 @@ class TestAsan(unittest.TestCase):
 
     def test_run_asan_without_target_returns_error(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False):
+                "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(
@@ -111,7 +111,7 @@ class TestAsan(unittest.TestCase):
 
     def test_run_asan_multi_target_build_failure_writes_report(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False), \
+                "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_asan",
                         side_effect=BuildError("boom")):
             root = Path(tmp)
@@ -125,7 +125,7 @@ class TestAsan(unittest.TestCase):
 
     def test_run_asan_single_target_success_returns_ok(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False), \
+                "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_asan",
                         return_value=Path("/tmp/demo")):
             root = Path(tmp)
@@ -140,7 +140,7 @@ class TestAsan(unittest.TestCase):
 
     def test_run_asan_single_target_env_blocked_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False), \
+                "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_asan",
                         return_value=Path("/tmp/demo")):
             root = Path(tmp)
@@ -160,7 +160,7 @@ class TestAsan(unittest.TestCase):
 
     def test_run_asan_multi_target_env_blocked_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.host.is_windows", return_value=False), \
+                "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_asan",
                         return_value=Path("/tmp/demo")):
             root = Path(tmp)

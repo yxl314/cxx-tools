@@ -5,7 +5,7 @@ import argparse
 import os
 import time
 
-from . import host
+from ..common import host
 from .config import load_config
 from .. import __version__
 from .constants import DEFAULT_JOBS

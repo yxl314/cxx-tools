@@ -23,7 +23,8 @@ from tests.support.pkg.pe import write_pe
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fs import toml_quote, write_text
 
-from cxx_tools.pkg import __version__, cli, host
+from cxx_tools.pkg import __version__, cli
+from cxx_tools.common import host
 from tests.support.pkg.platform import posix_only
 from cxx_tools.pkg.cli import main
 from cxx_tools.pkg.support.command import set_quiet

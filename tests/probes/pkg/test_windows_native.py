@@ -29,7 +29,8 @@ from tests.support.pkg.pe import write_pe
 from tests.support.pkg.platform import windows_only
 from tests.support.requirements import require_tool
 
-from cxx_tools.pkg import Config, Packager, host
+from cxx_tools.pkg import Config, Packager
+from cxx_tools.common import host
 from cxx_tools.pkg.errors import PackError
 from cxx_tools.pkg.deps.pe import (import_basename, is_pe, is_system_dll,
                               read_imports)

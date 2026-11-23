@@ -15,7 +15,7 @@ from tests.support.bootstrap import setup
 
 setup()
 
-from cxx_tools.audit import host
+from cxx_tools.common import host
 from cxx_tools.audit.sources import iter_sources, strip_cpp_literals
 
 

@@ -10,7 +10,7 @@ import sys
 from cxx_tools.common.exit_codes import EXIT_COMMAND_MISSING
 from cxx_tools.common.paths import same_path
 
-from . import host
+from ..common import host
 
 
 WARNING_RE = re.compile(r"\bwarning\b", re.IGNORECASE)
