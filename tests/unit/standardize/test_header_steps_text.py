@@ -6,10 +6,10 @@ import sys
 import unittest
 
 
-from cxx_tools.standardize.extensions import _text
+from cxx_tools.standardize.header_steps import _text
 
 
-class TestExtensionText(unittest.TestCase):
+class TestHeaderStepsText(unittest.TestCase):
     """注释屏蔽、行注释拆分和换行处理。"""
 
     def test_apply_preserving_newlines_keeps_crlf(self):

@@ -21,7 +21,7 @@ from .formatting import validate_style
 from .. import __version__
 from ..common.errors import ConfigError
 from .errors import StandardizeError
-from .process import finalize_header_steps, process_file
+from .process import finalize_header_steps, header_steps_enabled, process_file
 from .tidy_fixit import framework_header_advice
 
 
@@ -106,8 +106,9 @@ def _worker_count(jobs):
 def _has_processing(cfg):
     """返回是否需要扫描和处理源码。
 
-    头文件内部步骤跟随 ``format`` 开关，不再单独触发源码扫描；只配了外部
-    命令扩展时不需要发现源文件。
+    头文件内部步骤要求 ``header_steps = true`` 且 ``format = true``，因此
+    跟随 ``format`` 开关，不再单独触发源码扫描；只配了外部命令扩展时不需要
+    发现源文件。
     """
     return cfg["format"] or cfg["tidy"]
 
@@ -409,9 +410,10 @@ def apply(cfg, keep_stage):
         print("[cxx-standardize] report-only changes not applied: {0} "
               "(tidy_apply = false)".format(report_only))
     command_returncode = _run_command_extensions(cfg, "apply")
-    # 外部命令扩展可能再次改动头文件：内部步骤必须在它们之后重新应用，
-    # 否则布局重排/注释对齐会被外部命令覆盖。
-    if cfg.get("extensions") and cfg["format"]:
+    # 外部命令扩展可能再次改动头文件：开启 header_steps 时内部步骤必须在它们
+    # 之后重新应用，否则布局重排/注释对齐会被外部命令覆盖。默认关闭时既不
+    # 补跑也不改动头文件。
+    if cfg.get("extensions") and header_steps_enabled(cfg):
         finalize_header_steps(cfg, discover.discover_files(cfg))
     if not keep_stage:
         staging.clear_stage(cfg)

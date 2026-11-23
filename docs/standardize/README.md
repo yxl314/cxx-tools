@@ -30,8 +30,10 @@ cxx-standardize --apply          # 应用暂存结果
 ```
 
 默认读取项目根的 `.clang-format` / `.clang-tidy`；`standardize.toml` 可选。
-完整字段与流程见[使用参考](standardize.md)，平台差异见
-[Windows 支持](windows.md)。
+头文件的类成员区重排与注释对齐默认关闭：需要时在 `standardize.toml` 中显式
+设置 `header_steps = true`（同时要求 `format = true`）。重排会改变成员顺序，
+可能影响 ABI，公共库等敏感头文件启用前请人工确认。完整字段与流程见
+[使用参考](standardize.md)，平台差异见 [Windows 支持](windows.md)。
 
 ## 退出码
 

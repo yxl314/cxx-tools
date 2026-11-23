@@ -363,6 +363,73 @@ class TestCli(unittest.TestCase):
         self.assertEqual(source.read_bytes(), original)
         self.assertTrue((self.root / ".standardize").is_dir())
 
+    def _apply_cfg(self, format_enabled=True, header_steps=False,
+                   extensions=True):
+        """构造 apply 路径的最小配置（不走真实工具）。"""
+        cfg = {
+            "root": str(self.root),
+            "tidy": False,
+            "format": format_enabled,
+            "header_steps": header_steps,
+            "stage_dir": str(self.root / ".standardize"),
+            "extensions": [],
+        }
+        if extensions:
+            cfg["extensions"] = [{
+                "name": "external",
+                "check": ["true"],
+                "apply": ["true"],
+                "timeout_sec": 300,
+            }]
+        return cfg
+
+    def test_apply_runs_header_steps_after_extensions_when_enabled(self):
+        """header_steps=true 且 format=true：外部 apply 后补跑内部步骤。"""
+        from unittest import mock
+        cfg = self._apply_cfg(header_steps=True)
+        with mock.patch.object(cli.staging, "apply_stage", return_value=0), \
+                mock.patch.object(
+                    cli, "_run_command_extensions", return_value=0), \
+                mock.patch.object(
+                    cli, "finalize_header_steps", return_value=0) as finalize, \
+                mock.patch.object(
+                    cli.discover, "discover_files", return_value=[]):
+            self.assertEqual(cli.apply(cfg, False), 0)
+        finalize.assert_called_once()
+
+    def test_apply_skips_header_steps_when_disabled(self):
+        """默认关闭：即使配置了 extensions，apply 后也不补跑内部步骤。"""
+        from unittest import mock
+        cfg = self._apply_cfg(header_steps=False)
+        with mock.patch.object(cli.staging, "apply_stage", return_value=0), \
+                mock.patch.object(
+                    cli, "_run_command_extensions", return_value=0), \
+                mock.patch.object(
+                    cli, "finalize_header_steps") as finalize:
+            self.assertEqual(cli.apply(cfg, False), 0)
+        finalize.assert_not_called()
+
+    def test_apply_skips_header_steps_without_format(self):
+        """format=false 时无论 header_steps 如何都不补跑。"""
+        from unittest import mock
+        cfg = self._apply_cfg(format_enabled=False, header_steps=True)
+        with mock.patch.object(
+                cli, "_run_command_extensions", return_value=0), \
+                mock.patch.object(
+                    cli, "finalize_header_steps") as finalize:
+            self.assertEqual(cli.apply(cfg, False), 0)
+        finalize.assert_not_called()
+
+    def test_apply_skips_header_steps_without_extensions(self):
+        """没有外部命令扩展时本来就不需要补跑。"""
+        from unittest import mock
+        cfg = self._apply_cfg(header_steps=True, extensions=False)
+        with mock.patch.object(cli.staging, "apply_stage", return_value=0), \
+                mock.patch.object(
+                    cli, "finalize_header_steps") as finalize:
+            self.assertEqual(cli.apply(cfg, False), 0)
+        finalize.assert_not_called()
+
     def test_main_apply_rejects_paths(self):
         with self.assertRaises(SystemExit) as caught:
             cli.main(["--apply", "src"])

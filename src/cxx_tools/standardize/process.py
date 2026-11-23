@@ -5,15 +5,32 @@ import os
 
 from . import staging
 from .errors import StandardizeError
-from .extensions.align_comments import transform_with_stats as align_comments
-from .extensions.order_header_sections import (
+from .header_steps.align_comments import transform_with_stats as align_comments
+from .header_steps.order_header_sections import (
     transform_with_stats as order_header_sections)
 from .formatting import format_text
 from .tidy_fixit import tidy_file
 
 
-# 固定流水线中的两个头文件内部步骤只处理这些后缀；顺序固定，不可配置。
+# 头文件内部步骤只处理这些后缀；两个步骤的执行顺序固定，不可配置。
 HEADER_SUFFIXES = (".h", ".hpp")
+
+
+def header_steps_enabled(cfg):
+    """返回本次运行是否执行头文件内部步骤。
+
+    只有 ``[standardize].header_steps = true`` 与 ``format = true`` 同时
+    成立时才执行；默认关闭，避免未显式开启的项目被重排类成员（可能影响
+    ABI）。``--no-format``/``format = false`` 时无论开关如何都跳过。
+
+    Args:
+        cfg (dict): 完整配置。
+
+    Returns:
+        bool: 是否执行 ``order_header_sections`` 与 ``align_comments``。
+    """
+    return (bool(cfg.get("header_steps", False)) and
+            bool(cfg.get("format", False)))
 
 
 def _read_bytes(path):
@@ -80,14 +97,15 @@ def _is_header(path):
 
 
 def _apply_header_steps(cfg, path, text, header_stats):
-    """执行固定的头文件内部步骤（clang-format 之后）。
+    """执行头文件内部步骤（clang-format 之后、流水线末尾）。
 
     只处理 ``.h``/``.hpp``：``order_header_sections`` 重排类成员区后重新跑
     一次 clang-format 归一化，再由 ``align_comments`` 对齐注释。两个步骤都
-    使用固定参数（``tab_width = 4``、``use_tabs = False``），不读取配置。
+    使用固定参数（``tab_width = 4``、``use_tabs = False``），不读取配置；
+    ``align_comments`` 之后不再运行 formatter。
 
     Args:
-        cfg (dict): 完整配置（调用方保证 format 已开启）。
+        cfg (dict): 完整配置（调用方保证 ``header_steps_enabled`` 为真）。
         path (str): 源文件绝对路径。
         text (str): clang-format 处理后的文本。
         header_stats (dict): 收集各内部步骤统计的字典。
@@ -113,9 +131,10 @@ def finalize_header_steps(cfg, files):
     """外部命令扩展执行后，重新应用头文件内部步骤。
 
     ``--apply`` 会先写回暂存结果，再执行外部命令扩展；外部命令可能再次改动
-    头文件，使布局重排/注释对齐失效。这里对本次发现的头文件重跑内部步骤，
-    保证布局重排与注释对齐是最后生效的改动。仅在配置了外部命令扩展且
-    ``format`` 开启时由调用方触发。
+    头文件，使布局重排/注释对齐失效。开启 ``header_steps`` 时这里对本次发现
+    的头文件重跑内部步骤，保证布局重排与注释对齐是最后生效的改动；默认关闭
+    时直接返回 0，不读取也不改写任何头文件。仅在配置了外部命令扩展且
+    ``format``/``header_steps`` 开启时由调用方触发。
 
     Args:
         cfg (dict): 完整配置。
@@ -127,7 +146,7 @@ def finalize_header_steps(cfg, files):
     Raises:
         StandardizeError: 读取或重新格式化头文件失败。
     """
-    if not cfg["format"]:
+    if not header_steps_enabled(cfg):
         return 0
     rewritten = 0
     for path in files:
@@ -170,7 +189,7 @@ def _apply_plain_pipeline(cfg, path, text, header_stats):
     """执行 format + 头文件内部步骤（不含 tidy）。
 
     供 ``tidy_apply = false`` 时重算可应用文本，与正常流水线中 format 之后
-    的部分完全一致。
+    的部分完全一致；头文件内部步骤同样受 ``header_steps`` 开关控制。
 
     Args:
         cfg (dict): 完整配置。
@@ -187,6 +206,7 @@ def _apply_plain_pipeline(cfg, path, text, header_stats):
     current = text
     if cfg.get("format", False):
         current = format_text(cfg, path, current)
+    if header_steps_enabled(cfg):
         current = _apply_header_steps(cfg, path, current, header_stats)
     return current
 
@@ -194,9 +214,11 @@ def _apply_plain_pipeline(cfg, path, text, header_stats):
 def process_file(cfg, path, relative_path, compile_dir):
     """处理一个文件并返回结果字典。
 
-    固定流水线顺序：clang-tidy -> clang-format -> order_header_sections ->
-    align_comments。两个头文件内部步骤只处理 ``.h``/``.hpp``，且只在 format
-    开启时随 clang-format 一起执行；外部命令扩展由 CLI 在暂存之后执行。
+    流水线顺序：clang-tidy -> clang-format -> [开启时] order_header_sections
+    -> clang-format 归一化 -> align_comments。两个头文件内部步骤只处理
+    ``.h``/``.hpp``，且只在 ``header_steps = true`` 与 ``format = true`` 同时
+    成立时执行（默认关闭），是流水线的最后两步；外部命令扩展由 CLI 在暂存
+    之后执行。
 
     tidy 只读取导出 fix 并在内存中应用，clang-format 从 stdin 读取；整个
     过程不写源文件，最终结果只写入暂存区。未执行 --apply 时源码不会改变，
@@ -251,16 +273,17 @@ def process_file(cfg, path, relative_path, compile_dir):
         stages["format"] = _stage_record(
             before_format, current_text, applied=True)
 
-        before_steps = current_text
-        try:
-            current_text = _apply_header_steps(
-                cfg, path, current_text, header_stats)
-        except StandardizeError as exc:
-            return _failed(relative_path, exc)
-        except Exception as exc:
-            return _failed(relative_path, exc)
-        stages["header_steps"] = _stage_record(
-            before_steps, current_text, applied=True)
+        if header_steps_enabled(cfg):
+            before_steps = current_text
+            try:
+                current_text = _apply_header_steps(
+                    cfg, path, current_text, header_stats)
+            except StandardizeError as exc:
+                return _failed(relative_path, exc)
+            except Exception as exc:
+                return _failed(relative_path, exc)
+            stages["header_steps"] = _stage_record(
+                before_steps, current_text, applied=True)
 
     reported_text = current_text
     changed = reported_text != original_text

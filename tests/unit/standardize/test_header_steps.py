@@ -6,9 +6,9 @@ import sys
 import unittest
 
 
-from cxx_tools.standardize.extensions.align_comments import (
+from cxx_tools.standardize.header_steps.align_comments import (
     DEFAULT_TAB_WIDTH, transform_with_stats as _align_comments)
-from cxx_tools.standardize.extensions.order_header_sections import (
+from cxx_tools.standardize.header_steps.order_header_sections import (
     transform_with_stats as _order_header_sections)
 
 

@@ -67,6 +67,7 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 | `auto_compile_commands` | `true` | 是否允许自动生成编译数据库 |
 | `tidy` | `true` | 是否运行 clang-tidy |
 | `format` | `true` | 是否运行 clang-format |
+| `header_steps` | `false` | 是否在流水线末尾执行头文件内部步骤（需同时 `format = true`） |
 | `tidy_apply` | `true` | tidy 修正是否进入可应用暂存 |
 | `extensions` | `[]` | 外部命令扩展列表（按声明顺序执行） |
 
@@ -93,33 +94,39 @@ jobs = 8
 ## 流水线
 
 ```text
-clang-tidy -> clang-format -> order_header_sections -> clang-format 归一化
-           -> align_comments -> 外部命令扩展
+clang-tidy -> clang-format
+           -> [header_steps = true 且 format = true 时]
+              order_header_sections -> clang-format 归一化 -> align_comments
+           -> 外部命令扩展
 （--apply 时外部 apply 命令之后再补一次头文件内部步骤，保证重排/对齐最后生效）
 ```
 
 - clang-format 从 stdin 读取，`--assume-filename` 定位配置；最多 3 轮收敛。
 - clang-tidy 用 `--export-fixes` 导出 fixit，只把属于当前文件的 replacement
   应用到内存；源文件在 apply 前不写入，也不修改被 include 的头文件。
-- 两个头文件内部步骤是固定流水线的一部分，不是可配置扩展：
-  - 只在 `format` 开启时随 clang-format 一起执行；`--no-format` 或
-    `format = false` 时整体跳过。只处理 `.h`/`.hpp`。
-  - `order_header_sections`：重排最外层 class/struct 的成员区，含条件编译的类
-    跳过，重排后再跑一次 clang-format 归一化，输出 `classes`/`skipped` 统计；
-    会改变成员顺序，可能影响 ABI。
-  - `align_comments`：对齐成员行尾注释、预处理行尾注释与 Doxygen 注释；固定
+- 两个头文件内部步骤默认关闭，需显式设置 `header_steps = true`：
+  - 只有 `header_steps = true` 且 `format = true` 时才执行；`--no-format` 或
+    `format = false` 时无论 `header_steps` 如何都整体跳过。只处理 `.h`/`.hpp`。
+  - 它们是流水线的最后两步：`order_header_sections` 重排最外层
+    class/struct 的成员区（含条件编译的类跳过），重排后再跑一次
+    clang-format 归一化（该归一化属于重排的必要环节），最后
+    `align_comments` 对齐注释；`align_comments` 之后不再运行 formatter。
+  - `order_header_sections` 输出 `classes`/`skipped` 统计，会改变成员顺序，
+    可能影响 ABI；公共库等对 ABI 敏感的头文件启用前应人工确认。
+  - `align_comments` 对齐成员行尾注释、预处理行尾注释与 Doxygen 注释；固定
     `tab_width = 4, use_tabs = false`，不读取配置。
   - 执行统计打印为 `header step <name>: ...`，阶段归因记录在
-    `stages.header_steps`。
+    `stages.header_steps`（未开启时没有该阶段）。
 - 外部命令扩展项：`{ name, check, apply, timeout_sec = 300 }`；`check`/`apply`
   为非空 argv 数组，不经过 shell。`check` 不修改真实文件：存在暂存结果时会
   复制一份项目、把内部步骤后的内容覆盖进去，在该临时视图里执行（所以看到的是
   本次排版/对齐后的文件），临时视图随运行结束丢弃。`apply` 在应用内部步骤
   结果后执行；`check` 退出码 1 表示有差异（`--check` 下计失败），其他非 0
   视为执行错误。
-- 外部命令扩展的 `apply` 可能再次改动头文件；执行后会对本次处理的头文件重新
-  应用 `order_header_sections -> clang-format -> align_comments`，保证布局重排与
-  注释对齐始终是最后生效的改动。
+- 外部命令扩展的 `apply` 可能再次改动头文件；开启 `header_steps` 时，执行后会对
+  本次处理的头文件重新应用 `order_header_sections -> clang-format ->
+  align_comments`，保证布局重排与注释对齐始终是最后生效的改动。默认关闭时既不
+  补跑也不改动头文件（即使配置了外部命令扩展）。
 
 ## 编译数据库
 
@@ -153,11 +160,12 @@ clang-tidy -> clang-format -> order_header_sections -> clang-format 归一化
 
 `--apply` 使用 `<stage_dir>/stage/<相对路径>` 与 `meta.json`（含内容 hash）。
 `tidy_apply = false` 时 tidy 修正只进 diff/报告，不进入可应用暂存；format 与
-头文件内部步骤仍可 apply。只被 tidy 修改的文件进入 `meta.json` 的
+显式开启的头文件内部步骤仍可 apply。只被 tidy 修改的文件进入 `meta.json` 的
 `report_only`，`--apply` 不写回并提示 "report-only changes not applied"。
 `meta.json` 的 `stages` 记录 tidy/format/header_steps 各自的 `changed`、
-`before_sha256`、`after_sha256`、`applied`。apply 前校验源文件原始 hash 与
-暂存内容 hash，任一冲突整体拒绝；暂存内容被篡改或上次运行有失败文件也拒绝。
+`before_sha256`、`after_sha256`、`applied`（只有开启 `header_steps` 时才记录
+该阶段）。apply 前校验源文件原始 hash 与暂存内容 hash，任一冲突整体拒绝；
+暂存内容被篡改或上次运行有失败文件也拒绝。
 
 ## 忽略与禁改区
 
@@ -188,10 +196,10 @@ clang-tidy ≥ 16 对 Qt 5.6 的 `QFlags`/`Q_DECLARE_FLAGS` 宏展开报错，�
 
 - 不提供按阶段选择 apply 的参数；用 `tidy_apply` 与 `--no-tidy`/`--no-format`
   组合。
-- `order_header_sections` 随 `format` 自动生效，且为文本启发式：公共库等对
-  ABI 敏感的头文件应在启用 `format` 前评估，无法接受重排时只能整体关闭
-  `format`（`--no-format` 或 `format = false`）。
+- `order_header_sections` 默认不执行（`header_steps = false`），且为文本启发式：
+  公共库等对 ABI 敏感的头文件需要显式开启 `header_steps = true` 前评估；重排会
+  改变成员顺序，可能影响 ABI，无法接受时保持默认关闭即可。
 - `align_comments` 的结果可能不满足单独的 `clang-format --dry-run`。
 - `--apply` 只使用暂存区，不要求源码路径仍存在。
-- 头文件内部步骤处理混合行尾（同一文件 CRLF 与 LF 并存）时会把全文统一为
-  CRLF；纯 LF 或纯 CRLF 文件保持原行尾。
+- 开启 `header_steps` 时，头文件内部步骤处理混合行尾（同一文件 CRLF 与 LF
+  并存）会把全文统一为 CRLF；纯 LF 或纯 CRLF 文件保持原行尾。

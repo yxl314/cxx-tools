@@ -30,7 +30,8 @@
     - 注释会随声明单元移动，但本步骤不负责注释对齐；对齐由 align_comments
       在重排之后完成。
 
-这是 cxx-standardize 固定流水线中的头文件内部步骤（不是可配置扩展），
+这是 cxx-standardize 流水线中的头文件内部步骤（由
+``[standardize].header_steps = true`` 显式开启，不是可配置插件），
 只做纯文本变换：输入头文件文本，输出重排后的文本；文件发现、check/apply
 和暂存由 standardize 流水线负责。
 """

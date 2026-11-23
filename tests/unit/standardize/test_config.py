@@ -65,6 +65,24 @@ class TestConfig(unittest.TestCase):
                 self._load(
                     "[standardize]\ntidy_apply = {0}\n".format(value))
 
+    def test_load_header_steps_defaults_to_false(self):
+        cfg = config.load_config(None, str(self.root))
+        self.assertFalse(cfg["header_steps"])
+
+    def test_load_header_steps_override(self):
+        self.assertTrue(
+            self._load("[standardize]\nheader_steps = true\n")
+            ["header_steps"])
+        self.assertFalse(
+            self._load("[standardize]\nheader_steps = false\n")
+            ["header_steps"])
+
+    def test_load_rejects_invalid_header_steps(self):
+        for value in ('"true"', '1'):
+            with self.assertRaises(ConfigError):
+                self._load(
+                    "[standardize]\nheader_steps = {0}\n".format(value))
+
     def test_load_explicit_tool_config_files(self):
         tools = self.root / "tools"
         tools.mkdir()

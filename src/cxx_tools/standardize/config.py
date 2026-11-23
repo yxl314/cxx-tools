@@ -46,6 +46,7 @@ _DEFAULTS = {
     "tidy": True,
     "tidy_apply": True,
     "format": True,
+    "header_steps": False,
     "extensions": [],
 }
 
@@ -401,6 +402,8 @@ def load_config(path, root=None, require_paths=True):
         "tidy_apply": table.boolean(
             "tidy_apply", _DEFAULTS["tidy_apply"]),
         "format": table.boolean("format", _DEFAULTS["format"]),
+        "header_steps": table.boolean(
+            "header_steps", _DEFAULTS["header_steps"]),
         "extensions": _extensions(table),
     }
     if result["project_file"]:
