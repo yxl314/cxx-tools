@@ -8,7 +8,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from cxx_tools.common.paths import resolve
-from cxx_tools.common.script import run_script
+from cxx_tools.common.process import run_script
 
 from . import diff, discover, staging
 from .compile_commands import (prepare_compile_commands,

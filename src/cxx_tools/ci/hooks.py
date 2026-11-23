@@ -4,7 +4,7 @@
 import os
 import sys
 
-from cxx_tools.common.script import run_script
+from cxx_tools.common.process import run_script
 
 from .errors import ConfigError
 

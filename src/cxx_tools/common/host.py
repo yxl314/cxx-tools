@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import codecs
 import locale
 import os
 import shutil
@@ -316,55 +317,129 @@ def preferred_encoding():
     """
     return locale.getpreferredencoding(False) or "utf-8"
 
-def _decode_line(line, encodings):
-    """按候选编码解码一行字节。
+def decode_output(raw: bytes) -> str:
+    """把外部工具输出解码成文本。
+
+    外部工具的 stderr 不保证是 UTF-8（本地化诊断、混进二进制片段）：
+
+    1. 先按 UTF-8 严格解码；
+    2. Windows 上再按系统首选编码（中文 Windows 常见 cp936/GBK）做**逐行**
+       回退：只有"坏字节占多数"的行才按本地编码解，合法 UTF-8 中文 + 个别
+       坏字节只把坏字节换成替换符；避免整缓冲区二选一把合法中文连带解坏；
+    3. 其余情况保持原来的 UTF-8 + replace。
+
+    POSIX 上不启回退，行为与改动前逐字节一致。
 
     Args:
-        line (bytes): 一行字节（不含行分隔符，可能带行尾的 ``\\r``）。
-        encodings (list[str]): 候选编码，按优先级排列。
+        raw (bytes): 子进程原始输出。
 
     Returns:
-        str: 解码后的文本；所有候选都失败时才宽松替换。
+        str: 解码后的文本，无法解码的字节用替换字符标记。
     """
-    for encoding in encodings:
-        try:
-            return line.decode(encoding)
-        except (UnicodeDecodeError, LookupError):
-            continue
-    return line.decode("utf-8", "replace")
-
-def decode_output(data):
-    """把子进程的原始字节解码为文本。
-
-    逐行解码：同一份输出里可能同时有 UTF-8（MSYS2 工具）和本地代码页
-    （cmd.exe、原生工具）两种编码。整段解码时只要有一行解不开，整段就会
-    回退，把本来能解对的行也解错——Windows 上表现为 GBK 中文继续乱码，
-    或本来正确的 UTF-8 中文被当成 GBK 解成乱码。这里逐行先试 UTF-8 严格
-    解码，Windows 上再试本机 locale 编码（中文系统的 GBK/CP936），都不行
-    才宽松替换；行尾保持原样。同一行内混有两种编码时无法可靠区分，按候选
-    顺序取第一个能严格解码的编码——这是逐行解码剩下的已知限制。
-
-    只按 ``b"\\n"`` 切分，不用 :meth:`bytes.splitlines`：后者把 ``0x85``
-    等也当行边界，而 ``0x85`` 是 GBK 的合法尾字节，会把一个汉字劈成两半。
-    UTF-8 续字节和 GBK 尾字节都不会是 ``0x0A``，按 ``\\n`` 切分是安全的。
-
-    POSIX 上候选编码只有 UTF-8，逐行替换与整段替换结果一致，和改动前逐字节
-    相同。
-
-    Args:
-        data (bytes | None): 子进程输出。
-
-    Returns:
-        str: 解码后的文本；非法字节替换为 U+FFFD。
-    """
-    data = data or b""
-    if not data:
+    if not raw:
         return ""
-    encodings = ["utf-8"]
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
     if is_windows():
-        encodings.append(preferred_encoding())
+        encoding = locale.getpreferredencoding(False) or "utf-8"
+        if not _is_utf8_codec(encoding):
+            return _decode_lines_with_fallback(raw, encoding)
+    return raw.decode("utf-8", "replace")
+
+def _is_utf8_codec(encoding: str) -> bool:
+    """判断编码名是否等价于 UTF-8（含 ``cp65001``、``UTF-8`` 等别名）。
+
+    Args:
+        encoding (str): 编码名。
+
+    Returns:
+        bool: 与 UTF-8 等价时返回 True；编码名非法时返回 False。
+    """
+    try:
+        return codecs.lookup(encoding).name == "utf-8"
+    except (LookupError, TypeError):
+        return False
+
+def _decode_lines_with_fallback(raw: bytes, encoding: str) -> str:
+    """按行选择解码方式：整行本地编码，或 UTF-8 + 局部替换。
+
+    逐行判断而不是整缓冲区二选一：一行 GBK 诊断的坏字节占绝对多数，按本地
+    编码解；一行以 UTF-8 为主、偶发坏字节时只替换坏字节。换行符 0x0A 不会
+    出现在 GBK 双字节字符里，按 ``b"\\n"`` 切行是安全的。
+
+    Args:
+        raw (bytes): 子进程原始输出。
+        encoding (str): 系统首选编码（非 UTF-8）。
+
+    Returns:
+        str: 解码后的文本。
+    """
     return "\n".join(
-        _decode_line(line, encodings) for line in data.split(b"\n"))
+        _decode_line(line, encoding) for line in raw.split(b"\n"))
+
+def _decode_line(line: bytes, encoding: str) -> str:
+    """解码单行输出：坏字节占多数时按本地编码，否则 UTF-8 局部替换。
+
+    判定用两个信号，避免把"UTF-8 中文 + 个别坏字节"整行解坏：
+
+    * 坏字节占非 ASCII 字节的比例（GBK 诊断通常远高于 UTF-8 局部损坏）；
+    * 本地编码解出的非 ASCII 字符是否几乎全是汉字，而 UTF-8 候选里反而是
+      生僻符号/欧文——GBK 字节里偶然拼出的合法 UTF-8 序列会落在这些区间。
+
+    两种信号都不满足时保守地保留 UTF-8 + replace，即改动前的行为。
+    """
+    try:
+        return line.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    text = line.decode("utf-8", "surrogateescape")
+    invalid = 0
+    valid = 0
+    for char in text:
+        code = ord(char)
+        if 0xDC80 <= code <= 0xDCFF:
+            invalid += 1
+        elif code > 0x7F:
+            valid += len(char.encode("utf-8"))
+    fallback = None
+    if invalid:
+        try:
+            fallback = line.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            fallback = None
+    if fallback is None:
+        return line.decode("utf-8", "replace")
+    total = invalid + valid
+    if total and invalid / float(total) >= 0.3:
+        return fallback
+    utf8_text = line.decode("utf-8", "replace")
+    if _cjk_ratio(fallback) >= 0.8 and _cjk_ratio(utf8_text) < 0.5:
+        return fallback
+    return utf8_text
+
+def _cjk_ratio(text: str) -> float:
+    """返回文本中非 ASCII 字符里汉字（含 CJK 统一表意文字）的占比。
+
+    Args:
+        text (str): 解码后的文本。
+
+    Returns:
+        float: 汉字占比；没有非 ASCII 字符时返回 1.0。
+    """
+    non_ascii = 0
+    cjk = 0
+    for char in text:
+        code = ord(char)
+        if code > 0x7F:
+            non_ascii += 1
+            if 0x4E00 <= code <= 0x9FFF:
+                cjk += 1
+    if not non_ascii:
+        return 1.0
+    return cjk / float(non_ascii)
+
 
 def set_file_mode(path, mode):
     """设置文件权限位。

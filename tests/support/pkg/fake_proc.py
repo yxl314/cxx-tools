@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""受控的假子进程：用于覆盖 ``support.command.run`` 的中断清理分支。
+"""受控的假子进程：用于覆盖 ``common.process.run_capture`` 的中断清理分支。
 
 这些用例需要模拟"communicate 被 KeyboardInterrupt 打断"，真实子进程做不到
 稳定复现，因此把 subprocess.Popen 换成只返回预设行为的替身。替身只改一处
 模块属性，并在清理阶段恢复。
 """
 
-import cxx_tools.pkg.support.command as command
+import cxx_tools.common.process as process_module
 
 
 class FakeProcess(object):
@@ -50,7 +50,7 @@ def install(case, exited=False):
         FakeProcess: 注入的假进程。
     """
     process = FakeProcess(exited=exited)
-    original = command.subprocess.Popen
-    command.subprocess.Popen = lambda *args, **kwargs: process
-    case.addCleanup(setattr, command.subprocess, "Popen", original)
+    original = process_module.subprocess.Popen
+    process_module.subprocess.Popen = lambda *args, **kwargs: process
+    case.addCleanup(setattr, process_module.subprocess, "Popen", original)
     return process

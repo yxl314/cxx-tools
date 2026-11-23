@@ -2,11 +2,10 @@
 """子进程、日志与结果输出的内部实现，不属于公开 API。"""
 
 import os
-import shlex
-import subprocess
 import sys
 
 from ...common import host
+from ...common.process import run_capture, split_args
 from ..errors import ConfigError, PackError
 
 
@@ -143,85 +142,6 @@ def emit(text):
     sys.stdout.flush()
 
 
-def _split_windows_args(text):
-    """按 Windows 命令行规则拆分参数文本。
-
-    与 POSIX shell 的根本差别：反斜杠是普通路径字符，不是转义符。按
-    CommandLineToArgvW 的核心规则处理连续反斜杠与双引号：连续 2n 个反斜杠
-    后面跟双引号时输出 n 个反斜杠并把引号当定界符；2n+1 个时输出 n 个
-    反斜杠加一个字面量引号。双引号内允许空格，引号本身不进入参数。
-
-    Args:
-        text (str): 用户填写的命令行参数文本。
-
-    Returns:
-        list[str]: 拆分后的参数列表。
-    """
-    tokens = []
-    current = []
-    quoted = False
-    index = 0
-    length = len(text)
-    while index < length:
-        char = text[index]
-        if char == '"':
-            quoted = not quoted
-            index += 1
-            continue
-        if char == "\\":
-            start = index
-            while index < length and text[index] == "\\":
-                index += 1
-            count = index - start
-            if index < length and text[index] == '"':
-                current.append("\\" * (count // 2))
-                if count % 2:
-                    # 奇数个反斜杠 + 引号：引号是字面量，不切换引号状态。
-                    current.append('"')
-                else:
-                    quoted = not quoted
-                index += 1
-            else:
-                current.append("\\" * count)
-            continue
-        if char.isspace() and not quoted:
-            if current:
-                tokens.append("".join(current))
-                current = []
-            index += 1
-            continue
-        current.append(char)
-        index += 1
-    if current:
-        tokens.append("".join(current))
-    return tokens
-
-
-def split_args(text):
-    """按宿主平台规则拆分配置里的命令行参数文本。
-
-    POSIX 上参数文本是 shell 语义（``shlex.split``）；Windows 上反斜杠是
-    路径分隔符，用 POSIX 规则会把 ``C:\\Qt\\6.12\\msvc`` 静默改成
-    ``C:Qt6.12msvc``，因此改用保留反斜杠的引号感知拆分。引号不配对等无法
-    拆分时退回空白分词：参数内容原样透传，避免一个笔误让打包直接失败。
-
-    Args:
-        text (str): 以空白分隔的命令行参数文本（``cmake_args`` 等）。
-
-    Returns:
-        list[str]: 拆分后的参数列表；空文本返回空列表。
-    """
-    text = (text or "").strip()
-    if not text:
-        return []
-    try:
-        if host.is_windows():
-            return _split_windows_args(text)
-        return shlex.split(text)
-    except ValueError:
-        return text.split()
-
-
 def run(command, cwd=None, env=None, check=True):
     """运行子进程并输出合并后的 stdout/stderr。
 
@@ -239,27 +159,12 @@ def run(command, cwd=None, env=None, check=True):
     """
     if not _QUIET:
         log("run: %s" % " ".join(command))
-    merged_env = dict(os.environ)
-    if env:
-        merged_env.update(env)
+    merged_env = host.merge_env(os.environ, env or {})
     try:
-        process = subprocess.Popen(
-            command, cwd=cwd, env=merged_env,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        returncode, output = run_capture(command, cwd=cwd, env=merged_env)
     except OSError as exc:
         _write_log("cannot execute %s: %s\n" % (command[0], exc))
         raise PackError("cannot execute %s: %s" % (command[0], exc))
-    # 不用 universal_newlines：它按 locale 编码解码，C/POSIX locale 下遇到
-    # 非 ASCII 输出会抛 UnicodeDecodeError。统一先收字节再按 UTF-8 宽容解码。
-    try:
-        raw_output, _ = process.communicate()
-    except BaseException:
-        # 被打断时不能让构建子进程继续往即将删除的工作目录里写。
-        if process.poll() is None:
-            process.kill()
-            process.communicate()
-        raise
-    output = (raw_output or b"").decode("utf-8", "replace")
     if output:
         _write_log(output)
         if not output.endswith("\n"):
@@ -269,9 +174,9 @@ def run(command, cwd=None, env=None, check=True):
             if line.strip():
                 _write(sys.stdout, "    %s\n" % line)
         sys.stdout.flush()
-    if check and process.returncode != 0:
+    if check and returncode != 0:
         _write_log("command failed (%s): %s\n" % (
-            process.returncode, " ".join(command)))
+            returncode, " ".join(command)))
         raise PackError("command failed (%s): %s" % (
-            process.returncode, " ".join(command)))
-    return process.returncode, output
+            returncode, " ".join(command)))
+    return returncode, output

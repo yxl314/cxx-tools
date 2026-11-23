@@ -9,6 +9,7 @@ import sys
 
 from cxx_tools.common.exit_codes import EXIT_COMMAND_MISSING
 from cxx_tools.common.paths import same_path
+from cxx_tools.common.process import run_capture
 
 from ..common import host
 
@@ -151,17 +152,7 @@ def run_command(command, cwd, env, stage, root, mode="all",
     if not same_path(os.path.abspath(cwd), os.path.abspath(root)):
         note = ' (cwd={0})'.format(display_path(cwd, root))
     try:
-        process = subprocess.Popen(
-            command, cwd=cwd, env=env, shell=isinstance(command, str),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        # 不把解码交给子进程层（text/encoding 模式按 locale 解码，C/POSIX
-        # locale 下一个坏字节就会抛 UnicodeDecodeError）：先收字节，解码策略
-        # （UTF-8 优先、Windows 退回 locale 编码、最后才宽松替换）集中在
-        # host 层。同时把 stderr 合并进 stdout，保持与终端一致的输出顺序，
-        # 避免一个坏字节让整轮构建以 traceback 结束、连日志都不落。
-        raw = process.communicate()[0] or b""
-        output = host.decode_output(raw)
-        returncode = process.returncode
+        returncode, output = run_capture(command, cwd=cwd, env=env)
     except OSError as exc:
         output = "cannot execute: %s\n" % exc
         returncode = EXIT_COMMAND_MISSING
