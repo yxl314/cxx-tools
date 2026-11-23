@@ -18,7 +18,6 @@ import signal
 import subprocess
 import sys
 
-
 # Windows 上没有统一的 make。按这个顺序探测 PATH，都找不到时退回 nmake。
 WINDOWS_MAKE_CANDIDATES = ("mingw32-make", "make", "jom", "nmake")
 
@@ -39,7 +38,6 @@ WINDOWS_QMAKE_ALIASES = {
 # 导入本模块时 AttributeError。私有常量：只应经由 new_process_group_kwargs()
 # 使用。
 _CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-
 
 def is_windows() -> bool:
     """判断当前解释器是否运行在 Windows 上。
@@ -238,17 +236,6 @@ def path_sep():
     """
     return "\\" if is_windows() else "/"
 
-def default_jobs():
-    """返回默认并行度：本机逻辑核数。
-
-    代替 POSIX 命令 ``nproc`` 的跨平台写法。``os.cpu_count()`` 拿不到核数
-    （返回 None）时退回 4；单核机器如实返回 1。
-
-    Returns:
-        int: 并行度。
-    """
-    return os.cpu_count() or 4
-
 def default_qmake():
     """返回本平台默认的 qmake 命令名。
 
@@ -305,17 +292,6 @@ def configure_stdio():
             reconfigure(encoding="utf-8", errors="replace")
         except (OSError, ValueError):
             continue
-
-def preferred_encoding():
-    """返回本机 locale 偏好的文本编码名。
-
-    单独抽成函数是为了让 :func:`decode_output` 可以在测试里替换它，模拟
-    Windows 中文系统的 GBK（CP936）。
-
-    Returns:
-        str: 编码名，例如 ``UTF-8``、``cp936``。
-    """
-    return locale.getpreferredencoding(False) or "utf-8"
 
 def decode_output(raw: bytes) -> str:
     """把外部工具输出解码成文本。
@@ -439,7 +415,6 @@ def _cjk_ratio(text: str) -> float:
     if not non_ascii:
         return 1.0
     return cjk / float(non_ascii)
-
 
 def set_file_mode(path, mode):
     """设置文件权限位。

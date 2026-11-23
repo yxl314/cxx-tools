@@ -34,7 +34,6 @@
 输出重排后的文本；文件发现、check/apply 和暂存由 standardize 流水线负责。
 """
 
-
 import re
 
 from ._text import (apply_preserving_newlines, mask_comments_strings,
@@ -58,21 +57,6 @@ def line_offsets(text):
         offsets.append(m.end())
     return offsets
 
-
-def strip_comments(code):
-    """删除代码片段中的块注释和行注释。
-
-    Args:
-        code (str): 单行或多行代码。
-
-    Returns:
-        str: 删除注释并去掉首尾空白后的代码。
-    """
-    code = re.sub(r'/\*.*?\*/', "", code, flags=re.S)
-    code = re.sub(r'//.*$', "", code)
-    return code.strip()
-
-
 def brace_delta(code):
     """返回代码的花括号净增量。
 
@@ -83,7 +67,6 @@ def brace_delta(code):
         int: ``{`` 数量减 ``}`` 数量。
     """
     return code.count("{") - code.count("}")
-
 
 def is_comment_start(line):
     """判断一行是否以注释起始。
@@ -96,22 +79,18 @@ def is_comment_start(line):
     """
     return line.lstrip().startswith(("//", "///", "//!", "/*", "*"))
 
-
 CONDITIONAL_RE = re.compile(r'^\s*#\s*(?:if|ifdef|ifndef|elif|else|endif)\b')
-
 
 def has_conditional_directive(body):
     """类体内是否存在条件编译指令（忽略注释和字符串中的内容）。"""
     masked = mask_comments_strings(body)
     return any(CONDITIONAL_RE.match(line) for line in masked.splitlines())
 
-
 # ---------------------------------------------------------------------------
 # 类定义查找
 # ---------------------------------------------------------------------------
 
 CLASS_RE = re.compile(r'\b(class|struct)\s+([A-Za-z_]\w*)')
-
 
 def find_classes(text):
     """返回 [(start,end,kind)]：只处理类体外层，嵌套类不单独处理。"""
@@ -170,7 +149,6 @@ def find_classes(text):
         filtered.append(item)
     return filtered
 
-
 # ---------------------------------------------------------------------------
 # 类体分区
 # ---------------------------------------------------------------------------
@@ -184,7 +162,6 @@ PLAIN_ACCESS_RE = re.compile(
     r'^\s*(public|protected|private)\s*:\s*(?://.*)?$'
 )
 SIGNALS_RE = re.compile(r'^\s*(signals|Q_SIGNALS)\s*:\s*(?://.*)?$')
-
 
 def section_category(line, default_access):
     """判断访问区标签属于哪一类。
@@ -212,7 +189,6 @@ def section_category(line, default_access):
     if SIGNALS_RE.match(line):
         return "signals"
     return None
-
 
 def split_sections(body, default_access):
     """返回 [(category, lines)]；category 为 public/public_slots/...。"""
@@ -245,7 +221,6 @@ def split_sections(body, default_access):
         sections.append((cur_cat, cur_lines))
     return sections
 
-
 # ---------------------------------------------------------------------------
 # 声明单元切分
 # ---------------------------------------------------------------------------
@@ -271,7 +246,6 @@ def _balances(line, state):
         elif ch == ";" and paren == 0 and bracket == 0 and brace == 0:
             top_semi = True
     return (paren, bracket, brace), top_semi
-
 
 def split_units(lines):
     """把 section 内容拆成 (comments+decl, kind) 列表。"""
@@ -340,7 +314,6 @@ def split_units(lines):
         i = j
     return units
 
-
 # ---------------------------------------------------------------------------
 # 单元分类
 # ---------------------------------------------------------------------------
@@ -373,11 +346,9 @@ def unit_code(unit_lines):
         code.append(s)
     return "\n".join(code).strip()
 
-
 MACRO_RE = re.compile(r'^Q_[A-Z_]+')
 TYPE_RE = re.compile(
     r"^(using|typedef|friend|static_assert|enum|class|struct|union|template)\b")
-
 
 def has_function_pointer(code):
     """判断代码中是否包含函数指针声明。
@@ -389,7 +360,6 @@ def has_function_pointer(code):
         bool: 匹配函数指针形态时返回 True。
     """
     return re.search(r"\(\s*[*&]\s*[A-Za-z_]\w*\s*\)", code) is not None
-
 
 def classify_unit(unit_lines, section_cat):
     """把声明单元分类为宏、函数、数据或普通代码。
@@ -427,7 +397,6 @@ def classify_unit(unit_lines, section_cat):
         return "function"
     return "data"
 
-
 # ---------------------------------------------------------------------------
 # 重新组装
 # ---------------------------------------------------------------------------
@@ -447,7 +416,6 @@ def add_section(out, label, units):
     out.append(label)
     for unit in units:
         out.extend(unit)
-
 
 def process_class_body(body, is_struct):
     """按访问区和成员类型重排类体。
@@ -529,7 +497,6 @@ def process_class_body(body, is_struct):
     add_section(out, "private:", buckets["private_data"])
     return out
 
-
 def process_text(text):
     """重排文本中所有最外层类的成员区。
 
@@ -610,7 +577,6 @@ def process_text(text):
         processed += 1
     return text, processed, skipped
 
-
 def transform(text):
     """重排一个头文件的类成员区，返回文本。
 
@@ -622,7 +588,6 @@ def transform(text):
     """
     return apply_preserving_newlines(
         text, lambda value: process_text(value)[0])
-
 
 def transform_with_stats(text):
     """重排类成员区，并返回处理/跳过统计。

@@ -95,11 +95,6 @@ class TestPlatformFacade(unittest.TestCase):
                 HOST + ".shutil.which", return_value=None):
             self.assertEqual(host.default_qmake(), "qmake6")
 
-    def test_default_jobs_positive_and_falls_back_to_four(self):
-        self.assertGreaterEqual(host.default_jobs(), 1)
-        with mock.patch("os.cpu_count", return_value=None):
-            self.assertEqual(host.default_jobs(), 4)
-
     def test_is_executable_windows_ignores_posix_bit(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "a.txt"
@@ -145,22 +140,13 @@ class TestPlatformFacade(unittest.TestCase):
         self.assertEqual(out.calls, [])
         self.assertEqual(err.calls, [])
 
-    def test_preferred_encoding_is_non_empty(self):
-        self.assertTrue(host.preferred_encoding())
-
-    def test_preferred_encoding_falls_back_to_utf8(self):
-        with mock.patch("locale.getpreferredencoding", return_value=""):
-            self.assertEqual(host.preferred_encoding(), "utf-8")
-
 
 class TestDecodeOutput(unittest.TestCase):
     """子进程输出解码：逐行 UTF-8 优先，Windows 再试本机编码。"""
 
     def test_utf8_is_preferred(self):
-        with _windows_only(), mock.patch.object(
-                host, "preferred_encoding", return_value="cp936"):
-            self.assertEqual(
-                host.decode_output("中文诊断".encode("utf-8")), "中文诊断")
+        self.assertEqual(
+            host.decode_output("中文诊断".encode("utf-8")), "中文诊断")
 
     def test_posix_invalid_bytes_are_replaced(self):
         with _posix_only():

@@ -6,7 +6,7 @@ import sys
 import unittest
 
 
-from cxx_tools.standardize.extensions import BUILTIN_EXTENSIONS, is_header
+from cxx_tools.standardize.extensions import BUILTIN_EXTENSIONS
 from cxx_tools.standardize.extensions.align_comments import transform as align_comments
 from cxx_tools.standardize.extensions.order_header_sections import (
     transform as order_header_sections)
@@ -19,9 +19,6 @@ class TestBuiltinExtensions(unittest.TestCase):
         self.assertEqual(
             set(BUILTIN_EXTENSIONS),
             {"order_header_sections", "align_comments"})
-        self.assertTrue(is_header("include/a.hpp"))
-        self.assertTrue(is_header("include/a.h"))
-        self.assertFalse(is_header("src/a.cpp"))
 
     def test_order_header_sections_groups_access_sections(self):
         source = (

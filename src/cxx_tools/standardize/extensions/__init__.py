@@ -6,7 +6,6 @@ from .align_comments import (transform as align_comments,
 from .order_header_sections import (transform as order_header_sections,
                                     transform_with_stats as order_header_stats)
 
-
 # 内置扩展只处理头文件。每个条目包含纯文本变换函数和流水线元数据。
 BUILTIN_EXTENSIONS = {
     "order_header_sections": {
@@ -30,7 +29,3 @@ BUILTIN_EXTENSIONS = {
     },
 }
 
-
-def is_header(path):
-    """判断路径是否属于内置扩展处理的头文件。"""
-    return path.lower().endswith((".h", ".hpp"))

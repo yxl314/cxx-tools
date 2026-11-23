@@ -10,7 +10,6 @@ pkg 的配置是"惰性字符串默认值"模型（读时再转换），与逐�
 
 from .errors import ConfigError
 
-
 def check_keys(data, allowed, where):
     """检查 TOML 表是否包含未知键。
 
@@ -25,7 +24,6 @@ def check_keys(data, allowed, where):
     for key in data:
         if key not in allowed:
             raise ConfigError('unknown key {0!r} in {1}'.format(key, where))
-
 
 def table_value(data, name):
     """读取表字段并校验类型。
@@ -45,7 +43,6 @@ def table_value(data, name):
         raise ConfigError('{0} must be a table'.format(name))
     return value
 
-
 def as_string(value, where):
     """检查并返回字符串配置值。
 
@@ -62,7 +59,6 @@ def as_string(value, where):
     if not isinstance(value, str):
         raise ConfigError('{0} must be a string'.format(where))
     return value
-
 
 def string(data, key, default, where, empty=True):
     """读取可选字符串字段。
@@ -86,7 +82,6 @@ def string(data, key, default, where, empty=True):
     if not empty and not value.strip():
         raise ConfigError('{0}.{1} must not be empty'.format(where, key))
     return value
-
 
 def string_list(data, key, default, where, allow_empty=True,
                 reject_blank=False):
@@ -123,33 +118,6 @@ def string_list(data, key, default, where, allow_empty=True,
         raise ConfigError('{0}.{1} must not be empty'.format(where, key))
     return result
 
-
-def string_or_list(data, key, default, where, allow_empty=True):
-    """读取"字符串或字符串列表"字段。
-
-    Args:
-        data (dict): 当前 TOML 表。
-        key (str): 字段名。
-        default (list[str]): 字段缺失时的默认列表。
-        where (str): 错误信息中的配置位置。
-        allow_empty (bool): 为 False 时拒绝空列表。
-
-    Returns:
-        list[str]: 统一成列表的配置值。
-
-    Raises:
-        ConfigError: 值既不是字符串也不是合法的字符串列表。
-    """
-    if key not in data:
-        return list(default)
-    value = data[key]
-    if isinstance(value, str):
-        if not value.strip():
-            raise ConfigError('{0}.{1} must not be empty'.format(where, key))
-        return [value]
-    return string_list(data, key, default, where, allow_empty=allow_empty)
-
-
 def boolean(data, key, default, where):
     """读取布尔字段。
 
@@ -169,7 +137,6 @@ def boolean(data, key, default, where):
     if not isinstance(value, bool):
         raise ConfigError('{0}.{1} must be a boolean'.format(where, key))
     return value
-
 
 def integer_or_none(data, key, where, minimum=None):
     """读取可缺省的整数字段。
@@ -197,7 +164,6 @@ def integer_or_none(data, key, where, minimum=None):
         raise ConfigError('{0}.{1} must be >= {2}'.format(where, key, minimum))
     return value
 
-
 def integer(data, key, default, where, minimum=None):
     """读取整数字段并校验范围。
 
@@ -217,7 +183,6 @@ def integer(data, key, default, where, minimum=None):
     if key not in data:
         return default
     return integer_or_none(data, key, where, minimum=minimum)
-
 
 def string_map(data, key, where):
     """读取字符串到字符串的表。
@@ -244,7 +209,6 @@ def string_map(data, key, where):
             raise ConfigError('{0}.{1} must map strings to strings'.format(where, key))
         result[name] = item
     return result
-
 
 def string_list_map(data, key, where):
     """读取字符串到字符串列表的表。
@@ -278,7 +242,6 @@ def string_list_map(data, key, where):
         result[name] = args
     return result
 
-
 def _command_values(value, where):
     """解析命令列表。
 
@@ -309,7 +272,6 @@ def _command_values(value, where):
                 '{0}[{1}] must be a string or a list of strings'.format(where, index))
     return result
 
-
 def command_value(value, where):
     """解析单个命令。
 
@@ -338,7 +300,6 @@ def command_value(value, where):
         return argv
     raise ConfigError('{0} must be a string or a list of strings'.format(where))
 
-
 def commands(data, where):
     """读取 custom 测试命令列表。
 
@@ -355,7 +316,6 @@ def commands(data, where):
     if "commands" not in data:
         return []
     return _command_values(data["commands"], '{0}.commands'.format(where))
-
 
 def reject_jobs_args(values, where):
     """拒绝 build_args 中的 -jN，并行度只能来自 --jobs。
