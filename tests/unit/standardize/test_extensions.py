@@ -1,24 +1,23 @@
 # -*- coding: utf-8 -*-
-"""内置扩展流程的纯文本行为。"""
+"""头文件内部步骤的纯文本行为。"""
 
 from pathlib import Path
 import sys
 import unittest
 
 
-from cxx_tools.standardize.extensions import BUILTIN_EXTENSIONS
+from cxx_tools.standardize import extensions as extensions_package
 from cxx_tools.standardize.extensions.align_comments import transform as align_comments
 from cxx_tools.standardize.extensions.order_header_sections import (
     transform as order_header_sections)
 
 
-class TestBuiltinExtensions(unittest.TestCase):
-    """两个内置头文件扩展的稳定输出。"""
+class TestHeaderSteps(unittest.TestCase):
+    """两个头文件内部步骤的稳定输出。"""
 
-    def test_builtin_registry_is_disabled_by_default(self):
-        self.assertEqual(
-            set(BUILTIN_EXTENSIONS),
-            {"order_header_sections", "align_comments"})
+    def test_header_steps_have_no_builtin_registry(self):
+        # 内部步骤是固定流水线的一部分，不再有可配置的注册表/元数据。
+        self.assertFalse(hasattr(extensions_package, "BUILTIN_EXTENSIONS"))
 
     def test_order_header_sections_groups_access_sections(self):
         source = (

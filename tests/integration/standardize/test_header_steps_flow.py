@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""内置扩展在 standardize 流水线中的 check/apply 行为。"""
+"""头文件内部步骤在 standardize 固定流水线中的 check/apply 行为。"""
 
 from pathlib import Path
 import contextlib
@@ -10,6 +10,7 @@ import unittest
 
 
 from cxx_tools.standardize import main
+from tests.support.ci.fakes import FakeTool
 
 
 def _run(args):
@@ -19,8 +20,8 @@ def _run(args):
     return code, out.getvalue()
 
 
-class TestBuiltinExtensionsFlow(unittest.TestCase):
-    """内置头文件扩展只通过暂存区生效。"""
+class TestHeaderStepsFlow(unittest.TestCase):
+    """头文件内部步骤随 format 自动执行，只通过暂存区生效。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -32,21 +33,27 @@ class TestBuiltinExtensionsFlow(unittest.TestCase):
             "  int value = 0;\n};\n")
         self.header.write_text(self.original, encoding="utf-8")
         self.config = self.root / "standardize.toml"
+        (self.root / ".clang-format").write_text(
+            "BasedOnStyle: LLVM\n", encoding="utf-8")
+        self.formatter = FakeTool.clang_format(str(self.root))
 
     def tearDown(self):
         self._tmp.cleanup()
 
-    def _write_config(self, extensions):
+    def _write_config(self, extra=""):
         self.config.write_text(
-            '[standardize]\npaths = ["src"]\nformat = false\ntidy = false\n'
-            'extensions = [' + extensions + ']\n', encoding="utf-8")
+            '[standardize]\npaths = ["src"]\nformat = true\ntidy = false\n'
+            'clang_format = "{0}"\n{1}'.format(
+                self.formatter.config_path, extra),
+            encoding="utf-8")
 
-    def test_builtin_extension_check_then_apply(self):
-        self._write_config('"order_header_sections"')
+    def test_header_steps_check_then_apply(self):
+        self._write_config()
         code, output = _run(["--root", str(self.root), "--check"])
         self.assertEqual(code, 1)
         self.assertIn(
-            "extension order_header_sections: classes=1, skipped=0", output)
+            "header step order_header_sections: classes=1, skipped=0", output)
+        self.assertIn("header step align_comments: doxygen=0, members=0", output)
         self.assertEqual(self.header.read_text(encoding="utf-8"), self.original)
 
         code, _ = _run(["--root", str(self.root), "--apply"])
@@ -62,13 +69,13 @@ class TestBuiltinExtensionsFlow(unittest.TestCase):
             "class Widget\n{\npublic:\n"
             "  /// \\brief run.\n  void run();\n};\n",
             encoding="utf-8")
-        self._write_config('"align_comments"')
+        self._write_config()
         code, output = _run(["--root", str(self.root), "--check"])
         self.assertEqual(code, 1)
         self.assertIn(
-            "extension align_comments: doxygen=1, members=0", output)
+            "header step align_comments: doxygen=1, members=0", output)
 
-    def test_external_apply_runs_after_builtin_stage(self):
+    def test_external_apply_runs_after_header_steps(self):
         marker = self.root / "applied.txt"
         script = self.root / "apply_header.py"
         script.write_text(
@@ -79,9 +86,10 @@ class TestBuiltinExtensionsFlow(unittest.TestCase):
             "    encoding='utf-8')\n",
             encoding="utf-8")
         self._write_config(
-            '"order_header_sections",\n'
+            'extensions = [\n'
             '  { name = "external", check = ["%s", "%s", "%s"], '
-            'apply = ["%s", "%s", "%s"] }' % (
+            'apply = ["%s", "%s", "%s"] },\n'
+            ']\n' % (
                 sys.executable.replace("\\", "/"), script.as_posix(),
                 marker.as_posix(), sys.executable.replace("\\", "/"),
                 script.as_posix(), marker.as_posix()))
@@ -91,7 +99,7 @@ class TestBuiltinExtensionsFlow(unittest.TestCase):
             _run(["--root", str(self.root), "--apply"])[0], 0)
         self.assertEqual(marker.read_text(encoding="utf-8"), "seen")
 
-    def test_external_check_sees_builtin_staged_result(self):
+    def test_external_check_sees_header_steps_staged_result(self):
         marker = self.root / "seen.txt"
         script = self.root / "check_header.py"
         script.write_text(
@@ -103,9 +111,10 @@ class TestBuiltinExtensionsFlow(unittest.TestCase):
             "sys.exit(0 if 'public:\\n  int value' in text else 1)\n",
             encoding="utf-8")
         self._write_config(
-            '"order_header_sections",\n'
+            'extensions = [\n'
             '  { name = "external", check = ["%s", "%s", "%s"], '
-            'apply = ["%s", "%s", "%s"] }' % (
+            'apply = ["%s", "%s", "%s"] },\n'
+            ']\n' % (
                 sys.executable.replace("\\", "/"), script.as_posix(),
                 marker.as_posix(), sys.executable.replace("\\", "/"),
                 script.as_posix(), marker.as_posix()))

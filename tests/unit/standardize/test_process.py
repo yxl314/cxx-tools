@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 from cxx_tools.standardize import process
@@ -48,54 +49,67 @@ class TestProcess(unittest.TestCase):
         self.assertEqual(self.source.read_text(encoding="utf-8"),
                          "int main(){return 0;}\n")
 
-    def test_process_file_applies_builtin_extension_to_header_only(self):
-        header = self.root / "widget.hpp"
-        # 固定用字节写入 LF：Path.write_text 默认按平台转换行尾，Windows 上
-        # fixture 会变成 CRLF，导致下面的 '\n' 断言测到行尾差异而不是扩展
-        # 行为。工具本身保留输入行尾（见下一个用例）。
-        header.write_bytes(
-            b"class Widget\n{\npublic:\n  void run();\n\n"
-            b"  int value = 0;\n};\n")
-        cfg = {
+    def _header_cfg(self, clang_format):
+        """构造开启 format、关闭 tidy 的配置（内部步骤随 format 执行）。"""
+        return {
             "root": str(self.root),
             "tidy": False,
-            "format": False,
+            "format": True,
+            "clang_format": clang_format,
             "stage_dir": str(self.root / ".standardize"),
-            "extensions": [{"name": "order_header_sections",
-                            "kind": "builtin", "options": {}}],
         }
+
+    def test_process_file_applies_header_steps_only_with_format(self):
+        header = self.root / "widget.hpp"
+        # 固定用字节写入 LF：Path.write_text 默认按平台转换行尾，Windows 上
+        # fixture 会变成 CRLF，导致下面的 '\n' 断言测到行尾差异而不是内部
+        # 步骤行为。工具本身保留输入行尾（见下一个用例）。
+        original = (
+            b"class Widget\n{\npublic:\n  void run();\n\n"
+            b"  int value = 0;\n};\n")
+        header.write_bytes(original)
+        tool = FakeTool.clang_format(str(self.root))
         result = process.process_file(
-            cfg, str(header), "widget.hpp", None)
+            self._header_cfg(tool.path), str(header), "widget.hpp", None)
         self.assertTrue(result["ok"])
         self.assertTrue(result["changed"])
         self.assertIn("public:\n  int value", result["result"])
         self.assertEqual(
-            result["extensions"]["order_header_sections"],
+            result["header_steps"]["order_header_sections"],
             {"classes": 1, "skipped": 0})
         self.assertEqual(
-            header.read_text(encoding="utf-8"),
-            "class Widget\n{\npublic:\n  void run();\n\n"
-            "  int value = 0;\n};\n")
+            result["header_steps"]["align_comments"],
+            {"members": 0, "doxygen": 0})
+        self.assertIn("header_steps", result["stages"])
+        self.assertEqual(header.read_bytes(), original)
 
-    def test_process_file_preserves_crlf_when_extension_changes_header(self):
+        # --no-format 等价于 format=false：与 clang-format 一起跳过内部步骤。
+        cfg = self._header_cfg(tool.path)
+        cfg["format"] = False
+        result = process.process_file(cfg, str(header), "widget.hpp", None)
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["changed"])
+        self.assertNotIn("header_steps", result["stages"])
+        self.assertEqual(result["header_steps"], {})
+        self.assertEqual(header.read_bytes(), original)
+
+    def test_process_file_preserves_crlf_through_header_steps(self):
         header = self.root / "crlf_widget.hpp"
         original = (
             b"class Widget\r\n{\r\npublic:\r\n  void run();\r\n\r\n"
             b"  int value = 0;\r\n};\r\n")
         header.write_bytes(original)
-        cfg = {
-            "root": str(self.root),
-            "tidy": False,
-            "format": False,
-            "stage_dir": str(self.root / ".standardize"),
-            "extensions": [{"name": "order_header_sections",
-                            "kind": "builtin", "options": {}}],
-        }
-        result = process.process_file(
-            cfg, str(header), "crlf_widget.hpp", None)
+        cfg = self._header_cfg("clang-format")
+        # 假工具按文本读写 stdin，会顺手吞掉 CRLF；这里让 format 原样返回，
+        # 单独验证内部步骤保留输入行尾。
+        with mock.patch(
+                "cxx_tools.standardize.process.format_text",
+                side_effect=lambda _cfg, _path, text: text):
+            result = process.process_file(
+                cfg, str(header), "crlf_widget.hpp", None)
         self.assertTrue(result["ok"])
         self.assertTrue(result["changed"])
-        # 扩展保留输入行尾，不把 CRLF 强制改成 LF（与 extensions/_text.py
+        # 内部步骤保留输入行尾，不把 CRLF 强制改成 LF（与 extensions/_text.py
         # 的 apply_preserving_newlines 约定一致）。
         self.assertIn("public:\r\n  int value", result["result"])
         self.assertNotIn("\n", result["result"].replace("\r\n", ""))
@@ -152,14 +166,14 @@ class TestProcess(unittest.TestCase):
         stages = result["stages"]
         self.assertIn("tidy", stages)
         self.assertIn("format", stages)
-        self.assertIn("extensions", stages)
+        self.assertIn("header_steps", stages)
         self.assertTrue(stages["tidy"]["changed"])
         self.assertNotEqual(stages["tidy"]["before_sha256"],
                             stages["tidy"]["after_sha256"])
         self.assertTrue(stages["tidy"]["applied"])
         self.assertTrue(stages["format"]["changed"])
         self.assertTrue(stages["format"]["applied"])
-        self.assertFalse(stages["extensions"]["changed"])
+        self.assertFalse(stages["header_steps"]["changed"])
         self.assertEqual(result["entry"]["stages"], stages)
 
     def test_process_file_tidy_apply_false_keeps_tidy_out_of_stage(self):
@@ -222,19 +236,13 @@ class TestProcess(unittest.TestCase):
                          stages["tidy"]["after_sha256"])
         self.assertFalse(stages["format"]["changed"])
 
-    def test_process_file_builtin_extension_skips_non_header(self):
-        cfg = {
-            "root": str(self.root),
-            "tidy": False,
-            "format": False,
-            "stage_dir": str(self.root / ".standardize"),
-            "extensions": [{"name": "order_header_sections",
-                            "kind": "builtin", "options": {}}],
-        }
+    def test_process_file_header_steps_skip_non_header(self):
+        tool = FakeTool.clang_format(str(self.root))
         result = process.process_file(
-            cfg, str(self.source), "main.cpp", None)
+            self._header_cfg(tool.path), str(self.source), "main.cpp", None)
         self.assertTrue(result["ok"])
         self.assertFalse(result["changed"])
+        self.assertEqual(result["header_steps"], {})
 
     def test_process_file_non_utf8_source_raises(self):
         bad = self.root / "bad.cpp"

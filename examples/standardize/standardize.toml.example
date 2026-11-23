@@ -3,5 +3,9 @@
 paths = ["src", "include"]
 exclude = ["third_party", "generated/**"]
 
-# 可选：内置扩展只处理 .h/.hpp，align_comments 必须放在内置扩展最后。
-# extensions = ["order_header_sections", { name = "align_comments", tab_width = 4 }]
+# format 开启时自动在 clang-format 之后执行头文件内部步骤
+# （order_header_sections -> align_comments），只处理 .h/.hpp，不可配置。
+# 可选：外部命令扩展；check/apply 为 argv 数组，不经过 shell，cwd 为项目根。
+# extensions = [
+#   { name = "project-extra", check = ["python3", "tools/check.py", "--check"], apply = ["python3", "tools/check.py", "--apply"] },
+# ]

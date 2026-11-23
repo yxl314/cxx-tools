@@ -197,8 +197,8 @@ def _current_hash(path):
 def materialize_check_view(cfg, entries):
     """复制项目并把暂存结果覆盖进去，供外部扩展的 check 使用。
 
-    内置扩展在 check 模式下只写暂存区，外部扩展默认以项目根为 cwd。
-    为了让外部 check 看到内置扩展后的内容，这里复制一份项目树并覆盖
+    头文件内部步骤在 check 模式下只写暂存区，外部扩展默认以项目根为 cwd。
+    为了让外部 check 看到内部步骤后的内容，这里复制一份项目树并覆盖
     已暂存的文件；调用方负责清理返回的临时目录。
 
     Args:

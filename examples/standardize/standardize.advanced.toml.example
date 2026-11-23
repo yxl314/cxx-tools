@@ -31,10 +31,12 @@ format = true
 # false 时 tidy 修正只进 diff/报告，不进入可应用暂存。
 # tidy_apply = false
 
-# 可选：有序扩展列表；内置扩展在前，外部命令扩展在后。
-# 行内表必须写在同一行（严格 TOML），不要跨行拆开。
+# format 开启时自动在 clang-format 之后执行头文件内部步骤
+# （order_header_sections -> clang-format 归一化 -> align_comments）；它们只
+# 处理 .h/.hpp、不可配置，--no-format（或 format = false）时整体跳过。
+# 可选：外部命令扩展列表；按声明顺序执行，check/apply 为 argv 数组，不经过
+# shell，cwd 为项目根，timeout_sec 默认 300。行内表必须写在同一行（严格
+# TOML），不要跨行拆开。
 extensions = [
-  # "order_header_sections",
-  # { name = "align_comments", tab_width = 4 },
   # { name = "project-extra", check = ["python3", "tools/format_extra.py", "--check"], apply = ["python3", "tools/format_extra.py", "--apply"], timeout_sec = 300 },
 ]

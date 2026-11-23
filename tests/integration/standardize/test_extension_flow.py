@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""扩展流程：内置扩展与外部命令的 check/apply 行为。"""
+"""外部命令扩展的 check/apply 行为。"""
 
 from pathlib import Path
 import io
@@ -20,7 +20,7 @@ def _config(entries):
 
 
 class TestExtensionFlow(unittest.TestCase):
-    """外部扩展的 check/apply、顺序与退出码。"""
+    """外部命令扩展的 check/apply、顺序与退出码。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

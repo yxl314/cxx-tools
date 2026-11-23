@@ -68,7 +68,7 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 | `tidy` | `true` | 是否运行 clang-tidy |
 | `format` | `true` | 是否运行 clang-format |
 | `tidy_apply` | `true` | tidy 修正是否进入可应用暂存 |
-| `extensions` | `[]` | 有序扩展列表 |
+| `extensions` | `[]` | 外部命令扩展列表（按声明顺序执行） |
 
 `clang_tidy` 字符串表示单个命令；数组表示按序用 `shutil.which` 探测 PATH，第一
 个存在的生效，全部不存在时报错并列出已试候选。配置 `clang_format_config` 时
@@ -85,27 +85,33 @@ jobs = 8
 ```
 
 - 相对包含该键的配置文件所在目录解析；可写数组，按顺序合并，后者覆盖前者。
-- 浅合并：标量、数组、`extensions` 整体覆盖，不拼接。
+- 浅合并：标量、数组、`extensions`（外部命令扩展）整体覆盖，不拼接。
 - 继承深度上限 8 层；循环引用报错并列出链路。
 - 每层文件都要求只有 `[standardize]` 表并校验未知键；路径字段相对项目根。
 
 ## 流水线
 
 ```text
-clang-tidy -> clang-format -> 内置扩展 -> 外部命令扩展
+clang-tidy -> clang-format -> order_header_sections -> clang-format 归一化
+           -> align_comments -> 外部命令扩展
 ```
 
 - clang-format 从 stdin 读取，`--assume-filename` 定位配置；最多 3 轮收敛。
 - clang-tidy 用 `--export-fixes` 导出 fixit，只把属于当前文件的 replacement
   应用到内存；源文件在 apply 前不写入，也不修改被 include 的头文件。
-- 内置扩展只处理 `.h`/`.hpp`，按 `extensions` 顺序执行：
+- 两个头文件内部步骤是固定流水线的一部分，不是可配置扩展：
+  - 只在 `format` 开启时随 clang-format 一起执行；`--no-format` 或
+    `format = false` 时整体跳过。只处理 `.h`/`.hpp`。
   - `order_header_sections`：重排最外层 class/struct 的成员区，含条件编译的类
-    跳过，输出 `classes`/`skipped` 统计；会改变成员顺序，可能影响 ABI。
-  - `align_comments`：对齐成员行尾注释、预处理行尾注释与 Doxygen 注释；默认
-    `tab_width = 4, use_tabs = false`；必须位于所有内置扩展最后。
+    跳过，重排后再跑一次 clang-format 归一化，输出 `classes`/`skipped` 统计；
+    会改变成员顺序，可能影响 ABI。
+  - `align_comments`：对齐成员行尾注释、预处理行尾注释与 Doxygen 注释；固定
+    `tab_width = 4, use_tabs = false`，不读取配置。
+  - 执行统计打印为 `header step <name>: ...`，阶段归因记录在
+    `stages.header_steps`。
 - 外部命令扩展项：`{ name, check, apply, timeout_sec = 300 }`；`check`/`apply`
   为非空 argv 数组，不经过 shell，cwd 为项目根。`check` 不得修改文件；`apply`
-  在应用内置结果后执行；`check` 退出码 1 表示有差异（`--check` 下计失败），
+  在应用内部步骤结果后执行；`check` 退出码 1 表示有差异（`--check` 下计失败），
   其他非 0 视为执行错误。
 
 ## 编译数据库
@@ -140,11 +146,11 @@ clang-tidy -> clang-format -> 内置扩展 -> 外部命令扩展
 
 `--apply` 使用 `<stage_dir>/stage/<相对路径>` 与 `meta.json`（含内容 hash）。
 `tidy_apply = false` 时 tidy 修正只进 diff/报告，不进入可应用暂存；format 与
-扩展仍可 apply。只被 tidy 修改的文件进入 `meta.json` 的 `report_only`，
-`--apply` 不写回并提示 "report-only changes not applied"。`meta.json` 的
-`stages` 记录 tidy/format/extensions 各自的 `changed`、`before_sha256`、
-`after_sha256`、`applied`。apply 前校验源文件原始 hash 与暂存内容 hash，任一
-冲突整体拒绝；暂存内容被篡改或上次运行有失败文件也拒绝。
+头文件内部步骤仍可 apply。只被 tidy 修改的文件进入 `meta.json` 的
+`report_only`，`--apply` 不写回并提示 "report-only changes not applied"。
+`meta.json` 的 `stages` 记录 tidy/format/header_steps 各自的 `changed`、
+`before_sha256`、`after_sha256`、`applied`。apply 前校验源文件原始 hash 与
+暂存内容 hash，任一冲突整体拒绝；暂存内容被篡改或上次运行有失败文件也拒绝。
 
 ## 忽略与禁改区
 
@@ -175,8 +181,10 @@ clang-tidy ≥ 16 对 Qt 5.6 的 `QFlags`/`Q_DECLARE_FLAGS` 宏展开报错，�
 
 - 不提供按阶段选择 apply 的参数；用 `tidy_apply` 与 `--no-tidy`/`--no-format`
   组合。
-- `order_header_sections` 为文本启发式，公共头文件启用前需确认 ABI 影响。
+- `order_header_sections` 随 `format` 自动生效，且为文本启发式：公共库等对
+  ABI 敏感的头文件应在启用 `format` 前评估，无法接受重排时只能整体关闭
+  `format`（`--no-format` 或 `format = false`）。
 - `align_comments` 的结果可能不满足单独的 `clang-format --dry-run`。
 - `--apply` 只使用暂存区，不要求源码路径仍存在。
-- 内置扩展处理混合行尾（同一文件 CRLF 与 LF 并存）时会把全文统一为 CRLF；
-  纯 LF 或纯 CRLF 文件保持原行尾。
+- 头文件内部步骤处理混合行尾（同一文件 CRLF 与 LF 并存）时会把全文统一为
+  CRLF；纯 LF 或纯 CRLF 文件保持原行尾。

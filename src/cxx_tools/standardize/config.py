@@ -9,7 +9,6 @@ from cxx_tools.common.toml import TomlError, load_file
 
 from ..common import host
 from .errors import StandardizeError
-from .extensions import BUILTIN_EXTENSIONS
 
 
 # 未指定 jobs 时的并行度。CLI 的帮助文本和 _worker_count 都从这里取值。
@@ -47,7 +46,11 @@ _DEFAULTS = {
 }
 
 _KEYS = frozenset(_DEFAULTS)
-_COMMAND_EXTENSION_KEYS = frozenset(("name", "check", "apply", "timeout_sec"))
+_EXTENSION_KEYS = frozenset(("name", "check", "apply", "timeout_sec"))
+
+# 曾经的内置扩展名。现在只是普通内部步骤，配置里再出现时给出迁移提示。
+_REMOVED_BUILTIN_EXTENSIONS = frozenset(
+    ("order_header_sections", "align_comments"))
 
 
 def _check_keys(data, where, allowed=None):
@@ -348,128 +351,27 @@ def _resolved_qmake(raw):
     return qmake
 
 
-def _script_argv(data, key, where):
-    """读取扩展命令的 argv 数组。
+def _removed_builtin_error(name, where):
+    """构造"该内置扩展已删除"的迁移提示。
 
     Args:
-        data (dict): 扩展项内联表。
-        key (str): ``check`` 或 ``apply``。
+        name (str): 配置里出现的旧内置扩展名。
         where (str): 错误信息中的配置位置。
 
     Returns:
-        list[str]: 脚本命令与参数。
-
-    Raises:
-        StandardizeError: 缺失、不是非空字符串数组，或含空字符串。
+        str: 面向用户的迁移提示。
     """
-    return _string_items(data.get(key), where, key, False)
-
-
-def _builtin_defaults(meta):
-    """返回内置扩展选项的默认值。
-
-    Args:
-        meta (dict): ``BUILTIN_EXTENSIONS`` 元数据。
-
-    Returns:
-        dict: 选项名到默认值的副本。
-    """
-    return {
-        key: rule["default"]
-        for key, rule in meta.get("options", {}).items()
-    }
-
-
-def _builtin_options(meta, item, where):
-    """按元数据 schema 校验内置扩展选项。
-
-    Args:
-        meta (dict): ``BUILTIN_EXTENSIONS`` 元数据。
-        item (dict): 扩展内联表。
-        where (str): 错误信息中的配置位置。
-
-    Returns:
-        dict: 校验后的选项。
-
-    Raises:
-        StandardizeError: 选项类型或范围非法。
-    """
-    result = {}
-    for key, rule in meta.get("options", {}).items():
-        kind = rule["type"]
-        default = rule["default"]
-        if kind == "bool":
-            result[key] = _boolean(item, key, default, where)
-        elif kind == "int":
-            value = _integer(item, key, default, where)
-            minimum = rule.get("min")
-            if minimum is not None and value < minimum:
-                raise StandardizeError(
-                    "{0}.{1} must be at least {2}".format(
-                        where, key, minimum))
-            result[key] = value
-        else:
-            raise StandardizeError(
-                "unsupported built-in option type {0!r}".format(kind))
-    return result
-
-
-def _extension_item(item, where):
-    """解析一个扩展项：内置名称字符串或外部命令内联表。
-
-    Args:
-        item (str | dict): 配置中的扩展项。
-        where (str): 错误信息中的配置位置。
-
-    Returns:
-        dict: 标准化后的扩展描述。
-
-    Raises:
-        StandardizeError: 名称、选项或命令非法。
-    """
-    if isinstance(item, str):
-        if item not in BUILTIN_EXTENSIONS:
-            raise StandardizeError(
-                "unknown built-in extension {0!r} in {1}".format(item, where))
-        meta = BUILTIN_EXTENSIONS[item]
-        return {
-            "name": item,
-            "kind": "builtin",
-            "options": _builtin_defaults(meta),
-        }
-
-    if not isinstance(item, dict):
-        raise StandardizeError(
-            "{0} must be a string or inline table".format(where))
-    name = item.get("name")
-    if not isinstance(name, str) or not name:
-        raise StandardizeError("{0}.name must be a non-empty string".format(where))
-
-    if name in BUILTIN_EXTENSIONS:
-        meta = BUILTIN_EXTENSIONS[name]
-        allowed = frozenset(("name",) + tuple(meta.get("options", {})))
-        _check_keys(item, where, allowed)
-        return {
-            "name": name,
-            "kind": "builtin",
-            "options": _builtin_options(meta, item, where),
-        }
-
-    _check_keys(item, where, _COMMAND_EXTENSION_KEYS)
-    timeout = _integer(item, "timeout_sec", 300, where)
-    if timeout <= 0:
-        raise StandardizeError("{0}.timeout_sec must be positive".format(where))
-    return {
-        "name": name,
-        "kind": "command",
-        "check": _script_argv(item, "check", where),
-        "apply": _script_argv(item, "apply", where),
-        "timeout_sec": timeout,
-    }
+    return (
+        "{0}: built-in extension {1!r} was removed; order_header_sections "
+        "and align_comments now run automatically after clang-format when "
+        "format is enabled; remove this entry".format(where, name))
 
 
 def _extensions(raw, where):
-    """解析有序扩展列表，默认空。
+    """解析外部命令扩展列表，默认空。
+
+    每项是内联表 ``{ name, check, apply, timeout_sec = 300 }``：``check``/
+    ``apply`` 为非空 argv 数组，不经过 shell，cwd 为项目根。
 
     Args:
         raw (dict): ``[standardize]`` 表。
@@ -479,7 +381,7 @@ def _extensions(raw, where):
         list[dict]: 扩展描述列表。
 
     Raises:
-        StandardizeError: 列表类型、扩展项或顺序非法。
+        StandardizeError: 列表类型、扩展项或命令非法。
     """
     value = raw.get("extensions", [])
     if not isinstance(value, list):
@@ -488,28 +390,39 @@ def _extensions(raw, where):
     seen = set()
     for index, item in enumerate(value):
         item_where = "{0}.extensions[{1}]".format(where, index)
-        spec = _extension_item(item, item_where)
-        if spec["name"] in seen:
+        if isinstance(item, str):
+            if item in _REMOVED_BUILTIN_EXTENSIONS:
+                raise StandardizeError(
+                    _removed_builtin_error(item, item_where))
             raise StandardizeError(
-                "duplicate extension {0!r} in {1}".format(spec["name"], where))
-        seen.add(spec["name"])
-        result.append(spec)
-
-    builtins = [spec for spec in result if spec["kind"] == "builtin"]
-    for index, spec in enumerate(builtins):
-        meta = BUILTIN_EXTENSIONS[spec["name"]]
-        if meta.get("must_be_last") and index != len(builtins) - 1:
+                "{0} must be an inline table".format(item_where))
+        if not isinstance(item, dict):
             raise StandardizeError(
-                "{0}.extensions: {1} must be the last built-in extension"
-                .format(where, spec["name"]))
-    seen_command = False
-    for spec in result:
-        if spec["kind"] == "command":
-            seen_command = True
-        elif seen_command:
+                "{0} must be an inline table".format(item_where))
+        name = item.get("name")
+        if not isinstance(name, str) or not name:
             raise StandardizeError(
-                "{0}.extensions: built-in extensions must precede command "
-                "extensions".format(where))
+                "{0}.name must be a non-empty string".format(item_where))
+        if (name in _REMOVED_BUILTIN_EXTENSIONS
+                and "check" not in item and "apply" not in item):
+            raise StandardizeError(_removed_builtin_error(name, item_where))
+        _check_keys(item, item_where, _EXTENSION_KEYS)
+        if name in seen:
+            raise StandardizeError(
+                "duplicate extension {0!r} in {1}".format(name, where))
+        seen.add(name)
+        timeout = _integer(item, "timeout_sec", 300, item_where)
+        if timeout <= 0:
+            raise StandardizeError(
+                "{0}.timeout_sec must be positive".format(item_where))
+        result.append({
+            "name": name,
+            "check": _string_items(
+                item.get("check"), item_where, "check", False),
+            "apply": _string_items(
+                item.get("apply"), item_where, "apply", False),
+            "timeout_sec": timeout,
+        })
     return result
 
 

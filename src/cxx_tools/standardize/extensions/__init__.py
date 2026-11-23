@@ -1,31 +1,7 @@
 # -*- coding: utf-8 -*-
-"""cxx-standardize 的内置扩展流程。"""
+"""standardize 固定流水线中的头文件内部步骤实现。
 
-from .align_comments import (transform as align_comments,
-                             transform_with_stats as align_comment_stats)
-from .order_header_sections import (transform as order_header_sections,
-                                    transform_with_stats as order_header_stats)
-
-# 内置扩展只处理头文件。每个条目包含纯文本变换函数和流水线元数据。
-BUILTIN_EXTENSIONS = {
-    "order_header_sections": {
-        "transform": order_header_sections,
-        "stats_transform": order_header_stats,
-        "suffixes": (".h", ".hpp"),
-        "needs_format_after": True,
-        "must_be_last": False,
-        "options": {},
-    },
-    "align_comments": {
-        "transform": align_comments,
-        "suffixes": (".h", ".hpp"),
-        "needs_format_after": False,
-        "must_be_last": True,
-        "stats_transform": align_comment_stats,
-        "options": {
-            "tab_width": {"default": 4, "type": "int", "min": 1},
-            "use_tabs": {"default": False, "type": "bool"},
-        },
-    },
-}
-
+``order_header_sections`` 与 ``align_comments`` 是 standardize 内部的固定
+步骤，不是可配置插件：前者在 clang-format 之后重排类成员区，后者随后对齐
+注释。这里只放两个步骤的纯文本实现与共享文本工具，没有注册表。
+"""

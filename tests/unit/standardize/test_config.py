@@ -292,70 +292,72 @@ class TestConfig(unittest.TestCase):
         cfg = config.load_config(None, str(self.root))
         self.assertEqual(cfg["extensions"], [])
 
-    def test_load_extensions_accepts_builtin_and_command_entries(self):
+    def test_load_extensions_accepts_command_entries(self):
         cfg = self._load(
             '[standardize]\n'
             'extensions = [\n'
-            '  "order_header_sections",\n'
-            '  { name = "align_comments", tab_width = 4 },\n'
             '  { name = "project-extra", '
             'check = ["python3", "tools/check.py", "--check"], '
             'apply = ["python3", "tools/check.py", "--apply"], '
             'timeout_sec = 30 },\n'
+            '  { name = "project-default", check = ["true"], '
+            'apply = ["true"] },\n'
             ']\n')
         self.assertEqual(
             [item["name"] for item in cfg["extensions"]],
-            ["order_header_sections", "align_comments", "project-extra"])
-        self.assertEqual(
-            cfg["extensions"][1]["options"],
-            {"tab_width": 4, "use_tabs": False})
-        self.assertEqual(cfg["extensions"][2]["check"],
+            ["project-extra", "project-default"])
+        self.assertEqual(cfg["extensions"][0]["check"],
                          ["python3", "tools/check.py", "--check"])
-        self.assertEqual(cfg["extensions"][2]["apply"],
+        self.assertEqual(cfg["extensions"][0]["apply"],
                          ["python3", "tools/check.py", "--apply"])
-        self.assertEqual(cfg["extensions"][2]["timeout_sec"], 30)
+        self.assertEqual(cfg["extensions"][0]["timeout_sec"], 30)
+        self.assertEqual(cfg["extensions"][1]["timeout_sec"], 300)
+        # 外部命令扩展不再有 kind/options 这类内置扩展字段。
+        self.assertNotIn("kind", cfg["extensions"][0])
+        self.assertNotIn("options", cfg["extensions"][0])
 
-    def test_load_extensions_accepts_align_space_padding(self):
+    def test_load_extensions_keeps_declaration_order(self):
         cfg = self._load(
             '[standardize]\n'
-            'extensions = [{ name = "align_comments", '
-            'tab_width = 2, use_tabs = false }]\n')
-        self.assertEqual(
-            cfg["extensions"][0]["options"],
-            {"tab_width": 2, "use_tabs": False})
+            'extensions = [\n'
+            '  { name = "second", check = ["b"], apply = ["b"] },\n'
+            '  { name = "first", check = ["a"], apply = ["a"] },\n'
+            ']\n')
+        self.assertEqual([item["name"] for item in cfg["extensions"]],
+                         ["second", "first"])
 
-    def test_load_extensions_requires_align_last_builtin(self):
-        with self.assertRaisesRegex(
-                StandardizeError, "align_comments must be the last"):
-            self._load(
-                '[standardize]\n'
-                'extensions = ["align_comments", "order_header_sections"]\n')
+    def test_load_extensions_rejects_removed_builtin_names(self):
+        for text in (
+                '[standardize]\nextensions = ["order_header_sections"]\n',
+                '[standardize]\nextensions = ["align_comments"]\n',
+                '[standardize]\nextensions = [{ name = "align_comments", '
+                'tab_width = 4 }]\n'):
+            with self.assertRaisesRegex(StandardizeError, "was removed"):
+                self._load(text)
 
-    def test_load_extensions_requires_builtins_before_commands(self):
-        with self.assertRaises(StandardizeError):
-            self._load(
-                '[standardize]\nextensions = [\n'
-                '  { name = "project-extra", check = ["x"], apply = ["x"] },\n'
-                '  "order_header_sections",\n'
-                ']\n')
-
-    def test_load_extensions_rejects_unknown_and_duplicate_names(self):
+    def test_load_extensions_rejects_non_table_entries(self):
         for text in (
                 '[standardize]\nextensions = ["missing"]\n',
-                '[standardize]\nextensions = ["align_comments", "align_comments"]\n',
-                '[standardize]\nextensions = [1]\n'):
+                '[standardize]\nextensions = [1]\n',
+                '[standardize]\nextensions = [true]\n'):
             with self.assertRaises(StandardizeError):
                 self._load(text)
 
-    def test_load_extensions_rejects_invalid_builtin_options(self):
-        for text in (
-                '[standardize]\nextensions = [{ name = "order_header_sections", tab_width = 4 }]\n',
-                '[standardize]\nextensions = [{ name = "align_comments", tab_width = 0 }]\n',
-                '[standardize]\nextensions = [{ name = "align_comments", unknown = true }]\n',
-                '[standardize]\nextensions = [{ name = "align_comments", tab_width = true }]\n',
-                '[standardize]\nextensions = [{ name = "align_comments", use_tabs = "yes" }]\n'):
+    def test_load_extensions_rejects_duplicate_names(self):
+        with self.assertRaisesRegex(StandardizeError, "duplicate extension"):
+            self._load(
+                '[standardize]\nextensions = [\n'
+                '  { name = "x", check = ["a"], apply = ["a"] },\n'
+                '  { name = "x", check = ["b"], apply = ["b"] },\n'
+                ']\n')
+
+    def test_load_extensions_rejects_unknown_command_keys(self):
+        for body in (
+                '{ name = "x", check = ["x"], apply = ["x"], tab_width = 4 }',
+                '{ name = "x", check = ["x"], apply = ["x"], kind = "command" }',
+                '{ name = "x", check = ["x"], apply = ["x"], options = {} }'):
             with self.assertRaises(StandardizeError):
-                self._load(text)
+                self._load('[standardize]\nextensions = [' + body + ']\n')
 
     def test_load_extensions_rejects_invalid_command_entries(self):
         bodies = (
@@ -482,12 +484,14 @@ class TestConfigExtends(unittest.TestCase):
     def test_extends_replaces_extensions_array(self):
         self._write("tools/base.toml",
                     '[standardize]\n'
-                    'extensions = ["order_header_sections"]\n')
+                    'extensions = [{ name = "base", check = ["a"], '
+                    'apply = ["a"] }]\n')
         cfg = self._load(
             '[standardize]\nextends = "tools/base.toml"\n'
-            'extensions = ["align_comments"]\n')
+            'extensions = [{ name = "child", check = ["b"], '
+            'apply = ["b"] }]\n')
         self.assertEqual([item["name"] for item in cfg["extensions"]],
-                         ["align_comments"])
+                         ["child"])
 
     def test_extends_path_fields_resolve_against_project_root(self):
         (self.root / "src").mkdir()

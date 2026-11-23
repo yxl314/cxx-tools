@@ -101,21 +101,13 @@ def _worker_count(jobs):
     return jobs if jobs > 0 else DEFAULT_JOBS
 
 
-def _has_builtin_extensions(cfg):
-    """返回是否配置了内置扩展。"""
-    return any(spec.get("kind") == "builtin"
-               for spec in cfg.get("extensions", []))
-
-
 def _has_processing(cfg):
-    """返回是否需要扫描和处理源码。"""
-    return cfg["format"] or cfg["tidy"] or _has_builtin_extensions(cfg)
+    """返回是否需要扫描和处理源码。
 
-
-def _command_extensions(cfg):
-    """返回配置中的外部命令扩展。"""
-    return [spec for spec in cfg.get("extensions", [])
-            if spec.get("kind") == "command"]
+    头文件内部步骤跟随 ``format`` 开关，不再单独触发源码扫描；只配了外部
+    命令扩展时不需要发现源文件。
+    """
+    return cfg["format"] or cfg["tidy"]
 
 
 def _configure_tools(cfg):
@@ -128,11 +120,12 @@ def _configure_tools(cfg):
         dict: 按工具可用性调整过 ``format``/``tidy`` 的新配置。
 
     Raises:
-        StandardizeError: 三项都关闭、缺少对应的项目配置，或工具不可用。
+        StandardizeError: format/tidy 都关闭且没有命令扩展、缺少对应的项目
+            配置，或工具不可用。
     """
     cfg = dict(cfg)
-    has_extensions = bool(cfg.get("extensions"))
-    if not cfg["format"] and not cfg["tidy"] and not has_extensions:
+    has_commands = bool(cfg.get("extensions"))
+    if not cfg["format"] and not cfg["tidy"] and not has_commands:
         raise StandardizeError("format and tidy are both disabled; nothing to do")
     # 显式配置了 clang_format_config / clang_tidy_config 时不再要求项目根
     # 有默认文件（配置加载阶段已校验显式文件存在）。
@@ -146,7 +139,7 @@ def _configure_tools(cfg):
     if cfg["tidy"] and not has_tidy:
         print("[cxx-standardize] warning: .clang-tidy not found; tidy disabled")
         cfg["tidy"] = False
-    if not cfg["format"] and not cfg["tidy"] and not has_extensions:
+    if not cfg["format"] and not cfg["tidy"] and not has_commands:
         raise StandardizeError(
             "no .clang-format or .clang-tidy found at project root")
     if cfg["format"] and shutil.which(cfg["clang_format"]) is None:
@@ -176,7 +169,7 @@ def _run_command_extensions(cfg, mode, cwd=None):
     Returns:
         int: 0 全部成功；1 check 发现差异；2 有命令执行失败。
     """
-    commands = _command_extensions(cfg)
+    commands = cfg.get("extensions", [])
     if not commands:
         return 0
     workdir = cwd or cfg["root"]
@@ -214,7 +207,7 @@ def _run_check_extensions(cfg, staged_entries):
     Returns:
         int: 0 全部成功；1 有差异；2 执行失败。
     """
-    if not _command_extensions(cfg):
+    if not cfg.get("extensions"):
         return 0
     if not staged_entries:
         return _run_command_extensions(cfg, "check")
@@ -260,17 +253,17 @@ def _print_summary(cfg, files, results):
     print("[cxx-standardize] changed: {0}".format(changed))
     print("[cxx-standardize] unchanged: {0}".format(len(files) - changed - failed))
     print("[cxx-standardize] failed: {0}".format(failed))
-    extension_totals = {}
+    step_totals = {}
     for result in results:
-        for name, stats in result.get("extensions", {}).items():
-            total = extension_totals.setdefault(name, {})
+        for name, stats in result.get("header_steps", {}).items():
+            total = step_totals.setdefault(name, {})
             for key, value in stats.items():
                 total[key] = total.get(key, 0) + value
-    for name in sorted(extension_totals):
+    for name in sorted(step_totals):
         fields = ", ".join(
-            "{0}={1}".format(key, extension_totals[name][key])
-            for key in sorted(extension_totals[name]))
-        print("[cxx-standardize] extension {0}: {1}".format(name, fields))
+            "{0}={1}".format(key, step_totals[name][key])
+            for key in sorted(step_totals[name]))
+        print("[cxx-standardize] header step {0}: {1}".format(name, fields))
     applicable = 0
     report_only = 0
     for result in results:
@@ -295,7 +288,7 @@ def _print_summary(cfg, files, results):
 
 
 def run(cfg, check=False):
-    """发现、并行处理内置排版与扩展、执行外部扩展并汇总。
+    """发现、并行处理内部步骤、执行外部命令扩展并汇总。
 
     Args:
         cfg (dict): 完整配置。
@@ -308,7 +301,7 @@ def run(cfg, check=False):
     cfg = _configure_tools(cfg)
     staging.clear_stage(cfg)
     files = []
-    builtin_changed = False
+    processing_changed = False
     staged_entries = []
 
     if _has_processing(cfg):
@@ -373,7 +366,7 @@ def run(cfg, check=False):
             if failed:
                 _print_tidy_failure_advice(cfg, failed)
                 return 2
-            builtin_changed = bool(changed_entries)
+            processing_changed = bool(changed_entries)
 
     command_returncode = _run_check_extensions(cfg, staged_entries)
     if command_returncode == 2:
@@ -385,7 +378,7 @@ def run(cfg, check=False):
                   "use --apply to run the apply command")
             return 0
         return 1
-    if check and builtin_changed:
+    if check and processing_changed:
         return 1
     return 0
 
