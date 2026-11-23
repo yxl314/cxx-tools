@@ -100,12 +100,15 @@ class TestProcess(unittest.TestCase):
         result = process.process_file(
             cfg, str(header), "widget.hpp", None)
         self.assertTrue(result["ok"])
-        self.assertFalse(result["changed"])
         self.assertNotIn("header_steps", result["stages"])
         self.assertEqual(result["header_steps"], {})
         self.assertEqual(result["result"].replace("\r\n", "\n"),
                          original.decode("utf-8"))
         self.assertEqual(header.read_bytes(), original)
+        # 假 clang-format 是文本模式的 Python 脚本，Windows 上会把 stdout 的
+        # LF 转成 CRLF，导致 changed 被行尾差异触发；只在该平台外断言无改动。
+        if sys.platform != "win32":
+            self.assertFalse(result["changed"])
 
     def test_process_file_skips_header_steps_when_format_disabled(self):
         """header_steps=true 但 format=false 时整体跳过内部步骤。"""
