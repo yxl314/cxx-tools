@@ -1,6 +1,6 @@
-# cxx_tools.pkg
+# cxx-pkg
 
-C++ / Qt 项目的构建与打包工具：读 `cxx_tools.pkg.toml`，用 CMake 或 qmake 构建并
+C++ / Qt 项目的构建与打包工具：读 `cxx_pkg.toml`，用 CMake 或 qmake 构建并
 安装到 staging，收集运行时依赖、部署 Qt，最后产出安装包与 `SHA256SUMS`。
 
 ## 支持格式
@@ -34,7 +34,7 @@ PYTHONPATH=src python3 -m cxx_tools.pkg --help
 
 ## 最小配置
 
-在项目根目录创建 `cxx_tools.pkg.toml`（TOML，UTF-8，允许带 BOM）：
+在项目根目录创建 `cxx_pkg.toml`（TOML，UTF-8，允许带 BOM）：
 
 ```toml
 [project]
@@ -54,7 +54,7 @@ formats = ["tar.gz"]   # POSIX 另支持 zip/run/deb/rpm，Windows 另支持 zip
 
 ```bash
 cxx-pkg                            # 构建并打包到 dist/
-cxx-pkg -c path/to/cxx_tools.pkg.toml    # 指定配置文件
+cxx-pkg -c path/to/cxx_pkg.toml    # 指定配置文件
 cxx-pkg --format zip               # 覆盖输出格式，可重复
 cxx-pkg --no-build                 # 跳过构建，使用 [build].binary
 cxx-pkg --jobs 8 --quiet           # 并行度 / 只输出警告和错误

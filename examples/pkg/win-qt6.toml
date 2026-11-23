@@ -3,13 +3,13 @@
 # 构建（CMake，无 install 规则时回退构建目录产物）→ windeployqt 部署 Qt
 # 运行时/插件 → PE 导入闭包补齐 MSYS2 第三方 DLL → zip。
 #
-# 使用（在项目根目录，cxx_tools.pkg.toml 即本文件内容）：
+# 使用（在项目根目录，cxx_pkg.toml 即本文件内容）：
 #   从源码运行（仓库根目录）：
 #     set PYTHONPATH=src
-#     python -m cxx_tools.pkg -c cxx_tools.pkg.toml
+#     python -m cxx_tools.pkg -c cxx_pkg.toml
 #   安装后：
 #     python -m pip install .
-#     cxx-pkg -c cxx_tools.pkg.toml
+#     cxx-pkg -c cxx_pkg.toml
 #   只校验配置/查看计划：加 --check-config / --dry-run
 
 [project]

@@ -9,6 +9,9 @@ from pathlib import Path
 import sys
 from ..common.exit_codes import EXIT_INTERRUPTED
 
+from ..common.cli import (add_config_argument, add_jobs_argument,
+                          add_mode_arguments, add_version_argument,
+                          validate_jobs)
 from .build import Builder, target_names
 from .errors import BuildError, ConfigError
 from ..common.toml import TomlError
@@ -159,23 +162,20 @@ def build_parser() -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(
         prog="cxx-audit", description="C++/Qt audit helper")
-    parser.add_argument("-c", "--config", default="audit.toml",
-                        help="TOML config (default: audit.toml)")
-    parser.add_argument("--jobs", type=int, default=None,
-                        help="parallel clang-tidy/build jobs "
-                             "(default: config value; 0 uses config value)")
+    add_config_argument(parser, "audit.toml",
+                        "TOML config (default: audit.toml)")
+    add_jobs_argument(parser, None,
+                      "parallel clang-tidy/build jobs "
+                      "(default: config value; 0 uses config value)")
     parser.add_argument("--clang-tidy", default=None,
                         help="clang-tidy executable (overrides "
                              "[tidy].clang_tidy; use the TOML list form for "
                              "candidate probing)")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check-config", action="store_true",
-                      help="validate configuration without building")
-    mode.add_argument("--dry-run", action="store_true",
-                      help="validate configuration and print the plan "
-                           "without building")
-    parser.add_argument("--version", action="version",
-                        version="cxx-audit %s" % __version__)
+    add_mode_arguments(
+        parser, "validate configuration without building",
+        "validate configuration and print the plan without building",
+        exclusive=True)
+    add_version_argument(parser, "cxx-audit", __version__)
     sub = parser.add_subparsers(dest="command", required=False)
     for spec in CHECKS:
         sub.add_parser(spec.name, help=f"{spec.name} checks")
@@ -217,8 +217,7 @@ def _run(argv: list[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.jobs is not None and args.jobs < 0:
-        parser.error("--jobs must be >= 0")
+    validate_jobs(parser, args.jobs)
     if args.check_config and args.command:
         parser.error("--check-config cannot be combined with a command")
     if args.dry_run and not args.command:

@@ -136,7 +136,7 @@ class TestTidy(unittest.TestCase):
         self.assertTrue(result.ok)
 
     def test_run_tidy_ignores_invalid_project_dot_clang_tidy(self):
-        # cxx_tools.audit 不读取项目 tidy 文件；即使它内容非法也不影响本次运行。
+        # cxx-audit 不读取项目 tidy 文件；即使它内容非法也不影响本次运行。
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)

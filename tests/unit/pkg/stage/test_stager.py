@@ -40,7 +40,7 @@ class TestStager(unittest.TestCase):
 
     def _config(self, text):
         """写一份配置并加载。"""
-        return Config(write_text(os.path.join(self.tmp, "cxx_tools.pkg.toml"), text))
+        return Config(write_text(os.path.join(self.tmp, "cxx_pkg.toml"), text))
 
     def _stager(self, install_dir=None):
         """构造 Stager 并创建 staging 根目录（默认按平台选合法安装目录）。"""

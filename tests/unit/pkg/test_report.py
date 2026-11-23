@@ -37,7 +37,7 @@ class TestReport(unittest.TestCase):
 
     def _config(self, text=""):
         """写一份配置并加载。"""
-        path = write_text(os.path.join(self.tmp, "cxx_tools.pkg.toml"),
+        path = write_text(os.path.join(self.tmp, "cxx_pkg.toml"),
                           '[project]\nname= "demo"\n' + text)
         return Config(path)
 

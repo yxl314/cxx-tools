@@ -410,6 +410,6 @@ def print_plan(config, formats, no_build, jobs, install_dir):
     # 工作目录每次运行独占（带随机后缀），dry-run 不创建它，只能报出形状而
     # 不是确定路径；写死旧路径会是假话。
     log("plan staging=%s" % os.path.join(
-        out_dir, ".cxx_tools.pkg-work-<run>", "stage"))
+        out_dir, ".cxx_pkg-work-<run>", "stage"))
     for name in package_names(config, (arch, arch, arch), formats):
         log("plan package=%s" % os.path.join(out_dir, name))

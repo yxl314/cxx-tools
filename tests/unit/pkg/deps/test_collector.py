@@ -40,7 +40,7 @@ class TestCollector(unittest.TestCase):
 
     def _config(self, text='[project]\nname= "demo"\n'):
         """写一份配置并加载。"""
-        return Config(write_text(os.path.join(self.tmp, "cxx_tools.pkg.toml"), text))
+        return Config(write_text(os.path.join(self.tmp, "cxx_pkg.toml"), text))
 
     def _restrict_path_to_fake_bin(self):
         """把 PATH 收窄到假 bin 目录，用于模拟工具缺失。"""

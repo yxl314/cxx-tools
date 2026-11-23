@@ -6,6 +6,9 @@ import os
 import time
 
 from ..common import host
+from ..common.cli import (add_config_argument, add_jobs_argument,
+                          add_mode_arguments, add_version_argument,
+                          validate_jobs, validate_mode)
 from .config import load_config
 from .. import __version__
 from .constants import DEFAULT_JOBS
@@ -75,32 +78,25 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="cxx-ci",
         description="Clean/configure/build/test pipeline for C++ and Qt projects.")
-    parser.add_argument(
-        "-c", "--config", metavar="CONFIG", default="ci.toml",
-        help="TOML config file (default: ci.toml)")
+    add_config_argument(
+        parser, "ci.toml", "TOML config file (default: ci.toml)")
     parser.add_argument(
         "--steps", default=",".join(stage_names()),
         help='comma separated steps (default: {0})'.format(','.join(stage_names())))
-    parser.add_argument(
-        "--jobs", type=int, default=DEFAULT_JOBS,
-        help="parallel build/test jobs (default: %d; 0 uses the default)"
-             % DEFAULT_JOBS)
-    parser.add_argument(
-        "--check-config", action="store_true",
-        help="validate configuration and required tools without building")
-    parser.add_argument(
-        "--dry-run", action="store_true",
-        help="validate configuration and print the execution plan")
-    parser.add_argument(
-        "--version", action="version",
-        version="cxx-ci %s" % __version__)
+    add_jobs_argument(
+        parser, DEFAULT_JOBS,
+        "parallel build/test jobs (default: %d; 0 uses the default)"
+        % DEFAULT_JOBS)
+    add_mode_arguments(
+        parser,
+        "validate configuration and required tools without building",
+        "validate configuration and print the execution plan")
+    add_version_argument(parser, "cxx-ci", __version__)
     args = parser.parse_args(argv)
-    if args.jobs < 0:
-        parser.error("--jobs must be >= 0")
+    validate_jobs(parser, args.jobs)
     # 0 表示使用默认并行度，与 standardize 的 --jobs/配置 jobs 语义一致。
     jobs = args.jobs if args.jobs > 0 else DEFAULT_JOBS
-    if args.check_config and args.dry_run:
-        parser.error("--check-config and --dry-run cannot be used together")
+    validate_mode(parser, args)
     config_path = args.config
 
     try:

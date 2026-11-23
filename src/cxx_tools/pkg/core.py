@@ -416,7 +416,7 @@ class Packager(object):
         try:
             ensure_dir(self._out_dir)
             self._work_dir = tempfile.mkdtemp(
-                prefix=".cxx_tools.pkg-work-", dir=self._out_dir)
+                prefix=".cxx_pkg-work-", dir=self._out_dir)
         except OSError as exc:
             raise ConfigError(
                 "cannot create work directory under %s: %s"

@@ -29,7 +29,7 @@ class TestReader(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-reader-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.path = os.path.join(self.tmp, "cxx_tools.pkg.toml")
+        self.path = os.path.join(self.tmp, "cxx_pkg.toml")
 
     def _config(self, text=None):
         """写一份配置并加载。"""

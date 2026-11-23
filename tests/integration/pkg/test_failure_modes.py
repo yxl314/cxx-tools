@@ -39,7 +39,7 @@ class TestFailureModes(unittest.TestCase):
     def _prebuilt_config(self, extra=""):
         """最小预编译配置。"""
         path = write_text(
-            os.path.join(self.tmp, "cxx_tools.pkg.toml"),
+            os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
             'binary= %s\n\n[package]\nformats= "tar.gz"\n'
             'install_dir= "/opt/demo"\n%s'

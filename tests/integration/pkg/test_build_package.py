@@ -42,7 +42,7 @@ class TestBuildPackage(unittest.TestCase):
         install_line = ('install_dir= %s\n' % toml_quote(install_dir)
                         if install_dir else "")
         path = write_text(
-            os.path.join(self.tmp, "cxx_tools.pkg.toml"),
+            os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
             'system= "cmake"\nsource= "project"\ntarget= "demo"\n\n'
             '[package]\nformats= "tar.gz"\n%s' % install_line)

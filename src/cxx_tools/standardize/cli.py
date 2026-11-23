@@ -7,6 +7,8 @@ import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from cxx_tools.common.cli import (add_config_argument, add_jobs_argument,
+                                  add_version_argument, validate_jobs)
 from cxx_tools.common.paths import resolve
 from cxx_tools.common.process import run_script
 
@@ -426,9 +428,8 @@ def build_parser():
         description="clang-format/clang-tidy batch standardizer")
     parser.add_argument("paths", nargs="*", help="files or directories to process")
     parser.add_argument("--root", default=os.getcwd(), help="project root")
-    parser.add_argument("-c", "--config", default=None, help="standardize.toml")
-    parser.add_argument("--jobs", type=int, default=None,
-                        help="parallel jobs (0 uses the default)")
+    add_config_argument(parser, None, "standardize.toml", metavar=None)
+    add_jobs_argument(parser, None, "parallel jobs (0 uses the default)")
     parser.add_argument("--exclude", action="append", default=[],
                         help="blacklist path or glob")
     parser.add_argument("--build-dir", default=None,
@@ -450,8 +451,7 @@ def build_parser():
                         help="return 1 when changes are found")
     parser.add_argument("--keep-stage", action="store_true",
                         help="keep stage directory after apply")
-    parser.add_argument("--version", action="version",
-                        version="cxx-standardize %s" % __version__)
+    add_version_argument(parser, "cxx-standardize", __version__)
     return parser
 
 
@@ -467,8 +467,7 @@ def main(argv=None):
     """
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.jobs is not None and args.jobs < 0:
-        parser.error("--jobs must be >= 0")
+    validate_jobs(parser, args.jobs)
     if args.keep_stage and not args.apply:
         parser.error("--keep-stage requires --apply")
     if args.apply:

@@ -50,7 +50,7 @@ class TestQtDeploy(unittest.TestCase):
     def _config(self):
         """写一份带 Qt 的预编译配置并加载。"""
         path = write_text(
-            os.path.join(self.tmp, "cxx_tools.pkg.toml"),
+            os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
             'no_build= true\nbinary= %s\n\n[package]\nformats= "tar.gz"\n'
             'install_dir= "/opt/demo"\n\n[qt]\nprefix= %s\nplugins= %s\n'

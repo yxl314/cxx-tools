@@ -1,6 +1,6 @@
 # cxx-pkg 使用参考
 
-cxx-pkg 读取 `cxx_tools.pkg.toml`，用 CMake 或 qmake 构建并安装到 staging，收集
+cxx-pkg 读取 `cxx_pkg.toml`，用 CMake 或 qmake 构建并安装到 staging，收集
 运行时依赖、部署 Qt，最后写出所选格式的安装包与 `SHA256SUMS`。运行要求
 Python 3.8+，只使用标准库（Python 3.11 之前没有 `tomllib`，配置由内置的
 TOML 子集解析器读取）。
@@ -9,12 +9,12 @@ TOML 子集解析器读取）。
 
 | 选项 | 说明 |
 | --- | --- |
-| `-c, --config FILE` | 配置文件，默认 `cxx_tools.pkg.toml` |
+| `-c, --config FILE` | 配置文件，默认 `cxx_pkg.toml` |
 | `--format FORMAT` | 覆盖 `[package].formats`，可重复 |
 | `--no-build` | 跳过构建，使用 `[build].binary` 预编译入口 |
 | `--jobs N` | 构建并行度，默认 4；`0` 表示使用默认值 |
 | `--quiet` | 只输出警告与错误 |
-| `--keep-work` | 成功和失败都保留 `.cxx_tools.pkg-work-<run>` 工作目录 |
+| `--keep-work` | 成功和失败都保留 `.cxx_pkg-work-<run>` 工作目录 |
 | `--log-file FILE` | 把完整子进程输出写入指定文件 |
 | `--check-config` | 只校验配置、路径与工具，不构建（不运行 cmake configure） |
 | `--dry-run` | 校验后打印打包计划，不创建文件 |

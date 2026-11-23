@@ -8,18 +8,15 @@
 
 from __future__ import annotations
 
-import os
-
 from ..common import host
 from .config import Config
 from .config.model import LifecycleConfig
 from .errors import ConfigError
-from ..common.paths import is_absolute_path
-from .process import which
+from ..common.preflight import require_tool as _require_tool
 
 
 def require_tool(name: str, label: str) -> None:
-    """要求工具存在且可执行。
+    """要求工具存在且可执行（探测与候选提示在 common.preflight）。
 
     Args:
         name (str): 可执行文件名或绝对路径。
@@ -28,14 +25,7 @@ def require_tool(name: str, label: str) -> None:
     Raises:
         ConfigError: 名称为空，或工具不存在/不可执行。
     """
-    if not name:
-        raise ConfigError("{0} is empty".format(label))
-    if is_absolute_path(name):
-        if not (os.path.isfile(name) and os.access(name, os.X_OK)):
-            raise ConfigError("{0} not found: {1}".format(label, name))
-        return
-    if which(name) is None:
-        raise ConfigError("{0} not found: {1}".format(label, name))
+    _require_tool(name, label, error_cls=ConfigError)
 
 
 def make_executable(cfg: Config) -> str:

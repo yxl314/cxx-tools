@@ -5,37 +5,14 @@
 dry-run 问每个阶段"将要执行什么"。阶段自己回答，这里只消费结果。
 """
 
-import os
-import shutil
-
-from ..common import host
+from ..common.preflight import require_tool
 from .command import display_path
 from .errors import ConfigError
 from .stages import STAGES, select
 
 
-def _tool_base_name(name):
-    """返回工具名去掉目录和平台可执行后缀后的基名。
-
-    Args:
-        name (str): 工具名或路径。
-
-    Returns:
-        str: 小写基名。
-    """
-    base = os.path.basename(name or "").lower()
-    suffix = host.exe_suffix()
-    if suffix and base.endswith(suffix):
-        base = base[:-len(suffix)]
-    return base
-
-
 def _need(name, label):
-    """要求工具存在。
-
-    Windows 上没有统一的 make/qmake，MinGW/Qt/MSVC 环境的工具名各不相同；
-    缺的是 make 或 qmake 时补一句"试过哪些候选、怎么显式指定"，避免用户只
-    看到 not found 却不知道该装什么或配什么。
+    """要求工具存在（文案与 Windows 候选提示由 common.preflight 统一）。
 
     Args:
         name (str): 工具名或绝对路径。
@@ -44,24 +21,7 @@ def _need(name, label):
     Raises:
         ConfigError: 工具不存在或不可执行。
     """
-    if shutil.which(name) is not None:
-        return
-    message = "{0} not found: {1}".format(label, name)
-    base = _tool_base_name(name)
-    if host.is_windows() and base in host.WINDOWS_MAKE_CANDIDATES:
-        message += (
-            "; checked {0} in PATH; set [tools] make to an explicit path"
-            .format(", ".join(host.WINDOWS_MAKE_CANDIDATES)))
-    if host.is_windows() and base in host.WINDOWS_QMAKE_CANDIDATES:
-        message += (
-            "; checked {0} in PATH; set [tools] qmake to an explicit path"
-            .format(", ".join(host.WINDOWS_QMAKE_CANDIDATES)))
-    aliases = host.WINDOWS_QMAKE_ALIASES.get(base, ()) if host.is_windows() else ()
-    if aliases:
-        message += (
-            "; Windows alias {0} also not found"
-            .format(", ".join(aliases)))
-    raise ConfigError(message)
+    require_tool(name, label)
 
 
 def print_header(cfg, jobs, prefix="[cxx-ci]"):

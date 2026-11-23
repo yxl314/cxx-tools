@@ -48,7 +48,7 @@ class TestCli(unittest.TestCase):
         install_line = ('install_dir= %s\n' % toml_quote(install_dir)
                         if install_dir else "")
         return write_text(
-            os.path.join(self.tmp, "cxx_tools.pkg.toml"),
+            os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "%s"\n\n[build]\nno_build= true\n'
             'binary= %s\n\n[package]\nformats= "tar.gz"\n%s'
             % (name, toml_quote(self.binary), install_line))
@@ -120,7 +120,7 @@ class TestCli(unittest.TestCase):
                          if name.endswith(".tar.gz")])
 
     def test_default_config_name_is_read_from_cwd(self):
-        """不带 --config 时读取工作目录下的 cxx_tools.pkg.toml。"""
+        """不带 --config 时读取工作目录下的 cxx_pkg.toml。"""
         import contextlib
         import io
         work = os.path.join(self.tmp, "work")
@@ -128,7 +128,7 @@ class TestCli(unittest.TestCase):
         install_dir = default_install_dir("/opt/default")
         install_line = ('install_dir= %s\n' % toml_quote(install_dir)
                         if install_dir else "")
-        write_text(os.path.join(work, "cxx_tools.pkg.toml"),
+        write_text(os.path.join(work, "cxx_pkg.toml"),
                    '[project]\nname= "default"\n\n[build]\n'
                    'no_build= true\nbinary= %s\n\n'
                    '[package]\nformats= ["tar.gz"]\n%s'

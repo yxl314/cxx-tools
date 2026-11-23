@@ -40,7 +40,7 @@ class TestTomlQuote(unittest.TestCase):
         """转义后的 Windows 路径能被配置解析器原样还原。"""
         windows_path = "C:\\Users\\yxl\\AppData\\Local\\Temp\\cxx-pkg"
         config = write_text(
-            os.path.join(self.tmp, "cxx_tools.pkg.toml"),
+            os.path.join(self.tmp, "cxx_pkg.toml"),
             '[build]\nsource= %s\n' % toml_quote(windows_path))
         self.assertEqual(windows_path, load_file(config)["build"]["source"])
 

@@ -74,9 +74,9 @@ class TestToolchain(unittest.TestCase):
             tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             tool.chmod(0o755)
             with mock.patch(
-                    "cxx_tools.audit.toolchain.is_absolute_path",
+                    "cxx_tools.common.preflight.is_absolute_path",
                     return_value=True), \
-                 mock.patch("cxx_tools.audit.toolchain.which",
+                 mock.patch("cxx_tools.common.preflight.find_tool",
                             side_effect=AssertionError("不应走 PATH 查找")):
                 require_tool(str(tool), "compiler")
 
@@ -105,7 +105,7 @@ class TestToolchain(unittest.TestCase):
 
     def test_require_build_tools_cmake_missing_raises(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.toolchain.which", return_value=None):
+                "cxx_tools.common.preflight.find_tool", return_value=None):
             cfg = _config(Path(tmp))
             with self.assertRaises(ConfigError):
                 require_build_tools(cfg)
@@ -121,7 +121,7 @@ class TestToolchain(unittest.TestCase):
 
     def test_require_build_tools_cmake_available_passes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.toolchain.which", return_value="/fake/cmake"):
+                "cxx_tools.common.preflight.find_tool", return_value="/fake/cmake"):
             cfg = _config(Path(tmp))
             require_build_tools(cfg)
 
@@ -135,7 +135,7 @@ class TestToolchain(unittest.TestCase):
 
     def test_require_run_env_with_available_tools_passes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.audit.toolchain.which", return_value="/fake/tool"):
+                "cxx_tools.common.preflight.find_tool", return_value="/fake/tool"):
             cfg = _config(Path(tmp))
             require_run_env(cfg, "asan", cfg.asan)
 
@@ -152,7 +152,7 @@ class TestToolchain(unittest.TestCase):
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(
                 root, '[project]\nname = "demo"\nbuild_system = "qmake"\n')
-            with mock.patch("cxx_tools.audit.toolchain.which",
+            with mock.patch("cxx_tools.common.preflight.find_tool",
                             return_value="/fake/tool"):
                 require_build_tools(cfg, need_make=True)
 
@@ -162,7 +162,7 @@ class TestToolchain(unittest.TestCase):
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(
                 root, '[project]\nname = "demo"\nbuild_system = "qmake"\n')
-            with mock.patch("cxx_tools.audit.toolchain.which",
+            with mock.patch("cxx_tools.common.preflight.find_tool",
                             return_value="/fake/tool"):
                 require_build_tools(cfg, need_make=False)
 

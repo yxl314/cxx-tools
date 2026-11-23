@@ -47,7 +47,7 @@ class TestCliInterrupt(unittest.TestCase):
             os.path.join(fake_bin, "cmake"),
             [": > '%s'" % started, "exec sleep 30"])
         config = write_text(
-            os.path.join(tmp, "cxx_tools.pkg.toml"),
+            os.path.join(tmp, "cxx_pkg.toml"),
             '[project]\nname= "sigint"\n\n[build]\nsystem= "cmake"\n'
             'source= "project"\n\n[package]\nformats= "tar.gz"\n'
             'install_dir= "/opt/sigint"\n')
@@ -75,7 +75,7 @@ class TestCliInterrupt(unittest.TestCase):
         self.assertNotIn("Traceback", output)
         dist = os.path.join(tmp, "dist")
         leftovers = [name for name in os.listdir(dist)
-                     if name.startswith(".cxx_tools.pkg-work-")] \
+                     if name.startswith(".cxx_pkg-work-")] \
             if os.path.isdir(dist) else []
         self.assertEqual([], leftovers)
 

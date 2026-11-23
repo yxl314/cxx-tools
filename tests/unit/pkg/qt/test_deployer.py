@@ -37,7 +37,7 @@ class TestDeployer(unittest.TestCase):
 
     def _config(self, text=""):
         """写一份配置并加载。"""
-        return Config(write_text(os.path.join(self.tmp, "cxx_tools.pkg.toml"),
+        return Config(write_text(os.path.join(self.tmp, "cxx_pkg.toml"),
                                  '[project]\nname= "demo"\n' + text))
 
     def _app_dir(self):

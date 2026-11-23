@@ -1,4 +1,4 @@
-# cxx_tools.audit
+# cxx-audit
 
 配置驱动的 C++ / Qt 项目审计工具：兼容性规则、clang-tidy、PMD CPD、ASan、UBSan、Valgrind。
 

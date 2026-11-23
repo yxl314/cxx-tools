@@ -10,6 +10,9 @@ API 不因 CLI 需要而扩大。
 """
 
 import argparse
+
+from ..common.cli import (add_config_argument, add_jobs_argument,
+                          add_version_argument, validate_jobs)
 from ..common.exit_codes import EXIT_INTERRUPTED
 
 from . import Config, ConfigError, Packager, PackError, __version__
@@ -28,17 +31,17 @@ def _build_parser():
     """
     parser = argparse.ArgumentParser(
         prog="cxx-pkg",
-        description="cxx_tools.pkg: build and package CMake/qmake C++ projects")
-    parser.add_argument("-c", "--config", default="cxx_tools.pkg.toml",
-                        help="TOML config file (default: cxx_tools.pkg.toml)")
+        description="cxx-pkg: build and package CMake/qmake C++ projects")
+    add_config_argument(parser, "cxx_pkg.toml",
+                        "TOML config file (default: cxx_pkg.toml)")
     parser.add_argument("--format", action="append", default=[],
                         help="override output formats, repeatable")
     parser.add_argument("--no-build", action="store_true",
                         help="do not build; use [build] binary")
     parser.add_argument("--quiet", action="store_true",
                         help="only print warnings and errors")
-    parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS,
-                        help="parallel build jobs (default: %d)" % DEFAULT_JOBS)
+    add_jobs_argument(parser, DEFAULT_JOBS,
+                      "parallel build jobs (default: %d)" % DEFAULT_JOBS)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--check-config", action="store_true",
                         help="validate configuration and tools without building "
@@ -50,11 +53,10 @@ def _build_parser():
                              "deployment work as a real run) and print the "
                              "manifest without writing packages")
     parser.add_argument("--keep-work", action="store_true",
-                        help="keep .cxx_tools.pkg-work after success and failure")
+                        help="keep .cxx_pkg-work after success and failure")
     parser.add_argument("--log-file", default=None,
                         help="write full command output to this file")
-    parser.add_argument("--version", action="version",
-                        version="cxx-pkg %s" % __version__)
+    add_version_argument(parser, "cxx-pkg", __version__)
     return parser
 
 
@@ -70,8 +72,7 @@ def main(argv=None):
     """
     parser = _build_parser()
     args = parser.parse_args(argv)
-    if args.jobs < 0:
-        parser.error("--jobs must be >= 0")
+    validate_jobs(parser, args.jobs)
     jobs = args.jobs or DEFAULT_JOBS
     try:
         set_log_file(args.log_file)

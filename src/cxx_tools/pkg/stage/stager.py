@@ -108,7 +108,7 @@ def validate_extra(config):
 
 
 class Stager(object):
-    """管理 ``<out>/.cxx_tools.pkg-work/stage`` 下的安装目录树。
+    """管理 ``<out>/.cxx_pkg-work/stage`` 下的安装目录树。
 
     Args:
         root (str): staging 根目录。

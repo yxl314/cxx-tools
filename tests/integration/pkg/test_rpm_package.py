@@ -40,7 +40,7 @@ class TestRpmPackage(unittest.TestCase):
     def _config(self):
         """写一份 rpm 预编译配置并加载。"""
         path = write_text(
-            os.path.join(self.tmp, "cxx_tools.pkg.toml"),
+            os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
             'no_build= true\nbinary= %s\n\n[package]\nformats= "rpm"\n'
             'install_dir= "/opt/demo"\n' % toml_quote(self.binary))
@@ -76,7 +76,7 @@ class TestRpmPackage(unittest.TestCase):
         Packager(Config(path), formats=["rpm"], quiet=True,
                  keep_work=True).run()
         specs = glob.glob(os.path.join(
-            self.tmp, "dist", ".cxx_tools.pkg-work-*", "rpmbuild", "SPECS",
+            self.tmp, "dist", ".cxx_pkg-work-*", "rpmbuild", "SPECS",
             "demo.spec"))
         self.assertEqual(1, len(specs))
         with open(specs[0], "r", encoding="utf-8") as stream:

@@ -6,10 +6,7 @@
 前缀——从包外导入下划线名视为越界。
 """
 
-import sys
-
-from ..common.exit_codes import EXIT_INTERRUPTED
-from ..common import host
+from ..common.cli import run_main
 from .cli import main as _main
 from .config import load_config
 from .errors import StandardizeError
@@ -24,14 +21,7 @@ def main(argv=None):
     Returns:
         int: 进程退出码。
     """
-    # Windows 重定向输出时把 stdio 切到 UTF-8：门禁日志里的中文提示不能
-    # 因为本机代码页编码不了而让入口以 traceback 结束。
-    host.configure_stdio()
-    try:
-        return _main(argv)
-    except KeyboardInterrupt:
-        sys.stdout.write("\n[cxx-standardize] interrupted\n")
-        return EXIT_INTERRUPTED
+    return run_main(_main, argv, "[cxx-standardize]")
 
 
 __all__ = ["main", "load_config", "StandardizeError"]

@@ -195,7 +195,7 @@ int main() {
 
 def _write_config(root, name, source="project", cmake_args="", lib_dirs="",
                   formats="zip", install_dir="", extra=""):
-    """写 cxx_tools.pkg.toml 并返回路径。
+    """写 cxx_pkg.toml 并返回路径。
 
     Args:
         root (str): 工程根目录（配置文件所在目录）。
@@ -229,7 +229,7 @@ def _write_config(root, name, source="project", cmake_args="", lib_dirs="",
         lines.append('install_dir= %s\n' % toml_quote(install_dir))
     lines.append('out_dir= "dist"\n')
     text = "\n".join(lines) + "\n" + extra
-    return write_text(os.path.join(root, "cxx_tools.pkg.toml"), text)
+    return write_text(os.path.join(root, "cxx_pkg.toml"), text)
 
 
 def _write_qt_cmake_project(root, name, widgets, marker=None):

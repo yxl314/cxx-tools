@@ -133,7 +133,7 @@ def _value_text(value, where):
 
 
 class Config(object):
-    """单个 ``cxx_tools.pkg.toml`` 文件的只读视图。
+    """单个 ``cxx_pkg.toml`` 文件的只读视图。
 
     相对于配置文件所在目录的路径由 :meth:`path_value` 解析。
 

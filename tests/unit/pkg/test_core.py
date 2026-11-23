@@ -45,7 +45,7 @@ class TestCore(unittest.TestCase):
 
     def _config(self, text):
         """写一份配置并加载。"""
-        return Config(write_text(os.path.join(self.tmp, "cxx_tools.pkg.toml"), text))
+        return Config(write_text(os.path.join(self.tmp, "cxx_pkg.toml"), text))
 
     def _prebuilt(self, extra="", package_extra="", install_dir=None):
         """最小预编译配置：no_build + tar.gz（install_dir 按平台选合法值）。"""

@@ -37,7 +37,7 @@ class TestWindows(unittest.TestCase):
 
     def _config(self, text='[project]\nname= "pedeps"\n'):
         """写一份配置并加载。"""
-        return Config(write_text(os.path.join(self.tmp, "cxx_tools.pkg.toml"), text))
+        return Config(write_text(os.path.join(self.tmp, "cxx_pkg.toml"), text))
 
     def _libs_config(self):
         """把装有测试 DLL 的目录加入 [build] lib_dirs。"""
