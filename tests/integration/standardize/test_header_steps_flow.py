@@ -124,5 +124,27 @@ class TestHeaderStepsFlow(unittest.TestCase):
         self.assertIn("extension external check", output)
 
 
+    def test_external_apply_changes_are_realigned_by_internal_steps(self):
+        script = self.root / "break_layout.py"
+        script.write_text(
+            "import pathlib\n"
+            "pathlib.Path('src/widget.hpp').write_text(\n"
+            "    'class Widget\\n{\\npublic:\\n  int value = 0;\\n\\n"
+            "  void run();\\n};\\n',\n"
+            "    encoding='utf-8')\n",
+            encoding="utf-8")
+        self._write_config(
+            'extensions = [\n'
+            '  { name = "external", check = ["%s", "%s"], '
+            'apply = ["%s", "%s"] },\n'
+            ']\n' % (
+                sys.executable.replace("\\", "/"), script.as_posix(),
+                sys.executable.replace("\\", "/"), script.as_posix()))
+        self.assertEqual(_run(["--root", str(self.root), "--check"])[0], 1)
+        self.assertEqual(_run(["--root", str(self.root), "--apply"])[0], 0)
+        after = self.header.read_text(encoding="utf-8")
+        self.assertLess(after.index("public:\n  void run();"),
+                        after.index("public:\n  int value"))
+
 if __name__ == "__main__":
     unittest.main()

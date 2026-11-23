@@ -19,7 +19,7 @@ from .config import DEFAULT_JOBS, load_config, resolve_clang_tidy
 from .formatting import validate_style
 from .. import __version__
 from .errors import StandardizeError
-from .process import process_file
+from .process import finalize_header_steps, process_file
 from .tidy_fixit import framework_header_advice
 
 
@@ -407,6 +407,10 @@ def apply(cfg, keep_stage):
         print("[cxx-standardize] report-only changes not applied: {0} "
               "(tidy_apply = false)".format(report_only))
     command_returncode = _run_command_extensions(cfg, "apply")
+    # 外部命令扩展可能再次改动头文件：内部步骤必须在它们之后重新应用，
+    # 否则布局重排/注释对齐会被外部命令覆盖。
+    if cfg.get("extensions") and cfg["format"]:
+        finalize_header_steps(cfg, discover.discover_files(cfg))
     if not keep_stage:
         staging.clear_stage(cfg)
     if command_returncode != 0:

@@ -113,6 +113,9 @@ clang-tidy -> clang-format -> order_header_sections -> clang-format 归一化
   为非空 argv 数组，不经过 shell，cwd 为项目根。`check` 不得修改文件；`apply`
   在应用内部步骤结果后执行；`check` 退出码 1 表示有差异（`--check` 下计失败），
   其他非 0 视为执行错误。
+- 外部命令扩展的 `apply` 可能再次改动头文件；执行后会对本次处理的头文件重新
+  应用 `order_header_sections -> clang-format -> align_comments`，保证布局重排与
+  注释对齐始终是最后生效的改动。
 
 ## 编译数据库
 

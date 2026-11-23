@@ -109,6 +109,44 @@ def _apply_header_steps(cfg, path, text, header_stats):
     return text
 
 
+def finalize_header_steps(cfg, files):
+    """外部命令扩展执行后，重新应用头文件内部步骤。
+
+    ``--apply`` 会先写回暂存结果，再执行外部命令扩展；外部命令可能再次改动
+    头文件，使布局重排/注释对齐失效。这里对本次发现的头文件重跑内部步骤，
+    保证布局重排与注释对齐是最后生效的改动。仅在配置了外部命令扩展且
+    ``format`` 开启时由调用方触发。
+
+    Args:
+        cfg (dict): 完整配置。
+        files (list[str]): 本次处理的源文件绝对路径。
+
+    Returns:
+        int: 被重新改写的头文件数量。
+
+    Raises:
+        StandardizeError: 读取或重新格式化头文件失败。
+    """
+    if not cfg["format"]:
+        return 0
+    rewritten = 0
+    for path in files:
+        if not _is_header(path) or not os.path.isfile(path):
+            continue
+        try:
+            original = _read_bytes(path)
+            text = _decode(original, path)
+            updated = _apply_header_steps(cfg, path, text, {})
+            if updated != text:
+                with open(path, "wb") as stream:
+                    stream.write(updated.encode("utf-8"))
+                rewritten += 1
+        except OSError as exc:
+            raise StandardizeError(
+                "cannot finalize header steps for {0}: {1}".format(path, exc))
+    return rewritten
+
+
 def _stage_record(before, after, applied):
     """构造单个处理阶段的归因记录。
 
