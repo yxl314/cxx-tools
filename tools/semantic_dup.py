@@ -10,13 +10,12 @@ CPD 按 token 序列做文本克隆匹配；不同模块的同构实现（函数
 2. **可调用体**：AST 归一化（标识符/属性名/常量归一）后取指纹，跨文件
    完全相同的实现按模块对聚合。
 
-输出只用于审查与记录，不做门禁；门禁口径见 ``tools/dup_report.py`` 与
-``docs/reports/duplication.md``。
+门禁口径与阈值见 ``tools/quality.py``。
 
 用法::
 
     python3 tools/semantic_dup.py --dir src
-    python3 tools/semantic_dup.py --dir src --json docs/reports/semantic-src.json
+    python3 tools/semantic_dup.py --dir src --json out.json
 
 退出码：0 扫描完成；2 参数错误。
 """

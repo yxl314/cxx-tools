@@ -1,20 +1,19 @@
 # tools
 
-仓库自用的分析/门禁脚本，不随发行包安装（不在 `src/` 下）。
+仓库自用的分析与门禁脚本，不随发行包安装（不在 `src/` 下）。
 
 | 脚本 | 用途 | 依赖 |
 | --- | --- | --- |
-| `dup_report.py` | 调 PMD CPD 统计重复块，按"跨模块/模块内"汇总，可导出相对路径 CSV | pmd + Java |
-| `semantic_dup.py` | 归一化指纹扫描：找 CPD 抓不到的"改名重写"同构实现 | 仅标准库 |
-
-典型用法：
+| `dup_report.py` | 调用 PMD CPD 统计重复块，按跨模块/模块内汇总，可导出 CSV | pmd + Java |
+| `semantic_dup.py` | 归一化 AST 指纹扫描同构实现 | 仅标准库 |
+| `quality.py` | 门禁：`dup`（CPD + 语义）与 `arch`（import 图、兼容壳、未使用导入） | 同上 |
 
 ```bash
-python3 tools/dup_report.py --dir src --min-tokens 30 --csv docs/reports/cpd-src-30.csv
-python3 tools/dup_report.py --dir tests --min-tokens 80
-python3 tools/semantic_dup.py --dir src --json docs/reports/semantic-src.json
+python3 tools/dup_report.py --dir src --min-tokens 80
+python3 tools/semantic_dup.py --dir src
+python3 tools/quality.py arch
+python3 tools/quality.py dup
 ```
 
-退出码：`0` 统计完成；`2` pmd 缺失或参数错误。pmd 缺失不会退化为"无重复"。
-
-当前基线、处置决定与门禁目标见 `docs/reports/duplication.md`。
+退出码：`0` 通过/统计完成；`1` 门禁违规；`2` 用法错误；`3` BLOCKED（`dup`
+缺 pmd，不算通过）。阈值与 allowlist 见 `quality.py`。

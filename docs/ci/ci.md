@@ -1,16 +1,12 @@
-# cxx-ci
+# cxx-ci 使用参考
 
-C++ / Qt 项目的构建门禁：`clean -> configure -> build -> test`。平台差异见
-[Windows 支持](windows.md)。
+配置文件为 TOML（内置子集解析器；格式说明见[仓库根 README](../../README.md)）。
+平台差异见 [Windows 支持](windows.md)。
 
-## 使用
+## 命令行
 
-```bash
-cxx-ci
-cxx-ci -c path/to/ci.toml
-cxx-ci --steps clean,configure,build
-cxx-ci --check-config
-cxx-ci --dry-run
+```text
+cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 ```
 
 | 参数 | 说明 |
@@ -20,24 +16,16 @@ cxx-ci --dry-run
 | `--jobs N` | 并行度，默认 4；`0` 表示默认值 |
 | `--check-config` | 只校验配置、路径与工具，不执行 |
 | `--dry-run` | 校验并打印执行计划，不产生副作用 |
-| `--version` | 打印版本号 |
+| `--version` | 打印版本 |
 
 `--check-config` 与 `--dry-run` 互斥。正常执行、`--check-config`、`--dry-run`
-都先做同一份只读预检：配置、路径或工具非法时以退出码 2 结束，不会先清理构建
-目录。`--dry-run` 额外打印并行度、clean 目标、各阶段命令与 cwd。
+都先做同一份只读预检：配置、路径或工具非法时退出 2，不会先清理构建目录。
+`--dry-run` 额外打印并行度、clean 目标、各阶段命令与 cwd。
 
-配置文件也可以放在工具目录，用顶层 `project_root` 指向实际项目；路径类字段
-相对 `project_root` 解析。
+配置文件可放在别处，用顶层 `project_root` 指向项目根；路径类字段相对
+`project_root` 解析。
 
-## 配置字段
-
-配置文件使用内置的 TOML 子集解析器：支持表（点分/嵌套表名，点号两侧允许
-空白，支持带引号的键）、点分键、双引号与单引号字符串（含转义）、布尔、
-整数（十进制/十六进制/八进制/二进制，可用下划线分隔）、浮点（含 inf/nan）、
-数组（可跨行）和行内表；不支持日期时间、多行字符串和数组表（`[[x]]`）。
-支持范围内的写法按 TOML 1.0 严格校验：重复键、重复表头、用表头扩展行内表、
-行内表尾逗号、整数前导零等一律报错，错误信息带行号；行内表必须写在同一行。
-配置文件为 UTF-8 编码，允许带 BOM。
+## 配置
 
 ### 顶层
 
@@ -51,7 +39,7 @@ cxx-ci --dry-run
 | `clean_paths` | `[]` | 构建目录之外的额外清理路径，支持 glob |
 | `configure_args` | `[]` | 传给 cmake 或 qmake 的参数 |
 | `build_args` | `[]` | 传给原生构建工具的额外参数；不允许 `-jN` |
-| `project_file` | 自动查找 | 构建入口文件（CMakeLists.txt 或 `.pro`） |
+| `project_file` | 自动查找 | 构建入口文件（`CMakeLists.txt` 或 `.pro`） |
 | `env` | `{}` | 所有阶段共享的环境变量 |
 | `tools` | 见下 | 工具命令或绝对路径 |
 | `build` | 见下 | 构建模式 |
@@ -65,13 +53,11 @@ cxx-ci --dry-run
 | 键 | 默认值 |
 | --- | --- |
 | `cmake` | `cmake` |
-| `qmake` | `qmake`（Windows 候选链见下） |
-| `make` | `make`（Windows 候选链见下） |
+| `qmake` | `qmake`（Windows 候选链见 Windows 文档） |
+| `make` | `make`（Windows 候选链见 Windows 文档） |
 | `ctest` | `ctest` |
 
-Windows 候选链：qmake 依次探测 `qmake6`、`qmake`、`qmake-qt5`、`qmake5`；make
-依次探测 `mingw32-make`、`make`、`jom`、`nmake`。显式配置优先；Windows 上显式
-写 `qmake5`/`qmake6` 时，目标不存在则按 `qmake-qt5`/`qmake` 别名解析。
+显式配置优先。
 
 ### `[build]`
 
@@ -85,9 +71,8 @@ Windows 候选链：qmake 依次探测 `qmake6`、`qmake`、`qmake-qt5`、`qmake
 - `script`/`command` 以项目根为 cwd；字符串命令交给 shell，argv 不经过 shell。
 - 自定义模式不能与 `test_project` 组合；`configure_args`、`build_args` 不参与执行。
 - 自定义模式下 `build_system` 显示为 `custom`，不要求存在 CMakeLists.txt/`.pro`。
-- 所有阶段环境变量 `JOBS` 为所选并行度。
-- 并行度只由 `--jobs` 提供，`build_args` 中出现 `-jN` 直接报错。
-- 自定义脚本/命令产生 `build_dir` 之外的目录时，需要自行加入 `clean_paths`。
+- 所有阶段环境变量 `JOBS` 为所选并行度；`build_args` 中出现 `-jN` 直接报错。
+- 自定义脚本/命令产生 `build_dir` 之外的目录时，需自行加入 `clean_paths`。
 
 ### `[output]`
 
@@ -97,24 +82,23 @@ Windows 候选链：qmake 依次探测 `qmake6`、`qmake`、`qmake-qt5`、`qmake
 | `test` | `all` | `all`、`skipped`、`failures` |
 | `dir` | `ci-logs` | 日志目录，相对项目根 |
 
-- 失败命令始终打印完整输出；完整输出始终写入日志。
-- 构建/配置过滤按文本匹配 warning/error/fatal/failed/failure；测试的 `skipped`
-  只显示跳过行，`failures` 在成功时不显示输出、失败时完整显示。
-- 跳过行识别基于 ctest/gtest/QTest 常见输出格式；custom 命令没有统一 skip 语义。
+失败命令始终打印完整输出，完整输出始终写入日志。构建/配置过滤按文本匹配
+warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`failures`
+在成功时不显示输出、失败时完整显示。custom 命令没有统一 skip 语义。
 
 ### `[test]`
 
 | 键 | 说明 |
 | --- | --- |
 | `framework` | 必填：`none`、`ctest`、`gtest`、`qtest`、`custom` |
-| `executables` | gtest/qtest 测试程序，支持 `*`、`?`、`[]`，不支持递归 `**` |
+| `executables` | gtest/qtest 测试程序，支持 `*`、`?`、`[]`，不支持 `**` |
 | `args` | 追加给 ctest 或每个 gtest/qtest 程序 |
 | `commands` | custom 命令；字符串走 shell，数组直接执行 argv |
 | `cwd` | ctest 默认构建目录（有 `test_project` 时用它）；其他框架默认项目根 |
 | `env` | 测试阶段额外环境变量，覆盖顶层 `[env]` |
 
 约束：`gtest`/`qtest` 必须有 `executables` 且不能用 `commands`；`custom` 必须有
-`commands`，不能用 `executables` 和 `args`；`ctest` 不能用 `executables`/
+`commands`，不能用 `executables`/`args`；`ctest` 不能用 `executables`/
 `commands`；`none` 不能带测试项。QTest 未显式设置 `QT_QPA_PLATFORM` 时自动使用
 `offscreen`。
 
@@ -143,10 +127,9 @@ Windows 候选链：qmake 依次探测 `qmake6`、`qmake`、`qmake-qt5`、`qmake
 | `timeout_sec` | 超时秒数，默认 300，正整数 |
 
 流水线结束（成功或失败）后执行一次，cwd 为项目根，不经过 shell。注入环境变量
-`CXX_CI_RESULT`（`success`/`failure`）、`CXX_CI_EXIT_CODE`（`0`/`1`）、
-`CXX_CI_ROOT`、`CXX_CI_BUILD_DIR`、`CXX_CI_LOG_DIR`、`CXX_CI_JOBS`、
-`CXX_CI_HOOK_NAME`。非 0 退出使门禁失败；输出写入
-`<output.dir>/hooks/post.log`；`--check-config`/`--dry-run` 不执行 hook。
+`CXX_CI_RESULT`、`CXX_CI_EXIT_CODE`、`CXX_CI_ROOT`、`CXX_CI_BUILD_DIR`、
+`CXX_CI_LOG_DIR`、`CXX_CI_JOBS`、`CXX_CI_HOOK_NAME`。非 0 退出使门禁失败；
+输出写入 `<output.dir>/hooks/post.log`；`--check-config`/`--dry-run` 不执行。
 
 ## 各阶段命令
 
@@ -155,20 +138,20 @@ Windows 候选链：qmake 依次探测 `qmake6`、`qmake`、`qmake-qt5`、`qmake
 | configure（CMake） | `cmake <project_file 所在目录> [configure_args]`，cwd 为 build_dir |
 | configure（qmake） | `qmake <project_file> [configure_args]`，cwd 为 build_dir |
 | build（CMake） | `cmake --build . --parallel N [-- build_args]`，cwd 为 build_dir |
-| build（qmake） | `make [-jN] [build_args]`，cwd 为 build_dir；只有 make 系工具追加 `-jN` |
+| build（qmake） | `make [-jN] [build_args]`，cwd 为 build_dir |
 | test（ctest） | `ctest --output-on-failure --parallel N [args]` |
 | test（gtest/qtest） | 逐个执行展开后的测试程序并追加 `args` |
 | test（custom） | 按 `commands` 逐个执行 |
 
 存在 `test_project` 时，configure/build 先主项目、后测试工程，分别写
 `configure.log`/`configure-test.log`、`build.log`/`build-test.log`。其他日志：
-`test-ctest.log`、`test-<N>.log`、`hooks/post.log`；目录由 `[output] dir` 指定。
+`test-ctest.log`、`test-<N>.log`、`hooks/post.log`；目录由 `[output].dir` 指定。
 
-## 路径与 clean 规则
+## 路径与 clean
 
-- 配置路径都相对 `project_root`，可用绝对路径。
-- clean 阶段总是清理主项目和测试工程的 `build_dir`，并清理 `clean_paths` 中
-  字面存在或 glob 匹配到的路径；不存在的路径跳过。
+- 配置路径相对 `project_root`，可用绝对路径。
+- clean 总是清理主项目与测试工程的 `build_dir`，并清理 `clean_paths` 中存在的
+  路径；不存在的跳过。
 - `clean_paths` 必须在项目根内，拒绝项目根、包含源码目录的路径、`.git` 元数据
   以及项目根之外的路径。
 - 字面路径存在时按字面路径处理，不做 glob 展开；不存在且含 `*?[` 时按 glob 展开。
@@ -179,15 +162,16 @@ Windows 候选链：qmake 依次探测 `qmake6`、`qmake`、`qmake-qt5`、`qmake
 | 退出码 | 含义 |
 | --- | --- |
 | 0 | 所有阶段成功 |
-| 1 | 阶段执行失败：configure/build/test 失败、运行期前提不满足、hook 非 0 |
+| 1 | 阶段执行失败：configure/build/test 失败、hook 非 0 |
 | 2 | 配置/用法错误：配置、路径、工具或 `--steps` 非法 |
 | 130 | 用户中断 |
 
-构建阶段失败后后续阶段标记 skipped；测试阶段尽量执行完所有用例再汇总。
+构建失败后后续阶段记为 `skipped (previous stage failed)`；未选中的阶段记为
+`skipped`。测试阶段尽量执行完所有用例再汇总。
 
 ## 限制
 
-- 不内置 sanitizer（ASan/UBSan）或 Valgrind 集成；需要时通过 `configure_args`、
+- 不内置 sanitizer 或 Valgrind 集成；需要时通过 `configure_args`、
   `build_args` 或自定义 `[build]` 命令接入。
 - 输出过滤是基于文本的近似规则，不是编译器级分类。
 - 除并行度外不推断构建工具参数；`build_args` 原样传给构建工具。

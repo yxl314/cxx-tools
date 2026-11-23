@@ -48,7 +48,7 @@ system = "auto"        # auto | cmake | qmake
 formats = ["tar.gz"]   # POSIX 另支持 zip/run/deb/rpm，Windows 另支持 zip
 ```
 
-未知配置段/键按配置错误处理。全部配置键与默认值见 [docs/usage.md](usage.md)。
+未知配置段/键按配置错误处理。全部配置键与默认值见 [usage.md](usage.md)。
 
 ## 常用命令
 
@@ -77,10 +77,10 @@ cxx-pkg --list                     # 构建 staging 并打印 manifest，不写�
 
 ## 文档与示例
 
-- 配置键、构建与打包行为：[docs/usage.md](usage.md)
-- Windows 行为与限制：[docs/windows.md](windows.md)
-- 配置示例（CMake/qmake/Qt/交叉编译/Windows）：[examples/](../../../examples/pkg/)
+- 配置键、构建与打包行为：[usage.md](usage.md)
+- Windows 行为与限制：[windows.md](windows.md)
+- 配置示例（CMake/qmake/Qt/交叉编译/Windows）：[examples/](../../examples/pkg/)
 
 ## 许可证
 
-[MIT](../../../LICENSE)（Copyright (c) 2026 yxl）。
+[MIT](../../LICENSE)（Copyright (c) 2026 yxl）。

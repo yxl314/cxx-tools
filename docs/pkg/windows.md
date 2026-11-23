@@ -74,4 +74,4 @@ windeployqt --release [--no-translations] --dir <可执行文件目录> <exe>
 - qmake 构建的 `[build] install` / `install_prefix` 不参与安装阶段决策，
   与 POSIX 相同。
 
-配置示例见 [examples/win-qt6.toml](../../../examples/pkg/win-qt6.toml)。
+配置示例见 [examples/win-qt6.toml](../../examples/pkg/win-qt6.toml)。
