@@ -166,7 +166,7 @@ tokens、tests 261 块 / 15,846 tokens，总量与合并前一致。
 
 ## 9. C 阶段后复测（C1~C10 + 统一重构）
 
-- 复测时点：2026-11-23，提交 `7ad0cca`。
+- 复测时点：2026-11-23，提交 `710b842`。
 - 命令口径与 B 阶段完全相同（`tools/dup_report.py` / `tools/semantic_dup.py`）；
 - 证据文件：`docs/reports/cpd-*-c.csv`、`docs/reports/semantic-*-c.json`。
 
