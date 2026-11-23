@@ -15,10 +15,8 @@ from unittest import mock
 
 from cxx_tools.audit.checks.tidy import (framework_compat_advice,
                                    resolve_clang_tidy, run_tidy)
-# 私有函数直接测：PCH 判定规则来自实测构建形态，逐条覆盖比只走 run_tidy 清晰。
-from cxx_tools.audit.checks.tidy import (_compile_db_files,
-                                   _is_inside_project,
-                                   _is_pch_include,
+# 私有函数直接测：平台路径判定与数据库清洗的编排细节比只走 run_tidy 清晰。
+from cxx_tools.audit.checks.tidy import (_is_inside_project,
                                    _prepare_tidy_compile_db)
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.errors import ConfigError
@@ -582,68 +580,6 @@ class TestTidy(unittest.TestCase):
         self.assertTrue(result.ok)
 
 
-class TestPchIncludeDetection(unittest.TestCase):
-    """qmake / win32-g++ PCH ``-include`` 的保守判定。"""
-
-    def test_value_with_gch_or_pch_suffix_is_pch(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            self.assertTrue(_is_pch_include("prebuilt.gch", "", directory))
-            self.assertTrue(_is_pch_include("prebuilt.pch", "demo", directory))
-
-    def test_win32_gch_sibling_marks_header_as_pch(self):
-        # 实测评测形态：release/pch.h 是真实源文件，release/pch.h.gch 是 PCH。
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            write_text(directory / "release" / "pch.h", "#include <cstdio>\n")
-            write_text(directory / "release" / "pch.h.gch", "fake-gch")
-            self.assertTrue(_is_pch_include(
-                "release/pch.h", "demo", directory))
-            self.assertTrue(_is_pch_include(
-                str(directory / "release" / "pch.h"), "demo", directory))
-
-    def test_bare_pch_header_with_sibling_gch_is_pch(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            write_text(directory / "pch.h", "#include <cstdio>\n")
-            write_text(directory / "pch.h.gch", "fake-gch")
-            self.assertTrue(_is_pch_include("pch.h", "demo", directory))
-
-    def test_posix_target_gch_directory_is_pch(self):
-        # POSIX qmake：<TARGET>.gch 可能是目录；同名可执行文件不能让它被保留。
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            (directory / "demo.gch").mkdir()
-            write_text(directory / "demo", "fake-binary")
-            self.assertTrue(_is_pch_include("demo", "demo", directory))
-
-    def test_real_header_without_gch_is_kept(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            write_text(directory / "extra.h", "// real header\n")
-            self.assertFalse(_is_pch_include("extra.h", "demo", directory))
-
-    def test_missing_normal_header_is_kept(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertFalse(
-                _is_pch_include("later.h", "demo", Path(tmp)))
-
-    def test_missing_pch_like_name_is_stripped(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            self.assertTrue(
-                _is_pch_include("precompiled.h", "", directory))
-            self.assertTrue(_is_pch_include("stdafx.h", "demo", directory))
-
-    def test_missing_bare_target_name_is_stripped(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            self.assertTrue(_is_pch_include("demo", "demo", directory))
-            self.assertFalse(_is_pch_include("other", "demo", directory))
-            # 未配置 target 时保留与 cxx_tools.ci 一致的宽松判定（裸名视为 PCH）。
-            self.assertTrue(_is_pch_include("other", "", directory))
-
-
 class TestFrameworkCompatAdvice(unittest.TestCase):
     """clang 版本与框架不兼容的定向建议判定。"""
 
@@ -738,22 +674,6 @@ class TestFrameworkCompatAdvice(unittest.TestCase):
 
 class TestCompileDbBom(unittest.TestCase):
     """tidy 读取编译数据库时容忍 UTF-8 BOM（bug-hunt task-18）。"""
-
-    def test_compile_db_files_accepts_bom(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            source = root / "src" / "a.cpp"
-            write_text(source, "int a;\n")
-            payload = json.dumps([{
-                "directory": str(root),
-                "file": str(source),
-                "arguments": ["g++", "-c", str(source)],
-            }])
-            db = root / "compile_commands.json"
-            db.write_bytes(b"\xef\xbb\xbf" + payload.encode("utf-8"))
-            files = _compile_db_files(db)
-        self.assertIsNotNone(files)
-        self.assertIn(source.resolve(), files)
 
     def test_prepare_tidy_compile_db_accepts_bom(self):
         with tempfile.TemporaryDirectory() as tmp:

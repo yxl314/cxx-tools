@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from ..common import host
+from ..common.compile_db import make_tool_name
 from .config.model import Config
 from .config.model import LifecycleConfig
 from ..common.errors import ConfigError
@@ -41,10 +41,7 @@ def make_executable(cfg: Config) -> str:
     Returns:
         str: make 可执行文件名。
     """
-    name = cfg.tools.make or "make"
-    if name == "make" and host.is_windows():
-        return host.default_make()
-    return name
+    return make_tool_name(cfg.tools.make or "make")
 
 
 def require_target(cfg: Config, label: str, spec: LifecycleConfig) -> None:

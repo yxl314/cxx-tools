@@ -10,13 +10,14 @@ import shutil
 from .config.model import Config
 from .config.model import LifecycleConfig
 from .config.validate import check_build_dir
-from .compile_db import (check_staleness, describe_db_problems,
-                         format_staleness, parse_make_dry_run,
-                         validate_compile_db, write_compile_db)
 from .errors import BuildError
+from ..common.compile_db import (CMAKE_EXPORT_ARGUMENT, check_staleness,
+                                 describe_db_problems, format_staleness,
+                                 generate_native_database, validate_database)
 from ..common.errors import ConfigError
 from ..common.paths import EXECUTABLE_BITS, ensure_dir, find_executable
 from ..common.process import CommandResult, run_command, which
+from .sources import iter_sources
 from .toolchain import make_executable
 
 
@@ -77,6 +78,102 @@ def target_names(cfg: Config, spec: LifecycleConfig) -> list[str]:
     return targets
 
 
+def _absolute(root: Path, path: Path) -> Path:
+    """把配置里的路径按项目根解析成绝对路径。
+
+    Args:
+        root (Path): 项目根目录。
+        path (Path): 配置路径（可能是相对路径）。
+
+    Returns:
+        Path: 绝对路径（不解析符号链接）。
+    """
+    return path if path.is_absolute() else (root / path)
+
+
+def _project_script_patterns(build_system: str) -> tuple[str, ...]:
+    """返回构建入口/工程脚本的文件名模式。
+
+    Args:
+        build_system (str): ``cmake`` 或 ``qmake``。
+
+    Returns:
+        tuple[str, ...]: 需要参与新鲜度比对的 glob 模式。
+    """
+    if build_system == "qmake":
+        return ("*.pro", "*.pri", "*.prf")
+    return ("CMakeLists.txt", "*.cmake")
+
+
+def _skipped_dirs(cfg: Config) -> tuple[Path, ...]:
+    """返回不参与新鲜度扫描的目录（排除项与各构建目录）。
+
+    Args:
+        cfg (Config): 完整配置对象。
+
+    Returns:
+        tuple[Path, ...]: 绝对目录路径。
+    """
+    root = cfg.project.root
+    dirs = [_absolute(root, Path(item)) for item in cfg.project.excludes]
+    dirs.extend(_absolute(root, path) for path in (
+        cfg.project.build_dir, cfg.asan.build_dir, cfg.ubsan.build_dir,
+        cfg.valgrind.build_dir))
+    return tuple(dirs)
+
+
+def _is_under_skipped(path: Path, skipped: tuple[Path, ...]) -> bool:
+    """判断路径是否落在被跳过的目录下。
+
+    Args:
+        path (Path): 待判断路径。
+        skipped (tuple[Path, ...]): 被跳过的目录。
+
+    Returns:
+        bool: 落在任一被跳过目录下时返回 True。
+    """
+    for directory in skipped:
+        if path == directory or directory in path.parents:
+            return True
+    return False
+
+
+def project_input_files(cfg: Config) -> list[Path]:
+    """收集判断编译数据库新鲜度要对比的项目文件。
+
+    包含构建入口（``project.project_file``）、构建系统脚本（qmake 的
+    ``*.pro``/``*.pri``/``*.prf``，CMake 的 ``CMakeLists.txt``/``*.cmake``）
+    与源码清单。构建目录和 ``project.excludes`` 下的文件不参与比对。
+
+    Args:
+        cfg (Config): 完整配置对象。
+
+    Returns:
+        list[Path]: 去重后的项目输入文件。
+    """
+    root = cfg.project.root
+    skipped = _skipped_dirs(cfg)
+    candidates: list[Path] = []
+    project_file = root / cfg.project.project_file
+    if project_file.is_file():
+        candidates.append(project_file)
+    for pattern in _project_script_patterns(cfg.project.build_system):
+        for path in root.rglob(pattern):
+            if path.is_file() and not _is_under_skipped(path, skipped):
+                candidates.append(path)
+    candidates.extend(
+        iter_sources(root, cfg.project.sources, cfg.project.excludes))
+    result: list[Path] = []
+    seen: set[str] = set()
+    for path in candidates:
+        key = str(path.resolve())
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(path)
+    return result
+
+
 class Builder:
     """根据配置执行 CMake/qmake 构建。"""
 
@@ -131,7 +228,7 @@ class Builder:
         if compiler:
             cmd.append("-DCMAKE_CXX_COMPILER=" + compiler)
         if export_commands:
-            cmd.append("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON")
+            cmd.append(CMAKE_EXPORT_ARGUMENT)
         if flags:
             cmd.append("-DCMAKE_CXX_FLAGS=" + " ".join(flags))
         if ldflags:
@@ -253,7 +350,7 @@ class Builder:
         Returns:
             bool: 数据库通过健全性校验时返回 True。
         """
-        problems = validate_compile_db(path)
+        problems = validate_database(path)
         if not problems:
             return True
         self.compile_db_notes.append(
@@ -266,7 +363,8 @@ class Builder:
 
         外部工具（尤其 compiledb）在非 ASCII 路径上会按非 UTF-8 解码，写出
         乱码数据库；这里直接把 make 干跑日志按 UTF-8 文本解析（见
-        :func:`cxx_tools.audit.compile_db.parse_make_dry_run`），不经过外部解码器。
+        :func:`cxx_tools.common.compile_db.parse_make_dry_run`），不经过外部
+        解码器。
 
         Args:
             build_dir (Path): make 的工作目录（已 configure）。
@@ -275,29 +373,28 @@ class Builder:
             Path | None: 生成成功时的数据库路径；失败时记录原因并返回 None。
         """
         make = which(make_executable(self.cfg)) or make_executable(self.cfg)
-        dry = run_command([make, "-n", "-B"], cwd=build_dir)
-        if not dry.ok:
+        generated = generate_native_database(
+            make, build_dir, run_command, root=self.root)
+        if generated.error == "command":
             self.compile_db_notes.append(
                 "make -n -B 失败，无法用内置解析器生成编译数据库："
-                + (dry.output or "（无输出）"))
+                + (generated.result.output or "（无输出）"))
             return None
-        entries = parse_make_dry_run(dry.output, build_dir, self.root)
-        if not entries:
+        if generated.error == "empty":
             self.compile_db_notes.append(
                 "make -n -B 输出里没有可解析的编译命令，无法生成编译数据库")
             return None
-        path = build_dir / "compile_commands.json"
-        try:
-            write_compile_db(path, entries)
-        except OSError as exc:
+        if generated.error == "write":
             self.compile_db_notes.append(
-                "无法写出内置解析器生成的编译数据库：{0}".format(exc))
+                "无法写出内置解析器生成的编译数据库：{0}".format(
+                    generated.detail))
             return None
+        path = generated.database
         if not self._generated_db_is_usable(path, "内置 make -n 解析器"):
             return None
         self.compile_db_notes.append(
             "已用内置 make -n -B 解析器重新生成编译数据库（{0} 条命令）".format(
-                len(entries)))
+                len(generated.entries)))
         return path
 
     def _ensure_cmake_compile_db(self, build_dir: Path) -> Path:
@@ -385,7 +482,7 @@ class Builder:
         """
         if self.cfg.tidy.db_stale_policy == "ignore":
             return
-        info = check_staleness(db_path, self.cfg)
+        info = check_staleness(db_path, project_input_files(self.cfg))
         if not info.stale:
             return
         message = format_staleness(info, db_path)
@@ -409,7 +506,7 @@ class Builder:
         if not existing.is_file():
             return None
         policy = self.cfg.tidy.db_stale_policy
-        problems = validate_compile_db(existing)
+        problems = validate_database(existing)
         if problems:
             self.compile_db_notes.append(
                 "现有 compile_commands.json 校验未通过，将重新生成：{0}".format(
@@ -425,7 +522,7 @@ class Builder:
                 "db_stale_policy=regenerate：不复用现有 compile_commands.json，"
                 "重新生成")
             return None
-        info = check_staleness(existing, self.cfg)
+        info = check_staleness(existing, project_input_files(self.cfg))
         if info.stale:
             self.compile_db_notes.append(
                 "WARNING: " + format_staleness(info, existing)
@@ -456,7 +553,7 @@ class Builder:
         if explicit:
             if not explicit.is_file():
                 raise BuildError(f"未找到 compile_commands.json：{explicit}")
-            problems = validate_compile_db(explicit)
+            problems = validate_database(explicit)
             if problems:
                 raise BuildError(describe_db_problems(explicit, problems))
             self._note_staleness(explicit, regenerated=False)

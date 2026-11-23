@@ -5,14 +5,16 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
-import os
 import posixpath
 from pathlib import Path
 import re
 
 from ...common import host
+from ...common.compile_db import (clean_database_entries,
+                                  database_source_files,
+                                  is_mingw_compiler, load_entries,
+                                  mingw_tidy_arguments, write_database)
 from ..build import Builder
-from ..compile_db import entry_arguments
 from ..config.model import Config
 from ..errors import BuildError
 from ...common.errors import ConfigError
@@ -343,239 +345,6 @@ def framework_compat_advice(
         .format(framework, total))
 
 
-def _compile_db_files(compile_db: Path) -> set[Path] | None:
-    """返回 compile_commands.json 中登记过的源文件集合。
-
-    Args:
-        compile_db (Path): compile_commands.json 路径。
-
-    Returns:
-        set[Path] | None: 绝对路径集合；数据库无法读取/解析时返回 None（不启用过滤）。
-    """
-    try:
-        entries = json.loads(compile_db.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(entries, list):
-        return None
-    files: set[Path] = set()
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        raw = entry.get("file")
-        if not raw:
-            continue
-        path = Path(raw)
-        if not path.is_absolute():
-            directory = entry.get("directory")
-            if not directory:
-                continue
-            path = Path(directory) / path
-        try:
-            files.add(path.resolve())
-        except OSError:
-            files.add(path)
-    return files
-
-
-# clang-tidy 基于 clang，不认 MinGW GCC 的私有参数；Windows 上 qmake 的
-# win32-g++ mkspec 会生成这些参数，clang-tidy 一旦遇到就以
-# clang-diagnostic-error 拒绝整份编译命令。它们与静态分析无关，可以剔除。
-# POSIX 上也可能出现同类参数（qmake/gcc 工程），清洗因此不再按平台分流。
-_GCC_ONLY_ARGUMENTS = ("-fno-keep-inline-dllexport", "-mthreads")
-_GCC_ONLY_PREFIXES = ("-Wa,",)
-
-# qmake 的 gcc PCH 产物后缀；clang 不能直接 -include 它们。
-_PCH_OUTPUT_SUFFIXES = (".gch", ".pch")
-
-# 缺失文件的基名里出现这些预编译头常见标记时按 PCH 引用剔除。
-_PCH_NAME_HINTS = ("pch", "precompiled", "precomp", "stdafx")
-
-
-def _is_gcc_only(argument: str) -> bool:
-    """判断参数是否只对 MinGW GCC 有意义。
-
-    Args:
-        argument (str): 编译命令里的一个参数。
-
-    Returns:
-        bool: 需要从 clang-tidy 数据库里剔除时返回 True。
-    """
-    return (argument in _GCC_ONLY_ARGUMENTS
-            or any(argument.startswith(prefix)
-                   for prefix in _GCC_ONLY_PREFIXES))
-
-
-def _is_pch_include(value: str, target: str, directory: Path) -> bool:
-    """保守判断 ``-include`` 的值是不是 qmake 生成的 PCH 引用。
-
-    qmake 的 ``precompile_header`` 会给每条编译命令追加预编译头引用，clang
-    不认 gcc 的 ``.gch`` 机制，会以 ``file not found [clang-diagnostic-error]``
-    让整个 tidy 阶段失败。实测两种形态：
-
-    * POSIX qmake：``-include <TARGET>``，构建目录下有 ``<TARGET>.gch``
-      （目录或文件）；
-    * Windows win32-g++：``-include release/pch.h``，同级有
-      ``release/pch.h.gch``。
-
-    判定必须保守，避免误删项目真实的 ``-include``：
-
-    1. 值本身以 ``.gch``/``.pch`` 结尾（clang 不能直接 include PCH 产物）；
-    2. 同级存在 ``<值>.gch``/``<值>.pch``（覆盖 win32-g++ 的
-       ``release/pch.h`` 形态，即使 pch.h 源文件真实存在也按 PCH 处理）；
-    3. 值的基名与 ``project.target`` 相同（qmake 裸 TARGET 形态；构建目录里
-       同名的可执行文件不影响判定，因此先于"真实存在即保留"判断）；
-    4. 值真实存在且没有 PCH 产物 → 保留（真实头文件）；
-    5. 值不存在时，基名含 pch/预编译头常见名、或基名无扩展名且形如 TARGET
-       （未配置 target 时放宽为任意无扩展名裸名）才剔除；缺失但看起来正常
-       的头文件（``extra.h``）保留。
-
-    Args:
-        value (str): ``-include`` 后面的参数值。
-        target (str): ``project.target``；空串表示未配置。
-        directory (Path): 编译命令的工作目录（相对路径按它解析）。
-
-    Returns:
-        bool: 该 ``-include`` 是 PCH 引用、应从数据库剔除时返回 True。
-    """
-    text = value.strip().strip('"').strip("'")
-    if not text or text.startswith("-"):
-        return False
-    referenced = Path(text)
-    if not referenced.is_absolute():
-        referenced = directory / referenced
-    # 1) 值本身是 PCH 产物。
-    if str(referenced).lower().endswith(_PCH_OUTPUT_SUFFIXES):
-        return True
-    # 2) 同级 <值>.gch/.pch 存在：win32-g++ 的 ``-include release/pch.h``
-    #    形态（pch.h 是真实源文件，PCH 产物是 pch.h.gch）。
-    for suffix in _PCH_OUTPUT_SUFFIXES:
-        if Path(str(referenced) + suffix).exists():
-            return True
-    name = referenced.name
-    # 3) qmake 裸 TARGET 形态。构建目录里的可执行文件可能与 TARGET 同名，
-    #    所以必须放在"真实存在即保留"之前。
-    if target and name.casefold() == target.casefold():
-        return True
-    # 4) 真实存在的头文件/文件保留。
-    if referenced.exists():
-        return False
-    # 5) 缺失的值：只有 PCH 常见形态才剔除，正常缺失头文件保留。
-    lowered = name.lower()
-    if any(hint in lowered for hint in _PCH_NAME_HINTS):
-        return True
-    if "." not in name:
-        return not target or name.casefold() == target.casefold()
-    return False
-
-
-def _entry_directory(entry: dict, compile_db: Path) -> Path:
-    """返回编译数据库条目的工作目录。
-
-    Args:
-        entry (dict): compile_commands.json 的单条记录。
-        compile_db (Path): 数据库路径；条目没有 ``directory`` 时按它所在目录。
-
-    Returns:
-        Path: 解析后的工作目录。
-    """
-    raw = entry.get("directory")
-    if isinstance(raw, str) and raw.strip():
-        path = Path(raw)
-        try:
-            return path.resolve()
-        except OSError:
-            return path
-    return compile_db.parent
-
-
-def _clean_arguments(arguments: list[str], target: str,
-                     directory: Path) -> list[str]:
-    """剔除 clang-tidy 无法消费的 GCC 参数与 qmake PCH 引用。
-
-    Args:
-        arguments (list[str]): 编译命令参数列表。
-        target (str): ``project.target``。
-        directory (Path): 编译命令工作目录（相对路径按它解析）。
-
-    Returns:
-        list[str]: 清洗后的参数列表；没有变化时内容与输入一致。
-    """
-    cleaned: list[str] = []
-    index = 0
-    while index < len(arguments):
-        argument = arguments[index]
-        if (argument == "-include" and index + 1 < len(arguments)
-                and _is_pch_include(arguments[index + 1], target, directory)):
-            index += 2
-            continue
-        if _is_gcc_only(argument):
-            index += 1
-            continue
-        cleaned.append(argument)
-        index += 1
-    return cleaned
-
-
-def _is_mingw_compiler(compiler: str) -> bool:
-    """判断编译命令的编译器是否属于 MinGW/GCC 家族。
-
-    Args:
-        compiler (str): 编译命令首项（可能带路径/引号）。
-
-    Returns:
-        bool: MinGW/GCC 编译器返回 True。
-    """
-    name = os.path.basename(str(compiler).strip().strip('"')
-                           .replace("\\", "/")).lower()
-    if name.endswith(".exe"):
-        name = name[:-4]
-    return ("mingw" in name
-            or name.startswith(("g++", "gcc", "c++", "cc"))
-            or name.endswith(("-g++", "-gcc", "-gcc-")))
-
-
-def _mingw_target(compiler: str) -> str:
-    """返回 clang 在 Windows 上应使用的 MinGW target triple。
-
-    Args:
-        compiler (str): 编译命令首项。
-
-    Returns:
-        str: ``x86_64-w64-windows-gnu`` 或 ``i686-w64-windows-gnu``。
-    """
-    lowered = str(compiler).replace("\\", "/").lower()
-    if "i686" in lowered or "i386" in lowered:
-        return "i686-w64-windows-gnu"
-    return "x86_64-w64-windows-gnu"
-
-
-def _mingw_toolchain_root(compiler: str) -> str | None:
-    """从编译器路径推导 MinGW 根目录（``.../ucrt64/bin/g++.exe`` → ``.../ucrt64``）。
-
-    推不出（裸命令名、非绝对路径、根目录不存在）时返回 None，调用方只加
-    ``--target``。不硬编码 MSYS2 路径。
-
-    Args:
-        compiler (str): 编译命令首项。
-
-    Returns:
-        str | None: MinGW 根目录（正斜杠形式）；推不出时为 None。
-    """
-    text = str(compiler).strip().strip('"').replace("\\", "/")
-    is_absolute = (text.startswith("/")
-                   or (len(text) > 2 and text[1] == ":" and text[2] == "/"))
-    if not is_absolute or "/" not in text:
-        return None
-    directory = text.rsplit("/", 1)[0]
-    if not directory.lower().endswith("/bin"):
-        return None
-    root = directory[: -len("/bin")]
-    if root and (Path(root) / "include").is_dir():
-        return root
-    return None
-
-
 def _prepare_tidy_compile_db(
         compile_db: Path, extra_args: list[str],
         cfg: Config) -> tuple[Path, list[str], list[str]]:
@@ -587,11 +356,10 @@ def _prepare_tidy_compile_db(
        ``-include <TARGET>``（POSIX qmake）或 ``-include release/pch.h``
        （Windows win32-g++，同级有 ``pch.h.gch``）；clang 不认 gcc 的
        ``.gch`` 机制，会对每个文件报 file not found。判定保守（见
-       :func:`_is_pch_include`），真实存在的头文件不会被删除。POSIX 与
-       Windows 都要清洗。
+       :func:`cxx_tools.common.compile_db.is_pch_include`），真实存在的头文件
+       不会被删除。POSIX 与 Windows 都要清洗。
     2. **GCC 私有参数**：``-mthreads``、``-Wa,...`` 等 clang 不认识的参数会让
-       clang-tidy 直接拒绝整份编译命令；原实现只在 Windows 上剔除，现在同样
-       不再按平台分流。
+       clang-tidy 直接拒绝整份编译命令；同样不按平台分流。
     3. **MinGW target**（仅 Windows）：clang-tidy 默认 target 是 MSVC ABI，
        而 qmake 工程用 MinGW libstdc++；从数据库检测 MinGW/GCC 编译器后追加
        ``--target``（能推出 MinGW 根时再追加 ``--gcc-toolchain``）。用户
@@ -610,62 +378,28 @@ def _prepare_tidy_compile_db(
         clang-tidy 参数，以及写入报告的可读提示。
     """
     notes: list[str] = []
-    try:
-        entries = json.loads(compile_db.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return compile_db, [], notes
-    if not isinstance(entries, list):
+    entries = load_entries(compile_db)
+    if entries is None:
         return compile_db, [], notes
 
-    target = cfg.project.target
-    compilers: list[str] = []
-    prepared = []
-    changed = False
-    for entry in entries:
-        if not isinstance(entry, dict):
-            prepared.append(entry)
-            continue
-        copied = dict(entry)
-        arguments = entry_arguments(copied)
-        if arguments:
-            compilers.append(arguments[0])
-            directory = _entry_directory(copied, compile_db)
-            cleaned = _clean_arguments(arguments, target, directory)
-            if cleaned != arguments:
-                changed = True
-                if isinstance(copied.get("arguments"), list):
-                    copied["arguments"] = cleaned
-                else:
-                    # command 字符串里的引号无法可靠重建（路径含空格时
-                    # " ".join 会把参数拆坏）；统一改写为 arguments 列表，
-                    # clang-tidy 同样接受，且参数边界不会丢失。
-                    copied["arguments"] = cleaned
-                    copied.pop("command", None)
-        prepared.append(copied)
+    prepared, changed, compilers = clean_database_entries(
+        entries, compile_db, cfg.project.target, command_style="arguments")
 
     mingw = None
     if host.is_windows():
-        mingw = next((item for item in compilers if _is_mingw_compiler(item)),
+        mingw = next((item for item in compilers if is_mingw_compiler(item)),
                      None)
     extra: list[str] = []
     if mingw is not None:
-        user_text = " ".join(extra_args)
-        if "--target" not in user_text:
-            extra.append("--extra-arg=--target=" + _mingw_target(mingw))
-        toolchain = _mingw_toolchain_root(mingw)
-        if toolchain and "--gcc-toolchain" not in user_text:
-            extra.append("--extra-arg=--gcc-toolchain=" + toolchain)
+        extra = mingw_tidy_arguments(mingw, extra_args)
 
     if not changed and mingw is None:
         return compile_db, extra, notes
 
     target_dir = compile_db.parent / "clang-tidy-db"
+    prepared_path = target_dir / "compile_commands.json"
     try:
-        target_dir.mkdir(parents=True, exist_ok=True)
-        prepared_path = target_dir / "compile_commands.json"
-        prepared_path.write_text(
-            json.dumps(prepared, ensure_ascii=False, indent=2),
-            encoding="utf-8")
+        write_database(prepared_path, prepared)
     except OSError:
         notes.append(
             "WARNING: 无法写出清洗后的编译数据库（{0}），将直接使用原数据库；"
@@ -728,7 +462,7 @@ def run_tidy(cfg: Config) -> CheckResult:
     # 把统计数虚高（实测 Qt CoreLib 291 个源文件里 81 个属于这类，unique 发现
     # 从 9084 虚高到 13625）。
     skipped_files = 0
-    db_files = _compile_db_files(compile_db)
+    db_files = database_source_files(compile_db)
     if db_files is not None:
         selected: list[Path] = []
         for path in files:

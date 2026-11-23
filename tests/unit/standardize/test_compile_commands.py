@@ -153,32 +153,6 @@ class TestCompileCommands(unittest.TestCase):
         entry = self._read_tidy_entry(result)
         self.assertEqual(entry["arguments"], ["g++", "-c", "-O2", "src/a.cpp"])
 
-    def test_tidy_target_arguments_posix_is_empty(self):
-        directory = self._write_database([{
-            "directory": "/build", "file": "src/a.cpp",
-            "arguments": ["g++", "-c", "src/a.cpp"]}])
-        with FakeWindowsHost(compile_commands.host, False):
-            self.assertEqual(
-                compile_commands.tidy_target_arguments(directory, []), [])
-
-    def test_tidy_target_arguments_handles_quoted_compiler_paths(self):
-        # command 字符串形态下编译器路径可能带引号/空格（MSVC 常见）：
-        # "cl.exe" 必须识别为 MSVC 而不追加 GNU target；带引号的 clang++
-        # 仍按 GNU 处理。分词失败会把 cl 误判成未知编译器。
-        directory = self._write_database([{
-            "directory": str(self.root), "file": "a.cpp",
-            "command": '"C:/Program Files/MSVC/bin/cl.exe" /c a.cpp'}])
-        with FakeWindowsHost(compile_commands.host, True):
-            self.assertEqual(
-                compile_commands.tidy_target_arguments(directory, []), [])
-        directory = self._write_database([{
-            "directory": str(self.root), "file": "a.cpp",
-            "command": '"C:/Program Files/LLVM/bin/clang++.exe" -c a.cpp'}])
-        with FakeWindowsHost(compile_commands.host, True):
-            self.assertEqual(
-                compile_commands.tidy_target_arguments(directory, []),
-                [compile_commands.TIDY_TARGET_ARGUMENT])
-
     def _cmake_project(self, auto_compile_commands=False):
         """构造一个带 cmake 假工具的 CMake 工程配置。
 
@@ -360,38 +334,6 @@ class TestCompileCommands(unittest.TestCase):
                 compile_commands.prepare_tidy_compile_commands(str(self.root)),
                 str(self.root))
 
-    def test_tidy_target_arguments_selection(self):
-        import json as json_module
-        from tests.support.ci.fakes import FakeTool, FakeWindowsHost
-        directory = str(self.root)
-        with FakeWindowsHost(compile_commands.host, False):
-            self.assertEqual(
-                compile_commands.tidy_target_arguments(directory, []), [])
-        with FakeWindowsHost(compile_commands.host, True):
-            self.assertEqual(
-                compile_commands.tidy_target_arguments(None, []), [])
-            self.assertEqual(
-                compile_commands.tidy_target_arguments(
-                    directory, ["--extra-arg=--target=x"]), [])
-        database = self.root / "compile_commands.json"
-        database.write_text(json_module.dumps([
-            {"arguments": ["cl", "/c", "a.cpp"]}]), encoding="utf-8")
-        with FakeWindowsHost(compile_commands.host, True):
-            self.assertEqual(
-                compile_commands.tidy_target_arguments(directory, []), [])
-        database.write_text(json_module.dumps([
-            {"arguments": ["g++", "-std=c++17", "-c", "a.cpp"]}]),
-            encoding="utf-8")
-        with FakeWindowsHost(compile_commands.host, True):
-            self.assertEqual(
-                compile_commands.tidy_target_arguments(directory, []),
-                [compile_commands.TIDY_TARGET_ARGUMENT])
-        database.unlink()
-        with FakeWindowsHost(compile_commands.host, True):
-            self.assertEqual(
-                compile_commands.tidy_target_arguments(directory, []),
-                [compile_commands.TIDY_TARGET_ARGUMENT])
-
     def test_prepare_compile_commands_without_generation(self):
         cfg = self._cfg(auto_compile_commands=True)
         self.assertIsNone(
@@ -527,91 +469,11 @@ class TestCompileCommands(unittest.TestCase):
             result = callback()
         return result, out.getvalue()
 
-    def test_inspect_compile_commands_reports_paths(self):
-        include = self.root / "include"
-        include.mkdir()
-        (self.root / "a.cpp").write_text("int x;\n", encoding="utf-8")
-        database = self.root / "compile_commands.json"
-        database.write_text(json.dumps([
-            {"directory": str(self.root), "file": "a.cpp",
-             "arguments": ["g++", "-I", "include", "-I", "missing_inc",
-                           "-c", "a.cpp"]},
-            {"directory": str(self.root), "file": "gone.cpp",
-             "arguments": ["g++", "-c", "gone.cpp"]},
-        ]), encoding="utf-8")
-        report = compile_commands.inspect_compile_commands(str(self.root))
-        self.assertTrue(report["readable"])
-        self.assertFalse(report["encoding_damaged"])
-        self.assertEqual(report["entries"], 2)
-        self.assertEqual(report["missing_file_count"], 1)
-        self.assertIn(str(self.root / "gone.cpp"), report["missing_files"])
-        self.assertEqual(report["missing_include_dir_count"], 1)
-        self.assertIn(str(self.root / "missing_inc"),
-                      report["missing_include_dirs"])
-
-    def test_inspect_compile_commands_detects_latin1_mojibake(self):
-        # 「档案」的 UTF-8 字节被按 latin-1 解码后的 mojibake（U+00E6 等）。
-        mojibake = "\u00e6\u00a1\u00a3\u00e8\u00b7\u00af"
-        database = self.root / "compile_commands.json"
-        database.write_text(json.dumps([{
-            "directory": str(self.root),
-            "file": "src/" + mojibake + ".cpp",
-            "arguments": ["g++", "-c", "src/" + mojibake + ".cpp"],
-        }]), encoding="utf-8")
-        report = compile_commands.inspect_compile_commands(str(self.root))
-        self.assertTrue(report["readable"])
-        self.assertTrue(report["encoding_damaged"])
-
     def _write_unicode_database(self, entries):
         """写根目录 compile_commands.json（保留非 ASCII 字符）。"""
         database = self.root / "compile_commands.json"
         database.write_text(json.dumps(entries, ensure_ascii=False),
                             encoding="utf-8")
-
-    def test_inspect_compile_commands_accepts_legit_accented_paths(self):
-        (self.root / "café.cpp").write_text("int a;\n", encoding="utf-8")
-        (self.root / "naïve ü.cpp").write_text("int b;\n", encoding="utf-8")
-        self._write_unicode_database([
-            {"directory": str(self.root), "file": "café.cpp",
-             "arguments": ["g++", "-I", ".", "-c", "café.cpp"]},
-            {"directory": str(self.root), "file": "naïve ü.cpp",
-             "arguments": ["g++", "-I", ".", "-c", "naïve ü.cpp"]},
-        ])
-        report = compile_commands.inspect_compile_commands(str(self.root))
-        self.assertTrue(report["readable"])
-        self.assertFalse(report["encoding_damaged"])
-        self.assertEqual(report["missing_file_count"], 0)
-        self.assertEqual(report["missing_include_dir_count"], 0)
-
-    def test_inspect_compile_commands_accepts_chinese_paths(self):
-        directory = self.root / "中文目录"
-        directory.mkdir()
-        (directory / "测试.cpp").write_text("int x;\n", encoding="utf-8")
-        self._write_unicode_database([
-            {"directory": str(self.root), "file": "中文目录/测试.cpp",
-             "arguments": ["g++", "-I", "中文目录", "-c",
-                           "中文目录/测试.cpp"]},
-        ])
-        report = compile_commands.inspect_compile_commands(str(self.root))
-        self.assertTrue(report["readable"])
-        self.assertFalse(report["encoding_damaged"])
-        self.assertEqual(report["missing_file_count"], 0)
-
-    def test_inspect_compile_commands_detects_mojibake_variants(self):
-        mojibake_cases = [
-            "cafÃ©.cpp",            # UTF-8 双字节被 latin-1 解码（C3 A9）
-            "\u00e6\u00a1\u00a3.cpp",        # 连续续字节
-            "\u0080bad.cpp",           # C1 控制字符
-            "\ufffd.cpp",              # 解码替换字符
-        ]
-        for case in mojibake_cases:
-            self._write_unicode_database([{
-                "directory": str(self.root), "file": case,
-                "arguments": ["g++", "-c", case],
-            }])
-            report = compile_commands.inspect_compile_commands(str(self.root))
-            self.assertTrue(report["readable"], case)
-            self.assertTrue(report["encoding_damaged"], case)
 
     def test_prepare_compile_commands_accepts_legit_accented_path(self):
         source = self.root / "café.cpp"
@@ -625,99 +487,6 @@ class TestCompileCommands(unittest.TestCase):
             lambda: compile_commands.prepare_compile_commands(cfg))
         self.assertEqual(result, str(self.root))
         self.assertNotIn("encoding-damaged", output)
-
-    def test_inspect_compile_commands_handles_invalid_database(self):
-        self.assertFalse(
-            compile_commands.inspect_compile_commands(None)["readable"])
-        database = self.root / "compile_commands.json"
-        database.write_text("not json", encoding="utf-8")
-        self.assertFalse(
-            compile_commands.inspect_compile_commands(str(self.root))["readable"])
-        database.write_text("{}", encoding="utf-8")
-        self.assertFalse(
-            compile_commands.inspect_compile_commands(str(self.root))["readable"])
-
-    def test_parse_make_dry_run_extracts_compile_commands(self):
-        output = (
-            "echo compiling main.o && g++ -c -I. -o main.o main.cpp\n"
-            "g++ -o app main.o -lm\n"
-            "g++ -c \\\n"
-            "  -o cont.o cont.cpp\n"
-            "make[1]: Entering directory '/proj/sub'\n"
-            "gcc -c -O2 sub.c\n"
-            "make[1]: Leaving directory '/proj/sub'\n")
-        entries = compile_commands.parse_make_dry_run(output, "/proj")
-        self.assertEqual(len(entries), 3)
-        self.assertEqual(entries[0]["file"], "main.cpp")
-        self.assertEqual(entries[0]["directory"], "/proj")
-        self.assertEqual(entries[1]["file"], "cont.cpp")
-        self.assertEqual(entries[2]["file"], "sub.c")
-        self.assertEqual(entries[2]["directory"], "/proj/sub")
-
-    def test_parse_make_dry_run_handles_cd_prefix(self):
-        # make -n 会把 cd <目录> && g++ ... 原样打印：编译命令的实际 cwd 是
-        # cd 后的目录；cd 作用域仅限当前 recipe 行。用平台绝对路径构造，
-        # POSIX 与 Windows 各自覆盖自己的路径归一化行为。
-        base = os.path.abspath(os.path.join(tempfile.gettempdir(),
-                                            "cxx-ci-build-root"))
-        sub = os.path.join(base, "sub")
-        output = (
-            "cd {0} && g++ -c -o a.o ../../src/a.cpp\n"
-            "cd rel && g++ -c -o b.o b.cpp\n"
-            "g++ -c -o c.o c.cpp\n").format(sub)
-        entries = compile_commands.parse_make_dry_run(output, base)
-        self.assertEqual(len(entries), 3)
-        self.assertEqual(entries[0]["directory"], os.path.normpath(sub))
-        self.assertEqual(entries[0]["file"], "../../src/a.cpp")
-        self.assertEqual(entries[1]["directory"],
-                         os.path.normpath(os.path.join(base, "rel")))
-        self.assertEqual(entries[2]["directory"], base)
-        if os.name == "nt":
-            # Windows 形态：make 可能打印正斜杠或反斜杠的盘符路径。
-            windows_base = "C:/build"
-            windows_sub = "C:/build/sub"
-            win = compile_commands.parse_make_dry_run(
-                "cd {0} && g++ -c -o a.o a.cpp\n".format(windows_sub),
-                windows_base)
-            self.assertEqual(win[0]["directory"],
-                             os.path.normpath(windows_sub))
-            windows_backslash = "C:\\build\\sub2"
-            win2 = compile_commands.parse_make_dry_run(
-                "cd {0} && g++ -c -o b.o b.cpp\n".format(
-                    windows_backslash), "C:\\build")
-            self.assertEqual(win2[0]["directory"],
-                             os.path.normpath(windows_backslash))
-
-    def test_parse_make_dry_run_handles_windows_quoted_paths(self):
-        # Windows 上 make（MinGW/MSYS2）会把含空格的路径用引号括起来，引号
-        # 还可能出现在 -I 之后；shlex 的 posix=False 会拆错/保留引号。
-        output = ('g++ -c -I"C:/Program Files/Qt/include" '
-                  '-I"c:/Qt/5.6.3/mingw/include" -o "out dir/a.o" '
-                  '"src dir/a.cpp"\n')
-        with mock.patch.object(compile_commands.host, "is_windows",
-                               return_value=True):
-            entries = compile_commands.parse_make_dry_run(output, "C:/build")
-        self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0]["file"], "src dir/a.cpp")
-        self.assertEqual(entries[0]["arguments"], [
-            "g++", "-c",
-            "-IC:/Program Files/Qt/include",
-            "-Ic:/Qt/5.6.3/mingw/include",
-            "-o", "out dir/a.o", "src dir/a.cpp"])
-
-    def test_parse_make_dry_run_windows_keeps_backslash_paths(self):
-        output = ("g++ -c -IC:\\Qt\\include -o out\\a.o src\\a.cpp\n"
-                  "cd C:\\build\\sub && g++ -c -o b.o b.cpp\n")
-        with mock.patch.object(compile_commands.host, "is_windows",
-                               return_value=True), \
-                mock.patch.object(compile_commands, "is_absolute_path",
-                                  side_effect=lambda value: ":" in value):
-            entries = compile_commands.parse_make_dry_run(
-                output, "C:\\build")
-        self.assertEqual(entries[0]["arguments"],
-                         ["g++", "-c", "-IC:\\Qt\\include", "-o",
-                          "out\\a.o", "src\\a.cpp"])
-        self.assertEqual(entries[1]["directory"], "C:\\build\\sub")
 
     def test_prepare_compile_commands_recovers_from_mojibake(self):
         build = self.root / "build"

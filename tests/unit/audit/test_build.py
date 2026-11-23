@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cxx_tools.audit.build import Builder, target_names
+from cxx_tools.audit.build import Builder, project_input_files, target_names
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.process import CommandResult
 from cxx_tools.audit.toolchain import make_executable
@@ -718,6 +718,35 @@ class TestBuild(unittest.TestCase):
         configure = next(cmd for cmd in commands if cmd[0] == "qmake")
         self.assertIn("-after", configure)
         self.assertIn("CONFIG-=precompile_header", configure)
+
+class TestProjectInputFiles(unittest.TestCase):
+    """编译数据库新鲜度比对的输入文件收集（build 模块读取 audit 配置）。"""
+
+    def _config(self, root: Path):
+        """加载最小 CMake 工程配置。"""
+        prepare_project(root)
+        return load_config_text(
+            root, '[project]\nname = "demo"\nroot = "."\n'
+                  'build_system = "cmake"\nsources = ["src"]\n'
+                  '[tidy]\nenabled = false\n')
+
+    def test_project_input_files_include_build_entry_and_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = self._config(root)
+            files = {path.resolve() for path in project_input_files(cfg)}
+        self.assertIn((root / "CMakeLists.txt").resolve(), files)
+        self.assertIn((root / "src" / "a.cpp").resolve(), files)
+
+    def test_project_input_files_skip_build_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = self._config(root)
+            generated = root / "build" / "audit" / "CMakeLists.txt"
+            write_text(generated, "project(generated)\n")
+            files = {path.resolve() for path in project_input_files(cfg)}
+        self.assertNotIn(generated.resolve(), files)
+
 
 if __name__ == "__main__":
     unittest.main()

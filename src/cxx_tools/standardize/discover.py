@@ -4,16 +4,13 @@
 import fnmatch
 import os
 
+from cxx_tools.common.compile_db import SOURCE_SUFFIXES
 from cxx_tools.common.paths import is_absolute_path, is_within
 
 from ..common import host
 from .errors import StandardizeError
 
 
-SOURCE_SUFFIXES = frozenset((
-    ".c", ".cc", ".cpp", ".cxx",
-    ".h", ".hh", ".hpp", ".hxx",
-))
 _SOURCE_SUFFIX_TUPLE = tuple(SOURCE_SUFFIXES)
 
 

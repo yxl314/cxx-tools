@@ -7,11 +7,8 @@ import os
 from pathlib import Path
 from typing import Iterable
 
-
-SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
-
-# clang-tidy 只处理翻译单元；头文件由包含它的翻译单元带入。
-TRANSLATION_UNIT_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
+from ..common.compile_db import (SOURCE_SUFFIXES,
+                                  TRANSLATION_UNIT_SUFFIXES)
 
 
 def _is_excluded(path: Path, excluded: set[str],

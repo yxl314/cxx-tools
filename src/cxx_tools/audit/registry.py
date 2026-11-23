@@ -27,7 +27,7 @@ from .checks.ubsan import (run_ubsan,
                            unavailable_reason as ubsan_unavailable_reason)
 from .checks.valgrind import (run_valgrind,
                               unavailable_reason as valgrind_unavailable_reason)
-from .compile_db import describe_db_problems, validate_compile_db
+from ..common.compile_db import describe_db_problems, validate_database
 from .config.model import Config
 from .config.validate import (check_build_dir, require_paths,
                               require_project_file)
@@ -107,7 +107,7 @@ def _validate_tidy(cfg: Config) -> None:
                 "{0}".format(path))
         # 显式数据库同样要先过健全性校验：坏数据库（编码损坏/条目文件或
         # -I 目录不存在）交给 clang-tidy 只会得到误导性的 "file not found"。
-        problems = validate_compile_db(path)
+        problems = validate_database(path)
         if problems:
             raise ConfigError(describe_db_problems(path, problems))
         # 显式编译数据库已经可用，不需要构建目录，也不需要再为生成它准备

@@ -6,9 +6,9 @@ import re
 import shutil
 import tempfile
 
+from cxx_tools.common.compile_db import tidy_target_arguments
 from cxx_tools.common.paths import is_absolute_path
 
-from .compile_commands import tidy_target_arguments
 from .config import resolve_clang_tidy
 from .errors import StandardizeError
 from .tool_run import run_tool
