@@ -578,17 +578,6 @@ def process_text(text):
         processed += 1
     return text, processed, skipped
 
-def transform(text):
-    """重排一个头文件的类成员区，返回文本。
-
-    Args:
-        text (str): 头文件文本。
-
-    Returns:
-        str: 重排后的文本；换行风格与输入一致。
-    """
-    return apply_preserving_newlines(
-        text, lambda value: process_text(value)[0])
 
 def transform_with_stats(text):
     """重排类成员区，并返回处理/跳过统计。

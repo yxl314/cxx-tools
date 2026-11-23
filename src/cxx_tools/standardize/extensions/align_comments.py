@@ -315,22 +315,6 @@ def process_text(text, tab_width, use_tabs=False):
     return "\n".join(out) + trailing_newlines, len(member_records), len(dox_records)
 
 
-def transform(text, tab_width=DEFAULT_TAB_WIDTH, use_tabs=False):
-    """对齐一个头文件的注释，返回文本。
-
-    Args:
-        text (str): 头文件文本。
-        tab_width (int): Tab 显示宽度，必须大于 0。
-        use_tabs (bool): 是否用 Tab 填充；False 时用空格。
-
-    Returns:
-        str: 对齐后的文本；换行风格与输入一致。
-    """
-    return apply_preserving_newlines(
-        text, lambda value: process_text(
-            value, tab_width, use_tabs)[0])
-
-
 def transform_with_stats(text, tab_width=DEFAULT_TAB_WIDTH, use_tabs=False):
     """对齐注释，并返回成员/Doxygen 注释数量。
 

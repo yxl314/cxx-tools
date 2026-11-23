@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""standardize_tool/staging 的单元测试。"""
+"""standardize/staging 的单元测试。"""
 
 from pathlib import Path
 import json

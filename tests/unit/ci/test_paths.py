@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ci_tool/paths 的单元测试。"""
+"""ci/paths 的单元测试。"""
 
 from pathlib import Path
 import sys

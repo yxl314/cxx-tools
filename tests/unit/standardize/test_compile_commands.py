@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""standardize_tool/compile_commands 的单元测试。"""
+"""standardize/compile_commands 的单元测试。"""
 
 from pathlib import Path
 import json

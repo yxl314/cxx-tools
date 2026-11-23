@@ -9,7 +9,7 @@ import os
 import shutil
 
 from . import host
-from ..common.paths import ensure_dir
+from .paths import ensure_dir
 
 
 def copy_file(source, destination):

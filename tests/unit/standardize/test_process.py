@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""standardize_tool/process 的单元测试。"""
+"""standardize/process 的单元测试。"""
 
 from pathlib import Path
 import sys

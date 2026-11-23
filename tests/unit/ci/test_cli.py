@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ci_tool/cli 的单元测试。"""
+"""ci/cli 的单元测试。"""
 
 import contextlib
 import io

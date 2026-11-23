@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""standardize_tool/tidy_fixit 的单元测试。"""
+"""standardize/tidy_fixit 的单元测试。"""
 
 from pathlib import Path
 import json

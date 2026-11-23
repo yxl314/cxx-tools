@@ -115,7 +115,6 @@ def same_path(left, right):
     return os.path.normcase(left) == os.path.normcase(right)
 
 
-
 def ensure_dir(path: Path) -> Path:
     """创建目录并返回该目录。
 

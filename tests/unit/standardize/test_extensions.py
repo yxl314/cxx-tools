@@ -6,9 +6,20 @@ import sys
 import unittest
 
 
-from cxx_tools.standardize.extensions.align_comments import transform as align_comments
+from cxx_tools.standardize.extensions.align_comments import (
+    DEFAULT_TAB_WIDTH, transform_with_stats as _align_comments)
 from cxx_tools.standardize.extensions.order_header_sections import (
-    transform as order_header_sections)
+    transform_with_stats as _order_header_sections)
+
+
+def order_header_sections(text):
+    """执行一次类成员区重排，只返回文本（统计在这里不关心）。"""
+    return _order_header_sections(text)[0]
+
+
+def align_comments(text, tab_width=DEFAULT_TAB_WIDTH, use_tabs=False):
+    """执行一次注释对齐，只返回文本（统计在这里不关心）。"""
+    return _align_comments(text, tab_width, use_tabs)[0]
 
 
 class TestHeaderSteps(unittest.TestCase):
