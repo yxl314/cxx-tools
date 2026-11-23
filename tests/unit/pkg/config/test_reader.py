@@ -12,6 +12,7 @@ import unittest.mock as mock
 
 from tests.support.pkg.fs import write_bytes, write_text
 
+from cxx_tools.common.process import split_args
 from cxx_tools.pkg import Config, ConfigError
 
 
@@ -273,6 +274,102 @@ class TestReader(unittest.TestCase):
             'depends= ["libc6 (>= 2.17)", "libstdc++6"]\n')
         self.assertEqual(["libc6 (>= 2.17)", "libstdc++6"],
                          config.get_list("package", "depends"))
+
+
+class TestCommonConfig(unittest.TestCase):
+    """同目录 cxx_tools.toml 补齐 [build] 段缺失键，显式配置优先。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-common-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.path = os.path.join(self.tmp, "cxx_pkg.toml")
+        self.common_path = os.path.join(self.tmp, "cxx_tools.toml")
+
+    def _config(self, text='[project]\nname = "demo"\n'):
+        """写工具配置并加载。"""
+        write_text(self.path, text)
+        return Config(self.path)
+
+    def _write_common(self, text):
+        """写同目录公共配置。"""
+        write_text(self.common_path, text)
+
+    def test_common_values_fill_missing_build_keys(self):
+        """build_dir/工具/参数数组从公共配置继承。"""
+        self._write_common(
+            'build_dir = "build/shared"\n'
+            'cmake = "cmake-custom"\n'
+            'qmake = "qmake-custom"\n'
+            'make = "make-custom"\n'
+            'cmake_args = ["-DCMAKE_BUILD_TYPE=Release", "-DA=1"]\n'
+            'make_args = ["VERBOSE=1"]\n')
+        config = self._config()
+        self.assertEqual(
+            os.path.join(self.tmp, "build", "shared"),
+            config.path_value("build", "build_dir", "build"))
+        self.assertEqual("cmake-custom", config.get("build", "cmake"))
+        self.assertEqual("qmake-custom", config.get("build", "qmake"))
+        self.assertEqual("make-custom", config.get("build", "make"))
+        self.assertEqual("-DCMAKE_BUILD_TYPE=Release -DA=1",
+                         config.get("build", "cmake_args"))
+        self.assertEqual(["VERBOSE=1"],
+                         split_args(config.get("build", "make_args")))
+
+    def test_common_args_round_trip_through_split_args(self):
+        """参数数组渲染成文本后，split_args 还原出同样的参数。"""
+        self._write_common(
+            'cmake_args = ["-DFOO=a b", "-DBAR=1"]\n'
+            'make_args = []\n')
+        config = self._config()
+        self.assertEqual(["-DFOO=a b", "-DBAR=1"],
+                         split_args(config.get("build", "cmake_args")))
+        self.assertEqual([], split_args(config.get("build", "make_args")))
+
+    def test_common_args_render_as_windows_arg_text(self):
+        """Windows 上参数数组按 CommandLineToArgvW 规则渲染并可还原。"""
+        from cxx_tools.common.process import _split_windows_args
+        from cxx_tools.pkg.config import reader
+        values = ["-DFOO=a b", "C:\\Qt\\6", 'say"hi']
+        with mock.patch.object(reader.host, "is_windows", return_value=True):
+            text = reader._args_text(values)
+        self.assertEqual(values, _split_windows_args(text))
+
+    def test_explicit_keys_win_over_common(self):
+        """工具配置显式写出的键优先于公共配置。"""
+        self._write_common(
+            'build_dir = "build/shared"\ncmake = "common-cmake"\n'
+            'cmake_args = ["-DCOMMON=1"]\nmake_args = ["COMMON=1"]\n')
+        config = self._config(
+            '[project]\nname = "demo"\n\n[build]\n'
+            'build_dir = "build/mine"\ncmake = "mine-cmake"\n'
+            'cmake_args = "-DMINE=1"\nmake_args = ""\n')
+        self.assertEqual(
+            os.path.join(self.tmp, "build", "mine"),
+            config.path_value("build", "build_dir", "build"))
+        self.assertEqual("mine-cmake", config.get("build", "cmake"))
+        self.assertEqual("-DMINE=1", config.get("build", "cmake_args"))
+        self.assertEqual("", config.get("build", "make_args"))
+
+    def test_common_absent_keeps_existing_defaults(self):
+        """没有公共配置时默认值不变。"""
+        config = self._config()
+        self.assertEqual(
+            os.path.join(self.tmp, "build"),
+            config.path_value("build", "build_dir", "build"))
+        self.assertEqual("cmake", config.get("build", "cmake"))
+        self.assertEqual("", config.get("build", "qmake"))
+        self.assertEqual("make", config.get("build", "make"))
+        self.assertEqual("", config.get("build", "cmake_args"))
+        self.assertEqual("-j4", config.get("build", "make_args"))
+
+    def test_invalid_common_raises_with_path_and_key(self):
+        """公共配置非法时报配置错误，信息含文件路径与键名。"""
+        self._write_common("unknown_key = 1\n")
+        with self.assertRaises(ConfigError) as caught:
+            self._config()
+        message = str(caught.exception)
+        self.assertIn("unknown_key", message)
+        self.assertIn(self.common_path, message)
 
 
 if __name__ == "__main__":

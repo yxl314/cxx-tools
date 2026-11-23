@@ -11,6 +11,10 @@
   布尔/整数只接受 TOML 原生类型；未知键一律报错；列表元素不允许空字符串。
   唯一保留"字符串或数组"两种写法的是值本身可以是单个命令的字段（如
   ``clang_tidy``、``command``）：字符串等价于单元素列表。
+- :func:`load_common_config` 读取与工具配置文件同目录的公共配置文件
+  ``cxx_tools.toml``（平铺、无分节）；它只是各工具配置缺失键时的默认值
+  来源。合并规则：工具配置显式键优先，公共配置仅补缺省；数组整体替换、
+  不拼接。
 """
 
 from __future__ import annotations
@@ -45,6 +49,328 @@ def load_toml(path):
         raise ConfigError("invalid TOML in {0}: {1}".format(absolute, exc))
     except OSError as exc:
         raise ConfigError("cannot read config {0}: {1}".format(absolute, exc))
+
+
+#: 公共配置文件名：与某个工具配置文件同目录时自动加载，作为该工具的默认值。
+COMMON_CONFIG_NAME = "cxx_tools.toml"
+
+#: 公共配置允许的平铺键 → 类型。只放"至少两个工具用得到"的键：
+#: ``build_dir``/``cmake``/``qmake``/``make`` 是字符串，
+#: ``cmake_args``/``qmake_args``/``make_args`` 是字符串数组，
+#: ``jobs`` 是正整数，``clang_tidy`` 是字符串（单候选）或字符串数组（候选）。
+COMMON_CONFIG_KEYS = {
+    "build_dir": "string",
+    "cmake": "string",
+    "qmake": "string",
+    "make": "string",
+    "cmake_args": "string_list",
+    "qmake_args": "string_list",
+    "make_args": "string_list",
+    "jobs": "integer",
+    "clang_tidy": "string_or_list",
+}
+
+
+def _common_label(path, label):
+    """构造公共配置的错误前缀：带文件路径。
+
+    Args:
+        path (str): 公共配置文件绝对路径。
+        label (str): 出错字段（数组元素带 ``[index]``）。
+
+    Returns:
+        str: ``common config <path>: <label>``。
+    """
+    return "common config {0}: {1}".format(path, label)
+
+
+def _common_string(value, path, label):
+    """校验公共配置的字符串值（非空）。
+
+    Args:
+        value (object): 原始值。
+        path (str): 公共配置文件绝对路径。
+        label (str): 出错字段名。
+
+    Returns:
+        str: 校验后的字符串。
+
+    Raises:
+        ConfigError: 不是字符串，或为空/纯空白。
+    """
+    if not isinstance(value, str):
+        raise ConfigError(
+            "{0} must be a string".format(_common_label(path, label)))
+    if not value.strip():
+        raise ConfigError(
+            "{0} must not be empty".format(_common_label(path, label)))
+    return value
+
+
+def _common_string_list(value, path, label):
+    """校验公共配置的字符串数组（元素非空；允许空数组）。
+
+    Args:
+        value (object): 原始值。
+        path (str): 公共配置文件绝对路径。
+        label (str): 出错字段名。
+
+    Returns:
+        list[str]: 校验后的字符串列表。
+
+    Raises:
+        ConfigError: 不是数组，或元素不是非空字符串。
+    """
+    if not isinstance(value, list):
+        raise ConfigError(
+            "{0} must be a list of strings".format(_common_label(path, label)))
+    result = []
+    for index, item in enumerate(value):
+        item_label = "{0}[{1}]".format(label, index)
+        if not isinstance(item, str):
+            raise ConfigError(
+                "{0} must be a string".format(_common_label(path, item_label)))
+        if not item.strip():
+            raise ConfigError(
+                "{0} must not be empty".format(_common_label(path, item_label)))
+        result.append(item)
+    return result
+
+
+def _common_integer(value, path, label):
+    """校验公共配置的正整数值。
+
+    Args:
+        value (object): 原始值。
+        path (str): 公共配置文件绝对路径。
+        label (str): 出错字段名。
+
+    Returns:
+        int: 校验后的整数。
+
+    Raises:
+        ConfigError: 不是 TOML 整数，或小于 1。
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(
+            "{0} must be an integer".format(_common_label(path, label)))
+    if value < 1:
+        raise ConfigError(
+            "{0} must be >= 1".format(_common_label(path, label)))
+    return value
+
+
+def _common_string_or_list(value, path, label):
+    """校验"单个字符串或字符串数组"值，统一返回候选列表。
+
+    与工具配置里的 ``clang_tidy`` 语义一致：字符串等价于单元素列表，
+    数组是按序探测的候选列表；空字符串、空数组和空元素都报错。
+
+    Args:
+        value (object): 原始值。
+        path (str): 公共配置文件绝对路径。
+        label (str): 出错字段名。
+
+    Returns:
+        list[str]: 非空候选列表。
+
+    Raises:
+        ConfigError: 类型非法，或值/元素为空。
+    """
+    if isinstance(value, str):
+        if not value.strip():
+            raise ConfigError(
+                "{0} must not be empty".format(_common_label(path, label)))
+        return [value]
+    if not isinstance(value, list):
+        raise ConfigError(
+            "{0} must be a string or a list of strings".format(
+                _common_label(path, label)))
+    result = _common_string_list(value, path, label)
+    if not result:
+        raise ConfigError(
+            "{0} must not be empty".format(_common_label(path, label)))
+    return result
+
+
+def _validate_common(data, path):
+    """严格校验公共配置根表，返回键 → 归一化原生值。
+
+    Args:
+        data (dict): TOML 解析后的根表。
+        path (str): 公共配置文件绝对路径。
+
+    Returns:
+        dict: 已校验的值；``clang_tidy`` 归一化为候选列表。
+
+    Raises:
+        ConfigError: 未知键、类型错误或取值非法；信息含文件路径与键名。
+    """
+    for key in data:
+        if key not in COMMON_CONFIG_KEYS:
+            raise ConfigError(
+                "unknown key {0!r} in common config {1}".format(key, path))
+    values = {}
+    for key, kind in COMMON_CONFIG_KEYS.items():
+        if key not in data:
+            continue
+        value = data[key]
+        if kind == "string":
+            values[key] = _common_string(value, path, key)
+        elif kind == "string_list":
+            values[key] = _common_string_list(value, path, key)
+        elif kind == "integer":
+            values[key] = _common_integer(value, path, key)
+        else:
+            values[key] = _common_string_or_list(value, path, key)
+    return values
+
+
+class CommonConfig(object):
+    """``cxx_tools.toml`` 的只读视图。
+
+    文件不存在时是空视图（:attr:`path` 为 ``None``，所有 :meth:`has` 为
+    假），调用方不需要区分"没有公共配置"与"公共配置为空"。列表值每次读取
+    都返回副本，调用方修改不会污染后续读取。
+
+    Args:
+        path (str | None): 已存在的公共配置文件绝对路径；不存在时为 None。
+        values (dict | None): 已校验的原生值。
+    """
+
+    def __init__(self, path=None, values=None):
+        """初始化只读视图。
+
+        Args:
+            path (str | None): 公共配置文件绝对路径；不存在时为 None。
+            values (dict | None): 已校验的值。
+        """
+        self._path = path
+        self._values = dict(values or {})
+
+    @property
+    def path(self):
+        """返回公共配置文件绝对路径；文件不存在时为 ``None``。
+
+        Returns:
+            str | None: 文件路径。
+        """
+        return self._path
+
+    def has(self, key):
+        """判断公共配置是否显式提供了该键。
+
+        Args:
+            key (str): 键名。
+
+        Returns:
+            bool: 是否存在。
+        """
+        return key in self._values
+
+    def get(self, key, default=None):
+        """读取键值；列表值返回副本。
+
+        Args:
+            key (str): 键名。
+            default: 键缺失时的默认值。
+
+        Returns:
+            object: 键值或默认值。
+        """
+        value = self._values.get(key, default)
+        if isinstance(value, list):
+            return list(value)
+        return value
+
+    def string(self, key, default):
+        """读取字符串键。
+
+        Args:
+            key (str): 键名。
+            default (str): 键缺失时的默认值。
+
+        Returns:
+            str: 键值或默认值。
+        """
+        value = self._values.get(key)
+        return default if value is None else value
+
+    def string_list(self, key, default=()):
+        """读取字符串数组键，返回副本。
+
+        Args:
+            key (str): 键名。
+            default (Iterable[str]): 键缺失时的默认列表。
+
+        Returns:
+            list[str]: 键值副本或默认值副本。
+        """
+        value = self._values.get(key)
+        if value is None:
+            return list(default)
+        return list(value)
+
+    def string_or_list(self, key, default=()):
+        """读取"单候选或候选列表"键，统一返回列表副本。
+
+        Args:
+            key (str): 键名。
+            default (Iterable[str]): 键缺失时的默认候选列表。
+
+        Returns:
+            list[str]: 候选列表。
+        """
+        return self.string_list(key, default)
+
+    def integer(self, key, default):
+        """读取整数键。
+
+        Args:
+            key (str): 键名。
+            default (int): 键缺失时的默认值。
+
+        Returns:
+            int: 键值或默认值。
+        """
+        value = self._values.get(key)
+        return default if value is None else value
+
+    def __repr__(self):
+        """返回调试用摘要。
+
+        Returns:
+            str: 路径与已配置键。
+        """
+        return "CommonConfig(path={0!r}, keys={1!r})".format(
+            self._path, sorted(self._values))
+
+
+def load_common_config(config_path):
+    """加载与工具配置文件同目录的 ``cxx_tools.toml``。
+
+    查找规则：``os.path.dirname(工具配置文件)`` + :data:`COMMON_CONFIG_NAME`；
+    文件不存在时返回空视图，工具行为与没有这个机制时完全一致。存在时严格
+    校验（平铺、无分节；未知键、类型错误、空元素一律 ``ConfigError``，信息
+    含文件路径与键名）。相对路径原样保存，由各工具按自己的字段语义解析。
+
+    Args:
+        config_path (str | os.PathLike | None): 工具配置文件路径；``None``
+            表示没有工具配置文件，返回空设置。
+
+    Returns:
+        CommonConfig: 已校验的公共配置；文件不存在时为空设置。
+
+    Raises:
+        ConfigError: 文件存在但 TOML 非法、含未知键或类型/取值错误。
+    """
+    if config_path is None:
+        return CommonConfig()
+    directory = os.path.dirname(os.path.abspath(config_path))
+    path = os.path.join(directory, COMMON_CONFIG_NAME)
+    if not os.path.isfile(path):
+        return CommonConfig()
+    return CommonConfig(path, _validate_common(load_toml(path), path))
 
 
 class Reader(object):

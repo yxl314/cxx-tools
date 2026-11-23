@@ -57,6 +57,11 @@ TOML 子集解析器读取）。
 - 相对路径按配置文件所在目录解析。例外：`[package].install_dir` 在 POSIX
   上必须是绝对路径，在 Windows 上只允许留空或 `.`；`[build].project_file`
   相对 `[build].source` 解析。
+- 与 `cxx_pkg.toml` 同目录的公共配置 `cxx_tools.toml` 可为 `[build]` 段的
+  `build_dir`、`cmake`、`qmake`、`make`、`cmake_args`、`make_args` 提供
+  默认值：工具配置显式键优先，公共值只补缺省。公共配置平铺、无分节，公共
+  `cmake_args`/`make_args` 数组会渲染成等价的参数文本；不存在时行为不变。
+  规则详见[仓库根 README](../../README.md#公共配置-cxx_toolstoml)。
 
 ### 键与默认值
 

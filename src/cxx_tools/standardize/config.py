@@ -10,7 +10,8 @@ import os
 import shutil
 
 from cxx_tools.common.cli import DEFAULT_JOBS
-from cxx_tools.common.config import Reader, load_toml
+from cxx_tools.common.config import (CommonConfig, Reader, load_common_config,
+                                     load_toml)
 from cxx_tools.common.paths import resolve
 
 from ..common import host
@@ -89,15 +90,17 @@ def _require_file_target(path, label):
             "{0} parent is not a directory: {1}".format(label, parent))
 
 
-def _clang_tidy_config(table):
+def _clang_tidy_config(table, common):
     """解析 clang_tidy 配置：单个命令名，或按序探测的候选列表。
 
     字符串等价于单元素列表；数组形式按顺序交给 ``shutil.which`` 探测，
     第一个存在的候选生效，全部不存在时由 :func:`resolve_clang_tidy` 报错
-    并列出已试候选。
+    并列出已试候选。公共配置的 ``clang_tidy`` 只在工具配置缺省时作为默认
+    候选列表。
 
     Args:
         table (Reader): ``[standardize]`` 表。
+        common (CommonConfig): 同目录公共配置。
 
     Returns:
         list[str]: 非空候选列表。
@@ -105,8 +108,8 @@ def _clang_tidy_config(table):
     Raises:
         ConfigError: 类型非法、空列表或含空字符串。
     """
-    return table.string_or_list(
-        "clang_tidy", [_DEFAULTS["clang_tidy"]], allow_empty=False)
+    default = common.string_or_list("clang_tidy", [_DEFAULTS["clang_tidy"]])
+    return table.string_or_list("clang_tidy", default, allow_empty=False)
 
 
 def resolve_clang_tidy(cfg):
@@ -165,16 +168,18 @@ def _optional_config_file(table, key, root):
     return path
 
 
-def _resolved_qmake(table):
+def _resolved_qmake(table, common):
     """解析 qmake 配置（缺省值走平台探测，显式名字走 Windows 别名）。
 
     Args:
         table (Reader): ``[standardize]`` 表。
+        common (CommonConfig): 同目录公共配置。
 
     Returns:
         str: 实际使用的 qmake 命令名。
     """
-    qmake = table.string("qmake", host.default_qmake(), empty=False)
+    qmake = table.string(
+        "qmake", common.get("qmake", host.default_qmake()), empty=False)
     if not host.is_windows() or os.path.basename(qmake) != qmake:
         return qmake
     if shutil.which(qmake) is not None:
@@ -363,37 +368,48 @@ def load_config(path, root=None, require_paths=True):
     root = os.path.abspath(root)
     if not os.path.isdir(root):
         raise ConfigError("root is not a directory: {0}".format(root))
+    # 公共配置与工具配置文件同目录；没有配置文件时按约定路径（root 下的
+    # standardize.toml）所在目录查找，保证"同目录自动加载"的语义一致。
+    anchor = (os.path.abspath(path) if path
+              else os.path.join(root, "standardize.toml"))
+    common = load_common_config(anchor)
 
     result = {
         "root": root,
         "paths": table.string_list("paths", _DEFAULTS["paths"]),
         "exclude": table.string_list("exclude", _DEFAULTS["exclude"]),
-        "jobs": table.integer("jobs", _DEFAULTS["jobs"], minimum=0),
+        "jobs": table.integer(
+            "jobs", common.get("jobs", _DEFAULTS["jobs"]), minimum=0),
         "build_dir": resolve(
-            root, table.string("build_dir", _DEFAULTS["build_dir"])),
+            root, table.string(
+                "build_dir", common.get("build_dir", _DEFAULTS["build_dir"]))),
         "diff": resolve(
             root, table.string("diff", _DEFAULTS["diff"])),
         "stage_dir": resolve(
             root, table.string("stage_dir", _DEFAULTS["stage_dir"])),
         "clang_format": table.string(
             "clang_format", _DEFAULTS["clang_format"], empty=False),
-        "clang_tidy_candidates": _clang_tidy_config(table),
+        "clang_tidy_candidates": _clang_tidy_config(table, common),
         "clang_format_config": _optional_config_file(
             table, "clang_format_config", root),
         "clang_tidy_config": _optional_config_file(
             table, "clang_tidy_config", root),
         "tidy_extra_args": table.string_list(
             "tidy_extra_args", _DEFAULTS["tidy_extra_args"]),
-        "cmake": table.string("cmake", _DEFAULTS["cmake"], empty=False),
-        "qmake": _resolved_qmake(table),
+        "cmake": table.string(
+            "cmake", common.get("cmake", _DEFAULTS["cmake"]), empty=False),
+        "qmake": _resolved_qmake(table, common),
         "cmake_args": table.string_list(
-            "cmake_args", _DEFAULTS["cmake_args"]),
+            "cmake_args", common.string_list(
+                "cmake_args", _DEFAULTS["cmake_args"])),
         "qmake_args": table.string_list(
-            "qmake_args", _DEFAULTS["qmake_args"]),
+            "qmake_args", common.string_list(
+                "qmake_args", _DEFAULTS["qmake_args"])),
         "compiledb": table.string(
             "compiledb", _DEFAULTS["compiledb"], empty=False),
         "bear": table.string("bear", _DEFAULTS["bear"], empty=False),
-        "make": table.string("make", _DEFAULTS["make"], empty=False),
+        "make": table.string(
+            "make", common.get("make", _DEFAULTS["make"]), empty=False),
         "project_file": table.string(
             "project_file", _DEFAULTS["project_file"]),
         "auto_compile_commands": table.boolean(

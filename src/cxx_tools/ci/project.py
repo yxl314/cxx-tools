@@ -172,11 +172,15 @@ def _windows_qmake_alias(command):
     return command
 
 
-def parse_tools(data):
+def parse_tools(data, common=None):
     """解析 [tools] 工具路径。
+
+    公共配置的 ``cmake``/``qmake``/``make`` 只在 ``[tools]`` 对应键缺失时
+    作为默认值；显式配置仍然优先。
 
     Args:
         data (dict): 根配置表。
+        common (CommonConfig | None): 同目录公共配置；None 表示没有。
 
     Returns:
         dict[str, str]: 工具名到命令或绝对路径的映射。
@@ -197,9 +201,13 @@ def parse_tools(data):
             command = value.string(key, "")
             if not command:
                 raise ConfigError('tools.{0} must not be empty'.format(key))
-            if key == "qmake":
-                command = _windows_qmake_alias(command)
-            result[key] = command
+        elif common is not None and common.has(key):
+            command = common.get(key)
+        else:
+            continue
+        if key == "qmake":
+            command = _windows_qmake_alias(command)
+        result[key] = command
     return result
 
 

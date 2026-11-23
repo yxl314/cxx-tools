@@ -498,5 +498,91 @@ class TestConfigExtends(unittest.TestCase):
         self.assertEqual(cfg["paths"], [str(self.root / "src")])
 
 
+class TestCommonConfig(unittest.TestCase):
+    """同目录 cxx_tools.toml 给缺失键提供默认值，显式配置优先。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.config_path = self.root / "standardize.toml"
+        self.common_path = self.root / "cxx_tools.toml"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _load(self, text="[standardize]\n"):
+        self.config_path.write_text(text, encoding="utf-8")
+        return config.load_config(
+            str(self.config_path), str(self.root), require_paths=False)
+
+    def _write_common(self, text):
+        self.common_path.write_text(text, encoding="utf-8")
+
+    def test_common_values_fill_missing_keys(self):
+        """build_dir/jobs/工具/clang_tidy/参数数组从公共配置继承。"""
+        self._write_common(
+            'build_dir = "build/shared"\n'
+            'jobs = 6\n'
+            'cmake = "cmake-custom"\n'
+            'qmake = "qmake-custom"\n'
+            'make = "make-custom"\n'
+            'clang_tidy = ["clang-tidy-18", "clang-tidy"]\n'
+            'cmake_args = ["-DCMAKE_BUILD_TYPE=Release"]\n'
+            'qmake_args = ["-after", "CONFIG-=precompile_header"]\n')
+        cfg = self._load()
+        self.assertEqual(str(self.root / "build" / "shared"), cfg["build_dir"])
+        self.assertEqual(6, cfg["jobs"])
+        self.assertEqual("cmake-custom", cfg["cmake"])
+        self.assertEqual("qmake-custom", cfg["qmake"])
+        self.assertEqual("make-custom", cfg["make"])
+        self.assertEqual(["clang-tidy-18", "clang-tidy"],
+                         cfg["clang_tidy_candidates"])
+        self.assertEqual(["-DCMAKE_BUILD_TYPE=Release"], cfg["cmake_args"])
+        self.assertEqual(["-after", "CONFIG-=precompile_header"],
+                         cfg["qmake_args"])
+
+    def test_common_clang_tidy_string_is_one_candidate(self):
+        """公共配置的 clang_tidy 字符串等价于单元素候选列表。"""
+        self._write_common('clang_tidy = "clang-tidy-17"\n')
+        self.assertEqual(["clang-tidy-17"],
+                         self._load()["clang_tidy_candidates"])
+
+    def test_explicit_keys_win_over_common(self):
+        """工具配置显式写出的键优先于公共配置。"""
+        self._write_common(
+            'build_dir = "build/shared"\njobs = 6\ncmake = "common-cmake"\n'
+            'clang_tidy = "common-tidy"\ncmake_args = ["-DCOMMON=1"]\n')
+        cfg = self._load(
+            '[standardize]\nbuild_dir = "build/mine"\njobs = 2\n'
+            'cmake = "mine-cmake"\nclang_tidy = "mine-tidy"\n'
+            'cmake_args = ["-DMINE=1"]\n')
+        self.assertEqual(str(self.root / "build" / "mine"), cfg["build_dir"])
+        self.assertEqual(2, cfg["jobs"])
+        self.assertEqual("mine-cmake", cfg["cmake"])
+        self.assertEqual(["mine-tidy"], cfg["clang_tidy_candidates"])
+        self.assertEqual(["-DMINE=1"], cfg["cmake_args"])
+
+    def test_common_absent_keeps_existing_defaults(self):
+        """没有公共配置时默认值不变。"""
+        cfg = self._load()
+        self.assertEqual(4, cfg["jobs"])
+        self.assertEqual(str(self.root / "build" / "standardize"),
+                         cfg["build_dir"])
+        self.assertEqual("cmake", cfg["cmake"])
+        self.assertEqual("make", cfg["make"])
+        self.assertEqual(["clang-tidy"], cfg["clang_tidy_candidates"])
+        self.assertEqual([], cfg["cmake_args"])
+        self.assertEqual([], cfg["qmake_args"])
+
+    def test_invalid_common_raises_with_path_and_key(self):
+        """公共配置非法时报配置错误，信息含文件路径与键名。"""
+        self._write_common('jobs = 0\n')
+        with self.assertRaises(ConfigError) as caught:
+            self._load()
+        message = str(caught.exception)
+        self.assertIn("jobs", message)
+        self.assertIn(str(self.common_path), message)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -46,6 +46,17 @@ class TestCli(unittest.TestCase):
         self.assertIn("[cxx-ci] error:", err.getvalue())
         self.assertNotIn("error:", out.getvalue())
 
+    def test_invalid_common_config_exits_two_with_prefix(self):
+        """同目录公共配置非法时按配置错误退出 2，错误带工具前缀。"""
+        (self.root / "cxx_tools.toml").write_text(
+            'unknown_key = 1\n', encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = cli.main(["-c", str(self.config)])
+        self.assertEqual(code, 2)
+        self.assertIn("[cxx-ci] error:", err.getvalue())
+        self.assertIn("unknown_key", err.getvalue())
+
     def test_custom_build_with_project_file_exits_two(self):
         """custom 模式下写 project_file 是配置错误：退出码 2 且写 stderr。"""
         bad = self.root / "bad.toml"

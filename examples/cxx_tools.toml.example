@@ -1,0 +1,33 @@
+# 公共配置示例。
+#
+# 把本文件复制/改名为项目里的 cxx_tools.toml，放在工具配置（ci.toml /
+# standardize.toml / audit.toml / cxx_pkg.toml）同一目录即可自动加载：
+# 这里写的键会成为该目录下工具配置的默认值，工具配置里显式写出的同名键
+# 永远优先。公共配置只按工具配置文件所在目录查找，不向上搜索。
+#
+# 只放"至少两个工具用得到"的键。公共配置是平铺、无分节的 TOML（不支持
+# [段] 或嵌套表）；数组整体替换、不拼接；相对路径仍按接收它的工具的既有
+# 语义解析。全部键可选；未知键、类型错误、空字符串、空数组元素都会报
+# 配置错误（信息包含文件路径与键名）。不创建本文件时行为与没有公共配置
+# 完全一致。
+
+# 构建目录：ci / standardize 相对项目根，audit / pkg 相对配置文件目录。
+build_dir = "build"
+
+# 工具命令名或绝对路径。
+cmake = "cmake"
+qmake = "qmake"
+make = "make"
+
+# 传给 cmake / qmake / make 的参数数组。
+# 注意：ci 的 build_args（来自 make_args）不允许 -jN，并行度请用 --jobs；
+# pkg 的 make_args 会由 --jobs 覆盖其中 -jN。
+cmake_args = ["-DCMAKE_BUILD_TYPE=Release"]
+qmake_args = []
+make_args = ["VERBOSE=1"]
+
+# 并行度：standardize 的 jobs 与 audit 的 [tidy].jobs。
+jobs = 4
+
+# clang-tidy 可执行文件：字符串 = 单个候选；数组 = 按序探测的候选列表。
+# clang_tidy = ["clang-tidy-18", "clang-tidy"]
