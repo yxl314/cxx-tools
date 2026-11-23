@@ -8,7 +8,8 @@ audit 与 standardize 两个工具都要读写、校验、生成 compile_command
   latin-1 乱码检测；
 * :mod:`.database`：数据库读写/查找与健全性校验（问题清单、修复建议）；
 * :mod:`.make`：``make -n -B`` 干跑日志解析（严格/宽松两种条目口径）；
-* :mod:`.generate`：执行 ``make -n -B`` 并写出原生数据库、make 工具名归一；
+* :mod:`.generate`：生成编排（生成器序列执行器、cmake/qmake/bear/compiledb
+  命令构造、``make -n -B`` 原生生成、make 工具名归一）；
 * :mod:`.tidy`：clang-tidy 数据库清洗（GCC 私有参数、qmake PCH
   ``-include``）与 Windows MinGW 目标参数（audit/standardize 共用单实现）；
 * :mod:`.staleness`：数据库新鲜度判断与过期提示。
@@ -43,7 +44,11 @@ from .database import (DatabaseReport, database_path, database_source_files,
                        write_database)
 from .entries import (entry_arguments, entry_directory, entry_include_dirs,
                       entry_is_encoding_damaged, looks_like_mojibake)
-from .generate import NativeDatabase, generate_native_database, make_tool_name
+from .generate import (DatabaseGenerator, GenerationOutcome, GeneratorFailure,
+                       NativeDatabase, StepOutcome, bear_command,
+                       cmake_configure_command, compiledb_dry_run_command,
+                       generate_native_database, make_tool_name,
+                       qmake_configure_command, run_database_generators)
 from .make import parse_make_compile_commands, parse_make_dry_run
 from .staleness import (StaleInfo, check_staleness, find_stale_input,
                         format_staleness)
@@ -79,12 +84,22 @@ __all__ = [
     "load_entries",
     "validate_database",
     "write_database",
-    # make -n 解析与生成
+    # make -n 解析与生成编排
     "NativeDatabase",
     "generate_native_database",
     "make_tool_name",
     "parse_make_compile_commands",
     "parse_make_dry_run",
+    # 生成器序列与命令构造
+    "DatabaseGenerator",
+    "GeneratorFailure",
+    "GenerationOutcome",
+    "StepOutcome",
+    "bear_command",
+    "cmake_configure_command",
+    "compiledb_dry_run_command",
+    "qmake_configure_command",
+    "run_database_generators",
     # clang-tidy 清洗与目标参数
     "clean_arguments",
     "clean_database_entries",

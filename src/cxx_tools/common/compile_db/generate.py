@@ -1,23 +1,209 @@
 # -*- coding: utf-8 -*-
-"""执行 ``make -n -B`` 并生成原生编译数据库。
+"""编译数据库生成编排：生成器序列、命令构造与原生 ``make -n`` 回退。
 
-调用方注入 ``run``（一般是工具的 run_command/run_tool 包装），本模块只负责
-执行、解析与写盘，不打印任何提示。解析口径由 :mod:`cxx_tools.common.
-compile_db.make` 提供；make 工具名按平台归一也放在这里。
+audit 与 standardize 的生成步骤相似（按各自顺序尝试 cmake/qmake/bear/compiledb，
+失败回退到内置 ``make -n -B`` 解析器），真正不同的只有策略：生成器集合与顺序、
+命令参数、错误模型与提示文案。本模块提供参数化的公共部分：命令构造
+（:func:`cmake_configure_command` 等）、生成器序列执行
+（:func:`run_database_generators`）与原生 ``make -n`` 生成
+（:func:`generate_native_database`）。本模块不打印提示、不抛工具异常，提示与
+错误模型由工具通过 ``on_failure``/``StepOutcome`` 决定。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from .. import host
 from ..process import CommandResult
+from .constants import CMAKE_EXPORT_ARGUMENT
 from .database import database_path, write_database
 from .make import parse_make_compile_commands, parse_make_dry_run
 
 
-# ---- 生成 ----
+# ---- 命令构造 ----
+
+
+def cmake_configure_command(cmake: str, root, build_dir, *, extra=(),
+                            export_commands: bool = False,
+                            build_type: str = "", compiler: str = "",
+                            flags=(), ldflags=()) -> list[str]:
+    """构造 ``cmake -S ... -B ...`` configure 命令（构建与生成数据库共用）。
+
+    参数顺序：构建类型、C++ 编译器、导出开关、C++ 编译参数、链接参数，最后是
+    调用方的额外参数（``extra``）。
+    """
+    command = [cmake, "-S", str(root), "-B", str(build_dir)]
+    if build_type:
+        command.append("-DCMAKE_BUILD_TYPE=" + build_type)
+    if compiler:
+        command.append("-DCMAKE_CXX_COMPILER=" + compiler)
+    if export_commands:
+        command.append(CMAKE_EXPORT_ARGUMENT)
+    if flags:
+        command.append("-DCMAKE_CXX_FLAGS=" + " ".join(flags))
+    if ldflags:
+        command.append("-DCMAKE_EXE_LINKER_FLAGS=" + " ".join(ldflags))
+    command.extend(extra)
+    return command
+
+
+def qmake_configure_command(qmake: str, project_file, *, arguments=(),
+                            project_first: bool = True) -> list[str]:
+    """构造 qmake configure 命令。
+
+    工程文件位置是对外调用契约：audit 的工程文件在变量赋值之前；standardize
+    的 ``qmake_args``（如 ``-after CONFIG-=precompile_header``）必须放在工程
+    文件之前，qmake 按出现顺序解析。``project_first`` 选择两种顺序。
+    """
+    if project_first:
+        return [qmake, str(project_file)] + list(arguments)
+    return [qmake] + list(arguments) + [str(project_file)]
+
+
+def bear_command(bear: str, make: str, *, make_arguments=()) -> list[str]:
+    """构造 ``bear -- <make> ...`` 命令；``make_arguments`` 原样交给 make。"""
+    return [bear, "--", make] + list(make_arguments)
+
+
+def compiledb_dry_run_command(compiledb: str, make: str) -> list[str]:
+    """构造 compiledb 旧版 CLI 的干跑命令 ``compiledb -n <make>``。"""
+    return [compiledb, "-n", make]
+
+
+# ---- 生成器序列 ----
+
+
+@dataclass(frozen=True)
+class StepOutcome:
+    """回调式生成步骤的结果。
+
+    ``error`` 是失败类别（``command``/``missing``/``empty``/``write`` 等），
+    ``detail`` 是失败详情，``entries`` 是成功时的条目数。
+    """
+
+    ok: bool
+    error: str = ""
+    detail: str = ""
+    result: CommandResult | None = None
+    entries: int = 0
+
+
+@dataclass(frozen=True)
+class DatabaseGenerator:
+    """一次生成尝试：命令式（``command``）由执行器运行，回调式（``attempt``）
+    自己执行并返回 :class:`StepOutcome`；``on_attempt`` 在尝试前调用，供工具
+    打印/记录"即将回退到 X"的提示。"""
+
+    name: str
+    command: tuple[str, ...] | None = None
+    attempt: Callable[[], StepOutcome] | None = None
+    cwd: Path | None = None
+    env: dict[str, str] | None = None
+    timeout: int | None = None
+    on_attempt: Callable[[], None] | None = None
+
+    def __post_init__(self):
+        """拒绝既没有命令也没有回调的生成器。"""
+        if (self.command is None) == (self.attempt is None):
+            raise ValueError(
+                "生成器 {0} 必须有且只有一个 command 或 attempt".format(
+                    self.name))
+
+
+@dataclass(frozen=True)
+class GeneratorFailure:
+    """一次失败的生成尝试：生成器名、失败类别、详情与命令结果。"""
+
+    generator: str
+    error: str
+    detail: str = ""
+    result: CommandResult | None = None
+
+
+@dataclass
+class GenerationOutcome:
+    """生成器序列结果：成功时带 ``database``，失败时 ``failures`` 含全部记录。"""
+
+    generator: str = ""
+    database: Path | None = None
+    entries: int = 0
+    failures: list = field(default_factory=list)
+
+
+def _run_generator_command(generator: DatabaseGenerator, build_dir: Path,
+                           run) -> CommandResult:
+    """执行命令式生成器；``run`` 需接受用到的 cwd/env/timeout 关键字参数。"""
+    kwargs = {"cwd": generator.cwd if generator.cwd is not None else build_dir}
+    if generator.env is not None:
+        kwargs["env"] = generator.env
+    if generator.timeout is not None:
+        kwargs["timeout"] = generator.timeout
+    return run(list(generator.command), **kwargs)
+
+
+def run_database_generators(generators, build_dir, run, *, database=None,
+                            validate=None, discard_existing: bool = False,
+                            on_failure=None) -> GenerationOutcome:
+    """按顺序尝试生成器，返回第一个成功且通过校验的数据库。
+
+    每个生成器成功后都要过 ``validate``（若提供）。所有失败都记进返回值的
+    ``failures`` 并立即回调 ``on_failure``，让工具按真实顺序打印/记录提示；
+    是否把失败升级成异常由 ``on_failure`` 决定（例如 cmake/qmake 配置失败）。
+
+    Args:
+        generators: 按尝试顺序排列的 :class:`DatabaseGenerator`。
+        build_dir: 构建目录（数据库默认位置与默认工作目录）。
+        run (callable): 命令执行函数，例如 ``run(command, cwd=...)``。
+        database (Path | None): 期望的数据库路径；None 表示
+            ``build_dir/compile_commands.json``。
+        validate (callable | None): 校验函数 ``path -> list[str]``；None 不校验。
+        discard_existing (bool): 尝试前是否删除既有数据库。
+        on_failure (callable | None): 每次失败后的回调，接收
+            :class:`GeneratorFailure`。
+
+    Returns:
+        GenerationOutcome: 成功时带 ``database``；全部失败时 ``failures`` 含
+        全部失败记录。
+    """
+    directory = Path(build_dir)
+    path = Path(database) if database is not None else database_path(directory)
+    if discard_existing and path.exists():
+        path.unlink()
+    failures = []
+    for generator in generators:
+        if generator.on_attempt is not None:
+            generator.on_attempt()
+        if generator.command is not None:
+            result = _run_generator_command(generator, directory, run)
+            outcome = StepOutcome(ok=result.ok, error="command",
+                                  detail=result.output, result=result)
+        else:
+            outcome = generator.attempt()
+        if not outcome.ok:
+            failure = GeneratorFailure(generator.name, outcome.error,
+                                       outcome.detail, outcome.result)
+        elif not path.is_file():
+            failure = GeneratorFailure(generator.name, "missing", str(path),
+                                       outcome.result)
+        else:
+            problems = validate(path) if validate is not None else []
+            if problems:
+                failure = GeneratorFailure(generator.name, "invalid",
+                                           "；".join(problems), outcome.result)
+            else:
+                return GenerationOutcome(generator=generator.name,
+                                         database=path, entries=outcome.entries,
+                                         failures=failures)
+        failures.append(failure)
+        if on_failure is not None:
+            on_failure(failure)
+    return GenerationOutcome(failures=failures)
+
+
+# ---- 原生 make -n -B 生成 ----
 
 
 def make_tool_name(name: str) -> str:
@@ -95,4 +281,3 @@ def generate_native_database(make: str, build_dir, run, root=None,
         return NativeDatabase(False, entries=entries, result=result,
                               error="write", detail=str(exc))
     return NativeDatabase(True, entries=entries, database=path, result=result)
-

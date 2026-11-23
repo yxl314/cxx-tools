@@ -597,6 +597,28 @@ class TestBuild(unittest.TestCase):
                 path = Builder(cfg).ensure_compile_commands()
             self.assertEqual(path, build_dir / "compile_commands.json")
 
+    def test_ensure_compile_commands_qmake_failure_discards_stale_db(self):
+        # 生成失败时旧数据库不能残留：先删旧文件，避免把上一次产物当成这次结果。
+        with temp_project() as root:
+            write_text(root / "demo.pro", "TEMPLATE = app\n")
+            build_dir = root / "build/audit"
+            build_dir.mkdir(parents=True)
+            stale = build_dir / "compile_commands.json"
+            stale.write_text("stale", encoding="utf-8")
+            cfg = load_config_text(root, QMAKE_TIDY)
+
+            def fake_run(command, **kwargs):
+                if command[0] == "qmake":
+                    return OK
+                return CommandResult(list(command), 1, "", "e", 0.0)
+
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=fake_run), \
+                 mock.patch("cxx_tools.audit.build.which", return_value=None):
+                with self.assertRaises(BuildError):
+                    Builder(cfg).ensure_compile_commands()
+            self.assertFalse(stale.exists())
+
     def test_ensure_compile_commands_qmake_compiledb_fallback_succeeds(self):
         with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")

@@ -10,12 +10,17 @@ import os
 import shutil
 
 from cxx_tools.common.compile_db import (CMAKE_EXPORT_ARGUMENT, DB_FILENAME,
+                                         DatabaseGenerator, GeneratorFailure,
+                                         StepOutcome, bear_command,
                                          clean_database_entries,
+                                         cmake_configure_command,
+                                         compiledb_dry_run_command,
                                          database_path, find_database,
                                          find_stale_input,
                                          generate_native_database,
                                          inspect_database, load_entries,
-                                         make_tool_name, write_database)
+                                         make_tool_name, qmake_configure_command,
+                                         run_database_generators, write_database)
 from cxx_tools.common.process import CommandResult
 
 from ..common import host
@@ -105,9 +110,9 @@ def _generate_native(cfg):
             return None
         print("[cxx-standardize] generating compile_commands.json with qmake "
               "(native parser)")
-        command = [qmake]
-        command.extend(cfg.get("qmake_args") or [])
-        command.append(project_file)
+        command = qmake_configure_command(
+            qmake, project_file, arguments=cfg.get("qmake_args") or (),
+            project_first=False)
         code, _stdout, stderr = run_tool(command, cfg["build_dir"])
         if code != 0:
             print("[cxx-standardize] qmake failed")
@@ -282,6 +287,15 @@ def _ensure_build_dir(cfg):
     return True
 
 
+def _report_cmake_failure(failure: GeneratorFailure):
+    """输出 cmake configure 失败的提示（stdout/stderr 与原有文案一致）。"""
+    if failure.error != "command":
+        return
+    print("[cxx-standardize] cmake configure failed")
+    if failure.result is not None and failure.result.stderr.strip():
+        print(failure.result.stderr.strip())
+
+
 def _generate_cmake(cfg):
     """用 CMake configure 生成 compile_commands.json。
 
@@ -300,21 +314,18 @@ def _generate_cmake(cfg):
         return None
     if not _ensure_build_dir(cfg):
         return None
-    command = [
-        cmake, "-S", cfg["root"], "-B", cfg["build_dir"],
-        CMAKE_EXPORT_ARGUMENT,
-    ]
-    command.extend(cfg.get("cmake_args") or [])
+    command = cmake_configure_command(
+        cmake, cfg["root"], cfg["build_dir"], export_commands=True,
+        extra=cfg.get("cmake_args") or ())
     print("[cxx-standardize] generating compile_commands.json with CMake")
-    code, stdout, stderr = run_tool(command, cfg["root"])
-    if code != 0:
-        print("[cxx-standardize] cmake configure failed")
-        if stderr.strip():
-            print(stderr.strip())
+    outcome = run_database_generators(
+        [DatabaseGenerator(name="cmake", command=tuple(command),
+                           cwd=cfg["root"])],
+        cfg["build_dir"], _run_as_command_result,
+        on_failure=_report_cmake_failure)
+    if outcome.database is None:
         return None
-    if database_path(cfg["build_dir"]).is_file():
-        return cfg["build_dir"]
-    return None
+    return cfg["build_dir"]
 
 
 def _find_pro_file(cfg):
@@ -343,6 +354,37 @@ def _find_pro_file(cfg):
             "multiple .pro files; set standardize.project_file: " +
             ", ".join(candidates))
     return None
+
+
+def _report_qmake_generation_failure(failure: GeneratorFailure):
+    """输出 qmake 生成器序列中 compiledb/bear 失败的提示。
+
+    内置原生解析器自己的提示在 :func:`_generate_native` 里打印。
+    """
+    if failure.generator == "compiledb":
+        print("[cxx-standardize] compiledb dry-run did not generate "
+              "compile_commands.json; using the built-in native parser")
+    elif failure.generator == "bear" and failure.error != "unavailable":
+        print("[cxx-standardize] bear could not generate compile_commands.json")
+        if failure.result is not None and failure.result.stderr.strip():
+            print(failure.result.stderr.strip())
+
+
+def _bear_generator(cfg, bear, make):
+    """构造 bear 生成步骤（真实构建一次）；make 不可用时只打印提示。"""
+    if make is None:
+        def attempt():
+            """报告 make 不可用。"""
+            print("[cxx-standardize] make not found")
+            return StepOutcome(False, error="unavailable")
+
+        return DatabaseGenerator(name="bear", attempt=attempt)
+    return DatabaseGenerator(
+        name="bear", command=tuple(bear_command(bear, make)),
+        cwd=cfg["build_dir"],
+        on_attempt=lambda: print(
+            "[cxx-standardize] falling back to bear + make (will build the "
+            "project)"))
 
 
 def _generate_qmake(cfg):
@@ -383,61 +425,39 @@ def _generate_qmake(cfg):
     print("[cxx-standardize] generating compile_commands.json with qmake")
     # qmake 的参数（如 -after CONFIG-=precompile_header）必须放在工程文件
     # 之前，qmake 按出现顺序解析 -after 之后的变量赋值。
-    command = [qmake]
-    command.extend(cfg.get("qmake_args") or [])
-    command.append(project_file)
-    code, stdout, stderr = run_tool(command, cfg["build_dir"])
+    command = qmake_configure_command(
+        qmake, project_file, arguments=cfg.get("qmake_args") or (),
+        project_first=False)
+    code, _stdout, stderr = run_tool(command, cfg["build_dir"])
     if code != 0:
         print("[cxx-standardize] qmake failed")
         if stderr.strip():
             print(stderr.strip())
         return None
 
-    if compiledb is not None and _generate_compiledb(cfg, compiledb):
-        return cfg["build_dir"]
-
-    if _generate_native(cfg):
-        return cfg["build_dir"]
-
+    generators = []
+    if compiledb is not None:
+        # 只有旧版 compiledb（0.9 及更早）接受"临时替换 make"的
+        # ``compiledb -n make``。0.10.7 起改成解析构建日志（``-p 日志``），
+        # 不再接受任意命令；日志解析已改为内置原生解析器，不再把 make 输出
+        # 交给 compiledb——新版 compiledb 按非 UTF-8 解码日志，中文路径会变成
+        # mojibake。
+        generators.append(DatabaseGenerator(
+            name="compiledb",
+            command=tuple(compiledb_dry_run_command(
+                compiledb, make_tool_name(cfg["make"]))),
+            cwd=cfg["build_dir"]))
+    generators.append(DatabaseGenerator(
+        name="native parser",
+        attempt=lambda: StepOutcome(ok=_generate_native(cfg) is not None)))
     if bear is not None:
-        if make is None:
-            print("[cxx-standardize] make not found")
-            return None
-        print("[cxx-standardize] falling back to bear + make (will build the project)")
-        code, stdout, stderr = run_tool(
-            [bear, "--", make], cfg["build_dir"])
-        if code == 0 and database_path(cfg["build_dir"]).is_file():
-            return cfg["build_dir"]
-        print("[cxx-standardize] bear could not generate compile_commands.json")
-        if stderr.strip():
-            print(stderr.strip())
-    return None
-
-
-def _generate_compiledb(cfg, compiledb):
-    """用 compiledb 的旧版 CLI 直接生成 compile_commands.json。
-
-    只有旧版 compiledb（0.9 及更早）接受"临时替换 make"的
-    ``compiledb -n make``。0.10.7 起改成解析构建日志（``-p 日志``），不再
-    接受任意命令；日志解析已改为内置原生解析器（见
-    :func:`_generate_native`），不再把 make 输出交给 compiledb——新版
-    compiledb 按非 UTF-8 解码日志，中文路径会变成 mojibake。
-
-    Args:
-        cfg (dict): 完整配置。
-        compiledb (str): compiledb 可执行文件。
-
-    Returns:
-        bool: 生成成功返回 True。
-    """
-    make_name = make_tool_name(cfg["make"])
-    code, _stdout, _stderr = run_tool(
-        [compiledb, "-n", make_name], cfg["build_dir"])
-    if code == 0 and database_path(cfg["build_dir"]).is_file():
-        return True
-    print("[cxx-standardize] compiledb dry-run did not generate "
-          "compile_commands.json; using the built-in native parser")
-    return False
+        generators.append(_bear_generator(cfg, bear, make))
+    outcome = run_database_generators(
+        generators, cfg["build_dir"], _run_as_command_result,
+        on_failure=_report_qmake_generation_failure)
+    if outcome.database is None:
+        return None
+    return cfg["build_dir"]
 
 
 def generate_compile_commands(cfg):

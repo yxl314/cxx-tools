@@ -12,9 +12,14 @@ from .config.model import Config
 from .config.model import LifecycleConfig
 from .config.validate import check_build_dir
 from .errors import BuildError
-from ..common.compile_db import (CMAKE_EXPORT_ARGUMENT, check_staleness,
+from ..common.compile_db import (DatabaseGenerator, GenerationOutcome,
+                                 GeneratorFailure, StepOutcome, bear_command,
+                                 check_staleness, cmake_configure_command,
+                                 compiledb_dry_run_command,
                                  describe_db_problems, format_staleness,
-                                 generate_native_database, validate_database)
+                                 generate_native_database,
+                                 qmake_configure_command,
+                                 run_database_generators, validate_database)
 from ..common.errors import ConfigError
 from ..common.paths import EXECUTABLE_BITS, ensure_dir, find_executable
 from ..common.process import CommandResult, run_command
@@ -211,7 +216,7 @@ class Builder:
     def _cmake_configure(self, build_dir: Path, flags: list[str], ldflags: list[str],
                          extra: list[str] | None = None, export_commands: bool = False,
                          compiler: str = "") -> CommandResult:
-        """生成 CMake 构建目录。
+        """生成 CMake 构建目录；命令构造与编译数据库生成共用。
 
         Args:
             build_dir (Path): 构建目录。
@@ -225,18 +230,11 @@ class Builder:
             CommandResult: cmake configure 结果。
         """
         ensure_dir(build_dir)
-        cmd = ["cmake", "-S", str(self.root), "-B", str(build_dir), "-DCMAKE_BUILD_TYPE=Debug"]
-        if compiler:
-            cmd.append("-DCMAKE_CXX_COMPILER=" + compiler)
-        if export_commands:
-            cmd.append(CMAKE_EXPORT_ARGUMENT)
-        if flags:
-            cmd.append("-DCMAKE_CXX_FLAGS=" + " ".join(flags))
-        if ldflags:
-            cmd.append("-DCMAKE_EXE_LINKER_FLAGS=" + " ".join(ldflags))
-        if extra:
-            cmd.extend(extra)
-        return run_command(cmd, cwd=self.root)
+        command = cmake_configure_command(
+            "cmake", self.root, build_dir, extra=extra or (),
+            export_commands=export_commands, build_type="Debug",
+            compiler=compiler, flags=flags, ldflags=ldflags)
+        return run_command(command, cwd=self.root)
 
     def _cmake_build(self, build_dir: Path, target: str = "") -> CommandResult:
         """执行 CMake 构建。"""
@@ -266,44 +264,31 @@ class Builder:
         project = (self.root / self.cfg.project.project_file).resolve()
         if not project.is_file():
             raise BuildError(f"未找到 qmake 工程文件：{project}")
-        cmd = [self.cfg.project.qmake, str(project)]
+        arguments: list[str] = []
         if compiler:
-            cmd.append("QMAKE_CXX=" + compiler)
-            cmd.append("QMAKE_CC=" + _cc_from_cxx(compiler))
+            arguments.append("QMAKE_CXX=" + compiler)
+            arguments.append("QMAKE_CC=" + _cc_from_cxx(compiler))
         if flags:
-            cmd.append("QMAKE_CXXFLAGS+=" + " ".join(flags))
+            arguments.append("QMAKE_CXXFLAGS+=" + " ".join(flags))
         if ldflags:
-            cmd.append("QMAKE_LFLAGS+=" + " ".join(ldflags))
+            arguments.append("QMAKE_LFLAGS+=" + " ".join(ldflags))
         target = target or self.cfg.project.target
         if target:
             # 产物名由 TARGET 决定；QMAKE_TARGET 只是 qmake 生成 Makefile 时的
             # 派生变量，命令行赋给它不会改可执行文件名。
-            cmd.append("TARGET=" + target)
+            arguments.append("TARGET=" + target)
         if extra:
-            cmd.extend(extra)
-        return run_command(cmd, cwd=build_dir)
+            arguments.extend(extra)
+        return run_command(
+            qmake_configure_command(
+                self.cfg.project.qmake, project, arguments=arguments),
+            cwd=build_dir)
 
     def _qmake_build(self, build_dir: Path) -> CommandResult:
         """执行 qmake 项目的 make。"""
         return run_command(
             [make_executable(self.cfg), f"-j{self.cfg.tidy.jobs}"],
             cwd=build_dir)
-
-    def _generate_with_bear(self, build_dir: Path, bear: str) -> bool:
-        """用 bear 记录一次真实构建来生成 compile_commands.json。
-
-        Args:
-            build_dir (Path): 构建目录。
-            bear (str): bear 可执行文件路径。
-
-        Returns:
-            bool: 生成成功返回 True。
-        """
-        make = which(make_executable(self.cfg)) or make_executable(self.cfg)
-        result = run_command(
-            [bear, "--", make, "-B", f"-j{self.cfg.tidy.jobs}"],
-            cwd=build_dir)
-        return result.ok and (build_dir / "compile_commands.json").is_file()
 
     def _generate_with_compiledb(self, build_dir: Path,
                                  compiledb: str) -> bool:
@@ -323,7 +308,8 @@ class Builder:
         """
         make = make_executable(self.cfg)
         path = build_dir / "compile_commands.json"
-        result = run_command([compiledb, "-n", make], cwd=build_dir)
+        result = run_command(
+            compiledb_dry_run_command(compiledb, make), cwd=build_dir)
         if result.ok and path.is_file():
             return True
         make_path = which(make) or make
@@ -341,62 +327,58 @@ class Builder:
             cwd=build_dir)
         return result.ok and path.is_file()
 
-    def _generated_db_is_usable(self, path: Path, label: str) -> bool:
-        """校验生成器产出的编译数据库，失败时记录原因。
-
-        Args:
-            path (Path): 待校验的数据库路径。
-            label (str): 生成器名称（写进提示），例如 ``bear``。
-
-        Returns:
-            bool: 数据库通过健全性校验时返回 True。
-        """
-        problems = validate_database(path)
-        if not problems:
-            return True
-        self.compile_db_notes.append(
-            "{0} 生成的编译数据库校验未通过：{1}".format(
-                label, "；".join(problems)))
-        return False
-
-    def _generate_with_make_log(self, build_dir: Path) -> Path | None:
-        """回退方案：自己解析 ``make -n -B`` 日志生成编译数据库。
+    def _native_generator(self, build_dir: Path) -> DatabaseGenerator:
+        """构造内置 ``make -n -B`` 解析器回退步骤。
 
         外部工具（尤其 compiledb）在非 ASCII 路径上会按非 UTF-8 解码，写出
-        乱码数据库；这里直接把 make 干跑日志按 UTF-8 文本解析（见
-        :func:`cxx_tools.common.compile_db.parse_make_dry_run`），不经过外部
-        解码器。
-
-        Args:
-            build_dir (Path): make 的工作目录（已 configure）。
-
-        Returns:
-            Path | None: 生成成功时的数据库路径；失败时记录原因并返回 None。
+        乱码数据库；这里直接把 make 干跑日志按 UTF-8 文本解析，不经过外部
+        解码器。失败原因由 :meth:`_note_generation_failure` 翻译成提示。
         """
         make = which(make_executable(self.cfg)) or make_executable(self.cfg)
-        generated = generate_native_database(
-            make, build_dir, run_command, root=self.root)
-        if generated.error == "command":
+
+        def attempt() -> StepOutcome:
+            """执行 make 干跑、解析并写盘。"""
+            generated = generate_native_database(
+                make, build_dir, run_command, root=self.root)
+            return StepOutcome(
+                ok=generated.ok, error=generated.error, detail=generated.detail,
+                result=generated.result, entries=len(generated.entries))
+
+        return DatabaseGenerator(
+            name="内置 make -n 解析器", attempt=attempt,
+            on_attempt=lambda: self.compile_db_notes.append(
+                "回退到内置 make -n -B 解析器生成编译数据库"))
+
+    def _note_generation_failure(self, failure: GeneratorFailure) -> None:
+        """把生成器失败翻译成写进 tidy 报告的提示（失败不致命，继续回退）。"""
+        if failure.error == "invalid":
+            self.compile_db_notes.append(
+                "{0} 生成的编译数据库校验未通过：{1}".format(
+                    failure.generator, failure.detail))
+            return
+        if failure.generator == "cmake" and failure.error == "missing":
+            self.compile_db_notes.append("cmake 没有生成 compile_commands.json")
+            return
+        if failure.generator != "内置 make -n 解析器":
+            return
+        if failure.error == "command":
             self.compile_db_notes.append(
                 "make -n -B 失败，无法用内置解析器生成编译数据库："
-                + (generated.result.output or "（无输出）"))
-            return None
-        if generated.error == "empty":
+                + (failure.detail or "（无输出）"))
+        elif failure.error == "empty":
             self.compile_db_notes.append(
                 "make -n -B 输出里没有可解析的编译命令，无法生成编译数据库")
-            return None
-        if generated.error == "write":
+        elif failure.error == "write":
             self.compile_db_notes.append(
                 "无法写出内置解析器生成的编译数据库：{0}".format(
-                    generated.detail))
-            return None
-        path = generated.database
-        if not self._generated_db_is_usable(path, "内置 make -n 解析器"):
-            return None
-        self.compile_db_notes.append(
-            "已用内置 make -n -B 解析器重新生成编译数据库（{0} 条命令）".format(
-                len(generated.entries)))
-        return path
+                    failure.detail))
+
+    def _note_generated(self, outcome: GenerationOutcome) -> None:
+        """记录内置解析器成功生成数据库的提示。"""
+        if outcome.generator == "内置 make -n 解析器":
+            self.compile_db_notes.append(
+                "已用内置 make -n -B 解析器重新生成编译数据库（{0} 条命令）"
+                .format(outcome.entries))
 
     def _ensure_cmake_compile_db(self, build_dir: Path) -> Path:
         """用 CMake 导出编译数据库；导出不可用时回退到 make 日志解析。
@@ -410,21 +392,27 @@ class Builder:
         Raises:
             BuildError: configure 失败，或导出与回退都拿不到可用数据库。
         """
-        result = self._cmake_configure(
-            build_dir, [], [], export_commands=True,
+        ensure_dir(build_dir)
+        command = cmake_configure_command(
+            "cmake", self.root, build_dir, export_commands=True,
+            build_type="Debug",
             extra=list(self.cfg.project.configure_args))
-        if not result.ok:
-            raise BuildError("cmake 配置失败：\n" + result.output)
-        path = build_dir / "compile_commands.json"
-        if path.is_file() and self._generated_db_is_usable(path, "cmake"):
-            return path
-        if not path.is_file():
-            self.compile_db_notes.append("cmake 没有生成 compile_commands.json")
-        self.compile_db_notes.append(
-            "回退到内置 make -n -B 解析器生成编译数据库")
-        fallback = self._generate_with_make_log(build_dir)
-        if fallback is not None:
-            return fallback
+
+        def note_failure(failure: GeneratorFailure) -> None:
+            """cmake configure 失败是构建错误，其余失败只记提示。"""
+            if failure.generator == "cmake" and failure.error == "command":
+                raise BuildError("cmake 配置失败：\n" + failure.detail)
+            self._note_generation_failure(failure)
+
+        outcome = run_database_generators(
+            [DatabaseGenerator(name="cmake", command=tuple(command),
+                               cwd=self.root),
+             self._native_generator(build_dir)],
+            build_dir, run_command, validate=validate_database,
+            on_failure=note_failure)
+        if outcome.database is not None:
+            self._note_generated(outcome)
+            return outcome.database
         raise BuildError(
             "没有生成可用的 compile_commands.json：\n"
             + "\n".join("- " + note for note in self.compile_db_notes))
@@ -445,31 +433,39 @@ class Builder:
             build_dir, [], [], extra=list(self.cfg.project.configure_args))
         if not result.ok:
             raise BuildError("qmake 配置失败：\n" + result.output)
-        path = build_dir / "compile_commands.json"
-        # 先删旧文件：bear/compiledb 失败时不能把上一次的数据库当成这次
-        # 的产物继续使用。
-        if path.exists():
-            path.unlink()
         bear = which("bear")
         compiledb = which("compiledb")
-        # 有 bear 时优先真实构建记录（与原行为一致）；失败再尝试
-        # compiledb（它可以用 make -n 干跑，不产生构建产物）。两者产出的
-        # 数据库都要过健全性校验，坏数据库不能交给 clang-tidy。
-        if bear is not None and self._generate_with_bear(build_dir, bear):
-            if self._generated_db_is_usable(path, "bear"):
-                return path
-        if (compiledb is not None
-                and self._generate_with_compiledb(build_dir, compiledb)):
-            if self._generated_db_is_usable(path, "compiledb"):
-                return path
+        # 有 bear 时优先真实构建记录（与原行为一致）；失败再尝试 compiledb
+        # （它可以用 make -n 干跑，不产生构建产物）。两者产出的数据库都要过
+        # 健全性校验，坏数据库不能交给 clang-tidy。
+        generators = []
+        if bear is not None:
+            make = which(make_executable(self.cfg)) or make_executable(self.cfg)
+            generators.append(DatabaseGenerator(
+                name="bear",
+                command=tuple(bear_command(
+                    bear, make,
+                    make_arguments=["-B", "-j{0}".format(self.cfg.tidy.jobs)])),
+                cwd=build_dir))
+        if compiledb is not None:
+            generators.append(DatabaseGenerator(
+                name="compiledb",
+                attempt=lambda: StepOutcome(
+                    ok=self._generate_with_compiledb(build_dir, compiledb),
+                    error="command")))
         if bear is None and compiledb is None:
             self.compile_db_notes.append(
                 "qmake 编译数据库生成工具缺失（bear 与 compiledb 都不可用）")
-        self.compile_db_notes.append(
-            "回退到内置 make -n -B 解析器生成编译数据库")
-        fallback = self._generate_with_make_log(build_dir)
-        if fallback is not None:
-            return fallback
+        generators.append(self._native_generator(build_dir))
+        # 先删旧文件：bear/compiledb 失败时不能把上一次的数据库当成这次
+        # 的产物继续使用。
+        outcome = run_database_generators(
+            generators, build_dir, run_command, validate=validate_database,
+            discard_existing=True,
+            on_failure=self._note_generation_failure)
+        if outcome.database is not None:
+            self._note_generated(outcome)
+            return outcome.database
         raise BuildError(
             "qmake 编译数据库生成失败：\n"
             + "\n".join("- " + note for note in self.compile_db_notes))
