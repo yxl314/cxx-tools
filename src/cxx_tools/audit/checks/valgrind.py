@@ -7,12 +7,13 @@ from pathlib import Path
 import re
 
 from ...common import host
-from ..build import Builder, target_names
+from ..build import Builder
+from .runtime import RuntimeCheck
 from ..config import Config
 from ..errors import BuildError
 from ...common.paths import display_path, ensure_dir
 from ...common.process import EXIT_COMMAND_MISSING, CommandResult, which
-from ..report import error_result, merge_sections, skipped_result
+from ..report import skipped_result
 from ..types import CheckResult
 from .lifecycle import (collect_target_sections, resolve_command, run_env,
                         run_program)
@@ -98,40 +99,41 @@ def _run_valgrind_target(cfg: Config, target_name: str, report: Path,
     return result, target, details, bad
 
 
-def run_valgrind(cfg: Config) -> CheckResult:
-    """构建 Debug 版本并运行 Valgrind，生成 txt 报告。
+class _ValgrindCheck(RuntimeCheck):
+    """Valgrind 运行型检查。"""
 
-    Args:
-        cfg (Config): 完整配置对象。
+    key = "valgrind"
+    title = "Valgrind"
+    label = "Valgrind"
+    empty_section_text = "（未找到 Valgrind 日志）"
 
-    Returns:
-        CheckResult: 检查结果；缺 valgrind 时标记为 skipped。
-    """
-    report = cfg.valgrind.report
-    reason = unavailable_reason(cfg)
-    if reason is not None:
-        # 平台不支持要先于目标/工具判断：Windows 上即使有人把 valgrind 放进
-        # PATH（例如 WSL 的 wrapper）也不应该真去跑它。
-        return skipped_result(report, "valgrind", "Valgrind", reason)
-    try:
-        targets = target_names(cfg, cfg.valgrind)
-    except BuildError as exc:
-        return error_result(report, "valgrind", "Valgrind", str(exc))
-    if which("valgrind") is None:
-        # 先判工具再构建：缺 valgrind 时不必白跑一次 Debug 构建。单 target 和
-        # 多 target 因此得到同一个结论。
-        return skipped_result(
-            report, "valgrind", "Valgrind",
-            "未找到 valgrind；请安装 valgrind 或把它加入 PATH")
+    def report_path(self, cfg):
+        """返回 Valgrind 报告路径。"""
+        return cfg.valgrind.report
 
-    if len(targets) == 1:
-        try:
-            result, target, details, bad = _run_valgrind_target(
-                cfg, targets[0], report, True)
-        except BuildError as exc:
-            return error_result(report, "valgrind", "Valgrind", str(exc))
+    def section(self, cfg):
+        """返回 Valgrind 配置段。"""
+        return cfg.valgrind
+
+    def unavailable_reason(self, cfg):
+        """平台策略跳过原因。"""
+        return unavailable_reason(cfg)
+
+    def precheck(self, cfg):
+        """先判工具再构建：缺 valgrind 时不必白跑一次 Debug 构建。"""
+        if which("valgrind") is None:
+            return skipped_result(
+                self.report_path(cfg), "valgrind", "Valgrind",
+                "未找到 valgrind；请安装 valgrind 或把它加入 PATH")
+        return None
+
+    def run_target(self, cfg, target_name, report, use_hooks):
+        """构建 Debug 版本并运行单个 Valgrind target。"""
+        return _run_valgrind_target(cfg, target_name, report, use_hooks)
+
+    def single_result(self, cfg, report, target, result, details, bad):
+        """单 target：valgrind 未安装时记 skipped，而不是代码问题。"""
         if result.returncode == EXIT_COMMAND_MISSING:
-            # valgrind 本身没装：这一项跑不起来，不是代码有问题
             return skipped_result(
                 report, "valgrind", "Valgrind",
                 result.output or "未找到 valgrind")
@@ -144,17 +146,19 @@ def run_valgrind(cfg: Config) -> CheckResult:
                 result.returncode, cfg.valgrind.tool,
                 display_path(target, cfg.project.root)))
 
-    def _runner(target_name: str,
-                target_report: Path) -> tuple[CommandResult, Path, str, bool]:
-        """运行一个 target；失败信息由分节汇总。"""
-        return _run_valgrind_target(cfg, target_name, target_report, False)
+    def multi_summary(self, cfg, targets, failed, text):
+        """多 target：目标数/失败数/工具名。"""
+        return "目标数={0}，失败={1}，工具={2}".format(
+            len(targets), len(failed), cfg.valgrind.tool)
 
-    sections, failed = collect_target_sections(
-        targets, report, _runner, "（未找到 Valgrind 日志）")
-    text = merge_sections("Valgrind", sections)
-    ensure_dir(report.parent)
-    report.write_text(text, encoding="utf-8")
-    return CheckResult(
-        "valgrind", report, not failed,
-        "目标数={0}，失败={1}，工具={2}".format(
-            len(targets), len(failed), cfg.valgrind.tool))
+
+def run_valgrind(cfg: Config) -> CheckResult:
+    """构建 Debug 版本并运行 Valgrind，生成 txt 报告。
+
+    Args:
+        cfg (Config): 完整配置对象。
+
+    Returns:
+        CheckResult: 检查结果；缺 valgrind 时标记为 skipped。
+    """
+    return _ValgrindCheck().run(cfg)

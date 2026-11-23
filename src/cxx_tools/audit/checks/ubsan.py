@@ -6,12 +6,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...common import host
-from ..build import Builder, target_names
+from ..build import Builder
+from .runtime import RuntimeCheck
 from ..config import Config
 from ..errors import BuildError
 from ...common.paths import display_path, ensure_dir
 from ...common.process import CommandResult
-from ..report import error_result, merge_sections, skipped_result
+from ..report import skipped_result
 from ..types import CheckResult
 from .lifecycle import (collect_target_sections, resolve_command, run_env,
                         run_program)
@@ -119,6 +120,47 @@ def _run_ubsan_target(cfg: Config, target_name: str, report: Path,
     return result, target, details, has_ubsan_error(details)
 
 
+class _UbsanCheck(RuntimeCheck):
+    """UndefinedBehaviorSanitizer 运行型检查。"""
+
+    key = "ubsan"
+    title = "UBSan"
+    label = "UBSan"
+    empty_section_text = "（未找到 UBSan 运行日志）"
+
+    def report_path(self, cfg):
+        """返回 UBSan 报告路径。"""
+        return cfg.ubsan.report
+
+    def section(self, cfg):
+        """返回 UBSan 配置段。"""
+        return cfg.ubsan
+
+    def unavailable_reason(self, cfg):
+        """平台策略跳过原因。"""
+        return unavailable_reason(cfg)
+
+    def run_target(self, cfg, target_name, report, use_hooks):
+        """构建并运行单个 UBSan target。"""
+        return _run_ubsan_target(cfg, target_name, report, use_hooks)
+
+    def single_result(self, cfg, report, target, result, details, bad):
+        """单 target：把运行日志写成汇总报告。"""
+        ensure_dir(report.parent)
+        report.write_text("# UBSan\n\n" + details + "\n", encoding="utf-8")
+        return CheckResult(
+            "ubsan", report, result.returncode == 0 and not bad,
+            "退出码={0}，目标={1}，检查={2}".format(
+                result.returncode,
+                display_path(target, cfg.project.root),
+                ",".join(cfg.ubsan.checks)))
+
+    def multi_summary(self, cfg, targets, failed, text):
+        """多 target：目标数/失败数/启用的检查项。"""
+        return "目标数={0}，失败={1}，检查={2}".format(
+            len(targets), len(failed), ",".join(cfg.ubsan.checks))
+
+
 def run_ubsan(cfg: Config) -> CheckResult:
     """构建并运行 UBSan 版本，生成 txt 报告。
 
@@ -129,43 +171,4 @@ def run_ubsan(cfg: Config) -> CheckResult:
         CheckResult: 检查结果；构建失败、退出码非 0 或日志含 UBSan 诊断时
         判红；Windows 上标记为 skipped。
     """
-    report = cfg.ubsan.report
-    reason = unavailable_reason(cfg)
-    if reason is not None:
-        # 平台不支持要先于目标/构建判断：Windows 上不应该先报"没有配置
-        # target"，更不应该白跑一次构建。
-        return skipped_result(report, "ubsan", "UBSan", reason)
-    try:
-        targets = target_names(cfg, cfg.ubsan)
-    except BuildError as exc:
-        return error_result(report, "ubsan", "UBSan", str(exc))
-
-    if len(targets) == 1:
-        try:
-            result, target, details, bad = _run_ubsan_target(
-                cfg, targets[0], report, True)
-        except BuildError as exc:
-            return error_result(report, "ubsan", "UBSan", str(exc))
-        ensure_dir(report.parent)
-        report.write_text("# UBSan\n\n" + details + "\n", encoding="utf-8")
-        return CheckResult(
-            "ubsan", report, result.returncode == 0 and not bad,
-            "退出码={0}，目标={1}，检查={2}".format(
-                result.returncode,
-                display_path(target, cfg.project.root),
-                ",".join(cfg.ubsan.checks)))
-
-    def _runner(target_name: str,
-                target_report: Path) -> tuple[CommandResult, Path, str, bool]:
-        """运行一个 target；失败信息由分节汇总。"""
-        return _run_ubsan_target(cfg, target_name, target_report, False)
-
-    sections, failed = collect_target_sections(
-        targets, report, _runner, "（未找到 UBSan 运行日志）")
-    text = merge_sections("UBSan", sections)
-    ensure_dir(report.parent)
-    report.write_text(text, encoding="utf-8")
-    return CheckResult(
-        "ubsan", report, not failed,
-        "目标数={0}，失败={1}，检查={2}".format(
-            len(targets), len(failed), ",".join(cfg.ubsan.checks)))
+    return _UbsanCheck().run(cfg)

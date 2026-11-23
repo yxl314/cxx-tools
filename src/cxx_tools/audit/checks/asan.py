@@ -7,12 +7,13 @@ import os
 from pathlib import Path
 
 from ...common import host
-from ..build import Builder, target_names
+from ..build import Builder
+from .runtime import RuntimeCheck
 from ..config import Config
 from ..errors import BuildError
 from ...common.paths import display_path, ensure_dir
 from ...common.process import CommandResult
-from ..report import error_result, merge_sections, skipped_result
+from ..report import skipped_result
 from ..types import CheckResult
 from .lifecycle import (collect_target_sections, resolve_command, run_env,
                         run_program)
@@ -167,6 +168,48 @@ def _run_asan_target(cfg: Config, target_name: str, report: Path,
     return result, target, details, bad
 
 
+class _AsanCheck(RuntimeCheck):
+    """AddressSanitizer 运行型检查。"""
+
+    key = "asan"
+    title = "ASan"
+    label = "ASan"
+    empty_section_text = "（无 ASan 报告）"
+
+    def report_path(self, cfg):
+        """返回 ASan 报告路径。"""
+        return cfg.asan.report
+
+    def section(self, cfg):
+        """返回 ASan 配置段。"""
+        return cfg.asan
+
+    def unavailable_reason(self, cfg):
+        """平台策略跳过原因。"""
+        return unavailable_reason(cfg)
+
+    def run_target(self, cfg, target_name, report, use_hooks):
+        """构建并运行单个 ASan target。"""
+        return _run_asan_target(cfg, target_name, report, use_hooks)
+
+    def single_result(self, cfg, report, target, result, details, bad):
+        """单 target：报告由 _collect_asan 写出，摘要说明环境阻塞。"""
+        env_blocked = "AddressSanitizer: CHECK failed" in details
+        summary = "退出码={0}，目标={1}".format(
+            result.returncode, display_path(target, cfg.project.root))
+        if env_blocked:
+            summary += "，ASan 运行期被环境阻塞"
+        return CheckResult(
+            "asan", report, result.returncode == 0 and not bad, summary)
+
+    def multi_summary(self, cfg, targets, failed, text):
+        """多 target：目标数/失败数，并说明环境阻塞。"""
+        summary = "目标数={0}，失败={1}".format(len(targets), len(failed))
+        if "AddressSanitizer: CHECK failed" in text:
+            summary += "，ASan 运行期被环境阻塞"
+        return summary
+
+
 def run_asan(cfg: Config) -> CheckResult:
     """构建并运行 ASan 版本，生成 txt 报告。
 
@@ -176,43 +219,4 @@ def run_asan(cfg: Config) -> CheckResult:
     Returns:
         CheckResult: 检查结果；构建、退出码或 ASan/LSan 诊断失败时判红。
     """
-    report = cfg.asan.report
-    reason = unavailable_reason(cfg)
-    if reason is not None:
-        # 平台不支持要先于目标/构建判断：Windows 上不应该先报"没有配置
-        # target"，更不应该白跑一次构建。
-        return skipped_result(report, "asan", "ASan", reason)
-    try:
-        targets = target_names(cfg, cfg.asan)
-    except BuildError as exc:
-        return error_result(report, "asan", "ASan", str(exc))
-
-    if len(targets) == 1:
-        try:
-            result, target, details, bad = _run_asan_target(
-                cfg, targets[0], report, True)
-        except BuildError as exc:
-            return error_result(report, "asan", "ASan", str(exc))
-        env_blocked = "AddressSanitizer: CHECK failed" in details
-        summary = "退出码={0}，目标={1}".format(
-            result.returncode, display_path(target, cfg.project.root))
-        if env_blocked:
-            summary += "，ASan 运行期被环境阻塞"
-        return CheckResult(
-            "asan", report, result.returncode == 0 and not bad, summary)
-
-    def _runner(target_name: str,
-                target_report: Path) -> tuple[CommandResult, Path, str, bool]:
-        """运行一个 target；失败信息由分节汇总。"""
-        return _run_asan_target(cfg, target_name, target_report, False)
-
-    sections, failed = collect_target_sections(
-        targets, report, _runner, "（无 ASan 报告）")
-    text = merge_sections("ASan", sections)
-    ensure_dir(report.parent)
-    report.write_text(text, encoding="utf-8")
-    env_blocked = "AddressSanitizer: CHECK failed" in text
-    summary = "目标数={0}，失败={1}".format(len(targets), len(failed))
-    if env_blocked:
-        summary += "，ASan 运行期被环境阻塞"
-    return CheckResult("asan", report, not failed, summary)
+    return _AsanCheck().run(cfg)
