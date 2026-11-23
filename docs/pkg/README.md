@@ -80,7 +80,3 @@ cxx-pkg --list                     # 构建 staging 并打印 manifest，不写�
 - 配置键、构建与打包行为：[usage.md](usage.md)
 - Windows 行为与限制：[windows.md](windows.md)
 - 配置示例（CMake/qmake/Qt/交叉编译/Windows）：[examples/](../../examples/pkg/)
-
-## 许可证
-
-[MIT](../../LICENSE)（Copyright (c) 2026 yxl）。

@@ -76,7 +76,3 @@ cxx-audit -c audit.toml build --kind asan   # 只构建
 - [配置与使用](usage.md)
 - [Windows 支持](windows.md)
 - [配置示例](../../examples/audit/)
-
-## 许可证
-
-MIT，见 [LICENSE](../../LICENSE)。

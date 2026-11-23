@@ -47,7 +47,3 @@ cxx-standardize --apply          # 应用暂存结果
 - [使用参考](standardize.md)
 - [Windows 支持](windows.md)
 - [配置示例](../../examples/standardize/)
-
-## 许可证
-
-MIT，见 [LICENSE](../../LICENSE)。

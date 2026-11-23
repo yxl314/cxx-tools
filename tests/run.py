@@ -4,8 +4,8 @@
 
 规范要求 CI 不能只看退出码：这里显式打印 tests/failures/errors/skipped/
 blocked。``BLOCKED``（环境缺必需工具）单独计数并不算通过：只有真实
-failure/error 返回 1，仅剩 blocked 返回 3（与 ``tools/quality.py`` 的
-BLOCKED 约定一致），便于 CI 区分"环境不具备"和"代码坏了"。
+failure/error 返回 1，仅剩 blocked 返回 3，便于 CI 区分"环境不具备"和
+"代码坏了"。
 """
 
 import os

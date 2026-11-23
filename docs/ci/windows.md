@@ -4,7 +4,6 @@
 
 - 原生 CPython 3.8+，不需要 POSIX shell。
 - 项目所需的 CMake 或 qmake、编译器、make。
-- `check.sh` 是 POSIX 薄壳；Windows 直接运行 `python check.py ...`。
 
 ## 工具查找
 
@@ -26,7 +25,6 @@
 - 标准输出/错误重定向时切到 UTF-8（errors=replace）。
 - 超时的 hooks/扩展脚本以独立进程组启动，用 `taskkill /T /F` 清理进程树。
 - 子进程输出按 UTF-8 逐行解码，失败时回退系统编码；日志行尾统一为 LF。
-- `check.py` 可在 Windows 原生 Python 下运行。
 
 ## 限制
 
