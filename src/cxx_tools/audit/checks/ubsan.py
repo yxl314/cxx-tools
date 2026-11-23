@@ -9,13 +9,10 @@ from ...common import host
 from ..build import Builder
 from .runtime import RuntimeCheck
 from ..config.model import Config
-from ..errors import BuildError
 from ...common.paths import display_path, ensure_dir
 from ...common.process import CommandResult
-from ..report import skipped_result
 from ..types import CheckResult
-from .lifecycle import (collect_target_sections, resolve_command, run_env,
-                        run_program)
+from .lifecycle import resolve_command, run_env, run_program
 
 
 # UBSan 没有独立的"工具"；它由编译器插桩，构建和链接都必须带同一组

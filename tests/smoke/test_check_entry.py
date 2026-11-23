@@ -70,7 +70,7 @@ class TestCheckEntry(unittest.TestCase):
                 ["ci", "--root", tmp,
                  "--cxx-tools", os.path.join(tmp, "nope")], tmp)
         self.assertEqual(code, 2)
-        self.assertIn("cannot find cxx_tools", stderr)
+        self.assertIn("not a checkout", stderr)
 
     def test_root_must_be_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -134,7 +134,7 @@ class TestCheckEntry(unittest.TestCase):
 
     def test_stage_commands_passes_configs_and_extra_args(self):
         commands = dict(check_entry.stage_commands(
-            "all", "/cxx/ci", "/proj", 2,
+            "all", "/proj", 2,
             ci_config="/proj/tools/ci.toml",
             style_config="/proj/tools/standardize.toml",
             extra_args=["--jobs", "8"]))

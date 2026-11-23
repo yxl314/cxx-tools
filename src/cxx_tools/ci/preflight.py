@@ -7,7 +7,6 @@ dry-run 问每个阶段"将要执行什么"。阶段自己回答，这里只消�
 
 from ..common.preflight import require_tool
 from .command import display_path
-from ..common.errors import ConfigError
 from .stages.registry import STAGES, select
 
 

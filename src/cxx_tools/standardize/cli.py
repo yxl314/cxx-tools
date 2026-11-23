@@ -122,11 +122,15 @@ def _configure_tools(cfg):
     """检查有效工具和配置文件。
 
     Args:
-        cfg (dict): 完整配置。闭包可能把 ``tidy``/``format`` 置为 False。
+        cfg (dict): 完整配置（只读；不会就地修改调用方的 dict）。
+
+    Returns:
+        dict: 按工具可用性调整过 ``format``/``tidy`` 的新配置。
 
     Raises:
         StandardizeError: 三项都关闭、缺少对应的项目配置，或工具不可用。
     """
+    cfg = dict(cfg)
     has_extensions = bool(cfg.get("extensions"))
     if not cfg["format"] and not cfg["tidy"] and not has_extensions:
         raise StandardizeError("format and tidy are both disabled; nothing to do")
@@ -159,7 +163,7 @@ def _configure_tools(cfg):
         if len(candidates) > 1:
             print("[cxx-standardize] clang-tidy: using {0} (candidates: {1})"
                   .format(cfg["clang_tidy_path"], ", ".join(candidates)))
-
+    return cfg
 
 def _run_command_extensions(cfg, mode, cwd=None):
     """按配置顺序执行外部命令扩展。
@@ -301,7 +305,7 @@ def run(cfg, check=False):
         int: 0 无改动且全部成功；1 发现改动或扩展检查失败；2 有文件
         处理失败或扩展脚本执行错误。
     """
-    _configure_tools(cfg)
+    cfg = _configure_tools(cfg)
     staging.clear_stage(cfg)
     files = []
     builtin_changed = False
@@ -498,5 +502,5 @@ def main(argv=None):
         return run(cfg, args.check)
     except (StandardizeError, OSError) as exc:
         # 配置/工具错误和文件系统错误都以统一前缀收尾，不打印 traceback。
-        print("[cxx-standardize] error: {0}".format(exc))
+        print("[cxx-standardize] error: {0}".format(exc), file=sys.stderr)
         return 2

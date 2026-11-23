@@ -21,12 +21,11 @@ from dataclasses import dataclass
 from datetime import datetime
 import json
 import re
-import shlex
 from pathlib import Path
 
 from .config.model import Config
 from .sources import TRANSLATION_UNIT_SUFFIXES, iter_sources
-from ..common import host
+from ..common.process import split_args
 
 # 单条数据库最多报多少个问题：坏数据库往往每条都坏，全部列出来会淹没终端。
 PROBLEM_LIMIT = 5
@@ -47,57 +46,6 @@ _CD_PREFIX = re.compile(
     r"^\(?\s*cd\s+(?:/d\s+)?(.+?)\s*(?:&&|;)\s*(.+?)\)?$")
 
 
-def _split_windows_command(command: str) -> list[str]:
-    """按 Windows 命令行规则拆分 ``command`` 字符串。
-
-    Windows 路径里的反斜杠是普通字符，不能用 POSIX 规则（反斜杠转义）拆分；
-    双引号内允许空格。典型形态：``cl /I C:\\Program Files\\Qt\\include a.cpp``
-    或 ``g++ -I"C:\\Program Files\\Qt\\include" a.cpp``。
-
-    Args:
-        command (str): 完整命令行。
-
-    Returns:
-        list[str]: 参数列表。
-    """
-    tokens: list[str] = []
-    current: list[str] = []
-    quoted = False
-    for char in command:
-        if char == '"':
-            quoted = not quoted
-        elif char.isspace() and not quoted:
-            if current:
-                tokens.append("".join(current))
-                current = []
-        else:
-            current.append(char)
-    if current:
-        tokens.append("".join(current))
-    return tokens
-
-
-def split_command(command: str) -> list[str]:
-    """把编译数据库条目的 ``command`` 字符串拆成参数列表。
-
-    ``arguments`` 是首选字段；只有旧式数据库才只给 ``command``。``command``
-    里可能带引号包裹的、含空格的头文件路径（Windows 上尤其常见），直接
-    ``str.split()`` 会把它们拆坏，导致校验误报目录不存在、PCH 清洗改坏命令。
-
-    Args:
-        command (str): 命令行字符串。
-
-    Returns:
-        list[str]: 参数列表。
-    """
-    if host.is_windows():
-        return _split_windows_command(command)
-    try:
-        return shlex.split(command, posix=True)
-    except ValueError:
-        return command.split()
-
-
 def entry_arguments(entry: dict) -> list[str] | None:
     """返回编译数据库条目的参数列表。
 
@@ -112,7 +60,7 @@ def entry_arguments(entry: dict) -> list[str] | None:
         return [str(item) for item in arguments]
     command = entry.get("command")
     if isinstance(command, str) and command.strip():
-        return split_command(command)
+        return split_args(command)
     return None
 
 
@@ -409,7 +357,7 @@ def _recipe_tokens(line: str) -> list[str] | None:
     # 与 compile_commands 的 command 字段一样，按平台选择分词规则：
     # POSIX 用 shlex（反斜杠转义、引号分组），Windows 按 cmd 语义保留反斜杠，
     # 否则 ``C:\proj\a.cpp`` 会被 shlex 吃掉反斜杠。
-    tokens = split_command(text)
+    tokens = split_args(text)
     return tokens or None
 
 

@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """tar.gz：整个 staging 打成归档。"""
 
-import os
 import tarfile
 
 from ...common.log import log

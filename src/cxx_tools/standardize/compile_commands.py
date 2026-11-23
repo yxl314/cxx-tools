@@ -4,10 +4,10 @@
 import json
 import os
 import re
-import shlex
 import shutil
 
 from cxx_tools.common.paths import is_absolute_path
+from cxx_tools.common.process import split_args
 
 from ..common import host
 from .discover import SOURCE_SUFFIXES
@@ -459,81 +459,6 @@ _MAKE_DIRECTORY_RE = re.compile(
 _COMMAND_SEPARATORS = frozenset(("&&", "||", ";", "|"))
 
 
-def _split_windows_command(line):
-    """按 Windows/MSYS 命令行规则拆分 make -n 打印的一行命令。
-
-    Windows 上 make（MinGW/MSYS2）打印的 recipe 常把含空格的路径用引号括
-    起来，引号也可能出现在 token 中间（``-I"C:/Program Files/Qt/include"``）。
-    ``shlex.split(posix=False)`` 只在引号位于 token 起始时才按分组处理，并
-    保留引号字符：``-I"C:/Program Files/..."`` 会被拆成两段，无空格的
-    ``-I"c:/Qt/include"`` 也会把引号带进 include 路径。
-
-    这里手工扫描：空白只有在引号外才是分隔符；引号可在 token 任意位置开始、
-    结束，引号本身不进入 token；反斜杠在 Windows 路径里是分隔符，原样保留
-    （双引号内的 ``\\"`` 与 ``\\\\`` 按 shell 规则还原）。引号不配对时
-    把剩余文本并进当前 token，不因个别坏行让整份数据库生成失败。
-
-    Args:
-        line (str): 一行命令。
-
-    Returns:
-        list[str]: 拆分后的 token。
-    """
-    tokens = []
-    current = []
-    quoted = False
-    quote = None
-    index = 0
-    length = len(line)
-    while index < length:
-        char = line[index]
-        if quote is not None:
-            if char == quote:
-                quote = None
-            elif (quote == '"' and char == "\\"
-                  and index + 1 < length and line[index + 1] in ('"', "\\")):
-                current.append(line[index + 1])
-                index += 1
-            else:
-                current.append(char)
-        elif char in " \t":
-            if current or quoted:
-                tokens.append("".join(current))
-                current = []
-                quoted = False
-        elif char in "\"'":
-            quote = char
-            quoted = True
-        else:
-            current.append(char)
-        index += 1
-    if current or quoted:
-        tokens.append("".join(current))
-    return tokens
-
-
-def _split_shell_command(line):
-    """按 shell 规则拆分 make -n 打印的一行命令。
-
-    POSIX 用 ``shlex.split``；Windows 用 :func:`_split_windows_command`：
-    MinGW/MSYS2 make 打印的路径可能带引号且反斜杠是路径分隔符，标准库的
-    POSIX 分词会吞反斜杠，``posix=False`` 又不在 token 中间识别引号。
-    POSIX 分词失败时退回空白分词，避免个别引号不配对让整份数据库生成失败。
-
-    Args:
-        line (str): 一行命令。
-
-    Returns:
-        list[str]: 拆分后的 token。
-    """
-    if host.is_windows():
-        return _split_windows_command(line)
-    try:
-        return shlex.split(line, posix=True)
-    except ValueError:
-        return line.split()
-
-
 def _looks_like_source_file(token):
     """判断 token 是否像 C/C++ 源文件参数。
 
@@ -644,7 +569,7 @@ def parse_make_dry_run(output, directory):
             continue
         segment = []
         line_directory = directories[-1]
-        for token in _split_shell_command(line):
+        for token in split_args(line):
             if token in _COMMAND_SEPARATORS:
                 line_directory = apply_cd(segment, line_directory)
                 add(segment, line_directory)
@@ -775,7 +700,7 @@ def _database_compiler(compile_dir):
         # 编译器可能带引号（路径含空格，如 "C:/Program Files/.../cl.exe"）：
         # 按平台命令行规则分词，否则引号会让 cl 被误判成未知编译器而错误
         # 追加 GNU target。
-        parts = _split_shell_command(entry["command"])
+        parts = split_args(entry["command"])
         compiler = parts[0] if parts else ""
     else:
         compiler = ""

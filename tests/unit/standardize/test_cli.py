@@ -120,7 +120,8 @@ class TestCli(unittest.TestCase):
             'clang_format = "{0}"\n'.format(formatter.config_path),
             encoding="utf-8")
         out = io_module.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
             code = cli.main(["-c", str(config_path), "--root", str(self.root)])
         self.assertEqual(code, 2)
         self.assertIn("invalid .clang-format", out.getvalue())
@@ -224,7 +225,8 @@ class TestCli(unittest.TestCase):
         config_path = self._write_tidy_config(
             tidy, '["cxx-ci-missing-a", "cxx-ci-missing-b"]')
         out = io_module.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
             code = cli.main(["-c", str(config_path), "--root", str(self.root)])
         self.assertEqual(code, 2)
         self.assertIn("checked candidates: cxx-ci-missing-a, cxx-ci-missing-b",

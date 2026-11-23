@@ -6,7 +6,6 @@
 应该只有一份。参数文案（默认值、说明）仍由各工具传入，保证帮助输出不变。
 """
 
-import argparse
 import sys
 
 from . import host

@@ -164,13 +164,12 @@ def _is_cxx_tools(path):
             and os.path.isfile(os.path.join(path, STYLE_ENTRY)))
 
 
-def stage_commands(stage, cxx_tools, root, jobs, ci_config=None,
+def stage_commands(stage, root, jobs, ci_config=None,
                    style_config=None, extra_args=None):
     """返回阶段对应的 ``(名字, 命令)`` 列表。
 
     Args:
         stage (str): ``all``、``ci`` 或 ``style``。
-        cxx_tools (str): cxx_tools 仓库根目录。
         root (str): 项目根目录。
         jobs (int): 并行度。
         ci_config (str | None): 传给 cxx-ci 的配置文件路径。
@@ -238,6 +237,18 @@ def _resolve_config(value, root, label):
     return path
 
 
+def _stage_prefix(name):
+    """返回阶段日志前缀：style 阶段实际调用 cxx-standardize。
+
+    Args:
+        name (str): 阶段名 ``ci`` 或 ``style``。
+
+    Returns:
+        str: 形如 ``[cxx-ci]`` / ``[cxx-standardize]`` 的前缀。
+    """
+    return "[cxx-standardize]" if name == "style" else "[cxx-ci]"
+
+
 def run_stage(name, command, root, env=None):
     """运行一个阶段并把结果打到控制台。
 
@@ -253,18 +264,20 @@ def run_stage(name, command, root, env=None):
     Returns:
         int: 子进程退出码；被信号/控制台中断杀死时返回 ``EXIT_INTERRUPTED``。
     """
-    print("[cxx-ci] {0}".format(" ".join(command)))
+    print("{0} {1}".format(_stage_prefix(name), " ".join(command)))
     sys.stdout.flush()
     code = subprocess.call(command, cwd=root, env=env)
     if code == 0:
-        print("[cxx-ci] {0}: ok".format(name))
+        print("{0} {1}: ok".format(_stage_prefix(name), name))
         return code
     if code < 0 or code == WINDOWS_CONTROL_C_EXIT:
         # 子进程被信号/控制台中断杀死：按"用户中断"语义处理，不能把
         # "没跑完"误报成普通阶段失败。
-        print("[cxx-ci] {0}: interrupted (code={1})".format(name, code))
+        print("{0} {1}: interrupted (code={2})".format(
+            _stage_prefix(name), name, code))
         return EXIT_INTERRUPTED
-    print("[cxx-ci] {0}: FAILED (rc={1})".format(name, code))
+    print("{0} {1}: FAILED (rc={2})".format(
+        _stage_prefix(name), name, code))
     return code
 
 
@@ -319,9 +332,16 @@ def main(argv=None):
     script_dir = os.path.dirname(os.path.abspath(__file__))
     cxx_tools = find_cxx_tools(args.cxx_tools, root, script_dir)
     if cxx_tools is None:
-        sys.stderr.write(
-            "[cxx-ci] error: cannot find cxx_tools checkout; use --cxx-tools or "
-            "CXX_TOOLS_HOME\n")
+        explicit = args.cxx_tools or os.environ.get("CXX_TOOLS_HOME")
+        if explicit:
+            sys.stderr.write(
+                "[cxx-ci] error: explicit cxx_tools path is not a checkout "
+                "(expected {0} and {1}): {2}\n".format(
+                    CI_ENTRY, STYLE_ENTRY, explicit))
+        else:
+            sys.stderr.write(
+                "[cxx-ci] error: cannot find cxx_tools checkout; use "
+                "--cxx-tools or CXX_TOOLS_HOME\n")
         return 2
     jobs = args.jobs if args.jobs > 0 else _default_jobs(cxx_tools)
     print("[cxx-ci] project root: {0}".format(root))
@@ -333,8 +353,7 @@ def main(argv=None):
     env["PYTHONPATH"] = src if not old else src + os.pathsep + old
     status = 0
     for name, command in stage_commands(
-            args.stage, cxx_tools, root, jobs, ci_config, style_config,
-            extra_args):
+            args.stage, root, jobs, ci_config, style_config, extra_args):
         code = run_stage(name, command, root, env)
         if code == EXIT_INTERRUPTED:
             return EXIT_INTERRUPTED

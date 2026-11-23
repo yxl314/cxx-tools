@@ -79,21 +79,6 @@ def which(name: str) -> str | None:
     return shutil.which(name)
 
 
-def _is_utf8_codec(encoding: str) -> bool:
-    """判断编码名是否等价于 UTF-8（含 ``cp65001``、``UTF-8`` 等别名）。
-
-    Args:
-        encoding (str): 编码名。
-
-    Returns:
-        bool: 与 UTF-8 等价时返回 True；编码名非法时返回 False。
-    """
-    try:
-        return codecs.lookup(encoding).name == "utf-8"
-    except (LookupError, TypeError):
-        return False
-
-
 def _normalize_newlines(text: str) -> str:
     """恢复 subprocess ``text=True`` 时的通用换行归一化。
 

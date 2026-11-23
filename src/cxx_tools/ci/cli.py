@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import sys
 import time
 
 from ..common import host
@@ -109,7 +110,7 @@ def main(argv=None):
         # 预检只问选中且不会被跳过的阶段，不会比实际执行更严。
         check_config(cfg, selected)
     except ConfigError as exc:
-        print('[cxx-ci] error: {0}'.format(exc))
+        print('[cxx-ci] error: {0}'.format(exc), file=sys.stderr)
         return 2
 
     if args.check_config:
@@ -132,8 +133,11 @@ def main(argv=None):
 
     for stage in STAGES:
         name = stage.name
-        if name not in selected or failed:
+        if name not in selected:
             results.append((name, "skipped", 0.0))
+            continue
+        if failed:
+            results.append((name, "skipped (previous stage failed)", 0.0))
             continue
         reason = stage.skip_reason(cfg)
         if reason is not None:
@@ -146,7 +150,7 @@ def main(argv=None):
             # 运行期失败：配置没错，是按它跑起来错了。退出码落在"构建/测试
             # 失败"那一档，免得 CI 把"构建没产出测试程序"当成配置问题去改配置。
             elapsed = time.monotonic() - start
-            print('[{0}] error: {1}'.format(name, exc))
+            print('[{0}] error: {1}'.format(name, exc), file=sys.stderr)
             results.append((name, "ERROR", elapsed))
             failed = True
             continue

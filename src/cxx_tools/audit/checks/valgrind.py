@@ -10,13 +10,11 @@ from ...common import host
 from ..build import Builder
 from .runtime import RuntimeCheck
 from ..config.model import Config
-from ..errors import BuildError
-from ...common.paths import display_path, ensure_dir
+from ...common.paths import display_path
 from ...common.process import EXIT_COMMAND_MISSING, CommandResult, which
 from ..report import skipped_result
 from ..types import CheckResult
-from .lifecycle import (collect_target_sections, resolve_command, run_env,
-                        run_program)
+from .lifecycle import resolve_command, run_env, run_program
 
 
 def unavailable_reason(cfg: Config) -> str | None:

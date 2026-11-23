@@ -7,11 +7,9 @@ import argparse
 import dataclasses
 from pathlib import Path
 import sys
-from ..common.exit_codes import EXIT_INTERRUPTED
-
 from ..common.cli import (add_config_argument, add_jobs_argument,
                           add_mode_arguments, add_version_argument,
-                          validate_jobs)
+                          run_main, validate_jobs)
 from .build import Builder, target_names
 from .errors import BuildError
 from ..common.errors import ConfigError
@@ -155,14 +153,14 @@ def cmd_all(cfg) -> int:
     return 1 if failed else 0
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """构造 argparse 命令行解析器。
+def _global_parser() -> argparse.ArgumentParser:
+    """构造可重复挂载的全局参数解析器（不注册 help）。
 
     Returns:
-        argparse.ArgumentParser: 已注册全局参数与全部子命令的解析器。
+        argparse.ArgumentParser: 含 ``-c/--jobs/--clang-tidy`` 与模式开关的
+        parent parser；顶层与各子命令共用，保证全局参数写在子命令前后都成立。
     """
-    parser = argparse.ArgumentParser(
-        prog="cxx-audit", description="C++/Qt audit helper")
+    parser = argparse.ArgumentParser(add_help=False)
     add_config_argument(parser, "audit.toml",
                         "TOML config (default: audit.toml)")
     add_jobs_argument(parser, None,
@@ -176,12 +174,35 @@ def build_parser() -> argparse.ArgumentParser:
         parser, "validate configuration without building",
         "validate configuration and print the plan without building",
         exclusive=True)
+    return parser
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """构造 argparse 命令行解析器。
+
+    全局参数通过 parent parser 同时注册在顶层与每个子命令上，因此
+    ``cxx-audit -c x.toml tidy`` 与 ``cxx-audit tidy -c x.toml`` 等价；
+    子命令解析器不覆盖顶层已给出的值（argparse 默认值不会覆盖已有属性）。
+
+    Returns:
+        argparse.ArgumentParser: 已注册全局参数与全部子命令的解析器。
+    """
+    common = _global_parser()
+    # 子命令用同一组参数但默认值设为 SUPPRESS：否则 argparse 会在子命令解析
+    # 阶段重新写入默认值，把写在子命令之前的 -c/--jobs 覆盖掉。
+    sub_options = _global_parser()
+    for action in sub_options._actions:
+        action.default = argparse.SUPPRESS
+    parser = argparse.ArgumentParser(
+        prog="cxx-audit", description="C++/Qt audit helper",
+        parents=[common])
     add_version_argument(parser, "cxx-audit", __version__)
     sub = parser.add_subparsers(dest="command", required=False)
     for spec in CHECKS:
-        sub.add_parser(spec.name, help=f"{spec.name} checks")
-    sub.add_parser("all", help="run all enabled checks")
-    p = sub.add_parser("build", help="build only")
+        sub.add_parser(spec.name, parents=[sub_options],
+                       help=f"{spec.name} checks")
+    sub.add_parser("all", parents=[sub_options], help="run all enabled checks")
+    p = sub.add_parser("build", parents=[sub_options], help="build only")
     p.add_argument("--kind", choices=["asan", "ubsan", "debug"],
                    required=True)
     return parser
@@ -190,9 +211,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """命令行入口，返回进程退出码。
 
-    Ctrl-C 统一在这里收口：打印一行干净提示并返回 130，不把 traceback 抛给
-    用户。``python -m cxx_tools.audit`` 与安装后的 ``cxx-audit`` 都走这个函数，
-    两个入口的中断行为一致。
+    入口层契约（Windows stdio 与 Ctrl-C → 130）统一由
+    :func:`cxx_tools.common.cli.run_main` 收口，与另外三个工具一致。
+    ``python -m cxx_tools.audit`` 与安装后的 ``cxx-audit`` 都走这个函数。
 
     Args:
         argv (list[str] | None): 参数列表；None 表示使用进程参数。
@@ -200,11 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         int: 0 通过，1 检查失败，2 配置/构建/用法错误，130 用户中断。
     """
-    try:
-        return _run(argv)
-    except KeyboardInterrupt:
-        sys.stdout.write("\n[cxx-audit] interrupted\n")
-        return EXIT_INTERRUPTED
+    return run_main(_run, argv, "[cxx-audit]")
 
 
 def _run(argv: list[str] | None = None) -> int:

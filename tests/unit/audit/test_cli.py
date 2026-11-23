@@ -160,6 +160,15 @@ class TestCli(unittest.TestCase):
         self.assertEqual(
             parser.parse_args(["build", "--kind", "ubsan"]).kind, "ubsan")
 
+    def test_global_options_may_follow_subcommand(self):
+        """-c/--jobs 写在子命令之后也能生效（parent parser 复用声明）。"""
+        parser = build_parser()
+        before = parser.parse_args(["-c", "x.toml", "--jobs", "2", "all"])
+        after = parser.parse_args(["all", "-c", "x.toml", "--jobs", "2"])
+        self.assertEqual("x.toml", before.config)
+        self.assertEqual("x.toml", after.config)
+        self.assertEqual(2, after.jobs)
+
     def test_cmd_build_asan_success_returns_0(self):
         with temp_project() as root:
             cfg = load_config_text(root, BUILD_OK)

@@ -350,7 +350,7 @@ class TestRecipeTokenizationPlatform(unittest.TestCase):
     """make -n recipe 分词按平台规则（bug-hunt task-18，Windows 反斜杠吃字符）。"""
 
     def test_windows_backslash_paths_are_preserved(self):
-        with mock.patch("cxx_tools.audit.compile_db.host.is_windows",
+        with mock.patch("cxx_tools.common.host.is_windows",
                         return_value=True):
             tokens = _recipe_tokens(
                 r"g++ -c -o obj\main.o -I C:\Qt\include C:\proj\src\main.cpp")
@@ -359,7 +359,7 @@ class TestRecipeTokenizationPlatform(unittest.TestCase):
             r"C:\proj\src\main.cpp"])
 
     def test_windows_quoted_paths_with_spaces(self):
-        with mock.patch("cxx_tools.audit.compile_db.host.is_windows",
+        with mock.patch("cxx_tools.common.host.is_windows",
                         return_value=True):
             tokens = _recipe_tokens(
                 'g++ -c -I"C:\\Program Files\\Qt" "C:\\src dir\\a.cpp"')
@@ -367,7 +367,7 @@ class TestRecipeTokenizationPlatform(unittest.TestCase):
         self.assertIn(r"C:\src dir\a.cpp", tokens)
 
     def test_posix_recipe_still_uses_shell_escaping(self):
-        with mock.patch("cxx_tools.audit.compile_db.host.is_windows",
+        with mock.patch("cxx_tools.common.host.is_windows",
                         return_value=False):
             tokens = _recipe_tokens(r"g++ -c -I/path\ with\ space a.cpp")
         self.assertIn("-I/path with space", tokens)
@@ -432,7 +432,7 @@ class TestCommandFormQuoting(unittest.TestCase):
 
     def test_windows_command_backslashes_are_preserved(self):
         from unittest import mock
-        with mock.patch("cxx_tools.audit.compile_db.host.is_windows",
+        with mock.patch("cxx_tools.common.host.is_windows",
                         return_value=True):
             arguments = entry_arguments({
                 "command": 'cl /I C:\\Program Files\\Qt\\include a.cpp',

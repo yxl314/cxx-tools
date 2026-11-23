@@ -12,12 +12,12 @@ API 不因 CLI 需要而扩大。
 import argparse
 
 from ..common.cli import (add_config_argument, add_jobs_argument,
-                          add_version_argument, validate_jobs)
-from ..common.exit_codes import EXIT_INTERRUPTED
+                          add_version_argument, run_main, validate_jobs)
 
 from . import Config, ConfigError, Packager, PackError, __version__
 from .core import DEFAULT_JOBS
-from ..common.log import close_log_file, emit, error, set_log_file
+from ..common.log import (close_log_file, configure as _configure_log,
+                          emit, error, set_log_file)
 
 # 进程被 Ctrl-C 中断时的退出码（POSIX 惯例：128 + SIGINT）。
 __all__ = ["main"]
@@ -60,8 +60,8 @@ def _build_parser():
     return parser
 
 
-def main(argv=None):
-    """运行命令行入口。
+def _main(argv=None):
+    """执行一次命令行调用（不含入口层收口）。
 
     Args:
         argv (list[str]): 可选的参数列表；默认使用进程参数。
@@ -70,6 +70,7 @@ def main(argv=None):
         int: 成功返回 0，打包失败返回 1，配置或用法错误返回 2，用户中断
             返回 130。
     """
+    _configure_log("[cxx-pkg]")
     parser = _build_parser()
     args = parser.parse_args(argv)
     validate_jobs(parser, args.jobs)
@@ -100,11 +101,6 @@ def main(argv=None):
     except PackError as exc:
         error(str(exc))
         return 1
-    except KeyboardInterrupt:
-        # 工作目录已由 Packager 的收尾逻辑按 --keep-work 处理；这里只给出
-        # 干净消息，不打印 traceback。
-        emit("\n[cxx-pkg] interrupted\n")
-        return EXIT_INTERRUPTED
     except OSError as exc:
         # 门面已把文件系统错误收敛为 PackError；这里只兜住输出流等边界错误，
         # 保证不打印 traceback。按运行期失败归类。
@@ -112,3 +108,19 @@ def main(argv=None):
         return 1
     finally:
         close_log_file()
+
+
+def main(argv=None):
+    """命令行入口，返回进程退出码。
+
+    入口层契约（Windows stdio 与 Ctrl-C → 130）统一由
+    :func:`cxx_tools.common.cli.run_main` 收口；工作目录由 Packager 的收尾
+    逻辑按 ``--keep-work`` 处理。
+
+    Args:
+        argv (list[str] | None): 参数列表；None 表示使用进程参数。
+
+    Returns:
+        int: 成功 0、打包失败 1、配置/用法错误 2、用户中断 130。
+    """
+    return run_main(_main, argv, "[cxx-pkg]")

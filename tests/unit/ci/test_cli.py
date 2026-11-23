@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """ci_tool/cli 的单元测试。"""
 
+import contextlib
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -32,6 +34,17 @@ class TestCli(unittest.TestCase):
     def test_main_missing_config_returns_config_error(self):
         code = cli.main(["-c", str(self.root / "missing.toml")])
         self.assertEqual(code, 2)
+
+    def test_config_error_is_written_to_stderr(self):
+        """错误信息只写 stderr：脚本按 stderr 判失败不会漏。"""
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = cli.main(["-c", str(self.root / "missing.toml")])
+        self.assertEqual(code, 2)
+        self.assertIn("[cxx-ci] error:", err.getvalue())
+        self.assertNotIn("error:", out.getvalue())
 
     def test_main_negative_jobs_is_usage_error(self):
         with self.assertRaises(SystemExit) as caught:
