@@ -1,0 +1,14 @@
+# 原生 qmake 项目
+[project]
+name = "myapp"
+version = "1.0.0"
+
+[build]
+system = "qmake"
+source = "."
+build_dir = "build"
+target = "myapp"
+
+[package]
+formats = ["tar.gz", "deb"]
+install_dir = "/opt/myapp"

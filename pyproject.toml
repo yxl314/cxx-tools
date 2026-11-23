@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cxx-tools"
+# 版本号单一事实源：运行时与打包都读 cxx_tools.__version__。
+dynamic = ["version"]
+description = "C++/Qt toolchain: audit, CI pipeline, code-style standardize, packaging"
+requires-python = ">=3.8"
+readme = "README.md"
+license = {text = "MIT"}
+
+[project.scripts]
+cxx-audit = "cxx_tools.audit.cli:main"
+cxx-ci = "cxx_tools.ci:main"
+cxx-standardize = "cxx_tools.standardize:main"
+cxx-pkg = "cxx_tools.pkg.cli:main"
+cxx-tools = "cxx_tools.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "cxx_tools.__version__"}

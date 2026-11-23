@@ -1,0 +1,21 @@
+# 工具是拷进项目里的源码树，不携带任何构建产物
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+
+# 仓库根的构建/打包产物
+# 注意：src/cxx_tools/pkg/build 是源码包，不能用无锚点的 build/ 忽略
+/build/
+/dist/
+/reports/
+
+# standardize 生成物
+.standardize/
+standardize.diff
+
+# 编辑器
+.idea/
+.vscode/
+*.swp

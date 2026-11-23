@@ -1,0 +1,40 @@
+# standardize 高级参考模板：列出全部可选字段；普通项目不需要这些。
+[standardize]
+# 可选：继承基础配置（相对本文件目录解析；子覆盖父，数组/extensions 整体覆盖）。
+# extends = "tools/standardize-base.toml"
+paths = ["src", "include"]
+exclude = ["third_party", "generated/**"]
+jobs = 4
+build_dir = "build/standardize"
+diff = "standardize.diff"
+stage_dir = ".standardize"
+clang_format = "clang-format"
+# 字符串=单个命令；数组=按序探测 PATH，第一个存在的生效。
+clang_tidy = "clang-tidy"
+# clang_tidy = ["clang-tidy-17", "clang-tidy"]
+# 配置集中放在工具目录时显式指定（相对项目根解析，配置了就必须存在）。
+# clang_format_config = "tools/clang-format.yaml"
+# clang_tidy_config = "tools/clang-tidy.yaml"
+cmake = "cmake"
+qmake = "qmake"
+# 自动生成 compile DB 时追加的参数；qmake_args 插在工程文件前面。
+# qmake_args = ["-after", "CONFIG-=precompile_header"]
+qmake_args = []
+cmake_args = []
+compiledb = "compiledb"
+bear = "bear"
+make = "make"
+project_file = ""
+auto_compile_commands = true
+tidy = true
+format = true
+# false 时 tidy 修正只进 diff/报告，不进入可应用暂存。
+# tidy_apply = false
+
+# 可选：有序扩展列表；内置扩展在前，外部命令扩展在后。
+# 行内表必须写在同一行（严格 TOML），不要跨行拆开。
+extensions = [
+  # "order_header_sections",
+  # { name = "align_comments", tab_width = 4 },
+  # { name = "project-extra", check = ["python3", "tools/format_extra.py", "--check"], apply = ["python3", "tools/format_extra.py", "--apply"], timeout_sec = 300 },
+]

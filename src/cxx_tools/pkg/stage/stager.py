@@ -1,0 +1,393 @@
+# -*- coding: utf-8 -*-
+"""安装暂存目录管理的内部实现，不属于公开 API。"""
+
+import os
+import shutil
+
+from .. import host
+from ..deps.elf import has_dynamic_section, is_elf
+from ..support.command import log, run, warn
+from ..support.fs import copy_file, find_executables, copy_tree, ensure_dir, remove_tree
+from ..errors import ConfigError, PackError
+
+_EXTRA_LABELS = ("files", "dirs")
+
+
+def _extra_source_path(config, source):
+    """把 ``源:目标`` 里的源解析为绝对路径。
+
+    Args:
+        config (Config): 项目配置。
+        source (str): 源路径；相对路径按配置文件所在目录解析。
+
+    Returns:
+        str: 绝对源路径。
+    """
+    if os.path.isabs(source):
+        return source
+    return os.path.join(config.base_dir, source)
+
+
+def _split_extra_item(item, source_exists):
+    """把 ``源:目标`` 文本拆成 ``(源, 目标)``。
+
+    Windows 的绝对源路径带盘符冒号（``C:``），目标路径不含盘符，因此从最后
+    一个冒号拆分。POSIX 的文件名允许冒号：从右往左尝试每个冒号，选第一个
+    "源路径存在"的切分点；都不存在时退回第一个冒号，让调用方照旧报出
+    "源不存在"的配置错误。
+
+    Args:
+        item (str): ``源:目标`` 形式的配置值。
+        source_exists (callable): ``源文本 -> bool``，用于判断候选源是否存在。
+
+    Returns:
+        tuple[str, str]: ``(源文本, 目标文本)``；不含冒号时调用方提前报错。
+    """
+    if host.is_windows():
+        return item.rsplit(":", 1)
+    index = item.rfind(":")
+    while index >= 0:
+        source = item[:index]
+        if source and source_exists(source):
+            return source, item[index + 1:]
+        index = item.rfind(":", 0, index)
+    return item.split(":", 1)
+
+
+def _parse_extra_item(config, item, label):
+    """解析一条 ``源:目标`` 额外文件/目录配置。
+
+    Args:
+        config (Config): 项目配置。
+        item (str): ``源:目标`` 形式的配置值。
+        label (str): 出错时使用的配置项名称。
+
+    Returns:
+        tuple[str, str]: 源绝对路径和目标路径（后者仍是安装路径）。
+
+    Raises:
+        ConfigError: 缺少冒号、源文件不存在、目标为空，或目标含 ``..``
+            而逃出 staging 根目录。
+    """
+    if ":" not in item:
+        raise ConfigError("%s must be src:dest: %s" % (label, item))
+    source, destination = _split_extra_item(
+        item, lambda value: os.path.exists(_extra_source_path(config, value)))
+    if host.is_windows():
+        # 目标里的反斜杠统一成 / 便于校验。
+        destination = destination.replace("\\", "/")
+    parts = [part for part in destination.split("/")
+             if part not in ("", ".")]
+    if not parts:
+        raise ConfigError("%s destination must not be empty: %s" % (
+            label, item))
+    if ".." in parts:
+        raise ConfigError("%s destination escapes staging root: %s" % (
+            label, destination))
+    source_path = _extra_source_path(config, source)
+    if not os.path.exists(source_path):
+        raise ConfigError("%s source not found: %s" % (label, source_path))
+    return source_path, destination
+
+
+def validate_extra(config):
+    """校验 ``package.files`` / ``package.dirs`` 的源路径。
+
+    预检与真正复制共用同一份解析规则，不会出现预检放行、复制时才报错。
+
+    Args:
+        config (Config): 项目配置。
+
+    Raises:
+        ConfigError: 配置格式错误或源文件不存在。
+    """
+    for name in _EXTRA_LABELS:
+        label = "package." + name
+        for item in config.get_list("package", name):
+            _parse_extra_item(config, item, label)
+
+
+class Stager(object):
+    """管理 ``<out>/.cxx_tools.pkg-work/stage`` 下的安装目录树。
+
+    Args:
+        root (str): staging 根目录。
+        install_dir (str): 应用在目标系统中的安装目录。
+    """
+
+    def __init__(self, root, install_dir):
+        """初始化暂存目录管理器。
+
+        Args:
+            root (str): staging 根目录。
+            install_dir (str): 应用安装目录。
+
+        Raises:
+            ConfigError: 安装目录解析后逃出 staging 根目录。
+        """
+        self.root = root
+        self.install_dir = install_dir
+        if host.is_windows() and install_dir in ("", ".", "./"):
+            # Windows 包是自包含目录：空 install_dir 表示 staging 根目录。
+            self.app_dir = root
+        else:
+            self.app_dir = os.path.join(root, install_dir.lstrip("/"))
+        # 兜底：无论 install_dir 怎么写，应用目录都必须落在 stage_root 之内。
+        # 上一层的配置校验已经在源头拦住 ../，这里再核一次是为了防住"以后有人
+        # 从别的入口构造 Stager"——打出一个不含应用的空包是最难查的失败。
+        resolved_root = os.path.realpath(root)
+        resolved_app = os.path.realpath(self.app_dir)
+        if (resolved_app != resolved_root and
+                not resolved_app.startswith(resolved_root + os.sep)):
+            raise ConfigError(
+                "install_dir escapes the staging root: %s" % install_dir)
+        self.lib_dir = os.path.join(self.app_dir, "lib")
+        self.plugin_dir = os.path.join(self.app_dir, "plugins")
+        self.app_path = ""
+        # 安装目录之外的额外路径（[package] files/dirs 的目标）。rpm 的
+        # %files 也必须收录它们，否则 tar/deb 里有、rpm 里没有。
+        self.extra_paths = []
+
+    def prepare(self):
+        """在构建前清理并重建 staging 目录。"""
+        remove_tree(self.root)
+        ensure_dir(self.app_dir)
+
+    def _candidate_names(self, preferred_names):
+        """展开候选可执行文件名。
+
+        Windows 上目标名通常不带扩展名，而实际产物是 ``<target>.exe``；
+        这里统一补出两种写法，供直接候选与按名查找共用。
+
+        Args:
+            preferred_names (list[str]): 配置给出的候选名。
+
+        Returns:
+            list[str]: 去重后的候选文件名（含 Windows 的 .exe 形式）。
+        """
+        names = []
+        for name in preferred_names:
+            if not name:
+                continue
+            if name not in names:
+                names.append(name)
+            if host.is_windows() and not name.lower().endswith(".exe"):
+                suffixed = name + ".exe"
+                if suffixed not in names:
+                    names.append(suffixed)
+        return names
+
+    def locate_app(self, preferred_names):
+        """查找已安装的可执行文件并记录其路径。
+
+        安装规则可以把可执行文件放在 ``install_dir`` 内任意位置（例如 CMake 的
+        ``RUNTIME DESTINATION bin``），也可以放到 ``install_dir`` 之外（例如
+        qmake 的绝对 ``target.path = /usr/bin`` 或 ``/usr/local/bin``）。
+        前者按目录递归查找；后者没有固定目录可猜，按配置的目标名在整个 staging
+        中查找。
+
+        Args:
+            preferred_names (list[str]): 优先尝试的可执行文件名。
+
+        Returns:
+            str: 找到的可执行文件路径。
+
+        Raises:
+            PackError: 暂存目录中找不到可执行文件。
+        """
+        names = self._candidate_names(preferred_names)
+        candidates = []
+        for name in names:
+            candidates.extend([
+                os.path.join(self.app_dir, name),
+                os.path.join(self.app_dir, "bin", name),
+            ])
+        for candidate in candidates:
+            if os.path.isfile(candidate):
+                self.app_path = candidate
+                return candidate
+        # 按目标名查找：qmake 的绝对 target.path 会把可执行文件装到 install_dir
+        # 之外（/usr/bin、/usr/local/bin 等），那里没有固定子目录可枚举。
+        staged = find_executables(self.root)
+        for name in names:
+            for path in staged:
+                if os.path.basename(path) == name:
+                    self.app_path = path
+                    return path
+        found = find_executables(self.app_dir)
+        if not found:
+            raise PackError(
+                "no installed executable named %s found in staging; "
+                "qmake projects need target.path/INSTALLS, "
+                "CMake projects need install(TARGETS ...)"
+                % (", ".join(names) or "(unnamed)"))
+        self.app_path = found[0]
+        return self.app_path
+
+    def copy_extra(self, config):
+        """复制用户配置的额外文件和目录到 stage。
+
+        Args:
+            config (Config): 项目配置。
+
+        Raises:
+            ConfigError: 复制项格式错误或源文件不存在。
+            PackError: 目标逃出 staging 根目录，或复制失败。
+        """
+        for item in config.get_list("package", "files"):
+            self._copy_item(config, item, "package.files")
+        for item in config.get_list("package", "dirs"):
+            self._copy_item(config, item, "package.dirs")
+
+    def _copy_item(self, config, item, label):
+        """复制一条 ``源:目标`` 配置项。
+
+        Args:
+            config (Config): 项目配置。
+            item (str): ``源:目标`` 形式的配置值。
+            label (str): 出错时使用的配置项名称。
+
+        Raises:
+            ConfigError: 配置格式错误或源文件不存在。
+            PackError: 目标路径逃出 staging 根目录，或复制失败。
+        """
+        source_path, destination = _parse_extra_item(config, item, label)
+        target = os.path.join(self.root, destination.lstrip("/"))
+        root_real = os.path.realpath(self.root)
+        target_real = os.path.realpath(target)
+        if (target_real != root_real and
+                not target_real.startswith(root_real + os.sep)):
+            raise PackError("%s destination escapes staging root: %s" % (
+                label, destination))
+        if os.path.isdir(source_path):
+            copy_tree(source_path, target)
+        else:
+            if destination.endswith("/"):
+                target = os.path.join(target, os.path.basename(source_path))
+            copy_file(source_path, target)
+        relative = os.path.relpath(target, self.root).replace(os.sep, "/")
+        install_path = "/" + relative
+        if install_path not in self.extra_paths:
+            self.extra_paths.append(install_path)
+
+    def fix_rpath(self, patchelf_name="patchelf"):
+        """重写 RPATH，使移动后的包能找到自带动态库。
+
+        Args:
+            patchelf_name (str): patchelf 命令名或路径。
+
+        Raises:
+            PackError: 未找到可执行文件，或 patchelf 处理失败。
+            ConfigError: 需要 patchelf 但机器上没有安装。
+        """
+        if host.is_windows():
+            # PE 二进制没有 RPATH；DLL 由 Windows 加载器按 exe 目录搜索。
+            log("RPATH: skipped on Windows")
+            return
+        if not self.app_path:
+            raise PackError("cannot fix RPATH before locating the executable")
+        patchelf = shutil.which(patchelf_name)
+        if not patchelf:
+            has_bundled_elf = bool(os.path.isdir(self.lib_dir) and
+                                   os.listdir(self.lib_dir))
+            if os.path.isdir(self.plugin_dir):
+                for base, dirs, files in os.walk(self.plugin_dir):
+                    if any(name.endswith(".so") for name in files):
+                        has_bundled_elf = True
+                        break
+            if has_bundled_elf:
+                raise ConfigError(
+                    "patchelf is required to package bundled ELF files")
+            warn("patchelf not found; no bundled ELF files need RPATH")
+            return
+        self._rewrite_rpaths(patchelf)
+
+    def _rewrite_rpaths(self, patchelf):
+        """给暂存目录里所有 ELF 重写 RPATH。
+
+        遍历 app 目录：凡是 ELF 都按它到 lib 的相对位置写 $ORIGIN 形式的
+        RPATH，lib 下的库写 $ORIGIN，插件目录下的 .so 按各自所在目录计算。
+        整个安装目录因此自足，不依赖构建机上的绝对路径。
+
+        主程序先单独处理并校验：配置里的 binary 可能指向脚本或 wrapper（Qt 的
+        启动器就是 shell 脚本），那不是 ELF，patchelf 会以 "command failed"
+        报错，而真正的原因是"你给的不是二进制"。
+
+        Args:
+            patchelf (str): patchelf 命令路径。
+
+        Raises:
+            PackError: 主程序不是 ELF（无法重写 RPATH）。
+        """
+        app_dir = os.path.dirname(self.app_path)
+        if not is_elf(self.app_path):
+            raise PackError(
+                "executable is not an ELF file; cannot set RPATH: %s"
+                % self.app_path)
+        if has_dynamic_section(self.app_path):
+            self._set_rpath(patchelf, self.app_path,
+                            self._origin_rpath(os.path.dirname(self.app_path)))
+        elif os.path.isdir(self.lib_dir) and os.listdir(self.lib_dir):
+            # 静态主程序 + 自带库：包里带着库却没人会去加载，包出来是坏的
+            raise PackError(
+                "executable is statically linked but the package bundles "
+                "libraries; it cannot use them: %s" % self.app_path)
+        plugin_root = os.path.realpath(self.plugin_dir)
+        lib_root = os.path.realpath(self.lib_dir)
+        for base, dirs, files in os.walk(app_dir):
+            real_base = os.path.realpath(base)
+            if real_base == plugin_root or real_base.startswith(plugin_root + os.sep):
+                continue        # 插件由下面的循环统一处理，别打两次
+            for name in files:
+                path = os.path.join(base, name)
+                if path == self.app_path:
+                    continue
+                if not os.access(path, os.X_OK):
+                    continue
+                if not is_elf(path):
+                    continue
+                if real_base == lib_root:
+                    continue        # 库自身的 RPATH 由下面单独处理
+                if not has_dynamic_section(path):
+                    # 静态链接的辅助程序没有 .dynamic，patchelf 会失败
+                    continue
+                self._set_rpath(patchelf, path, self._origin_rpath(base))
+        if os.path.isdir(self.lib_dir):
+            for name in os.listdir(self.lib_dir):
+                path = os.path.join(self.lib_dir, name)
+                if os.path.isfile(path) and is_elf(path):
+                    self._set_rpath(patchelf, path, "$ORIGIN")
+        if os.path.isdir(self.plugin_dir):
+            for base, dirs, files in os.walk(self.plugin_dir):
+                for name in files:
+                    path = os.path.join(base, name)
+                    if name.endswith(".so") and is_elf(path):
+                        self._set_rpath(patchelf, path,
+                                        self._origin_rpath(base))
+
+    def _origin_rpath(self, object_dir):
+        """计算从对象目录到 lib 目录的 $ORIGIN RPATH。
+
+        Args:
+            object_dir (str): 可执行文件或插件所在目录。
+
+        Returns:
+            str: 形如 ``$ORIGIN/../lib`` 的 RPATH。
+        """
+        relative = os.path.relpath(self.lib_dir, object_dir)
+        if relative == ".":
+            return "$ORIGIN"
+        return "$ORIGIN/" + relative.replace(os.sep, "/")
+
+    def _set_rpath(self, patchelf, path, value):
+        """设置一个文件的 RPATH，失败时立即报错。
+
+        Args:
+            patchelf (str): patchelf 命令路径。
+            path (str): 待处理的 ELF 文件。
+            value (str): 新的 RPATH。
+
+        Raises:
+            PackError: patchelf 执行失败。
+        """
+        run([patchelf, "--set-rpath", value, path], check=True)

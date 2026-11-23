@@ -1,0 +1,14 @@
+# -*- coding: utf-8 -*-
+"""两个工具共用的进程退出码约定。
+
+这些数字来自 shell 惯例（130 是被 Ctrl-C 打断，127 是命令无法启动），不是
+随手写的量；两个入口脚本和各自的子进程执行层都从这里取值，避免同一个数字
+在多处各写一份、解释也各写一遍。
+"""
+
+
+# Ctrl-C 打断。CLI 入口捕获 KeyboardInterrupt 后以它退出。
+EXIT_INTERRUPTED = 130
+
+# 子进程无法启动（可执行文件不存在等），与 shell 的 "command not found" 一致。
+EXIT_COMMAND_MISSING = 127

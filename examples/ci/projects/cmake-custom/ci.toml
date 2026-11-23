@@ -1,0 +1,9 @@
+name = "cmake-custom-example"
+build_system = "cmake"
+source_dir = "."
+build_dir = "build/ci"
+configure_args = ["-DCMAKE_BUILD_TYPE=Debug"]
+
+[test]
+framework = "custom"
+commands = ["build/ci/example_custom_test --verbose"]

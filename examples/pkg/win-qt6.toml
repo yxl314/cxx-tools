@@ -1,0 +1,51 @@
+# Windows MSYS2 UCRT64 + Qt6 CMake 项目示例：产出自包含 zip。
+#
+# 构建（CMake，无 install 规则时回退构建目录产物）→ windeployqt 部署 Qt
+# 运行时/插件 → PE 导入闭包补齐 MSYS2 第三方 DLL → zip。
+#
+# 使用（在项目根目录，cxx_tools.pkg.toml 即本文件内容）：
+#   从源码运行（仓库根目录）：
+#     set PYTHONPATH=src
+#     python -m cxx_tools.pkg -c cxx_tools.pkg.toml
+#   安装后：
+#     python -m pip install .
+#     cxx-pkg -c cxx_tools.pkg.toml
+#   只校验配置/查看计划：加 --check-config / --dry-run
+
+[project]
+name = "myapp"
+version = "1.0.0"
+
+[build]
+system = "cmake"
+source = "."
+# 按项目实际构建目录填写（MSYS2/Ninja 常见 build-win）
+build_dir = "build-win"
+target = "myapp"
+# Windows 下通常用 Ninja 单配置生成器；按本机工具链调整
+cmake_args = "-G Ninja"
+
+[package]
+# Windows 可用格式：zip / tar.gz；deb/rpm/run 仅 POSIX
+formats = "zip"
+out_dir = "dist-win"
+checksums = true
+# Windows 包是自包含目录：install_dir 留空（或 .），包内布局就是 staging 根目录。
+# install_dir =
+#
+# 额外载荷按原样放进包（源相对配置文件目录，目标相对包根目录）：
+# files = "LICENSE:LICENSE"
+# dirs = "bin/realesrgan:bin/realesrgan"
+
+[qt]
+# auto：应用实际链接 Qt 时部署；false/0/no/off 关闭 Qt 运行时部署
+enabled = "auto"
+# MSYS2 UCRT64 的 Qt 安装前缀：windeployqt 查找、DLL 搜索与 CMake 查找都用它
+prefix = "C:/msys64/ucrt64"
+# 可选：显式指定 windeployqt（默认从 prefix/bin 查找，再查 qmake -query 与 PATH）
+# windeployqt = "C:/msys64/ucrt64/bin/windeployqt.exe"
+# 配置 translations 后保留 Qt 翻译部署（默认 --no-translations 缩小包体）
+# translations = "C:/msys64/ucrt64/share/qt6/translations"
+# QtQuick/Controls 项目：QML 源码目录，作为 windeployqt --qmldir 的输入；
+# 非空时必须是已存在的目录（预检阶段校验），POSIX 上该键被忽略。
+# qmldir = "src/qml"

@@ -1,0 +1,506 @@
+# -*- coding: utf-8 -*-
+"""standardize_tool/config 的单元测试。"""
+
+from pathlib import Path
+import os
+import sys
+import tempfile
+import unittest
+
+PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
+sys.path.insert(0, PROJECT_ROOT)
+
+from tests.support.bootstrap import setup
+
+setup()
+
+from cxx_tools.standardize import config
+from cxx_tools.standardize.errors import StandardizeError
+
+
+class TestConfig(unittest.TestCase):
+    """standardize.toml 的公开解析行为。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _load(self, text):
+        path = self.root / "standardize.toml"
+        path.write_text(text, encoding="utf-8")
+        return config.load_config(str(path), str(self.root))
+
+    def test_load_accepts_utf8_bom(self):
+        cfg = self._load('[standardize]\njobs = 2\n')
+        # _load 用 write_text 写；这里再单独验证带 BOM 的字节内容。
+        path = self.root / "bom.toml"
+        path.write_bytes(b"\xef\xbb\xbf[standardize]\njobs = 3\n")
+        bom_cfg = config.load_config(str(path), str(self.root))
+        self.assertEqual(cfg["jobs"], 2)
+        self.assertEqual(bom_cfg["jobs"], 3)
+
+    def test_load_config_missing_file_uses_defaults(self):
+        cfg = config.load_config(None, str(self.root))
+        self.assertEqual(cfg["jobs"], 4)
+        self.assertTrue(cfg["tidy"])
+        self.assertTrue(cfg["format"])
+        self.assertEqual(cfg["qmake_args"], [])
+        self.assertEqual(cfg["cmake_args"], [])
+
+    def test_load_compile_database_argument_passthrough(self):
+        cfg = self._load(
+            '[standardize]\n'
+            'qmake_args = ["-after", "CONFIG-=precompile_header"]\n'
+            'cmake_args = ["-DFOO=1", "-DBAR=ON"]\n')
+        self.assertEqual(cfg["qmake_args"],
+                         ["-after", "CONFIG-=precompile_header"])
+        self.assertEqual(cfg["cmake_args"], ["-DFOO=1", "-DBAR=ON"])
+
+    def test_load_tidy_apply_default_and_override(self):
+        self.assertTrue(self._load("[standardize]\n")["tidy_apply"])
+        self.assertFalse(
+            self._load("[standardize]\ntidy_apply = false\n")["tidy_apply"])
+
+    def test_load_rejects_invalid_tidy_apply(self):
+        for value in ('"false"', '1'):
+            with self.assertRaises(StandardizeError):
+                self._load(
+                    "[standardize]\ntidy_apply = {0}\n".format(value))
+
+    def test_load_explicit_tool_config_files(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "style.yaml").write_text("BasedOnStyle: LLVM\n",
+                                          encoding="utf-8")
+        (tools / "checks.yaml").write_text("Checks: '-*'\n",
+                                           encoding="utf-8")
+        cfg = self._load(
+            '[standardize]\n'
+            'clang_format_config = "tools/style.yaml"\n'
+            'clang_tidy_config = "tools/checks.yaml"\n')
+        self.assertEqual(cfg["clang_format_config"],
+                         str(tools / "style.yaml"))
+        self.assertEqual(cfg["clang_tidy_config"],
+                         str(tools / "checks.yaml"))
+
+    def test_load_tool_config_files_default_to_none(self):
+        cfg = self._load("[standardize]\n")
+        self.assertIsNone(cfg["clang_format_config"])
+        self.assertIsNone(cfg["clang_tidy_config"])
+
+    def test_load_rejects_invalid_tool_config_files(self):
+        for line in ('clang_format_config = "tools/missing.yaml"',
+                     'clang_tidy_config = "tools/missing.yaml"',
+                     'clang_format_config = ""',
+                     'clang_tidy_config = 3'):
+            with self.assertRaises(StandardizeError):
+                self._load("[standardize]\n" + line + "\n")
+
+    def test_load_clang_tidy_string_keeps_single_candidate(self):
+        cfg = self._load('[standardize]\nclang_tidy = "clang-tidy-17"\n')
+        self.assertEqual(cfg["clang_tidy"], "clang-tidy-17")
+        self.assertEqual(cfg["clang_tidy_candidates"], ["clang-tidy-17"])
+
+    def test_load_clang_tidy_candidate_list_preserves_order(self):
+        cfg = self._load(
+            '[standardize]\n'
+            'clang_tidy = ["clang-tidy-17", "clang-tidy"]\n')
+        self.assertEqual(cfg["clang_tidy"], "clang-tidy-17")
+        self.assertEqual(cfg["clang_tidy_candidates"],
+                         ["clang-tidy-17", "clang-tidy"])
+
+    def test_load_rejects_invalid_clang_tidy_candidates(self):
+        for value in ('[]', '[""]', '[1]', '3', '{ name = "x" }'):
+            with self.assertRaises(StandardizeError):
+                self._load('[standardize]\nclang_tidy = {0}\n'.format(value))
+
+    def test_resolve_clang_tidy_uses_first_existing_candidate(self):
+        from unittest import mock
+        cfg = {"clang_tidy": "c1",
+               "clang_tidy_candidates": ["c1", "c2"]}
+
+        def which(name):
+            return "/fake/" + name if name == "c2" else None
+
+        with mock.patch("cxx_tools.standardize.config.shutil.which",
+                        side_effect=which):
+            self.assertEqual(config.resolve_clang_tidy(cfg), "/fake/c2")
+
+    def test_resolve_clang_tidy_lists_tried_candidates(self):
+        from unittest import mock
+        cfg = {"clang_tidy": "c1",
+               "clang_tidy_candidates": ["c1", "c2"]}
+        with mock.patch("cxx_tools.standardize.config.shutil.which",
+                        return_value=None):
+            with self.assertRaises(StandardizeError) as caught:
+                config.resolve_clang_tidy(cfg)
+        self.assertIn("c1, c2", str(caught.exception))
+
+    def test_resolve_clang_tidy_falls_back_to_single_key(self):
+        from unittest import mock
+        with mock.patch("cxx_tools.standardize.config.shutil.which",
+                        return_value="/fake/tidy"):
+            self.assertEqual(
+                config.resolve_clang_tidy({"clang_tidy": "tidy-x"}),
+                "/fake/tidy")
+
+    def test_load_rejects_invalid_compile_database_arguments(self):
+        with self.assertRaises(StandardizeError):
+            self._load('[standardize]\nqmake_args = "CONFIG-=x"\n')
+        with self.assertRaises(StandardizeError):
+            self._load('[standardize]\ncmake_args = [1]\n')
+
+    def test_load_explicit_values(self):
+        (self.root / "src").mkdir()
+        cfg = self._load(
+            '[standardize]\npaths = ["src"]\n'
+            'exclude = ["third_party", "generated/**"]\njobs = 2\n'
+            'diff = "changes.diff"\nbuild_dir = "build/std"\n'
+            'auto_compile_commands = false\n')
+        self.assertEqual(cfg["paths"], [str(self.root / "src")])
+        self.assertEqual(cfg["jobs"], 2)
+        self.assertFalse(cfg["auto_compile_commands"])
+
+    def test_load_empty_paths_is_rejected(self):
+        with self.assertRaises(StandardizeError):
+            self._load("[standardize]\npaths = []\n")
+
+    def test_load_unknown_key_is_rejected(self):
+        with self.assertRaises(StandardizeError):
+            self._load("[standardize]\nunknown = true\n")
+
+    def test_load_stage_dir_that_is_a_file_is_rejected(self):
+        (self.root / ".standardize").write_text("x\n", encoding="utf-8")
+        with self.assertRaises(StandardizeError):
+            self._load('[standardize]\nstage_dir = ".standardize"\n')
+
+    def test_load_config_rejects_invalid_documents(self):
+        path = self.root / "standardize.toml"
+        path.write_text("bad = [", encoding="utf-8")
+        with self.assertRaises(StandardizeError):
+            config.load_config(str(path), str(self.root))
+        path.write_text("[other]\nx = 1\n", encoding="utf-8")
+        with self.assertRaises(StandardizeError):
+            config.load_config(str(path), str(self.root))
+        path.write_text("", encoding="utf-8")
+        with self.assertRaises(StandardizeError):
+            config.load_config(str(path), str(self.root))
+        path.write_text("standardize = 1\n", encoding="utf-8")
+        with self.assertRaises(StandardizeError):
+            config.load_config(str(path), str(self.root))
+
+    def test_load_config_rejects_unreadable_file_and_missing_paths(self):
+        from unittest import mock
+        path = self.root / "standardize.toml"
+        path.write_text("[standardize]\n", encoding="utf-8")
+        with mock.patch("cxx_tools.standardize.config.load_file",
+                        side_effect=OSError("denied")):
+            with self.assertRaises(StandardizeError):
+                config.load_config(str(path), str(self.root))
+        with self.assertRaises(StandardizeError):
+            config.load_config(str(self.root / "missing.toml"),
+                               str(self.root))
+        with self.assertRaises(StandardizeError):
+            config.load_config(None, str(self.root / "missing"))
+
+    def test_load_config_rejects_invalid_fields(self):
+        cases = [
+            "[standardize]\njobs = true\n",
+            "[standardize]\njobs = -1\n",
+            "[standardize]\ntidy = \"yes\"\n",
+            "[standardize]\ncmake = 1\n",
+            "[standardize]\ncmake = \"\"\n",
+            "[standardize]\nexclude = \"x\"\n",
+            "[standardize]\nexclude = [\"\"]\n",
+            "[standardize]\nunknown = 1\n",
+            "[standardize]\npaths = []\n",
+            "[standardize]\nproject_file = 1\n",
+            "[standardize]\nproject_file = \"missing.pro\"\n",
+        ]
+        for text in cases:
+            path = self.root / "bad.toml"
+            path.write_text(text, encoding="utf-8")
+            with self.assertRaises(StandardizeError):
+                config.load_config(str(path), str(self.root))
+
+    def test_load_config_rejects_paths_with_wrong_types(self):
+        (self.root / "build-file").write_text("x\n", encoding="utf-8")
+        path = self.root / "bad.toml"
+        path.write_text('[standardize]\nbuild_dir = "build-file"\n',
+                       encoding="utf-8")
+        with self.assertRaises(StandardizeError):
+            config.load_config(str(path), str(self.root))
+        path.write_text('[standardize]\nstage_dir = "build-file"\n',
+                        encoding="utf-8")
+        with self.assertRaises(StandardizeError):
+            config.load_config(str(path), str(self.root))
+        (self.root / "diff-dir").mkdir()
+        path.write_text('[standardize]\ndiff = "diff-dir"\n',
+                        encoding="utf-8")
+        with self.assertRaises(StandardizeError):
+            config.load_config(str(path), str(self.root))
+
+    def test_load_config_skips_path_existence_for_apply(self):
+        path = self.root / "standardize.toml"
+        path.write_text('[standardize]\npaths = ["missing"]\n',
+                        encoding="utf-8")
+        cfg = config.load_config(str(path), str(self.root),
+                                 require_paths=False)
+        self.assertEqual(cfg["paths"], [str(self.root / "missing")])
+
+    def test_load_config_resolves_windows_qmake_alias(self):
+        from unittest import mock
+        from tests.support.ci.fakes import FakeWhich, FakeWindowsHost
+        path = self.root / "standardize.toml"
+        path.write_text('[standardize]\nqmake = "qmake5"\n',
+                        encoding="utf-8")
+        with FakeWindowsHost(config.host, True), mock.patch(
+                "shutil.which", side_effect=FakeWhich("qmake-qt5")):
+            cfg = config.load_config(str(path), str(self.root))
+        self.assertEqual(cfg["qmake"], "qmake-qt5")
+        path.write_text('[standardize]\nqmake = "qmake5"\n',
+                        encoding="utf-8")
+        with FakeWindowsHost(config.host, True), mock.patch(
+                "shutil.which", return_value=None):
+            cfg = config.load_config(str(path), str(self.root))
+        self.assertEqual(cfg["qmake"], "qmake5")
+
+    def test_load_config_defaults_root_to_cwd(self):
+        import os
+        old = os.getcwd()
+        os.chdir(str(self.root))
+        try:
+            cfg = config.load_config(None)
+        finally:
+            os.chdir(old)
+        self.assertEqual(cfg["root"], str(self.root))
+
+    def test_load_config_accepts_existing_project_file(self):
+        (self.root / "app.pro").write_text("SOURCES += a.cpp\n",
+                                           encoding="utf-8")
+        path = self.root / "standardize.toml"
+        path.write_text('[standardize]\nproject_file = "app.pro"\n',
+                        encoding="utf-8")
+        cfg = config.load_config(str(path), str(self.root))
+        self.assertEqual(cfg["project_file"], str(self.root / "app.pro"))
+
+    def test_load_config_requires_existing_paths_by_default(self):
+        path = self.root / "standardize.toml"
+        path.write_text('[standardize]\npaths = ["missing"]\n',
+                        encoding="utf-8")
+        with self.assertRaises(StandardizeError):
+            config.load_config(str(path), str(self.root))
+
+    def test_load_extensions_defaults_to_empty(self):
+        cfg = config.load_config(None, str(self.root))
+        self.assertEqual(cfg["extensions"], [])
+
+    def test_load_extensions_accepts_builtin_and_command_entries(self):
+        cfg = self._load(
+            '[standardize]\n'
+            'extensions = [\n'
+            '  "order_header_sections",\n'
+            '  { name = "align_comments", tab_width = 4 },\n'
+            '  { name = "project-extra", '
+            'check = ["python3", "tools/check.py", "--check"], '
+            'apply = ["python3", "tools/check.py", "--apply"], '
+            'timeout_sec = 30 },\n'
+            ']\n')
+        self.assertEqual(
+            [item["name"] for item in cfg["extensions"]],
+            ["order_header_sections", "align_comments", "project-extra"])
+        self.assertEqual(
+            cfg["extensions"][1]["options"],
+            {"tab_width": 4, "use_tabs": False})
+        self.assertEqual(cfg["extensions"][2]["check"],
+                         ["python3", "tools/check.py", "--check"])
+        self.assertEqual(cfg["extensions"][2]["apply"],
+                         ["python3", "tools/check.py", "--apply"])
+        self.assertEqual(cfg["extensions"][2]["timeout_sec"], 30)
+
+    def test_load_extensions_accepts_align_space_padding(self):
+        cfg = self._load(
+            '[standardize]\n'
+            'extensions = [{ name = "align_comments", '
+            'tab_width = 2, use_tabs = false }]\n')
+        self.assertEqual(
+            cfg["extensions"][0]["options"],
+            {"tab_width": 2, "use_tabs": False})
+
+    def test_load_extensions_requires_align_last_builtin(self):
+        with self.assertRaisesRegex(
+                StandardizeError, "align_comments must be the last"):
+            self._load(
+                '[standardize]\n'
+                'extensions = ["align_comments", "order_header_sections"]\n')
+
+    def test_load_extensions_requires_builtins_before_commands(self):
+        with self.assertRaises(StandardizeError):
+            self._load(
+                '[standardize]\nextensions = [\n'
+                '  { name = "project-extra", check = ["x"], apply = ["x"] },\n'
+                '  "order_header_sections",\n'
+                ']\n')
+
+    def test_load_extensions_rejects_unknown_and_duplicate_names(self):
+        for text in (
+                '[standardize]\nextensions = ["missing"]\n',
+                '[standardize]\nextensions = ["align_comments", "align_comments"]\n',
+                '[standardize]\nextensions = [1]\n'):
+            with self.assertRaises(StandardizeError):
+                self._load(text)
+
+    def test_load_extensions_rejects_invalid_builtin_options(self):
+        for text in (
+                '[standardize]\nextensions = [{ name = "order_header_sections", tab_width = 4 }]\n',
+                '[standardize]\nextensions = [{ name = "align_comments", tab_width = 0 }]\n',
+                '[standardize]\nextensions = [{ name = "align_comments", unknown = true }]\n',
+                '[standardize]\nextensions = [{ name = "align_comments", tab_width = true }]\n',
+                '[standardize]\nextensions = [{ name = "align_comments", use_tabs = "yes" }]\n'):
+            with self.assertRaises(StandardizeError):
+                self._load(text)
+
+    def test_load_extensions_rejects_invalid_command_entries(self):
+        bodies = (
+                '{ name = "x", apply = ["x"] }',
+                '{ name = "x", check = ["x"] }',
+                '{ name = "x", check = "x", apply = ["x"] }',
+                '{ name = "x", check = [], apply = ["x"] }',
+                '{ name = "x", check = ["x"], apply = ["x"], timeout_sec = 0 }',
+                '{ name = "x", check = ["x"], apply = ["x"], unknown = true }',
+                '{}',
+        )
+        for body in bodies:
+            with self.assertRaises(StandardizeError):
+                self._load('[standardize]\nextensions = [' + body + ']\n')
+
+
+class TestConfigExtends(unittest.TestCase):
+    """standardize.toml 的 extends 配置继承。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _write(self, relative, text):
+        """写一个配置文件，返回路径。"""
+        path = self.root / relative
+        if not path.parent.is_dir():
+            os.makedirs(str(path.parent))
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def _load(self, text, path="standardize.toml"):
+        """写 main 配置并加载。"""
+        config_path = self._write(path, text)
+        return config.load_config(str(config_path), str(self.root))
+
+    def test_extends_merges_parent_and_child_wins(self):
+        (self.root / "src").mkdir()
+        self._write("tools/base.toml",
+                    '[standardize]\npaths = ["src"]\n'
+                    'exclude = ["third_party"]\njobs = 2\ntidy = false\n'
+                    'qmake = "qmake6"\n')
+        cfg = self._load(
+            '[standardize]\nextends = "tools/base.toml"\n'
+            'jobs = 3\nexclude = ["generated"]\n')
+        self.assertEqual(cfg["jobs"], 3)
+        self.assertEqual(cfg["exclude"], ["generated"])
+        self.assertEqual(cfg["paths"], [str(self.root / "src")])
+        self.assertFalse(cfg["tidy"])
+        self.assertEqual(cfg["qmake"], "qmake6")
+
+    def test_extends_list_merges_in_order(self):
+        self._write("a.toml",
+                    '[standardize]\nexclude = ["third_party"]\n'
+                    'qmake = "qmake-a"\n')
+        self._write("b.toml",
+                    '[standardize]\nqmake = "qmake-b"\ntidy = false\n')
+        cfg = self._load(
+            '[standardize]\nextends = ["a.toml", "b.toml"]\n')
+        # 后出现的父覆盖先出现的；未覆盖的键保留。
+        self.assertEqual(cfg["qmake"], "qmake-b")
+        self.assertFalse(cfg["tidy"])
+        self.assertEqual(cfg["exclude"], ["third_party"])
+
+    def test_extends_relative_to_current_file(self):
+        self._write("tools/level2.toml", '[standardize]\njobs = 7\n')
+        self._write("tools/level1.toml",
+                    '[standardize]\nextends = "level2.toml"\n'
+                    'qmake = "qmake-level1"\n')
+        cfg = self._load('[standardize]\nextends = "tools/level1.toml"\n')
+        self.assertEqual(cfg["jobs"], 7)
+        self.assertEqual(cfg["qmake"], "qmake-level1")
+
+    def test_extends_detects_cycle(self):
+        self._write("a.toml", '[standardize]\nextends = "b.toml"\n')
+        self._write("b.toml", '[standardize]\nextends = "a.toml"\n')
+        with self.assertRaises(StandardizeError) as caught:
+            self._load('[standardize]\nextends = "a.toml"\n')
+        self.assertIn("cycle", str(caught.exception))
+
+    def test_extends_detects_self_cycle(self):
+        with self.assertRaises(StandardizeError) as caught:
+            self._load('[standardize]\nextends = "standardize.toml"\n')
+        self.assertIn("cycle", str(caught.exception))
+
+    def test_extends_depth_limit(self):
+        depth = config.MAX_EXTENDS_DEPTH
+        for index in range(depth + 1):
+            if index == depth:
+                text = "[standardize]\njobs = 1\n"
+            else:
+                text = ('[standardize]\nextends = "f{0}.toml"\n'.format(
+                    index + 1))
+            self._write("chain/f{0}.toml".format(index), text)
+        with self.assertRaises(StandardizeError) as caught:
+            self._load('[standardize]\nextends = "chain/f0.toml"\n')
+        self.assertIn("too deep", str(caught.exception))
+
+    def test_extends_missing_parent_is_rejected(self):
+        with self.assertRaises(StandardizeError) as caught:
+            self._load('[standardize]\nextends = "tools/missing.toml"\n')
+        self.assertIn("config file not found", str(caught.exception))
+
+    def test_extends_rejects_invalid_values(self):
+        for value in ('""', '[]', '[1]', '3', '{}'):
+            with self.assertRaises(StandardizeError):
+                self._load('[standardize]\nextends = {0}\n'.format(value))
+
+    def test_extends_rejects_unknown_key_in_parent(self):
+        self._write("tools/base.toml",
+                    '[standardize]\nunknown_parent_key = 1\n')
+        with self.assertRaises(StandardizeError) as caught:
+            self._load('[standardize]\nextends = "tools/base.toml"\n')
+        self.assertIn("unknown_parent_key", str(caught.exception))
+
+    def test_extends_requires_standardize_table_in_parent(self):
+        self._write("tools/base.toml", "[other]\nx = 1\n")
+        with self.assertRaises(StandardizeError):
+            self._load('[standardize]\nextends = "tools/base.toml"\n')
+
+    def test_extends_replaces_extensions_array(self):
+        self._write("tools/base.toml",
+                    '[standardize]\n'
+                    'extensions = ["order_header_sections"]\n')
+        cfg = self._load(
+            '[standardize]\nextends = "tools/base.toml"\n'
+            'extensions = ["align_comments"]\n')
+        self.assertEqual([item["name"] for item in cfg["extensions"]],
+                         ["align_comments"])
+
+    def test_extends_path_fields_resolve_against_project_root(self):
+        (self.root / "src").mkdir()
+        self._write("tools/base.toml", '[standardize]\npaths = ["src"]\n')
+        cfg = self._load('[standardize]\nextends = "tools/base.toml"\n')
+        self.assertEqual(cfg["paths"], [str(self.root / "src")])
+
+
+if __name__ == "__main__":
+    unittest.main()

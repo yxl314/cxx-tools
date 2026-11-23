@@ -1,0 +1,8 @@
+# ci.toml 最小示例：CMake + CTest。
+[test]
+framework = "ctest"
+
+# 可选：流水线结束后的项目脚本。
+# [hooks]
+# post = ["python3", "tools/post_pipeline.py"]
+# timeout_sec = 300

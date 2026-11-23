@@ -1,0 +1,45 @@
+[project]
+name = "my-qt-project"
+root = "."
+sources = ["src"]
+excludes = ["build", ".git"]
+build_system = "qmake"
+project_file = "my.pro"
+build_dir = "build/audit"
+target = "my_app"
+qmake = "qmake"
+# qmake + gcc 的 precompile_header 会给编译命令追加 -include <TARGET>，
+# clang-tidy 不认 gcc 的 PCH 机制。如 tidy 报 "<TARGET> file not found"，
+# 可关闭 PCH 后由 cxx-audit 重新生成编译数据库：
+# configure_args = ["-after", "CONFIG-=precompile_header"]
+
+[tidy]
+enabled = true
+# clang-tidy 可写版本化命令名，或候选数组按序探测 PATH：
+# clang_tidy = ["clang-tidy-17", "clang-tidy"]（clang>=16 与 Qt 5.6 的
+# QFlags/Q_DECLARE_FLAGS 已知不兼容，老 Qt 建议固定旧版）
+
+[tidy.groups]
+null_pointer = true
+uninitialized = true
+common_bugs = true
+
+[asan]
+enabled = true
+
+[ubsan]
+# 默认开启，与 ASan 同等地位；不需要时改为 false。
+enabled = true
+
+[valgrind]
+enabled = true
+
+[cpd]
+enabled = true
+dirs = ["src"]
+
+[run]
+timeout_sec = 60
+
+[reports]
+dir = "reports"

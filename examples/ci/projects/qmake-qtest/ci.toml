@@ -1,0 +1,16 @@
+name = "qmake-qtest-example"
+build_system = "qmake"
+source_dir = "."
+project_file = "qtest.pro"
+build_dir = "build/ci"
+
+[tools]
+qmake = "qmake"
+make = "make"
+
+[test]
+framework = "qtest"
+executables = ["build/ci/tst_example"]
+
+[test.env]
+QT_QPA_PLATFORM = "offscreen"

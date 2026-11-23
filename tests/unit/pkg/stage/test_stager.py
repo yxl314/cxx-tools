@@ -1,0 +1,364 @@
+# -*- coding: utf-8 -*-
+"""``cxx_tools.pkg.stage.stager`` 的单元测试：安装暂存、额外文件与 RPATH。"""
+
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+
+PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
+sys.path.insert(0, PROJECT_ROOT)
+
+from tests.support.bootstrap import setup
+
+setup()
+
+from tests.support.pkg.binaries import (default_install_dir, executable_name,
+                                    write_binary)
+from tests.support.pkg.elf import write_elf
+from tests.support.pkg.fake_command import use_fake_toolchain
+from tests.support.pkg.fake_host import fake_host
+from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
+from tests.support.pkg.platform import posix_only
+
+from cxx_tools.pkg import Config, ConfigError, PackError, host
+from cxx_tools.pkg.stage import stager as stager_module
+from cxx_tools.pkg.stage.stager import Stager
+
+
+class TestStager(unittest.TestCase):
+    """Stager 的公开方法：暂存布局、可执行文件定位、额外文件与 RPATH。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-stager-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.chain = use_fake_toolchain(self, self.tmp)
+        self.root = os.path.join(self.tmp, "stage")
+
+    def _config(self, text):
+        """写一份配置并加载。"""
+        return Config(write_text(os.path.join(self.tmp, "cxx_tools.pkg.toml"), text))
+
+    def _stager(self, install_dir=None):
+        """构造 Stager 并创建 staging 根目录（默认按平台选合法安装目录）。"""
+        if install_dir is None:
+            install_dir = default_install_dir()
+        stager = Stager(self.root, install_dir)
+        if not os.path.isdir(self.root):
+            os.makedirs(self.root)
+        return stager
+
+    def _restrict_path_to_fake_bin(self):
+        """把 PATH 收窄到假 bin 目录，用于模拟工具缺失。"""
+        old_path = os.environ.get("PATH", "")
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        os.environ["PATH"] = self.chain.bin.bindir
+
+    def test_init_builds_install_layout_paths(self):
+        """Stager 按 install_dir 派生 app/lib/plugin 目录（平台语义不同）。"""
+        stager = self._stager()
+        self.assertEqual(self.root, stager.root)
+        if stager.install_dir:
+            expected_app = os.path.join(self.root,
+                                        *stager.install_dir.lstrip("/").split("/"))
+        else:
+            expected_app = self.root
+        self.assertEqual(expected_app, stager.app_dir)
+        self.assertEqual(os.path.join(stager.app_dir, "lib"), stager.lib_dir)
+        self.assertEqual(os.path.join(stager.app_dir, "plugins"),
+                         stager.plugin_dir)
+
+    def test_init_windows_empty_install_dir_means_staging_root(self):
+        """Windows 包是自包含 staging：空 install_dir 时应用目录就是根。"""
+        if not host.is_windows():
+            self.skipTest("平台不适用: 仅 Windows 的空 install_dir 语义")
+        stager = Stager(self.root, "")
+        self.assertEqual(self.root, stager.app_dir)
+
+    def test_init_rejects_escaping_install_dir(self):
+        """install_dir 逃出 staging 根目录是配置错误。"""
+        with fake_host(False):
+            with self.assertRaises(ConfigError):
+                Stager(self.root, "/../outside")
+
+    def test_prepare_creates_app_dir_and_cleans_previous(self):
+        """prepare 清空旧 staging 并重建应用目录。"""
+        os.makedirs(self.root)
+        write_text(os.path.join(self.root, "stale.txt"), "old")
+        stager = Stager(self.root, "/opt/demo")
+        stager.prepare()
+        self.assertTrue(os.path.isdir(stager.app_dir))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "stale.txt")))
+
+    def test_locate_app_finds_direct_candidate(self):
+        """install_dir 根下的可执行文件直接命中。"""
+        stager = self._stager()
+        if not os.path.isdir(stager.app_dir):
+            os.makedirs(stager.app_dir)
+        app = write_binary(os.path.join(stager.app_dir, executable_name("demo")))
+        self.assertEqual(app, stager.locate_app(["demo"]))
+
+    def test_locate_app_finds_bin_candidate(self):
+        """install_dir/bin 下的可执行文件被找到。"""
+        stager = self._stager()
+        os.makedirs(os.path.join(stager.app_dir, "bin"))
+        app = write_binary(os.path.join(stager.app_dir, "bin", executable_name("demo")))
+        self.assertEqual(app, stager.locate_app(["demo"]))
+
+    def test_locate_app_finds_nested_candidate(self):
+        """install_dir 内任意深度的可执行文件被找到。"""
+        stager = self._stager()
+        os.makedirs(os.path.join(stager.app_dir, "sbin"))
+        app = write_binary(os.path.join(stager.app_dir, "sbin",
+                                       executable_name("demo")))
+        os.chmod(app, 0o755)
+        self.assertEqual(app, stager.locate_app(["demo"]))
+
+    @posix_only("install_dir 之外按名查找对应 POSIX qmake 布局")
+    def test_locate_app_finds_outside_install_dir_by_name(self):
+        """安装规则装到 install_dir 之外时按目标名在整个 staging 查找。"""
+        stager = self._stager()
+        path = os.path.join(self.root, "usr", "local", "bin", "demo")
+        app = write_elf(path)
+        os.chmod(app, 0o755)
+        self.assertEqual(app, stager.locate_app(["demo"]))
+
+    def test_locate_app_missing_raises_pack_error(self):
+        """staging 中没有可执行文件时报 PackError。"""
+        stager = self._stager()
+        if not os.path.isdir(stager.app_dir):
+            os.makedirs(stager.app_dir)
+        with self.assertRaises(PackError):
+            stager.locate_app(["demo"])
+
+    def test_copy_extra_copies_file_to_destination(self):
+        """package.files 的源文件被复制到 staging 目标路径。"""
+        source = write_text(os.path.join(self.tmp, "config.toml"), "x")
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\nfiles= %s\n'
+            % toml_quote(source + ":etc/app.conf"))
+        stager.copy_extra(config)
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.root, "etc", "app.conf")))
+        self.assertEqual(["/etc/app.conf"], stager.extra_paths)
+
+    def test_split_extra_item_posix_source_with_colon(self):
+        """POSIX 源文件名含冒号时按"源存在"的切分点拆分。"""
+        with fake_host(False):
+            source, destination = stager_module._split_extra_item(
+                "/tmp/a:b.txt:etc/x",
+                lambda value: value == "/tmp/a:b.txt")
+        self.assertEqual("/tmp/a:b.txt", source)
+        self.assertEqual("etc/x", destination)
+
+    def test_split_extra_item_posix_multiple_colons(self):
+        """POSIX 源路径含多个冒号时从右往左找存在的源。"""
+        with fake_host(False):
+            source, destination = stager_module._split_extra_item(
+                "/tmp/a:b:c.txt:etc/x",
+                lambda value: value == "/tmp/a:b:c.txt")
+        self.assertEqual("/tmp/a:b:c.txt", source)
+        self.assertEqual("etc/x", destination)
+
+    def test_split_extra_item_posix_falls_back_to_first_colon(self):
+        """没有候选源存在时退回第一个冒号，由调用方报源不存在。"""
+        with fake_host(False):
+            source, destination = stager_module._split_extra_item(
+                "/tmp/a:b.txt:etc/x", lambda value: False)
+        self.assertEqual("/tmp/a", source)
+        self.assertEqual("b.txt:etc/x", destination)
+
+    def test_split_extra_item_windows_drive_source(self):
+        """Windows 盘符冒号从最后一个冒号拆分。"""
+        with fake_host(True):
+            source, destination = stager_module._split_extra_item(
+                "C:\\data\\app.bin:etc/x", lambda value: True)
+        self.assertEqual("C:\\data\\app.bin", source)
+        self.assertEqual("etc/x", destination)
+
+    @posix_only("POSIX 允许文件名含冒号；Windows 文件系统不允许")
+    def test_copy_extra_posix_source_with_colon(self):
+        """package.files 的 POSIX 源文件名含冒号时能正确定位并复制。"""
+        source = write_text(os.path.join(self.tmp, "a:b.txt"), "x")
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\nfiles= %s\n'
+            % toml_quote(source + ":etc/app.conf"))
+        stager.copy_extra(config)
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.root, "etc", "app.conf")))
+
+    @posix_only("POSIX 允许文件名含冒号；Windows 文件系统不允许")
+    def test_copy_extra_posix_colon_source_still_rejects_escape(self):
+        """含冒号源文件的配置仍会拒绝逃出 staging 的目标。"""
+        source = write_text(os.path.join(self.tmp, "a:b.txt"), "x")
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\nfiles= %s\n'
+            % toml_quote(source + ":../outside"))
+        with self.assertRaises(ConfigError):
+            stager.copy_extra(config)
+
+    def test_copy_extra_directory_copies_tree(self):
+        """package.dirs 的目录被递归复制。"""
+        source = os.path.join(self.tmp, "data")
+        ensure_parent(os.path.join(source, "nested", "file.txt"))
+        write_text(os.path.join(source, "nested", "file.txt"), "x")
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\ndirs= %s\n'
+            % toml_quote(source + ":share/demo"))
+        stager.copy_extra(config)
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.root, "share", "demo", "nested", "file.txt")))
+
+    def test_copy_extra_trailing_slash_keeps_basename(self):
+        """目标以 / 结尾时按源文件名拼接。"""
+        source = write_text(os.path.join(self.tmp, "payload.txt"), "x")
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\nfiles= %s\n'
+            % toml_quote(source + ":share/"))
+        stager.copy_extra(config)
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.root, "share", "payload.txt")))
+
+    def test_copy_extra_escape_raises_config_error(self):
+        """目标含 .. 逃出 staging 根目录是配置错误。"""
+        source = write_text(os.path.join(self.tmp, "payload.txt"), "x")
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\nfiles= %s\n'
+            % toml_quote(source + ":../outside"))
+        with self.assertRaises(ConfigError):
+            stager.copy_extra(config)
+
+    def test_copy_extra_missing_source_raises_config_error(self):
+        """源文件不存在是配置错误。"""
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\n'
+            'files= "/definitely/missing:etc/app.conf"\n')
+        with self.assertRaises(ConfigError):
+            stager.copy_extra(config)
+
+    def test_fix_rpath_is_noop_on_windows(self):
+        """Windows 没有 RPATH，fix_rpath 直接返回。"""
+        stager = self._stager(install_dir="")
+        with fake_host(True):
+            self.assertIsNone(stager.fix_rpath())
+
+    @posix_only("平台不适用: Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_without_patchelf_and_no_bundled_elf_returns(self):
+        """无自带动态库时缺 patchelf 只告警，不失败。"""
+        app = write_elf(os.path.join(self.root, "opt", "demo", "demo"))
+        stager = self._stager()
+        stager.app_path = app
+        self._restrict_path_to_fake_bin()
+        self.chain.bin.remove("patchelf")
+        self.assertIsNone(stager.fix_rpath())
+
+    @posix_only("平台不适用: Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_bundled_elf_without_patchelf_raises(self):
+        """自带动态库但缺 patchelf 是配置错误。"""
+        app = write_elf(os.path.join(self.root, "opt", "demo", "demo"))
+        write_elf(os.path.join(self.root, "opt", "demo", "lib",
+                               "libfoo.so.1"))
+        stager = self._stager()
+        stager.app_path = app
+        self._restrict_path_to_fake_bin()
+        self.chain.bin.remove("patchelf")
+        with self.assertRaises(ConfigError):
+            stager.fix_rpath()
+
+    @posix_only("平台不适用: Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_rewrites_dynamic_executable(self):
+        """对动态可执行文件执行 patchelf --set-rpath（对外 argv 契约）。"""
+        app = write_elf(os.path.join(self.root, "opt", "demo", "demo"))
+        stager = self._stager()
+        stager.app_path = app
+        stager.fix_rpath()
+        commands = self.chain.runner.commands()
+        patchelf = [command for command in commands
+                    if "--set-rpath" in command]
+        self.assertTrue(patchelf)
+        self.assertTrue(any(argument.startswith("$ORIGIN")
+                            for argument in patchelf[0]))
+
+    @posix_only("平台不适用: Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_static_executable_with_bundled_libs_raises(self):
+        """静态主程序却自带库时包会坏，按 PackError 报出。"""
+        app = write_elf(os.path.join(self.root, "opt", "demo", "demo"),
+                        dynamic=False)
+        write_elf(os.path.join(self.root, "opt", "demo", "lib",
+                               "libfoo.so.1"))
+        stager = self._stager()
+        stager.app_path = app
+        with self.assertRaises(PackError):
+            stager.fix_rpath()
+
+    @posix_only("平台不适用: Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_without_app_path_raises(self):
+        """未定位可执行文件前调用 fix_rpath 是使用错误。"""
+        with self.assertRaises(PackError):
+            self._stager().fix_rpath()
+
+
+    def test_init_windows_empty_install_dir_uses_staging_root(self):
+        """Windows 上空/点号 install_dir 表示 staging 根目录。"""
+        for value in ("", ".", "./"):
+            with fake_host(True):
+                stager = Stager(self.root, value)
+            self.assertEqual(self.root, stager.app_dir, value)
+
+    def test_locate_app_reports_missing_when_only_other_executables(self):
+        """staging 里只有名字不匹配的可执行文件时报 PackError。"""
+        stager = self._stager("/opt/demo")
+        other = write_binary(os.path.join(
+            self.root, "usr", "bin", executable_name("other")))
+        os.chmod(other, 0o755)
+        with self.assertRaises(PackError):
+            stager.locate_app(["demo"])
+
+    def test_locate_app_accepts_unique_executable_with_other_name(self):
+        """staging 内唯一可执行文件名字不匹配时仍被接受。"""
+        stager = self._stager("/opt/demo")
+        tool = write_binary(os.path.join(
+            stager.app_dir, "bin", executable_name("other")))
+        os.chmod(tool, 0o755)
+        self.assertEqual(tool, stager.locate_app(["demo"]))
+
+    def test_fix_rpath_treats_plugin_elf_as_bundled_library(self):
+        """插件目录里的 .so 被视为自带动态库。"""
+        stager = self._stager("/opt/demo")
+        app = write_binary(os.path.join(stager.app_dir,
+                                        executable_name("demo")))
+        self.assertEqual(app, stager.locate_app(["demo"]))
+        os.makedirs(stager.plugin_dir)
+        write_elf(os.path.join(stager.plugin_dir, "libhelper.so"))
+        self.chain.bin.remove("patchelf")
+        self._restrict_path_to_fake_bin()
+        with fake_host(False):
+            with self.assertRaises(ConfigError):
+                stager.fix_rpath()
+
+
+    def test_fix_rpath_warns_when_plugins_have_no_elf(self):
+        """插件目录里没有 .so 时不视为自带库，只告警返回。"""
+        stager = self._stager("/opt/demo")
+        app = write_binary(os.path.join(stager.app_dir,
+                                        executable_name("demo")))
+        self.assertEqual(app, stager.locate_app(["demo"]))
+        os.makedirs(stager.plugin_dir)
+        write_text(os.path.join(stager.plugin_dir, "readme.txt"), "text\n")
+        self.chain.bin.remove("patchelf")
+        self._restrict_path_to_fake_bin()
+        with fake_host(False):
+            self.assertIsNone(stager.fix_rpath())
+
+
+if __name__ == "__main__":
+    unittest.main()

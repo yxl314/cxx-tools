@@ -1,0 +1,11 @@
+name = "qmake-independent-tests-example"
+source_dir = "app"
+build_dir = "build/app"
+
+[test_project]
+source_dir = "tests"
+build_dir = "build/tests"
+
+[test]
+framework = "qtest"
+executables = ["build/tests/tst_app"]

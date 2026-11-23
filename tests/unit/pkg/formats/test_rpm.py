@@ -1,0 +1,189 @@
+# -*- coding: utf-8 -*-
+"""``cxx_tools.pkg.formats.rpm`` 的单元测试：spec 载荷与 rpmbuild 调用。"""
+
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+
+PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
+sys.path.insert(0, PROJECT_ROOT)
+
+from tests.support.bootstrap import setup
+
+setup()
+
+from tests.support.pkg.fake_command import (tool, use_fake_toolchain,
+                                        write_rpm_effect)
+from tests.support.pkg.fs import ensure_parent, write_text
+
+from cxx_tools.pkg import ConfigError, PackError
+from cxx_tools.pkg.formats.context import PackageContext
+from cxx_tools.pkg.formats.rpm import RPM_SUMMARY_LIMIT, write_rpm
+
+
+class TestRpm(unittest.TestCase):
+    """rpm 产物与 spec 的 %files 契约。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-rpm-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.stage = os.path.join(self.tmp, "stage")
+        os.makedirs(os.path.join(self.stage, "opt", "demo"))
+        write_text(os.path.join(self.stage, "opt", "demo", "app"), "app\n")
+        self.work = os.path.join(self.tmp, "work")
+        os.makedirs(self.work)
+        self.out = os.path.join(self.tmp, "dist")
+        os.makedirs(self.out)
+        self.chain = use_fake_toolchain(self, self.tmp)
+
+    def _context(self, extra_paths=None, **kwargs):
+        """构造打包上下文。"""
+        return PackageContext("demo", "1.0.0", self.stage, self.work,
+                              self.out, "/opt/demo",
+                              ("x86_64", "amd64", "x86_64"),
+                              extra_paths=extra_paths, **kwargs)
+
+    def _write_and_read_spec(self, context):
+        """用假 rpmbuild 生成 spec 并返回文本。"""
+        self.chain.runner.expect(
+            tool("rpmbuild"),
+            effect=write_rpm_effect("x86_64"))
+        write_rpm(context)
+        return self._spec_text()
+
+    def _spec_text(self):
+        """读取生成的 spec 文件文本。"""
+        path = os.path.join(self.work, "rpmbuild", "SPECS", "demo.spec")
+        with open(path, "r", encoding="utf-8") as stream:
+            return stream.read()
+
+    def _restrict_path_to_fake_bin(self):
+        """把 PATH 收窄到假 bin 目录，用于模拟工具缺失。"""
+        old_path = os.environ.get("PATH", "")
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        os.environ["PATH"] = self.chain.bin.bindir
+
+    def test_write_rpm_creates_package_and_spec(self):
+        """调用 rpmbuild 产出包，spec 含公开元数据。"""
+        self.chain.runner.expect(
+            tool("rpmbuild"),
+            effect=write_rpm_effect("x86_64"))
+        output = write_rpm(self._context())
+        self.assertTrue(os.path.isfile(output))
+        text = self._spec_text()
+        self.assertIn("Name: demo", text)
+        self.assertIn("Version: 1.0.0", text)
+        self.assertIn("/opt/demo", text)
+
+    def test_spec_summary_uses_first_description_line(self):
+        """Summary 取 description 首个非空行，不把多行描述塞进单行字段。"""
+        text = self._write_and_read_spec(
+            self._context(description="demo app\nsecond line ignored"))
+        self.assertIn("Summary: demo app\n", text)
+        self.assertNotIn("second line ignored", text.split("%description")[0])
+
+    def test_spec_summary_truncates_long_description(self):
+        """description 首个非空行过长时按 RPM_SUMMARY_LIMIT 截断。"""
+        long_line = "x" * 200
+        text = self._write_and_read_spec(
+            self._context(description=long_line))
+        summary = [line for line in text.splitlines()
+                   if line.startswith("Summary: ")][0]
+        value = summary[len("Summary: "):]
+        self.assertLessEqual(len(value), RPM_SUMMARY_LIMIT)
+        self.assertTrue(value.endswith("..."))
+
+    def test_write_rpm_rejects_invalid_metadata(self):
+        """非法包名/版本/多行 License 在写 spec 前报配置错误。"""
+        self.chain.runner.expect(
+            tool("rpmbuild"),
+            effect=write_rpm_effect("x86_64"))
+        for name, version, license_id in (
+                ("bad name", "1.0.0", "MIT"),
+                ("demo", "1.0-beta", "MIT"),
+                ("demo", "1.0.0", "MIT\nFoo: bar")):
+            context = self._context(license=license_id)
+            context.name = name
+            context.version = version
+            with self.assertRaises(ConfigError):
+                write_rpm(context)
+
+    def test_spec_uses_lf_newlines(self):
+        """spec 是 LF 行尾的文本，不受宿主平台行尾影响。"""
+        self._write_and_read_spec(self._context(description="first\nsecond"))
+        path = os.path.join(self.work, "rpmbuild", "SPECS", "demo.spec")
+        with open(path, "rb") as stream:
+            data = stream.read()
+        self.assertNotIn(b"\r", data)
+        self.assertTrue(data.endswith(b"\n"))
+
+    def test_spec_escapes_percent_in_user_metadata(self):
+        """Summary/License/description 里的 % 转义为字面量。"""
+        text = self._write_and_read_spec(self._context(
+            description="100% {name} fast\nsecond line 50%",
+            license="MIT%"))
+        self.assertIn("Summary: 100%% {name} fast", text)
+        self.assertIn("License: MIT%%", text)
+        self.assertIn("100%% {name} fast\nsecond line 50%%", text)
+        # 结构指令保持原样，不能被一起转义。
+        self.assertIn("\n%description\n", text)
+        self.assertIn("\n%files\n", text)
+        self.assertIn("%setup -q", text)
+        self.assertIn("%{buildroot}", text)
+
+    def test_spec_escapes_percent_in_extra_file_paths(self):
+        """%files 里安装目录之外的路径含 % 时同样转义。"""
+        text = self._write_and_read_spec(
+            self._context(extra_paths=["/opt/100%app/notes.txt"]))
+        self.assertIn("/opt/100%%app/notes.txt", text)
+
+    def test_spec_license_defaults_to_proprietary(self):
+        """未配置许可证时 spec 写 Proprietary，保持既有行为。"""
+        text = self._write_and_read_spec(self._context())
+        self.assertIn("License: Proprietary\n", text)
+
+    def test_spec_license_uses_context_value(self):
+        """配置 [package].license 时写进 spec。"""
+        text = self._write_and_read_spec(self._context(license="MIT"))
+        self.assertIn("License: MIT\n", text)
+
+    def test_write_rpm_includes_extra_paths_in_files(self):
+        """安装目录之外的额外路径写进 %files。"""
+        extra = os.path.join(self.stage, "etc", "app.conf")
+        ensure_parent(extra)
+        write_text(extra, "config\n")
+        self.chain.runner.expect(
+            tool("rpmbuild"),
+            effect=write_rpm_effect("x86_64"))
+        write_rpm(self._context(extra_paths=["/etc/app.conf"]))
+        self.assertIn("/etc/app.conf", self._spec_text())
+
+    def test_write_rpm_includes_payload_outside_install_dir(self):
+        """staging 中安装目录之外的文件同样进 %files。"""
+        helper = os.path.join(self.stage, "usr", "bin", "helper")
+        ensure_parent(helper)
+        write_text(helper, "helper\n")
+        self.chain.runner.expect(
+            tool("rpmbuild"),
+            effect=write_rpm_effect("x86_64"))
+        write_rpm(self._context())
+        self.assertIn("/usr/bin/helper", self._spec_text())
+
+    def test_write_rpm_without_output_raises_pack_error(self):
+        """rpmbuild 成功但没有产物时按打包失败报出。"""
+        with self.assertRaises(PackError):
+            write_rpm(self._context())
+
+    def test_write_rpm_missing_tool_raises_config_error(self):
+        """缺 rpmbuild 时报配置错误。"""
+        self._restrict_path_to_fake_bin()
+        self.chain.bin.remove("rpmbuild")
+        with self.assertRaises(ConfigError):
+            write_rpm(self._context())
+
+
+if __name__ == "__main__":
+    unittest.main()

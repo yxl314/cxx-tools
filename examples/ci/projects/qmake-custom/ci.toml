@@ -1,0 +1,13 @@
+name = "qmake-custom-example"
+build_system = "qmake"
+source_dir = "."
+project_file = "custom.pro"
+build_dir = "build/ci"
+
+[tools]
+qmake = "qmake"
+make = "make"
+
+[test]
+framework = "custom"
+commands = [["build/ci/custom-test"]]

@@ -1,0 +1,7 @@
+# standardize 最小示例；不写配置文件时默认扫描项目根、使用 PATH 中的工具。
+[standardize]
+paths = ["src", "include"]
+exclude = ["third_party", "generated/**"]
+
+# 可选：内置扩展只处理 .h/.hpp，align_comments 必须放在内置扩展最后。
+# extensions = ["order_header_sections", { name = "align_comments", tab_width = 4 }]

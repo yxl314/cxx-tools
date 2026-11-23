@@ -1,0 +1,290 @@
+# cxx-pkg 使用参考
+
+cxx-pkg 读取 `cxx_tools.pkg.toml`，用 CMake 或 qmake 构建并安装到 staging，收集
+运行时依赖、部署 Qt，最后写出所选格式的安装包与 `SHA256SUMS`。运行要求
+Python 3.8+，只使用标准库（Python 3.11 之前没有 `tomllib`，配置由内置的
+TOML 子集解析器读取）。
+
+## 命令行
+
+| 选项 | 说明 |
+| --- | --- |
+| `-c, --config FILE` | 配置文件，默认 `cxx_tools.pkg.toml` |
+| `--format FORMAT` | 覆盖 `[package].formats`，可重复 |
+| `--no-build` | 跳过构建，使用 `[build].binary` 预编译入口 |
+| `--jobs N` | 构建并行度，默认 4；`0` 表示使用默认值 |
+| `--quiet` | 只输出警告与错误 |
+| `--keep-work` | 成功和失败都保留 `.cxx_tools.pkg-work-<run>` 工作目录 |
+| `--log-file FILE` | 把完整子进程输出写入指定文件 |
+| `--check-config` | 只校验配置、路径与工具，不构建（不运行 cmake configure） |
+| `--dry-run` | 校验后打印打包计划，不创建文件 |
+| `--list` | 执行完整构建与依赖部署，打印 staging manifest，不写安装包 |
+| `--version` | 打印版本号 |
+
+`--check-config`、`--dry-run`、`--list` 互斥。`--list` 与正式运行做同样的
+构建、依赖收集与 Qt 部署，只是最后不写包；需要只读校验时用
+`--check-config`，需要只看计划时用 `--dry-run`。产物写入
+`[package].out_dir`，默认 `dist/`。
+
+退出码：
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 成功 |
+| 1 | 构建、依赖解析或打包失败 |
+| 2 | 配置或用法错误 |
+| 130 | 用户中断（Ctrl-C） |
+
+## 配置
+
+### 读取规则
+
+- 格式为 TOML，UTF-8 编码，允许带 UTF-8 BOM。
+- 未知配置段/键、TOML 语法错误、非 UTF-8 都按配置错误退出（2）。
+- 显式空值按"未设置"处理，回退该键默认值。
+- 标量与数组按字符串读取；列表键接受 TOML 数组（`["tar.gz", "deb"]`）或
+  逗号分隔字符串（`"tar.gz,deb"`）。
+- 相对路径按配置文件所在目录解析。例外：`[package].install_dir` 在 POSIX
+  上必须是绝对路径，在 Windows 上只允许留空或 `.`；`[build].project_file`
+  相对 `[build].source` 解析。
+- 内置 TOML 子集：表（点分/嵌套表名，点号两侧允许空白，支持带引号的键）、
+  点分键、双引号与单引号字符串（含转义）、布尔、整数（十进制/十六进制/
+  八进制/二进制，可用下划线分隔）、浮点（含 inf/nan）、数组（可跨行）和
+  行内表；不支持日期时间、多行字符串和数组表（`[[x]]`）。
+- 支持范围内的写法按 TOML 1.0 严格校验：重复键、重复表头、用表头扩展
+  行内表、行内表尾逗号、整数前导零一律报错；行内表必须写在同一行。
+- 重复表头、重复键、扩展内联表等语法错误退出 2，错误信息带行号。
+
+### 键与默认值
+
+5 段 45 键：
+
+| 段 | 键 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| project | `name` | `""` | 必填；用于包名、归档目录与默认安装目录；不能含路径分隔符或 `.`/`..` |
+| project | `version` | `"1.0.0"` | 包版本；不能含路径分隔符（deb/rpm 另有格式校验） |
+| build | `system` | `"auto"` | `auto`/`cmake`/`qmake` |
+| build | `source` | `"."` | 源码目录 |
+| build | `build_dir` | `"build"` | 构建目录 |
+| build | `target` | `""` | 可执行文件名；空时用项目名 |
+| build | `project_file` | `""` | qmake 多 `.pro` 时的入口，相对 `source` |
+| build | `binary` | `""` | `no_build = true` 时的预编译可执行文件 |
+| build | `qmake` | `""` | qmake 命令；空值时按 prefix/PATH 查找 |
+| build | `make` | `"make"` | make 命令 |
+| build | `cmake` | `"cmake"` | cmake 命令 |
+| build | `cmake_args` | `""` | 追加给 cmake configure 的参数 |
+| build | `make_args` | `"-j4"` | 追加给 make 的参数；`-jN` 被 `--jobs` 覆盖 |
+| build | `lib_dirs` | `""` | 依赖搜索目录，逗号或数组 |
+| build | `no_build` | `"false"` | `true` 跳过构建 |
+| build | `install` | `"true"` | `true`/`false`/`auto`，安装阶段策略 |
+| build | `install_prefix` | `""` | 显式安装前缀：绝对、已规范化、不含 `..` |
+| package | `formats` | `"tar.gz"` | 输出格式，逗号或数组 |
+| package | `install_dir` | `""` | 目标机安装目录；POSIX 默认 `/opt/<name>` |
+| package | `out_dir` | `"dist"` | 产物目录 |
+| package | `arch` | `"auto"` | `auto` 按产物探测；显式值用于包名 |
+| package | `depends` | `""` | 仅写入 deb 的 `Depends`，逗号连接 |
+| package | `maintainer` | `"unknown"` | deb `Maintainer`；空值按 `unknown` |
+| package | `description` | `""` | 包描述；空时用项目名；rpm `Summary` 取其首行 |
+| package | `license` | `"Proprietary"` | 仅写入 rpm 的 `License` |
+| package | `files` | `""` | 额外文件，`源:目标`，可重复 |
+| package | `dirs` | `""` | 额外目录，`源:目标`，可重复 |
+| package | `lib_dirs` | `""` | 额外依赖搜索目录 |
+| package | `checksums` | `"true"` | 是否为产物写 `SHA256SUMS` |
+| package | `max_glibc` | `""` | 允许的最高 GLIBC，形如 `2.28`；超出即失败 |
+| qt | `enabled` | `"auto"` | `false`/`0`/`no`/`off` 关闭 Qt 部署 |
+| qt | `prefix` | `""` | Qt 安装前缀 |
+| qt | `qmldir` | `""` | 仅 Windows：传给 windeployqt `--qmldir` 的 QML 源码目录 |
+| qt | `plugins` | `""` | 插件根目录，覆盖 prefix 推导 |
+| qt | `translations` | `""` | 翻译目录；Windows 配置后保留翻译部署 |
+| qt | `extra_plugins` | `""` | POSIX 追加插件类别；Windows 不生效 |
+| qt | `platform_plugins` | `"libqxcb.so,libqoffscreen.so,libqminimal.so"` | POSIX 平台插件名；Windows 补充部署其中的 `.dll` |
+| qt | `windeployqt` | `""` | Windows：windeployqt 路径或命令名 |
+| cross | `enabled` | `"false"` | 启用交叉编译；Windows 忽略整段 |
+| cross | `toolchain` | `""` | CMake toolchain 文件 |
+| cross | `sysroot` | `""` | 目标 sysroot |
+| cross | `readelf` | `"readelf"` | 目标 readelf |
+| cross | `lib_dirs` | `""` | 目标库搜索目录 |
+| cross | `qmake_spec` | `""` | qmake 交叉编译 `-spec` 值 |
+| cross | `arch` | `""` | 交叉模式下的显式架构 |
+
+### 构建系统与安装
+
+`system = "auto"` 时按源码目录判定：有 `CMakeLists.txt` 用 cmake，有 `.pro`
+用 qmake，两者同时存在或都没有则报配置错误。qmake 项目存在多个 `.pro`
+时必须用 `project_file` 指定入口。
+
+`[build] install` 控制 CMake 构建的安装阶段（qmake 项目始终执行
+`make install`，失败时回退构建产物）：
+
+| 取值 | 行为 |
+| --- | --- |
+| `true`（默认） | 传入安装前缀，执行 `cmake --build --target install` |
+| `false` | 跳过安装，直接把构建产物收进 staging |
+| `auto` | 构建后探测是否有 install 目标；有则 `cmake --install --prefix`（CMake ≥ 3.15），没有则收构建产物 |
+
+CMake 安装前缀优先级：`[build] install_prefix` > 平台默认（Windows 为 `/`，
+POSIX 为 `[package].install_dir`）。Windows 上安装前缀固定 `/` 并由 DESTDIR 收进
+staging；`cmake_args` 覆盖 `-DCMAKE_INSTALL_PREFIX=` 会被预检拒绝，需要改
+前缀时用 `install_prefix`。安装报成功但 staging 文件数没有增加、或 staging
+中找不到主程序时，工具告警并回退构建目录中的可执行文件。
+
+## 构建
+
+CMake：
+
+```bash
+cmake -S <source> -B <build_dir> -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=<prefix> [<cmake_args>]
+cmake --build <build_dir> --parallel <jobs>
+DESTDIR=<staging> cmake --build <build_dir> --target install
+```
+
+- 配置 `[qt].prefix` 时自动追加 `-DCMAKE_PREFIX_PATH`（用户参数已包含则不重复）。
+- 交叉编译追加 `-DCMAKE_TOOLCHAIN_FILE` / `-DCMAKE_SYSROOT`。
+- 多配置生成器（Visual Studio、Ninja Multi-Config）追加 `--config Release`。
+- CMake < 3.13 回退到无 `-S/-B` 的写法；CMake < 3.12 用 `-- -jN` 代替
+  `--parallel`。
+
+qmake：
+
+```bash
+qmake -o <build_dir>/Makefile <project_file 或唯一 .pro> [-spec <qmake_spec>]
+make -C <build_dir> -j<jobs> [<make_args>]
+make -C <build_dir> INSTALL_ROOT=<staging> install
+```
+
+`make install` 失败或没有 install 规则时，回退到构建目录中的可执行文件
+（Windows 自动补 `.exe`）；`--no-build` 模式则直接使用 `[build].binary`。
+绝对 `target.path`（例如 `/usr/bin`）装到 `install_dir` 之外的文件同样会被
+定位并打进所有格式（含 rpm 的 `%files`）。
+
+## 链接方式与依赖收集
+
+cxx-pkg 不参与链接，只处理构建后的可执行文件：
+
+| 产物 | 行为 |
+| --- | --- |
+| 动态链接 ELF | `readelf` 读 `NEEDED`，`ldd` 映射实际路径，复制非系统库到 `lib/`，`patchelf` 写 RPATH |
+| 静态链接 ELF | 无动态依赖，跳过依赖收集、GLIBC 审计与 RPATH；静态主程序却打包了动态库时失败 |
+| Windows PE | 纯 Python 解析导入表（含 delay-load），补齐非系统 DLL；没有 RPATH |
+| Qt | 动态 Qt 自动部署插件/翻译；静态 Qt 不通过 NEEDED/PE 识别，也不自动部署插件 |
+
+- 只有静态库、没有可执行文件的项目不能作为打包目标；静态库可通过 install
+  规则、`[package].files` 或 `[package].dirs` 一并打包。
+- 依赖搜索目录：`[build].lib_dirs`、`[package].lib_dirs`、`[cross].lib_dirs`、
+  `[qt].prefix` 下的 `lib`/`lib64` 以及构建目录。
+- 系统库不打包；项目自身和第三方库复制到 staging；非系统依赖无法解析时
+  打包失败。Windows 不收集 MSVC 运行库。
+- GLIBC：动态 ELF 用 `readelf --version-info` 统计最高需求；配置
+  `max_glibc` 后打包时超出上限即失败，`--list` 只报告不拦截。
+- 工具需求按实际产物判定：构建模式预检缺 `readelf`/`ldd`/`patchelf` 只告警，
+  构建后动态产物确实需要时在依赖收集阶段报明确错误；静态产物不受影响；
+  预编译入口（`--no-build`）静态时同样不要求这些工具。架构识别需要
+  `readelf`，配置 `[package].arch` 可跳过该步骤。
+
+## Qt 部署
+
+POSIX：
+
+- 通过 `NEEDED` 判断 Qt5/Qt6，复制插件类别 `platforms`、`imageformats`、
+  `iconengines`、`styles`；`platforms` 默认只复制 `platform_plugins`
+  列出的平台插件；链接 QtSql 时追加 `sqldrivers`；`extra_plugins` 追加其他
+  类别。
+- 复制翻译文件并生成 `qt.conf`；插件依赖同样通过 `readelf NEEDED` 递归收集。
+- 必需平台插件缺失依赖时整体失败，可选插件失败只告警并跳过；插件根目录
+  无法确定或一个平台插件都没部署成功时按配置错误退出。
+
+Windows：
+
+```text
+windeployqt 查找顺序：
+  [qt].windeployqt > [qt].prefix/bin/windeployqt(.exe|6.exe)
+  > qmake -query QT_INSTALL_BINS > PATH
+执行：
+  windeployqt --release [--no-translations] --dir <可执行文件目录> <exe>
+```
+
+- 配置 `[qt].translations` 时不传 `--no-translations`。
+- GUI 程序（PE 导入表含 `Qt5Gui`/`Qt6Gui`）要求 `platforms/qwindows.dll`
+  存在，否则失败；只链接 QtCore 等非 GUI 模块的控制台程序不要求平台插件。
+- 补充部署 `platforms/qoffscreen.dll`、`qminimal.dll`；`[qt].platform_plugins`
+  中 `.dll` 结尾的名字也会补充。
+- `[qt].qmldir` 仅 Windows 生效（作为 `--qmldir`），非空时必须是已存在目录，
+  预检阶段校验；POSIX 忽略该键。
+- Windows 上 `extra_plugins` 不生效，插件布局由 windeployqt 决定；`plugins`
+  可用于指定补充平台插件时的 Qt 插件根目录。
+
+`qt.conf`（写在可执行文件所在目录）：
+
+```toml
+[Paths]
+Prefix= "."
+Plugins= "plugins"
+Libraries= "lib"
+Translations= "translations"
+```
+
+`Prefix` 相对 `qt.conf` 所在目录计算：默认布局下是 `.`，可执行文件位于
+`bin/` 时为 `..`。
+
+RPATH（POSIX）：
+
+```text
+<app>                         $ORIGIN/lib
+lib/*.so                      $ORIGIN
+plugins/<category>/*.so       $ORIGIN/../../lib
+```
+
+Windows 没有 RPATH 与 `qt.conf` 生成步骤，DLL 由系统加载器按可执行文件目录
+搜索。
+
+## 安装目录布局
+
+POSIX 默认 `install_dir = /opt/<name>`：
+
+```text
+/opt/<name>/
+  <name>          # 主程序（可位于 bin/ 等子目录，按 target 名定位）
+  qt.conf
+  lib/            # 收集到的动态库
+  plugins/        # Qt 插件
+  translations/   # Qt 翻译
+```
+
+可执行文件可以被安装到 `install_dir` 之外（例如 qmake 绝对 `target.path`），
+这类路径同样会被定位和打包。Windows 包是自包含目录：`[package].install_dir`
+留空（或 `.`），staging 根目录就是包根目录，Qt DLL、插件与补齐的第三方 DLL
+都放在可执行文件旁边，`[package].files/dirs` 的目标相对包根目录。
+
+## 输出格式
+
+| 格式 | 文件名 | 平台 | 外部工具 | 要点 |
+| --- | --- | --- | --- | --- |
+| tar.gz | `<name>-<version>-<arch>.tar.gz` | 全部 | 无 | staging 原样打包 |
+| zip | `<name>-<version>-<arch>.zip` | 全部 | 无 | 条目排序、固定时间戳 1980-01-01、按扩展名固定权限、符号链接写标准链接条目，可复现 |
+| run | `<name>-<version>-<arch>.run` | POSIX | 无 | shell + gzip 自解压，默认安装到 `/opt/<name>`（写 `/opt` 需相应权限），支持 `DESTDIR` |
+| deb | `<name>_<version>_<arch>.deb` | POSIX | `dpkg-deb`（`fakeroot` 可选） | `Depends` 来自 `[package].depends` |
+| rpm | `<name>-<version>-1.<arch>.rpm` | POSIX | `rpmbuild` | `%files` 覆盖 staging 全部内容；`Summary` 取 description 首个非空行并截断 80 字符；`License` 取 `[package].license`；关闭 debuginfo 子包 |
+
+请求的格式不在当前平台支持范围内按配置错误退出（Windows 只支持 `tar.gz`、
+`zip`）。架构名由产物探测：POSIX 按 ELF 机器类型得到 `x86_64`、`aarch64`
+等，Windows 按 PE 机器类型得到 `win64` 等；配置 `[package].arch` 时原样
+使用。`[package].checksums = true` 时为生成的安装包写出 `SHA256SUMS`。
+
+## 工具探测
+
+| 工具 | 用途 | 何时必需 |
+| --- | --- | --- |
+| `cmake` 或 `qmake` + `make` | 构建 | 构建模式（`--no-build` 不需要） |
+| `readelf` | 架构识别、动态依赖、GLIBC 审计 | POSIX 上需要探测架构或有动态 ELF；交叉模式用 `[cross].readelf` |
+| `ldd` | soname → 实际路径 | POSIX 动态产物（交叉模式不需要） |
+| `patchelf` | 重写 RPATH | POSIX 产物含动态库（静态产物不需要） |
+| `windeployqt` | Windows Qt 部署 | Windows 且应用链接 Qt |
+| `dpkg-deb` / `fakeroot` | 打 deb | 请求 `deb`；`fakeroot` 缺失只告警 |
+| `rpmbuild` | 打 rpm | 请求 `rpm` |
+
+`--check-config` / `--dry-run` 会检查工具：构建工具与格式工具缺失直接报配置
+错误；构建模式下 `readelf`/`ldd`/`patchelf` 缺失只告警，预编译静态入口
+不要求这些工具。
+
+平台差异见 [Windows 支持](windows.md)，配置示例见 [examples/](../examples/)。

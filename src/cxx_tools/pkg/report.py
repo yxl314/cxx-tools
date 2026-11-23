@@ -1,0 +1,179 @@
+# -*- coding: utf-8 -*-
+"""打包结果报告：staging manifest、GLIBC 审计与 SHA256SUMS。
+
+这些是"已经产出了什么"的只读描述或附属产物，不参与构建/暂存流程本身；
+放在这里使 :class:`cxx_tools.pkg.core.Packager` 只保留编排与生命周期。
+
+本模块内部使用，不属于公开 API。
+"""
+
+import hashlib
+import os
+import re
+import shutil
+
+from .deps.elf import has_dynamic_section, is_elf
+from .errors import PackError
+from .formats.common import archive_entry_mode
+from .layout import readelf_command
+from .support.command import emit, log, run, warn
+
+# 人类可读大小的换算基数。它是约定量，不是实现细节。
+BYTES_PER_UNIT = 1024
+
+# 流式读取校验和的块大小。
+CHUNK_SIZE = 1024 * 1024
+
+
+def human_size(size):
+    """把字节数转换为便于阅读的大小。
+
+    Args:
+        size (int): 字节数。
+
+    Returns:
+        str: 形如 ``1.5M`` 的可读字符串。
+    """
+    value = float(size)
+    for unit in ("B", "K", "M"):
+        if value < BYTES_PER_UNIT:
+            if unit == "B":
+                return "%d%s" % (int(value), unit)
+            return "%.1f%s" % (value, unit)
+        value /= BYTES_PER_UNIT
+    return "%.1fG" % value
+
+
+def print_manifest(stage_root):
+    """打印 staging 中的文件、类型、大小和权限。
+
+    Args:
+        stage_root (str): staging 根目录。
+    """
+    emit("path                                      type    size    mode\n")
+    for base, dirs, files in os.walk(stage_root):
+        dirs.sort()
+        for name in sorted(dirs + files):
+            path = os.path.join(base, name)
+            relative = os.path.relpath(path, stage_root)
+            display = "/" + relative.replace(os.sep, "/")
+            info = os.lstat(path)
+            mode = "%04o" % (info.st_mode & 0o7777)
+            if os.path.islink(path):
+                emit("%-41s %-7s %-7s %s -> %s\n" % (
+                    display, "symlink", "-", mode, os.readlink(path)))
+            elif os.path.isdir(path):
+                emit("%-41s %-7s %-7s %s\n" % (
+                    display, "dir", "-", mode))
+            else:
+                # 与 zip/tar 写入共用同一套权限规则：Windows 上显示固定
+                # 0755/0644，而不是无意义的 stat 只读属性。
+                mode = "%04o" % archive_entry_mode(path, name)
+                emit("%-41s %-7s %-7s %s\n" % (
+                    display, "file", human_size(info.st_size), mode))
+
+
+def glibc_requirement(stage_root, readelf):
+    """扫描 staging 中的 ELF，返回最高 GLIBC 版本需求和参与统计的文件数。
+
+    Args:
+        stage_root (str): staging 根目录。
+        readelf (str): readelf 命令。
+
+    Returns:
+        tuple[tuple[int, int] or None, int]: 最高 ``(主版本, 次版本)`` 需求；
+            没有任何 GLIBC 需求时为 None；第二项为包含 GLIBC 需求的 ELF
+            文件数。
+    """
+    found = []
+    # 静态链接的 ELF 没有动态段，也就不可能有 GLIBC 版本需求：先按纯 Python
+    # 解析筛掉，静态产物因此不依赖 readelf。
+    dynamic = []
+    for base, dirs, files in os.walk(stage_root):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(base, name)
+            if (os.path.isfile(path) and is_elf(path) and
+                    has_dynamic_section(path)):
+                dynamic.append(path)
+    if not dynamic:
+        return None, 0
+    if not shutil.which(readelf):
+        # 动态产物仍在预检/依赖收集阶段由各调用点报错；这里退化为跳过审计，
+        # 但不能静默：max_glibc 的约束无法验证。
+        warn("readelf not found: %s; skipping GLIBC audit" % readelf)
+        return None, 0
+    for path in dynamic:
+        # 与 readelf -h/-d 的解析一致：用 C locale 固定输出，不受宿主语言
+        # 环境影响（readelf 的提示文本会被 gettext 翻译）。
+        _, output = run([readelf, "--version-info", path],
+                        env={"LC_ALL": "C", "LANG": "C"}, check=False)
+        for match in re.finditer(r"GLIBC_(\d+)\.(\d+)", output):
+            found.append(
+                (int(match.group(1)), int(match.group(2)), path))
+    if not found:
+        return None, 0
+    required = max((item[0], item[1]) for item in found)
+    return required, len(set(item[2] for item in found))
+
+
+def check_glibc(config, stage_root, enforce=True):
+    """报告 GLIBC 需求，并在超过 ``[package] max_glibc`` 时阻止写包。
+
+    Args:
+        config (Config): 项目配置。
+        stage_root (str): staging 根目录。
+        enforce (bool): 为 True 时超限即失败；否则只报告。
+
+    Raises:
+        PackError: 需求超过 ``[package] max_glibc``。
+    """
+    required, count = glibc_requirement(
+        stage_root, readelf_command(config))
+    limit_text = config.get("package", "max_glibc", "")
+    if required is None:
+        log("glibc: required max unknown (%d files), limit %s" % (
+            count, limit_text or "none"))
+        return
+    text = "%d.%d" % required
+    log("glibc: required max %s (%d files), limit %s" % (
+        text, count, limit_text or "none"))
+    if enforce and limit_text:
+        limit = tuple(int(item) for item in limit_text.split(".", 1))
+        if required > limit:
+            raise PackError(
+                "glibc requirement %s exceeds [package] max_glibc %s" % (
+                    text, limit_text))
+
+
+def write_checksums(config, out_dir, created):
+    """为本次生成的包写入 SHA256SUMS。
+
+    Args:
+        config (Config): 项目配置。
+        out_dir (str): 输出目录。
+        created (list[str]): 已生成的包文件路径。
+
+    Returns:
+        str or None: 校验和文件路径；关闭校验和或没有产物时返回 None。
+    """
+    if not created or not config.get_bool("package", "checksums", True):
+        return None
+    path = os.path.join(out_dir, "SHA256SUMS")
+    lines = []
+    for item in created:
+        digest = hashlib.sha256()
+        with open(item, "rb") as stream:
+            while True:
+                chunk = stream.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        lines.append("%s  %s\n" % (
+            digest.hexdigest(), os.path.basename(item)))
+    # 显式 LF：校验和文件是跨平台比较的文本产物，Windows 构建机输出的
+    # CRLF 会让 `sha256sum -c` 把 \r 当成文件名的一部分而校验失败。
+    with open(path, "w", encoding="utf-8", newline="\n") as stream:
+        stream.writelines(lines)
+    log("checksums: %s" % path)
+    return path

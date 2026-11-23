@@ -1,0 +1,473 @@
+# -*- coding: utf-8 -*-
+"""基于文本和花括号结构的兼容性规则检查。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import re
+
+from ..types import CheckResult
+from ..config import Config
+from ..paths import display_path, ensure_dir
+from ..report import error_result
+from ..rules import COMPAT_RULES
+from ..sources import iter_sources, strip_cpp_literals
+
+
+@dataclass
+class Finding:
+    """单条兼容性违规。
+
+    Attributes:
+        rule (str): 规则名。
+        path (Path): 源文件路径。
+        line (int): 行号；0 表示配置级问题。
+        column (int): 列号。
+        message (str): 说明。
+    """
+
+    rule: str
+    path: Path
+    line: int
+    column: int
+    message: str
+
+
+STD_CONCURRENCY = re.compile(
+    r"\bstd::(?:thread|mutex|recursive_mutex|condition_variable|atomic|future|"
+    r"promise|async|packaged_task|chrono|shared_mutex|semaphore)\b"
+)
+STD_HEADERS = re.compile(
+    r"#\s*include\s*<(thread|mutex|atomic|condition_variable|future|chrono|shared_mutex|semaphore)>"
+)
+ENUM_CLASS = re.compile(r"\benum\s+(class|struct)\b")
+LAMBDA = re.compile(r"\[[^\]]*\]\s*\(")
+MOVE = re.compile(r"\bstd::(move|forward)\s*\(")
+# 类型 token 限定在"看起来确实是类型"的形态：内建类型、限定名
+# （std::string）、模板实例（vector<int>）或首字母大写的类型名。
+# 不能把任意标识符都当类型：`a && b` 是短路逻辑，不是右值引用。
+_TYPE_TOKEN = (
+    r"(?:auto|bool|char|short|int|long|float|double|unsigned|signed|void|"
+    r"(?:struct|class|enum)\s+[A-Za-z_]\w*|"
+    r"[A-Z]\w*|"
+    r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+|"
+    r"[A-Za-z_]\w*<[^;{}]*>)"
+)
+RVALUE_REF = re.compile(
+    r"\b(?:const\s+)?" + _TYPE_TOKEN + r"\s*&&\s*[A-Za-z_]\w*")
+CXX11_PATTERNS = [
+    (re.compile(r"\bnullptr\b"), "nullptr"),
+    (re.compile(r"\bconstexpr\b"), "constexpr"),
+    (re.compile(r"\bnoexcept\b"), "noexcept"),
+    # 只认函数声明结尾的 override：C++98 里 override 可以是普通标识符
+    # （变量/字段名），裸词匹配会误报。
+    (re.compile(r"\)\s*(?:(?:const|volatile|noexcept|&&|&)\s*)*override\b"),
+     "override"),
+    # final 是类头修饰符（class Foo final / struct Foo final : Base），
+    # C++98 代码里 final 同样可以是标识符。
+    (re.compile(r"\b(?:class|struct)\s+[A-Za-z_]\w*\s+final\b"), "final"),
+    (re.compile(r"=\s*delete\b"), "= delete"),
+    (re.compile(r"=\s*default\b"), "= default"),
+    (re.compile(r"\bdecltype\s*\("), "decltype"),
+    (re.compile(r"\busing\s+[A-Za-z_]\w*\s*="), "using 类型别名"),
+    (re.compile(r"\bfor\s*\([^;()]*:[^;()]*\)"), "范围 for"),
+    (re.compile(r"\bstd::(unique_ptr|shared_ptr|weak_ptr|function|array|unordered_map|unordered_set|to_string)\b"),
+     "C++11 标准库设施"),
+]
+
+CLASS_KEYWORD = re.compile(r"\b(class|struct)\b")
+
+
+def _line_col(text: str, pos: int) -> tuple[int, int]:
+    """把字符偏移转换为 1 起始的行列号。"""
+    line = text.count("\n", 0, pos) + 1
+    last = text.rfind("\n", 0, pos)
+    return line, pos - last
+
+
+def _match_brace(text: str, open_pos: int) -> int:
+    """返回与指定左花括号匹配的右花括号位置。"""
+    depth = 0
+    i = open_pos
+    while i < len(text):
+        c = text[i]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _is_identifier_char(char: str) -> bool:
+    """判断字符是否可作为 C++ 标识符的一部分。"""
+    return char.isalnum() or char == "_"
+
+
+def _skip_space(text: str, index: int) -> int:
+    """跳过空白，返回下一个非空白字符的位置。"""
+    while index < len(text) and text[index].isspace():
+        index += 1
+    return index
+
+
+def _keyword_is_preceded_by_enum(text: str, start: int) -> bool:
+    """判断 class/struct 关键字前紧挨着的是否是 ``enum``。
+
+    ``enum class`` / ``enum struct`` 是枚举，不是类定义；把它们当成嵌套类会
+    误报 nested_class。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+        start (int): class/struct 关键字起始位置。
+
+    Returns:
+        bool: 前面是 ``enum`` 时返回 True。
+    """
+    index = start - 1
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    end = index + 1
+    while index >= 0 and _is_identifier_char(text[index]):
+        index -= 1
+    return text[index + 1:end] == "enum"
+
+
+def _skip_balanced(text: str, index: int, opening: str,
+                   closing: str) -> int:
+    """跳过从 ``index`` 处开括号起的配对括号，返回配对之后的位置。"""
+    depth = 0
+    while index < len(text):
+        char = text[index]
+        if char == opening:
+            depth += 1
+        elif char == closing:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return len(text)
+
+
+def _skip_template_arguments(text: str, index: int) -> int:
+    """跳过从 ``index`` 处 ``<`` 起的模板实参列表。"""
+    depth = 0
+    while index < len(text):
+        char = text[index]
+        if char == "<":
+            depth += 1
+        elif char == ">":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        elif char in "([{":
+            index = _skip_balanced(
+                text, index, char, {"(": ")", "[": "]", "{": "}"}[char])
+            continue
+        index += 1
+    return len(text)
+
+
+def _class_definition(text: str, index: int) -> tuple[int, str] | None:
+    """从 class/struct 关键字之后解析类定义。
+
+    类名之前可能还有导出宏（``Q_CORE_EXPORT``）、属性（``[[nodiscard]]``、
+    ``alignas(...)``、``__attribute__((...))``、``__declspec(...)``）等 token；
+    类名之后可能有 ``final``、模板特化实参（``Outer<int>``）和基类列表。逐个
+    token 判断而不是用一个吞掉整段文本的正则，模板参数里的 class 才不会把
+    后面真正类的花括号算到自己头上。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+        index (int): class/struct 关键字之后的位置。
+
+    Returns:
+        tuple[int, str] | None: 类体左花括号位置与类名（匿名类为
+        ``<anonymous>``）；不是类定义时返回 None。
+    """
+    name = None
+    while index < len(text):
+        index = _skip_space(text, index)
+        if index >= len(text):
+            return None
+        char = text[index]
+        if text.startswith("[[", index):
+            # C++ 属性：[[nodiscard]]、[[gnu::visibility("default")]] 等
+            index = _skip_balanced(text, index, "[", "]")
+            continue
+        if char.isalpha() or char == "_":
+            end = index
+            while end < len(text) and _is_identifier_char(text[end]):
+                end += 1
+            word = text[index:end]
+            index = _skip_space(text, end)
+            if index < len(text) and text[index] == "(":
+                # 函数式宏/属性：alignas(16)、__attribute__((packed))、
+                # __declspec(dllexport) 等；导出宏也可能写成 FOO(bar)。
+                index = _skip_balanced(text, index, "(", ")")
+                continue
+            if word == "final" and name is not None:
+                # class Foo final : public Base
+                continue
+            name = word
+            continue
+        if char == "<" and name is not None:
+            # 类模板显式/偏特化：class Outer<int>、class Outer<T*>
+            index = _skip_template_arguments(text, index)
+            continue
+        if char == "{":
+            return index, name or "<anonymous>"
+        if char == ":":
+            if name is not None and text.startswith("::", index):
+                # 限定名（类外定义）：class Outer<int>::Nested {...}
+                index = _skip_space(text, index + 2)
+                continue
+            # 基类列表：跳到类体左花括号，没有则说明不是定义。匿名类也可以
+            # 带基类（struct : Base { ... }），名字记为 <anonymous>。
+            while index < len(text) and text[index] not in "{;":
+                index += 1
+            if index < len(text) and text[index] == "{":
+                return index, name or "<anonymous>"
+            return None
+        return None
+    return None
+
+
+def _class_ranges(text: str) -> list[tuple[int, int, int, str]]:
+    """返回所有类/结构体定义的范围。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+
+    Returns:
+        list[tuple[int, int, int, str]]: ``(关键字位置, 左花括号, 右花括号,
+        类名)`` 列表，按出现顺序排列。
+    """
+    ranges: list[tuple[int, int, int, str]] = []
+    for match in CLASS_KEYWORD.finditer(text):
+        if _keyword_is_preceded_by_enum(text, match.start()):
+            continue
+        definition = _class_definition(text, match.end())
+        if definition is None:
+            continue
+        open_pos, name = definition
+        close_pos = _match_brace(text, open_pos)
+        if close_pos < 0:
+            continue
+        ranges.append((match.start(), open_pos, close_pos, name))
+    return ranges
+
+
+def _nested_class_findings(path: Path, text: str) -> list[Finding]:
+    """通过花括号范围查找嵌套类/结构体。"""
+    ranges = _class_ranges(text)
+    findings: list[Finding] = []
+    for start, _open_pos, end, name in ranges:
+        outer = None
+        for o_start, _o_open, o_end, o_name in ranges:
+            if o_start < start < o_end and o_start != start:
+                if outer is None or o_start > outer[0]:
+                    outer = (o_start, o_name)
+        if outer:
+            line, col = _line_col(text, start)
+            findings.append(Finding("nested_class", path, line, col,
+                                    f"{name} 定义在 {outer[1]} 内部"))
+    return findings
+
+
+def _iter_regex(text: str, regex: re.Pattern[str]) -> list[int]:
+    """返回正则所有匹配的起始位置。"""
+    return [m.start() for m in regex.finditer(text)]
+
+
+def _lambda_positions(text: str) -> list[int]:
+    """返回 lambda 捕获列表的起始位置。
+
+    ``LAMBDA`` 正则也会命中 ``operator[]`` 的下标运算符重载（``[](...)``
+    形态），C++98 工程里这很常见；匹配前一个标识符是 ``operator`` 时跳过。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+
+    Returns:
+        list[int]: lambda 起始位置。
+    """
+    positions: list[int] = []
+    for match in LAMBDA.finditer(text):
+        index = match.start() - 1
+        while index >= 0 and text[index].isspace():
+            index -= 1
+        word_end = index + 1
+        while index >= 0 and _is_identifier_char(text[index]):
+            index -= 1
+        if text[index + 1:word_end] == "operator":
+            continue
+        positions.append(match.start())
+    return positions
+
+
+def _has_variadic_pack(text: str, open_pos: int, end: int) -> bool:
+    """判断模板参数列表的顶层是否存在 ``...`` 参数包。
+
+    只统计顶层（外层 ``<`` 内部第一层）的 ``...``，避免把嵌套模板参数列表
+    （如 ``template <template <class...> class C>``）误判成变参模板。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+        open_pos (int): 外层 ``<`` 的下标。
+        end (int): 外层 ``>`` 之后的位置。
+
+    Returns:
+        bool: 顶层存在 ``...`` 时返回 True。
+    """
+    depth = 0
+    index = open_pos
+    while index < end:
+        char = text[index]
+        if char == "<":
+            depth += 1
+        elif char == ">":
+            depth -= 1
+        elif char == "." and depth == 1 and text.startswith("...", index):
+            return True
+        elif char in "([{":
+            index = _skip_balanced(
+                text, index, char, {"(": ")", "[": "]", "{": "}"}[char])
+            continue
+        index += 1
+    return False
+
+
+def _variadic_template_positions(text: str) -> list[int]:
+    """返回变参模板（参数列表里含顶层 ``...``）的起始位置。
+
+    模板参数列表里可能有嵌套的 ``<>``（``template <typename> class C``），
+    单个正则的 ``[^>]*`` 会在第一个 ``>`` 处截断而漏报；这里按配对的尖括号
+    扫描参数列表。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+
+    Returns:
+        list[int]: ``template`` 关键字位置。
+    """
+    positions: list[int] = []
+    covered_until = 0
+    for match in re.finditer(r"\btemplate\s*<", text):
+        if match.start() < covered_until:
+            # 嵌套模板参数列表里的 template（如
+            # template <template <class...> class C>）不是独立的模板声明，
+            # 其参数包属于内层，跳过以免把外层普通模板误报成变参模板。
+            continue
+        open_pos = match.end() - 1
+        end = _skip_template_arguments(text, open_pos)
+        if end <= open_pos:
+            continue
+        covered_until = max(covered_until, end)
+        if _has_variadic_pack(text, open_pos, end):
+            positions.append(match.start())
+    return positions
+
+
+def check_file(path: Path, enabled: list[str]) -> list[Finding]:
+    """对单个文件执行启用的兼容性规则。
+
+    Args:
+        path (Path): 源文件路径。
+        enabled (list[str]): 启用的规则名。
+
+    Returns:
+        list[Finding]: 命中的违规列表。
+    """
+    raw = path.read_text(encoding="utf-8", errors="ignore")
+    text = strip_cpp_literals(raw)
+    findings: list[Finding] = []
+
+    def _add(rule: str, pos: int, msg: str | None = None) -> None:
+        """向当前文件的违规列表添加一条记录。"""
+        if rule not in enabled:
+            return
+        line, col = _line_col(text, pos)
+        findings.append(Finding(rule, path, line, col, msg or COMPAT_RULES[rule]))
+
+    if "enum_class" in enabled:
+        for pos in _iter_regex(text, ENUM_CLASS):
+            _add("enum_class", pos)
+    if "lambda" in enabled:
+        for pos in _lambda_positions(text):
+            _add("lambda", pos)
+    if "move" in enabled:
+        for pos in _iter_regex(text, MOVE):
+            _add("move", pos)
+    if "variadic_template" in enabled:
+        for pos in _variadic_template_positions(text):
+            _add("variadic_template", pos)
+    if "std_concurrency" in enabled:
+        for pos in _iter_regex(text, STD_CONCURRENCY):
+            _add("std_concurrency", pos)
+        for pos in _iter_regex(text, STD_HEADERS):
+            _add("std_concurrency", pos, "禁止 std 并发/时间头文件")
+    if "rvalue_ref" in enabled:
+        # Conservative: type-like token followed by && and an identifier.
+        for m in RVALUE_REF.finditer(text):
+            _add("rvalue_ref", m.start(), "疑似右值引用，需人工确认（可能是逻辑 &&）")
+    if "cxx11" in enabled:
+        for regex, label in CXX11_PATTERNS:
+            for pos in _iter_regex(text, regex):
+                _add("cxx11", pos, f"{COMPAT_RULES['cxx11']}: {label}")
+
+    if "nested_class" in enabled:
+        findings.extend(_nested_class_findings(path, text))
+    return findings
+
+
+def run_compat(cfg: Config) -> CheckResult:
+    """扫描项目并生成 compat.txt 报告。
+
+    Args:
+        cfg: 完整配置对象。
+
+    Returns:
+        CheckResult: 检查结果。没有命中即为通过。
+    """
+    root = cfg.project.root
+    requested = cfg.compat.rules
+    enabled = [r for r in requested if r in COMPAT_RULES]
+    unknown = [r for r in requested if r not in COMPAT_RULES]
+    if not enabled and not unknown:
+        # 没有任何规则等于什么都没查。被禁用的检查可以被显式子命令强制运行，
+        # 此时静默报通过就是假通过（与"没有源文件"同类）。
+        return error_result(
+            cfg.compat.report, "compat", "兼容性检查",
+            "没有启用任何兼容性规则；请检查 compat.rules")
+    files = iter_sources(root, cfg.project.sources, cfg.project.excludes)
+    if not files:
+        return error_result(
+            cfg.compat.report, "compat", "兼容性检查",
+            "没有找到 C/C++ 源文件；请检查 project.sources 与 excludes")
+    findings: list[Finding] = []
+    for path in files:
+        try:
+            findings.extend(check_file(path, enabled))
+        except OSError as exc:
+            findings.append(Finding(
+                "io", path, 0, 0, "读取失败: {0}".format(exc)))
+    if unknown:
+        # 禁用状态下未知规则能通过加载校验；强制运行时按配置错误判失败。
+        findings.append(Finding(
+            "config", cfg.path, 0, 0, "未知规则: " + ", ".join(unknown)))
+    findings.sort(key=lambda f: (str(f.path), f.line, f.column, f.rule))
+    report = cfg.compat.report
+    ensure_dir(report.parent)
+    with report.open("w", encoding="utf-8") as fh:
+        fh.write("# 兼容性检查\n")
+        fh.write(f"# 文件: {len(files)}  规则: {', '.join(enabled)}\n\n")
+        if not findings:
+            fh.write("无违规。\n")
+        for f in findings:
+            fh.write(f"{display_path(f.path, root)}:{f.line}:{f.column}: [{f.rule}] {f.message}\n")
+    return CheckResult("compat", report, not findings,
+                       f"{len(findings)} 条命中")

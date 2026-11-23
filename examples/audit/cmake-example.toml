@@ -1,0 +1,40 @@
+[project]
+name = "my-cpp-project"
+root = "."
+sources = ["src"]
+excludes = ["build", ".git", "third_party"]
+build_system = "cmake"
+project_file = "CMakeLists.txt"
+build_dir = "build/audit"
+target = "my_app"
+
+[tidy]
+enabled = true
+# clang-tidy 可写版本化命令名，或候选数组按序探测 PATH：
+# clang_tidy = ["clang-tidy-17", "clang-tidy"]
+
+[tidy.groups]
+null_pointer = true
+uninitialized = true
+memory = true
+common_bugs = true
+
+[asan]
+enabled = true
+
+[ubsan]
+# 默认开启，与 ASan 同等地位；不需要时改为 false。
+enabled = true
+
+[valgrind]
+enabled = true
+
+[cpd]
+enabled = true
+dirs = ["src"]
+
+[run]
+timeout_sec = 60
+
+[reports]
+dir = "reports"

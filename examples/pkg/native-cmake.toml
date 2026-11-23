@@ -1,0 +1,14 @@
+# 原生 CMake 项目：最小配置
+[project]
+name = "myapp"
+version = "1.0.0"
+
+[build]
+system = "cmake"
+source = "."
+build_dir = "build"
+target = "myapp"
+
+[package]
+formats = "tar.gz"
+install_dir = "/opt/myapp"

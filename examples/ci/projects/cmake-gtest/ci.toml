@@ -1,0 +1,10 @@
+name = "cmake-gtest-example"
+build_system = "cmake"
+source_dir = "."
+build_dir = "build/ci"
+configure_args = ["-DCMAKE_BUILD_TYPE=Debug"]
+
+[test]
+framework = "gtest"
+executables = ["build/ci/example_gtest"]
+args = ["--gtest_color=no"]

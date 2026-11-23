@@ -1,0 +1,26 @@
+# 交叉编译：lib_dirs 等列表键使用 TOML 数组
+[project]
+name = "myapp"
+version = "1.0.0"
+
+[build]
+system = "cmake"
+source = "."
+build_dir = "build"
+target = "myapp"
+
+[package]
+formats = ["tar.gz", "deb"]
+install_dir = "/opt/myapp"
+
+[cross]
+enabled = true
+toolchain = "path/to/toolchain.cmake"
+sysroot = "/path/to/sysroot"
+readelf = "target-readelf"
+lib_dirs = ["/path/to/sysroot/usr/lib", "/path/to/target/qt/lib"]
+arch = "armhf"
+
+[qt]
+enabled = true
+prefix = "/path/to/target/qt"

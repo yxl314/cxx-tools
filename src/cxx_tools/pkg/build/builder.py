@@ -1,0 +1,569 @@
+# -*- coding: utf-8 -*-
+"""CMake/qmake 构建流程的内部实现，不属于公开 API。"""
+
+import os
+import re
+
+import shutil
+
+from .. import host
+from ..support.command import log, run, split_args, warn
+from ..support.fs import copy_file, find_executables, ensure_dir
+from ..errors import ConfigError, PackError
+from ..layout import (configured_install_prefix, detect_system, find_cmake,
+                      find_make, find_qmake, install_mode, qmake_project_file,
+                      resolve_install_prefix)
+
+# CMake 从 3.13 起才支持 -S/-B；低于它只能用
+# "在构建目录里指向源码目录"的老写法。
+CMAKE_S_B_VERSION = (3, 13)
+
+# CMake 从 3.12 起支持 --parallel：Makefile/Ninja 生成器转成 -jN，MSBuild
+# 转成 /m:N，对所有生成器通用。更老的 CMake 没有该参数，只能把 -jN 透传给
+# 原生构建工具（那个写法在 MSBuild/NMake 上会直接失败）。
+CMAKE_PARALLEL_VERSION = (3, 12)
+
+# CMake 从 3.15 起支持 `cmake --install <dir> --prefix <p>`：安装前缀在安装
+# 阶段才覆盖，不进入 configure 阶段的包配置生成，因此不会触发
+# configure_package_config_file 对根前缀 "/" 的拒绝。
+CMAKE_INSTALL_PREFIX_VERSION = (3, 15)
+
+# 多配置生成器（Visual Studio、Ninja Multi-Config 等）不看 CMAKE_BUILD_TYPE，
+# 必须在构建和安装时显式 --config，否则默认构建并安装 Debug。
+CMAKE_BUILD_CONFIG = "Release"
+
+
+def _file_has_prefix_line(path, prefix):
+    """返回文件是否含以 ``prefix`` 开头的行。
+
+    逐行读取，避免把生成的构建文件整个读进内存；读不出来时按"没有"处理，
+    由调用方保守回退。
+
+    Args:
+        path (str): 文件路径。
+        prefix (str): 行首前缀。
+
+    Returns:
+        bool: 存在匹配行时返回 True。
+    """
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                if line.startswith(prefix):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+class Builder(object):
+    """把一个 C++ 项目构建到安装暂存目录中。
+
+    Args:
+        config (Config): 项目配置对象。
+        stager (Stager): 负责暂存目录的对象。
+        work_dir (str): 本次打包的工作目录。
+        name (str): 项目名称。
+        no_build (bool): 是否跳过构建并使用预编译二进制。
+    """
+
+    def __init__(self, config, stager, work_dir, name, no_build, jobs):
+        """初始化构建器。
+
+        Args:
+            config (Config): 项目配置对象。
+            stager (Stager): 负责暂存目录的对象。
+            work_dir (str): 本次打包的工作目录。
+            name (str): 项目名称。
+            no_build (bool): 是否跳过构建并使用预编译二进制。
+            jobs (int): 构建并行度。
+        """
+        self.config = config
+        self.stager = stager
+        self.work_dir = work_dir
+        self.name = name
+        self.no_build = no_build
+        self.jobs = max(1, int(jobs))
+
+    def build(self):
+        """执行配置指定的构建流程。
+
+        Returns:
+            str: 已安装到暂存目录的可执行文件路径。
+
+        Raises:
+            ConfigError: 构建系统、外部工具或入口文件不满足。
+            PackError: 构建系统不支持，或构建/安装结果缺失。
+        """
+        if self.no_build or self.config.get_bool("build", "no_build"):
+            return self._use_prebuilt()
+        system = detect_system(self.config)
+        log("build system: %s" % system)
+        if system == "cmake":
+            self._build_cmake()
+        elif system == "qmake":
+            self._build_qmake()
+        else:
+            raise PackError("unsupported build system: %s" % system)
+        names = [self._target_name(), self.name]
+        try:
+            return self.stager.locate_app(names)
+        except PackError:
+            # install 规则可能只来自 add_subdirectory() 里的第三方子工程：
+            # 安装"成功"、staging 里也有文件，但主程序不在其中。此时回退到
+            # 构建目录里的可执行文件，并把 staging 里装进来的东西报出来，
+            # 让用户能判断是不是子工程的 install() 泄漏进了包。
+            build_dir = self.config.path_value(
+                "build", "build_dir", "build")
+            if not os.path.isdir(build_dir):
+                raise
+            warn("no installed executable named %s found in staging "
+                 "(%d file(s); top level: %s); install rules did not install "
+                 "the application, using build output under %s (subproject "
+                 "install() rules may leak into the package; set "
+                 "[build] install = false for a self-contained app)"
+                 % (self._target_name(), self._staging_file_count(),
+                    ", ".join(self._staging_top_level()) or "empty",
+                    build_dir))
+            self._fallback_binary(build_dir)
+            return self.stager.locate_app(names)
+
+    def _staging_top_level(self, limit=8):
+        """返回 staging 根目录的条目名，供回退告警说明"装进来了什么"。
+
+        Args:
+            limit (int): 最多列出的条目数，超出时追加省略号。
+
+        Returns:
+            list[str]: 排序后的条目名；目录不存在时返回空列表。
+        """
+        try:
+            names = sorted(os.listdir(self.stager.root))
+        except OSError:
+            return []
+        if len(names) > limit:
+            names = names[:limit] + ["..."]
+        return names
+
+    def _target_name(self):
+        """返回目标可执行文件名。
+
+        Returns:
+            str: 配置中的 target；未配置时使用项目名。
+        """
+        return self.config.get("build", "target", "") or self.name
+
+    def _require_tool(self, name, label):
+        """要求外部工具可用。
+
+        Args:
+            name (str): 命令名或绝对路径。
+            label (str): 错误信息里的用途说明。
+
+        Returns:
+            str: 可用的命令。
+
+        Raises:
+            ConfigError: 工具不存在或不可执行。
+        """
+        if not shutil.which(name):
+            raise ConfigError("%s not found: %s" % (label, name))
+        return name
+
+    def _use_prebuilt(self):
+        """把配置指定的预编译二进制复制到暂存目录。
+
+        Returns:
+            str: 暂存目录中的可执行文件路径。
+
+        Raises:
+            ConfigError: 未配置 ``build.binary``，或文件不存在。
+        """
+        value = self.config.path_value("build", "binary", "")
+        if not value:
+            raise ConfigError("build.no_build=true requires [build] binary")
+        target = self._target_name()
+        if host.is_windows() and not target.lower().endswith(".exe"):
+            target += ".exe"
+        destination = os.path.join(self.stager.app_dir, target)
+        if not os.path.isfile(value):
+            # copy_file 会抛 FileNotFoundError——那是实现细节，调用方只认
+            # 公开异常。这里提前判一次，报出的是"你配的 binary 不存在"。
+            raise ConfigError("build.binary does not exist: %s" % value)
+        copy_file(value, destination)
+        self.stager.app_path = destination
+        log("prebuilt app: %s" % destination)
+        return destination
+
+    def _cmake_version(self, cmake):
+        """读取 cmake 的主/次版本号。
+
+        Args:
+            cmake (str): cmake 命令路径。
+
+        Returns:
+            tuple[int, int] or None: 主/次版本；输出无法解析时返回 None。
+        """
+        _, output = run([cmake, "--version"], check=False)
+        match = re.search(r"cmake version (\d+)\.(\d+)", output)
+        if not match:
+            return None
+        return (int(match.group(1)), int(match.group(2)))
+
+    def _make_args(self):
+        """按本次 jobs 覆盖配置中的 -jN，保留其他 make 参数。
+
+        只用于 qmake 的 make 调用；CMake 构建的并行度由 --parallel 负责。
+
+        Returns:
+            list[str]: 传给 make 的参数列表，``-jN`` 已替换为本次 jobs。
+        """
+        args = split_args(self.config.get("build", "make_args", "-j4"))
+        args = [item for item in args
+                if not (item.startswith("-j") and item[2:].isdigit())]
+        args.append("-j%d" % self.jobs)
+        return args
+
+    def _cmake_make_args(self):
+        """返回需要透传给 CMake 原生构建工具的额外参数。
+
+        ``--parallel`` 已经负责并行度，因此从用户配置的 make 参数里去掉
+        make 风格的 ``-jN``，其余参数（例如 ``VERBOSE=1``）原样透传。
+
+        Returns:
+            list[str]: 透传参数列表（可能为空）。
+        """
+        args = split_args(self.config.get("build", "make_args", ""))
+        return [item for item in args
+                if not (item.startswith("-j") and item[2:].isdigit())]
+
+    def _multi_config(self, build_dir):
+        """判断本次生成器是否多配置（VS/Ninja Multi-Config 等）。
+
+        以配置后的 ``CMakeCache.txt`` 里的 ``CMAKE_CONFIGURATION_TYPES`` 为准：
+        只有多配置生成器会写该变量，单配置生成器写 ``CMAKE_BUILD_TYPE``。
+
+        Args:
+            build_dir (str): 构建目录。
+
+        Returns:
+            bool: 多配置生成器返回 True。
+        """
+        cache = os.path.join(build_dir, "CMakeCache.txt")
+        try:
+            with open(cache, "r", encoding="utf-8",
+                      errors="replace") as stream:
+                for line in stream:
+                    if line.startswith("CMAKE_CONFIGURATION_TYPES:"):
+                        return True
+        except OSError:
+            pass
+        return False
+
+    def _cmake_build_command(self, cmake, build_dir, multi_config, version):
+        """构造 ``cmake --build`` 命令。
+
+        并行度统一用 ``--parallel``：Makefile/Ninja 生成器会转成 ``-jN``，
+        MSBuild 转成 ``/m:N``，因此 POSIX 与 Windows 的所有生成器通用。
+        旧版 CMake（< 3.12）没有该参数，退回把 ``-jN`` 透传给原生工具的老
+        写法。多配置生成器需要 ``--config Release``，否则构建/安装的是
+        Debug 配置。
+
+        Args:
+            cmake (str): cmake 命令路径。
+            build_dir (str): 构建目录。
+            multi_config (bool): 是否多配置生成器。
+            version (tuple[int, int] or None): cmake 版本。
+
+        Returns:
+            list[str]: 传给子进程的命令行。
+        """
+        command = [cmake, "--build", build_dir]
+        if multi_config:
+            command.extend(["--config", CMAKE_BUILD_CONFIG])
+        legacy = version is not None and version < CMAKE_PARALLEL_VERSION
+        if legacy:
+            command.extend(["--"] + self._make_args())
+        else:
+            command.extend(["--parallel", str(self.jobs)])
+            extra = self._cmake_make_args()
+            if extra:
+                command.extend(["--"] + extra)
+        return command
+
+    def _cross_enabled(self):
+        """当前构建是否使用 ``[cross]`` 段。
+
+        Windows 上不支持交叉编译：该段被忽略（预检也不校验它），避免残留
+        配置把 native 构建变成交叉构建。
+
+        Returns:
+            bool: 使用 ``[cross]`` 时返回 True。
+        """
+        if not self.config.get_bool("cross", "enabled"):
+            return False
+        if host.is_windows():
+            warn("[cross] section is ignored on Windows; building natively")
+            return False
+        return True
+
+    def _staging_file_count(self):
+        """统计 staging 中的文件数（不含目录）。
+
+        用于 install 前后对比：install 报成功但文件数没增加，说明安装规则
+        没有真正落到 staging（生成器/工程异常），此时必须告警并回退，不能
+        静默打出残缺包。
+
+        Returns:
+            int: staging 中的文件数。
+        """
+        root = self.stager.root
+        if not os.path.isdir(root):
+            return 0
+        count = 0
+        for _base, _dirs, files in os.walk(root):
+            count += len(files)
+        return count
+
+    def _build_cmake(self):
+        """执行 CMake 配置、构建和安装。
+
+        安装阶段由 ``[build] install`` 控制：
+
+        - ``true``（默认）：与既有行为一致——配置时传入安装前缀，安装走
+          ``cmake --build --target install``。
+        - ``false``：不传默认前缀、不执行安装，直接把构建产物收进 staging；
+          适合没有安装规则、或不想把子工程 ``install()`` 产物带进包的项目。
+        - ``auto``：配置时不传默认根前缀（避免它与
+          ``configure_package_config_file`` 冲突），构建后探测构建系统是否
+          真的有 install 目标；有则用 ``cmake --install --prefix`` 覆盖前缀，
+          没有则跳过安装直接收构建产物。
+
+        Raises:
+            ConfigError: cmake 不可用，或 ``[build] install`` 取值非法。
+            PackError: CMake 配置、构建或安装失败。
+        """
+        source = self.config.path_value("build", "source", ".")
+        build_dir = self.config.path_value("build", "build_dir", "build")
+        ensure_dir(build_dir)
+        cmake = self._require_tool(find_cmake(self.config), "cmake")
+        version = self._cmake_version(cmake)
+        mode = install_mode(self.config)
+        prefix = resolve_install_prefix(self.config, self.stager.install_dir)
+        common = ["-DCMAKE_BUILD_TYPE=Release"]
+        configure_prefix = self._configure_install_prefix(mode, prefix)
+        if configure_prefix:
+            common.append("-DCMAKE_INSTALL_PREFIX=" + configure_prefix)
+        user_args = split_args(self.config.get("build", "cmake_args", ""))
+        qt_prefix = self.config.path_value("qt", "prefix", "")
+        if qt_prefix and not any(
+                item.startswith("-DCMAKE_PREFIX_PATH=") for item in user_args):
+            common.append("-DCMAKE_PREFIX_PATH=" + qt_prefix)
+        if self._cross_enabled():
+            toolchain = self.config.path_value("cross", "toolchain", "")
+            sysroot = self.config.path_value("cross", "sysroot", "")
+            if toolchain:
+                common.append("-DCMAKE_TOOLCHAIN_FILE=" + toolchain)
+            if sysroot:
+                common.append("-DCMAKE_SYSROOT=" + sysroot)
+        if version is not None and version < CMAKE_S_B_VERSION:
+            configure_command = [cmake, source] + common + user_args
+        else:
+            configure_command = ([cmake, "-S", source, "-B", build_dir] +
+                                 common + user_args)
+        rc, output = run(configure_command, check=False)
+        if rc != 0:
+            raise PackError(self._configure_failure_message(
+                rc, output, configure_prefix))
+        multi_config = self._multi_config(build_dir)
+        run(self._cmake_build_command(
+            cmake, build_dir, multi_config, version))
+        if mode == "false":
+            log("install skipped ([build] install = false)")
+            self._fallback_binary(build_dir)
+            return
+        if mode == "auto":
+            available = self._install_target_available(build_dir)
+            if available is not True:
+                self._skip_auto_install(available, build_dir)
+                return
+            if version is not None and version < CMAKE_INSTALL_PREFIX_VERSION:
+                warn("cmake %s cannot override the install prefix; skipping "
+                     "install ([build] install = true keeps the legacy path)"
+                     % ".".join(str(part) for part in version))
+                self._fallback_binary(build_dir)
+                return
+            install_command = [cmake, "--install", build_dir]
+            if prefix:
+                install_command.extend(["--prefix", prefix])
+            if multi_config:
+                install_command.extend(["--config", CMAKE_BUILD_CONFIG])
+        else:
+            install_command = [cmake, "--build", build_dir,
+                               "--target", "install"]
+            if multi_config:
+                install_command.extend(["--config", CMAKE_BUILD_CONFIG])
+        before = self._staging_file_count()
+        rc, _ = run(install_command,
+                    env={"DESTDIR": self.stager.root}, check=False)
+        if rc != 0:
+            warn("cmake install failed; falling back to executable copy")
+            self._fallback_binary(build_dir)
+        elif self._staging_file_count() <= before:
+            warn("cmake install reported success but installed nothing into "
+                 "staging; falling back to executable copy")
+            self._fallback_binary(build_dir)
+
+    def _configure_install_prefix(self, mode, prefix):
+        """返回配置阶段要传给 CMake 的安装前缀。
+
+        ``true`` 沿用既有行为；``auto``/``false`` 不传默认根前缀——根前缀
+        与 ``configure_package_config_file`` 在 CMake 4.5+ 上不兼容，而这两种
+        模式并不需要 configure 阶段就知道安装前缀。
+
+        Args:
+            mode (str): ``[build] install`` 归一化后的值。
+            prefix (str): 解析后的安装前缀。
+
+        Returns:
+            str: 要传给 ``-DCMAKE_INSTALL_PREFIX`` 的值；空字符串表示不传。
+        """
+        if mode == "true":
+            return prefix
+        return configured_install_prefix(self.config)
+
+    def _configure_failure_message(self, returncode, output, prefix):
+        """为 configure 失败补充可操作提示。
+
+        根前缀 ``/`` 与 ``configure_package_config_file()`` 的冲突在 CMake
+        4.5+ 上表现为一句 ``file RELATIVE_PATH ...``，不指向本工具的固定前缀；
+        这里把它翻译成用户能直接照做的两条改法。
+
+        Args:
+            returncode (int): configure 的返回码。
+            output (str): configure 的合并输出。
+            prefix (str): 本次配置使用的安装前缀。
+
+        Returns:
+            str: 面向用户的错误信息。
+        """
+        hint = ""
+        if prefix == "/" and ("configure_package_config_file" in output
+                              or "RELATIVE_PATH" in output):
+            hint = (" (hint: install prefix '/' conflicts with "
+                    "configure_package_config_file() on recent CMake; set "
+                    "[build] install = false, set [build] install_prefix to "
+                    "a real directory, or guard the package config "
+                    "generation in the project)")
+        elif prefix == "/":
+            hint = (" (hint: [build] install_prefix is '/'; if the project "
+                    "generates CMake package configs, set [build] install = "
+                    "false or a real [build] install_prefix)")
+        return "cmake configure failed (%s)%s" % (returncode, hint)
+
+    def _install_target_available(self, build_dir):
+        """探测构建系统是否生成 install 目标。
+
+        Ninja 与 Makefile 生成器只在存在安装规则时才产出 install 目标：
+        ``build.ninja`` 里是 ``build install: ...``，Makefile 里是
+        ``install: ...``；Visual Studio 生成器对应 ``INSTALL.vcxproj``。
+        其它生成器无法静态判定，返回 None 交给调用方保守处理。
+
+        Args:
+            build_dir (str): 构建目录。
+
+        Returns:
+            bool or None: True 有、False 没有、None 无法判定。
+        """
+        ninja_file = os.path.join(build_dir, "build.ninja")
+        if os.path.isfile(ninja_file):
+            return _file_has_prefix_line(ninja_file, "build install:")
+        makefile = os.path.join(build_dir, "Makefile")
+        if os.path.isfile(makefile):
+            return _file_has_prefix_line(makefile, "install:")
+        if os.path.isfile(os.path.join(build_dir, "INSTALL.vcxproj")):
+            return True
+        return None
+
+    def _skip_auto_install(self, available, build_dir):
+        """``auto`` 模式下跳过安装并收构建产物。
+
+        Args:
+            available (bool or None): 探测结果。
+            build_dir (str): 构建目录。
+        """
+        if available is False:
+            log("no install target in the build system; copying the build "
+                "output instead ([build] install = auto)")
+        else:
+            warn("cannot detect an install target for this generator; "
+                 "skipping install and copying the build output "
+                 "(set [build] install = true to force the legacy path)")
+        self._fallback_binary(build_dir)
+
+
+    def _build_qmake(self):
+        """执行 qmake 生成、构建和安装。
+
+        Raises:
+            ConfigError: qmake/make 不可用，或 ``.pro`` 无法确定。
+            PackError: 构建或安装失败。
+        """
+        source = self.config.path_value("build", "source", ".")
+        build_dir = self.config.path_value("build", "build_dir", "build")
+        ensure_dir(build_dir)
+        project = qmake_project_file(self.config, source)
+        qmake = self._require_tool(find_qmake(self.config), "qmake")
+        command = [qmake, "-o", os.path.join(build_dir, "Makefile"), project]
+        # [cross] 段只在交叉模式生效，避免遗留配置改变 native 构建；
+        # Windows 上该段被忽略。
+        if self._cross_enabled():
+            spec = self.config.get("cross", "qmake_spec", "")
+            if spec:
+                command[1:1] = ["-spec", spec]
+        run(command)
+        make = self._require_tool(find_make(self.config), "make")
+        make_args = self._make_args()
+        run([make, "-C", build_dir] + make_args)
+        rc, _ = run([make, "-C", build_dir, "install"],
+                    env={"INSTALL_ROOT": self.stager.root}, check=False)
+        if rc != 0:
+            warn("qmake install failed; falling back to executable copy")
+            self._fallback_binary(build_dir)
+
+    def _fallback_binary(self, build_dir):
+        """安装规则缺失或失败时，从构建目录复制可执行文件。
+
+        Windows 上目标名自动补 ``.exe``；复制后保留源文件名，
+        这样 ``real-esrguisoft`` 这类工程（无 install 规则）也能打出
+        可直接运行的包。
+
+        Args:
+            build_dir (str): 构建目录。
+
+        Returns:
+            str: 暂存目录中的可执行文件路径。
+
+        Raises:
+            PackError: 构建目录中找不到可执行文件。
+        """
+        target = self._target_name()
+        names = [target]
+        if host.is_windows() and not target.lower().endswith(".exe"):
+            names.append(target + ".exe")
+        candidates = [os.path.join(build_dir, name) for name in names]
+        candidates.extend(
+            os.path.join(build_dir, "bin", name) for name in names)
+        for candidate in candidates:
+            if os.path.isfile(candidate):
+                destination = os.path.join(
+                    self.stager.app_dir, os.path.basename(candidate))
+                copy_file(candidate, destination)
+                return destination
+        found = find_executables(build_dir)
+        if not found:
+            raise PackError("no executable found under %s" % build_dir)
+        destination = os.path.join(
+            self.stager.app_dir, os.path.basename(found[0]))
+        copy_file(found[0], destination)
+        return destination

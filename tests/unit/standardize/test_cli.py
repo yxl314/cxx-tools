@@ -1,0 +1,368 @@
+# -*- coding: utf-8 -*-
+"""standardize_tool/cli 的单元测试。"""
+
+from pathlib import Path
+import contextlib
+import io as io_module
+import json
+import sys
+import tempfile
+import unittest
+
+PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
+sys.path.insert(0, PROJECT_ROOT)
+
+from tests.support.bootstrap import setup
+
+setup()
+
+from cxx_tools.standardize import cli
+
+
+class TestCli(unittest.TestCase):
+    """命令行用法校验与配置错误退出码。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_main_help_exits_zero(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main(["--help"])
+        self.assertEqual(caught.exception.code, 0)
+
+    def test_main_keep_stage_without_apply_is_usage_error(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main(["--keep-stage"])
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_main_apply_rejects_processing_flags(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main(["--apply", "--diff", "x.diff"])
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_main_missing_config_returns_two(self):
+        code = cli.main(["--root", str(self.root),
+                         "-c", str(self.root / "missing.toml")])
+        self.assertEqual(code, 2)
+
+    def _tool_arguments(self, tool):
+        """读取 FakeTool 记录的 argv（JSON 行）并摊平成参数列表。
+
+        FakeTool 记录的是 ``json.dumps(argv)``：Windows 路径里的反斜杠在
+        原始文本中是转义的，直接子串断言会失败，先 json.loads 还原再按完整
+        参数元素比对。
+        """
+        with open(tool.calls_path, "r", encoding="utf-8") as stream:
+            calls = [json.loads(line) for line in stream if line.strip()]
+        return [argument for call in calls for argument in call]
+
+    def _write_project(self):
+        (self.root / "src").mkdir()
+        (self.root / "src" / "main.cpp").write_text(
+            "int main(){return 0;}\n", encoding="utf-8")
+        (self.root / ".clang-format").write_text("BasedOnStyle: LLVM\n",
+                                                 encoding="utf-8")
+        (self.root / ".clang-tidy").write_text("Checks: '-*'\n",
+                                              encoding="utf-8")
+
+    def _run_cfg(self, formatter):
+        from cxx_tools.standardize import config
+        cfg = config.load_config(None, str(self.root))
+        cfg["paths"] = [str(self.root / "src")]
+        cfg["tidy"] = False
+        cfg["format"] = True
+        cfg["clang_format"] = formatter.config_path
+        cfg["auto_compile_commands"] = False
+        cfg["build_dir"] = str(self.root / "build")
+        return cfg
+
+    def test_package_main_delegates_and_returns_exit_code(self):
+        from cxx_tools import standardize as standardize_tool
+        with self.assertRaises(SystemExit) as caught:
+            standardize_tool.main(["--help"])
+        self.assertEqual(caught.exception.code, 0)
+
+    def test_package_main_keyboard_interrupt_returns_130(self):
+        # 只替换入口依赖来模拟 Ctrl-C，不调用任何私有实现。
+        from unittest import mock
+        from cxx_tools import standardize as standardize_tool
+        with mock.patch.object(standardize_tool, "_main",
+                               side_effect=KeyboardInterrupt):
+            self.assertEqual(standardize_tool.main([]), 130)
+
+    def test_main_negative_jobs_is_usage_error(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main(["--root", str(self.root), "--jobs", "-1"])
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_main_runs_pipeline_successfully(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        formatter = FakeTool.clang_format(
+            str(self.root), replace=[["int main(){", "int main() {"]])
+        config_path = self.root / "standardize.toml"
+        config_path.write_text(
+            '[standardize]\npaths = ["src"]\ntidy = false\nformat = true\n'
+            'clang_format = "{0}"\n'.format(formatter.config_path),
+            encoding="utf-8")
+        self.assertEqual(
+            cli.main(["-c", str(config_path), "--root", str(self.root)]), 0)
+
+    def test_main_invalid_clang_format_fails_before_file_processing(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        (self.root / ".clang-format").write_text(
+            "BasedOnStyle: Qt\n", encoding="utf-8")
+        formatter = FakeTool.clang_format(
+            str(self.root), exit_code=1,
+            stderr="Unknown value for BasedOnStyle: Qt")
+        config_path = self.root / "standardize.toml"
+        config_path.write_text(
+            '[standardize]\npaths = ["src"]\ntidy = false\nformat = true\n'
+            'clang_format = "{0}"\n'.format(formatter.config_path),
+            encoding="utf-8")
+        out = io_module.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+        self.assertEqual(code, 2)
+        self.assertIn("invalid .clang-format", out.getvalue())
+        self.assertNotIn("FAILED", out.getvalue())
+
+    def test_main_without_config_uses_project_defaults(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        formatter = FakeTool.clang_format(
+            str(self.root), replace=[["int main(){", "int main() {"]])
+        code = cli.main(["--root", str(self.root), "--no-tidy",
+                         "--clang-format", formatter.config_path])
+        self.assertEqual(code, 0)
+
+    def test_main_applies_staged_results(self):
+        from cxx_tools.standardize import config, staging
+        self._write_project()
+        source = self.root / "src" / "main.cpp"
+        cfg = config.load_config(None, str(self.root))
+        entry = staging.save_result(
+            cfg, "src/main.cpp", b"int main() { return 0; }\n",
+            staging.sha256_hex(source.read_bytes()), 0o644)
+        staging.write_meta(cfg, [entry], [])
+        self.assertEqual(cli.main(["--root", str(self.root), "--apply"]), 0)
+        self.assertIn("int main() { return 0; }",
+                      source.read_text(encoding="utf-8"))
+
+    def _write_tidy_config(self, tidy, clang_tidy_value,
+                           auto_compile_commands=False):
+        """写一个只跑 tidy 的 standardize.toml，返回配置路径。
+
+        Args:
+            tidy (FakeTool): 假 clang-tidy。
+            clang_tidy_value (str): 写入 TOML 的 clang_tidy 表达式。
+            auto_compile_commands (bool): 是否允许自动生成数据库。
+
+        Returns:
+            Path: 配置文件路径。
+        """
+        config_path = self.root / "standardize.toml"
+        config_path.write_text(
+            '[standardize]\npaths = ["src"]\ntidy = true\nformat = false\n'
+            'clang_tidy = {0}\n'
+            'auto_compile_commands = {1}\n'.format(
+                clang_tidy_value,
+                "true" if auto_compile_commands else "false"),
+            encoding="utf-8")
+        return config_path
+
+    def test_run_uses_explicit_tool_configs_without_root_files(self):
+        from tests.support.ci.fakes import FakeTool
+        (self.root / "src").mkdir()
+        (self.root / "src" / "main.cpp").write_text(
+            "int main(){return 0;}\n", encoding="utf-8")
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "style.yaml").write_text("BasedOnStyle: LLVM\n",
+                                          encoding="utf-8")
+        (tools / "checks.yaml").write_text("Checks: '-*'\n",
+                                           encoding="utf-8")
+        formatter = FakeTool.clang_format(
+            str(self.root), replace=[["int main(){", "int main() {"]])
+        tidy = FakeTool.clang_tidy(str(self.root), "")
+        config_path = self.root / "standardize.toml"
+        config_path.write_text(
+            '[standardize]\npaths = ["src"]\ntidy = true\nformat = true\n'
+            'clang_format = "{0}"\nclang_tidy = "{1}"\n'
+            'clang_format_config = "tools/style.yaml"\n'
+            'clang_tidy_config = "tools/checks.yaml"\n'
+            'auto_compile_commands = false\n'.format(
+                formatter.config_path, tidy.config_path), encoding="utf-8")
+        out = io_module.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+        self.assertEqual(code, 0)
+        output = out.getvalue()
+        self.assertNotIn(".clang-format not found", output)
+        self.assertNotIn(".clang-tidy not found", output)
+        self.assertIn("-style=file:" + str(tools / "style.yaml"),
+                      self._tool_arguments(formatter))
+        self.assertIn("--config-file=" + str(tools / "checks.yaml"),
+                      self._tool_arguments(tidy))
+
+    def test_run_uses_clang_tidy_candidate_list(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        tidy = FakeTool.clang_tidy(str(self.root), "")
+        config_path = self._write_tidy_config(
+            tidy, '["cxx-ci-missing-tidy", "{0}"]'.format(tidy.config_path))
+        out = io_module.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+        self.assertEqual(code, 0)
+        self.assertIn("candidates:", out.getvalue())
+        self.assertIn(tidy.config_path, out.getvalue())
+
+    def test_run_reports_all_missing_clang_tidy_candidates(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        tidy = FakeTool.clang_tidy(str(self.root), "")
+        config_path = self._write_tidy_config(
+            tidy, '["cxx-ci-missing-a", "cxx-ci-missing-b"]')
+        out = io_module.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+        self.assertEqual(code, 2)
+        self.assertIn("checked candidates: cxx-ci-missing-a, cxx-ci-missing-b",
+                      out.getvalue())
+
+    def test_run_prints_framework_header_advice(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        stderr = (
+            "/opt/qt-5.6.3/include/QtCore/qflags.h:21:5: error: invalid "
+            "operands to binary expression [clang-diagnostic-error]\n"
+            "/opt/qt-5.6.3/include/QtCore/qflags.h:40:9: error: unknown type "
+            "name 'QFlags'\n")
+        tidy = FakeTool.clang_tidy(str(self.root), "", exit_code=1,
+                                   stderr=stderr)
+        config_path = self._write_tidy_config(tidy, '"{0}"'.format(
+            tidy.config_path))
+        out = io_module.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+        self.assertEqual(code, 2)
+        self.assertIn("hint:", out.getvalue())
+        self.assertIn("clang-tidy version is incompatible", out.getvalue())
+        self.assertIn("clang_tidy = [", out.getvalue())
+
+    def test_run_does_not_print_framework_advice_for_source_errors(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        source = self.root / "src" / "main.cpp"
+        stderr = "{0}:10:3: error: use of undeclared identifier 'x'\n".format(
+            source)
+        tidy = FakeTool.clang_tidy(str(self.root), "", exit_code=1,
+                                   stderr=stderr)
+        config_path = self._write_tidy_config(tidy, '"{0}"'.format(
+            tidy.config_path))
+        out = io_module.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+        self.assertEqual(code, 2)
+        self.assertNotIn("hint:", out.getvalue())
+
+    def test_run_without_source_files_clears_diff(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        (self.root / "src" / "main.cpp").unlink()
+        formatter = FakeTool.clang_format(str(self.root))
+        diff_path = self.root / "standardize.diff"
+        diff_path.write_text("old\n", encoding="utf-8")
+        self.assertEqual(cli.run(self._run_cfg(formatter)), 0)
+        self.assertEqual(diff_path.read_text(encoding="utf-8"), "")
+
+    def test_run_reports_changes_in_check_mode(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        formatter = FakeTool.clang_format(
+            str(self.root), replace=[["int main(){", "int main() {"]])
+        self.assertEqual(cli.run(self._run_cfg(formatter), check=True), 1)
+
+    def test_run_unchanged_source_returns_zero(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        formatter = FakeTool.clang_format(str(self.root))
+        self.assertEqual(cli.run(self._run_cfg(formatter)), 0)
+
+    def test_run_reports_failed_file_result(self):
+        from unittest import mock
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        formatter = FakeTool.clang_format(str(self.root))
+        failed = {"path": "src/main.cpp", "ok": False, "changed": False,
+                  "error": "boom"}
+        with mock.patch("cxx_tools.standardize.cli.process_file",
+                        return_value=failed):
+            self.assertEqual(cli.run(self._run_cfg(formatter)), 2)
+
+    def test_run_reports_future_exception(self):
+        from unittest import mock
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        formatter = FakeTool.clang_format(str(self.root))
+        with mock.patch("cxx_tools.standardize.cli.process_file",
+                        side_effect=RuntimeError("boom")):
+            self.assertEqual(cli.run(self._run_cfg(formatter)), 2)
+
+    def test_run_tidy_uses_compile_database(self):
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        build = self.root / "build"
+        build.mkdir()
+        (build / "compile_commands.json").write_text("[]", encoding="utf-8")
+        tidy = FakeTool.clang_tidy(str(self.root), "")
+        from cxx_tools.standardize import config
+        cfg = config.load_config(None, str(self.root))
+        cfg["paths"] = [str(self.root / "src")]
+        cfg["tidy"] = True
+        cfg["format"] = False
+        cfg["clang_tidy"] = tidy.config_path
+        cfg["clang_tidy_candidates"] = [tidy.config_path]
+        cfg["auto_compile_commands"] = False
+        cfg["build_dir"] = str(build)
+        self.assertEqual(cli.run(cfg), 0)
+
+    def test_apply_clears_or_keeps_stage(self):
+        import os
+        from cxx_tools.standardize import config, staging
+        self._write_project()
+        source = self.root / "src" / "main.cpp"
+        original = source.read_bytes()
+        modified = b"int main() { return 0; }\n"
+        cfg = config.load_config(None, str(self.root))
+
+        def stage(result, original_hash):
+            entry = staging.save_result(
+                cfg, "src/main.cpp", result,
+                staging.sha256_hex(original_hash),
+                os.stat(str(source)).st_mode)
+            staging.write_meta(cfg, [entry], [])
+
+        stage(modified, original)
+        self.assertEqual(cli.apply(cfg, False), 0)
+        self.assertFalse((self.root / ".standardize").exists())
+        self.assertEqual(source.read_bytes(), modified)
+        stage(original, modified)
+        self.assertEqual(cli.apply(cfg, True), 0)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertTrue((self.root / ".standardize").is_dir())
+
+    def test_main_apply_rejects_paths(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main(["--apply", "src"])
+        self.assertEqual(caught.exception.code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

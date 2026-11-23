@@ -1,0 +1,70 @@
+[project]
+name = "example"
+root = "."
+sources = ["src"]
+excludes = ["build", ".git"]
+build_system = "cmake"
+project_file = "CMakeLists.txt"
+build_dir = "build/audit"
+target = "example"
+
+[run]
+command = []
+args = []
+env = {}
+timeout_sec = 300
+warmup_sec = 0
+pre = []
+post = []
+stop = []
+stop_timeout_sec = 20
+
+[tidy]
+enabled = true
+# clang-tidy 可执行文件可按需指定版本化命令，例如 clang-tidy-18。
+# 也可写候选数组，按序探测 PATH、第一个可用的生效（异构机器都能跑）：
+# clang_tidy = ["clang-tidy-17", "clang-tidy"]
+clang_tidy = "clang-tidy"
+report = "reports/clang-tidy.txt"
+fail_on_warnings = true
+# 既有编译数据库过期策略：warn（默认，告警）/ regenerate / ignore。
+db_stale_policy = "warn"
+
+[tidy.groups]
+null_pointer = true
+uninitialized = true
+memory = true
+common_bugs = true
+# 其余组默认关闭，需要时再打开：
+# lifetime = true
+# integer = true
+# bounds_ub = true
+# performance = true
+# compiler_warnings = true
+# modernize = true
+# style = true
+
+[asan]
+enabled = true
+
+[ubsan]
+# 默认开启，与 ASan 同等地位；不需要时改为 false。
+enabled = true
+
+[valgrind]
+enabled = true
+
+[compat]
+enabled = true
+rules = ["enum_class", "nested_class", "lambda", "rvalue_ref", "move",
+         "variadic_template", "std_concurrency", "cxx11"]
+report = "reports/compat.txt"
+
+[cpd]
+enabled = true
+dirs = ["src"]
+min_tokens = 70
+report = "reports/cpd.txt"
+
+[reports]
+dir = "reports"

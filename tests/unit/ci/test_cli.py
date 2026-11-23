@@ -1,0 +1,131 @@
+# -*- coding: utf-8 -*-
+"""ci_tool/cli 的单元测试。"""
+
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
+sys.path.insert(0, PROJECT_ROOT)
+
+from tests.support.bootstrap import setup
+
+setup()
+
+from cxx_tools.ci import cli
+
+
+class TestCli(unittest.TestCase):
+    """命令行入口的解析与 dry-run 行为。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.config = self.root / "ci.toml"
+        self.config.write_text(
+            '[build]\nmode = "command"\ncommand = ["./build.sh"]\n'
+            '[test]\nframework = "none"\n', encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_main_dry_run_returns_zero_without_side_effects(self):
+        code = cli.main(["-c", str(self.config), "--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertFalse((self.root / "build").exists())
+
+    def test_main_missing_config_returns_config_error(self):
+        code = cli.main(["-c", str(self.root / "missing.toml")])
+        self.assertEqual(code, 2)
+
+    def test_main_negative_jobs_is_usage_error(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main(["-c", str(self.config), "--jobs", "-1"])
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_main_check_config_and_dry_run_conflict(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main(["-c", str(self.config), "--check-config", "--dry-run"])
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_main_rejects_positional_config(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main([str(self.config)])
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_main_check_config_returns_zero(self):
+        self.assertEqual(
+            cli.main(["-c", str(self.config), "--check-config"]), 0)
+
+    def test_main_executes_pipeline_successfully(self):
+        from tests.support.ci.fakes import FakeTool
+        tool = FakeTool(str(self.root), name="fake-build",
+                        create_file=str(self.root / "built.txt"))
+        config = self.root / "run.toml"
+        config.write_text(
+            '[build]\nmode = "command"\ncommand = ["{0}"]\n'
+            '[test]\nframework = "none"\n'.format(tool.config_path),
+            encoding="utf-8")
+        self.assertEqual(cli.main(["-c", str(config)]), 0)
+        self.assertTrue((self.root / "built.txt").is_file())
+
+    def test_main_build_failure_returns_one(self):
+        from tests.support.ci.fakes import FakeTool
+        tool = FakeTool(str(self.root), name="fake-build", exit_code=1)
+        config = self.root / "fail.toml"
+        config.write_text(
+            '[build]\nmode = "command"\ncommand = ["{0}"]\n'
+            '[test]\nframework = "none"\n'.format(tool.config_path),
+            encoding="utf-8")
+        self.assertEqual(cli.main(["-c", str(config)]), 1)
+
+    def test_main_stage_error_returns_one(self):
+        from tests.support.ci.fakes import FakeTool
+        tool = FakeTool(str(self.root), name="fake-build")
+        config = self.root / "stage-error.toml"
+        config.write_text(
+            '[build]\nmode = "command"\ncommand = ["{0}"]\n'
+            '[test]\nframework = "gtest"\n'
+            'executables = ["build/missing_*"]\n'.format(tool.config_path),
+            encoding="utf-8")
+        self.assertEqual(cli.main(["-c", str(config)]), 1)
+
+    def test_main_skips_unselected_stages(self):
+        from tests.support.ci.fakes import FakeTool
+        tool = FakeTool(str(self.root), name="fake-build")
+        config = self.root / "steps.toml"
+        config.write_text(
+            '[build]\nmode = "command"\ncommand = ["{0}"]\n'
+            '[test]\nframework = "none"\n'.format(tool.config_path),
+            encoding="utf-8")
+        self.assertEqual(
+            cli.main(["-c", str(config), "--steps", "build"]), 0)
+
+    def test_main_jobs_zero_uses_default(self):
+        from tests.support.ci.fakes import FakeTool
+        tool = FakeTool(str(self.root), name="fake-build")
+        config = self.root / "jobs.toml"
+        config.write_text(
+            '[build]\nmode = "command"\ncommand = ["{0}"]\n'
+            '[test]\nframework = "none"\n'.format(tool.config_path),
+            encoding="utf-8")
+        self.assertEqual(cli.main(["-c", str(config), "--jobs", "0"]), 0)
+
+    def test_package_main_delegates_and_returns_exit_code(self):
+        from cxx_tools import ci as ci_tool
+        with self.assertRaises(SystemExit) as caught:
+            ci_tool.main(["--help"])
+        self.assertEqual(caught.exception.code, 0)
+
+    def test_package_main_keyboard_interrupt_returns_130(self):
+        # 只替换入口依赖来模拟 Ctrl-C，不调用任何私有实现。
+        from unittest import mock
+        from cxx_tools import ci as ci_tool
+        with mock.patch.object(ci_tool, "_main",
+                               side_effect=KeyboardInterrupt):
+            self.assertEqual(ci_tool.main([]), 130)
+
+
+if __name__ == "__main__":
+    unittest.main()

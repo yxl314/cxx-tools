@@ -1,0 +1,203 @@
+# -*- coding: utf-8 -*-
+"""构造最小 ELF 文件的测试辅助。
+
+``has_dynamic_section`` 自己解析 ELF 头与段表，不需要外部 readelf；测试用
+这里拼出的字节直接验证解析逻辑，不依赖宿主上是否存在 /bin/sh 或 gcc。
+"""
+
+import os
+import struct
+
+from tests.support.pkg.fs import write_bytes
+
+ELF_MAGIC = b"\x7fELF"
+SHT_DYNAMIC = 6
+SHT_PROGBITS = 1
+
+
+def build_elf(dynamic=True):
+    """构造一个只含一个段表项的 64 位小端 ELF 字节串。
+
+    Args:
+        dynamic (bool): True 时段类型为 SHT_DYNAMIC（有动态段），否则为
+            SHT_PROGBITS（静态链接形态）。
+
+    Returns:
+        bytes: 合法的 ELF 文件内容。
+    """
+    section_type = SHT_DYNAMIC if dynamic else SHT_PROGBITS
+    header = bytearray(64)
+    header[0:4] = ELF_MAGIC
+    header[4] = 2                     # ELFCLASS64
+    header[5] = 1                     # ELFDATA2LSB
+    struct.pack_into("<Q", header, 40, 64)    # e_shoff
+    struct.pack_into("<H", header, 58, 64)    # e_shentsize
+    struct.pack_into("<H", header, 60, 1)     # e_shnum
+    section = bytearray(64)
+    struct.pack_into("<I", section, 4, section_type)
+    return bytes(header) + bytes(section)
+
+
+def write_elf(path, dynamic=True):
+    """把构造出的 ELF 写入文件并返回路径。
+
+    Args:
+        path (str): 目标文件路径。
+        dynamic (bool): 是否包含动态段。
+
+    Returns:
+        str: 写入的文件路径。
+    """
+    parent = os.path.dirname(path)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent)
+    with open(path, "wb") as stream:
+        stream.write(build_elf(dynamic=dynamic))
+    return path
+
+
+def build_elf32(dynamic=True, big_endian=False):
+    """构造一个 32 位 ELF 字节串（用于覆盖 32 位段表解析分支）。
+
+    Args:
+        dynamic (bool): True 时段类型为 SHT_DYNAMIC。
+        big_endian (bool): True 时按大端布局写入字段。
+
+    Returns:
+        bytes: ELF32 文件内容。
+    """
+    order = ">" if big_endian else "<"
+    section_type = SHT_DYNAMIC if dynamic else SHT_PROGBITS
+    header = bytearray(52)
+    header[0:4] = ELF_MAGIC
+    header[4] = 1                     # ELFCLASS32
+    header[5] = 2 if big_endian else 1
+    struct.pack_into(order + "I", header, 32, 52)    # e_shoff
+    struct.pack_into(order + "H", header, 46, 40)    # e_shentsize
+    struct.pack_into(order + "H", header, 48, 1)     # e_shnum
+    section = bytearray(40)
+    struct.pack_into(order + "I", section, 4, section_type)
+    return bytes(header) + bytes(section)
+
+
+def build_elf64_big_endian(dynamic=True):
+    """构造一个 64 位大端 ELF 字节串（覆盖 ELF64 大端字段解析）。
+
+    Args:
+        dynamic (bool): True 时段类型为 SHT_DYNAMIC。
+
+    Returns:
+        bytes: ELF64 大端文件内容。
+    """
+    section_type = SHT_DYNAMIC if dynamic else SHT_PROGBITS
+    header = bytearray(64)
+    header[0:4] = ELF_MAGIC
+    header[4] = 2                     # ELFCLASS64
+    header[5] = 2                     # ELFDATA2MSB
+    struct.pack_into(">Q", header, 40, 64)    # e_shoff
+    struct.pack_into(">H", header, 58, 64)    # e_shentsize
+    struct.pack_into(">H", header, 60, 1)     # e_shnum
+    section = bytearray(64)
+    struct.pack_into(">I", section, 4, section_type)
+    return bytes(header) + bytes(section)
+
+
+def build_elf_extended_section_count(dynamic=True):
+    """构造使用 ELF 扩展节索引、没有程序头的 64 位小端 ELF。
+
+    ``e_shnum = 0``，真实节数放在 0 号节头的 ``sh_size`` 里（2 个节）：
+    0 号是 SHT_NULL，1 号按 ``dynamic`` 决定类型。
+
+    Args:
+        dynamic (bool): True 时 1 号节类型为 SHT_DYNAMIC。
+
+    Returns:
+        bytes: 使用扩展节索引的 ELF 文件内容。
+    """
+    section_type = SHT_DYNAMIC if dynamic else SHT_PROGBITS
+    header = bytearray(64)
+    header[0:4] = ELF_MAGIC
+    header[4] = 2
+    header[5] = 1
+    struct.pack_into("<Q", header, 40, 64)    # e_shoff
+    struct.pack_into("<H", header, 58, 64)    # e_shentsize
+    struct.pack_into("<H", header, 60, 0)     # e_shnum = 0（扩展索引）
+    first = bytearray(64)                     # 0 号节头：sh_type = SHT_NULL
+    struct.pack_into("<Q", first, 32, 2)      # sh_size = 真实节数
+    second = bytearray(64)
+    struct.pack_into("<I", second, 4, section_type)
+    return bytes(header) + bytes(first) + bytes(second)
+
+
+def build_elf_with_program_headers(dynamic=True):
+    """构造只有程序头、没有节表的 64 位小端 ELF（模拟 sstrip 裁剪）。
+
+    Args:
+        dynamic (bool): True 时程序头类型为 PT_DYNAMIC，否则为 PT_LOAD。
+
+    Returns:
+        bytes: 不含节表、含一个程序头的 ELF 文件内容。
+    """
+    program_type = 2 if dynamic else 1     # PT_DYNAMIC / PT_LOAD
+    header = bytearray(64)
+    header[0:4] = ELF_MAGIC
+    header[4] = 2
+    header[5] = 1
+    struct.pack_into("<Q", header, 32, 64)    # e_phoff
+    struct.pack_into("<H", header, 54, 56)    # e_phentsize
+    struct.pack_into("<H", header, 56, 1)     # e_phnum
+    program = bytearray(56)
+    struct.pack_into("<I", program, 0, program_type)
+    return bytes(header) + bytes(program)
+
+
+def build_elf_huge_section_count():
+    """构造声明了巨大段表项数/项大小的 ELF，用于验证读取按文件大小截断。
+
+    Returns:
+        bytes: 段表字段为 0xffff 的畸形 ELF 文件内容。
+    """
+    header = bytearray(64)
+    header[0:4] = ELF_MAGIC
+    header[4] = 2
+    header[5] = 1
+    struct.pack_into("<Q", header, 40, 64)    # e_shoff
+    struct.pack_into("<H", header, 58, 0xFFFF)  # e_shentsize
+    struct.pack_into("<H", header, 60, 0xFFFF)  # e_shnum
+    return bytes(header)
+
+
+def build_elf64_truncated_header():
+    """构造 64 位 ELF 头被截断到 60 字节的输入。
+
+    Returns:
+        bytes: 声明为 ELFCLASS64 但不足 64 字节的文件内容。
+    """
+    header = bytearray(64)
+    header[0:4] = ELF_MAGIC
+    header[4] = 2
+    header[5] = 1
+    return bytes(header[:60])
+
+
+def build_elf_with_section_table(shoff=0, shentsize=0, shnum=0, entry=None):
+    """构造段表字段可定制的 ELF，用于覆盖边界分支。
+
+    Args:
+        shoff (int): 段表文件偏移。
+        shentsize (int): 段表项大小。
+        shnum (int): 段表项数量。
+        entry (bytes): 段表内容；None 表示 64 字节全零。
+
+    Returns:
+        bytes: ELF 文件内容。
+    """
+    header = bytearray(64)
+    header[0:4] = ELF_MAGIC
+    header[4] = 2
+    header[5] = 1
+    struct.pack_into("<Q", header, 40, shoff)
+    struct.pack_into("<H", header, 58, shentsize)
+    struct.pack_into("<H", header, 60, shnum)
+    body = entry if entry is not None else b"\0" * 64
+    return bytes(header) + bytes(body)

@@ -1,0 +1,18 @@
+# Qt6 CMake 项目：enabled 默认 auto（链接 Qt 时部署）
+[project]
+name = "myapp"
+version = "1.0.0"
+
+[build]
+system = "cmake"
+source = "."
+build_dir = "build"
+target = "myapp"
+
+[package]
+formats = ["tar.gz", "deb", "rpm", "run"]
+install_dir = "/opt/myapp"
+
+[qt]
+enabled = "auto"
+prefix = "/path/to/qt6"
