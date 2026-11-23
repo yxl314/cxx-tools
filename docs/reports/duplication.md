@@ -163,3 +163,37 @@ tokens、tests 261 块 / 15,846 tokens，总量与合并前一致。
    setUp/tearDown 样板，可用表驱动与基类一次性消除；
 4. 抽取顺序按 C1（零风险）→ C2~C9（基础设施）→ C10~C13（模块内）推进；
    C14 属"语义重叠但契约不同"，必须专项评估后再决定是否合并。
+
+## 9. C 阶段后复测（C1~C10 + 统一重构）
+
+- 复测时点：2026-11-23，提交 `7ad0cca`。
+- 命令口径与 B 阶段完全相同（`tools/dup_report.py` / `tools/semantic_dup.py`）；
+- 证据文件：`docs/reports/cpd-*-c.csv`、`docs/reports/semantic-*-c.json`。
+
+| 指标 | B 基线 | C 后 | 变化 |
+| --- | --- | --- | --- |
+| src CPD min=80 | 2 块 / 2,682 tok | 1 块 / 80 tok | -97% |
+| src CPD min=50 | 8 块 / 3,057 tok | 3 块 / 206 tok | -93% |
+| src CPD min=30 | 36 块 / 4,043 tok | 27 块 / 1,080 tok | -73% |
+| 跨模块 src（CPD min=30） | 13 块 / 3,131 tok | 3 块 / 108 tok | -97% |
+| tests CPD min=80 | 25 块 / 2,427 tok | 21 块 / 2,043 tok | -16% |
+| tests CPD min=50 | 261 块 / 15,846 tok | 252 块 / 15,140 tok | -4% |
+| src 语义跨模块同构可调用体 | 10 组 | 2 组 | -80% |
+
+C 阶段消除的重复主体：TOML 解析器 3 份合一（2,559 tok）、host/平台层四合一、
+进程执行层三合一、路径与文件系统层（audit/pkg 副本并入 common）、异常与退出码
+模型、日志层、配置字段层、工具探测、CLI 骨架与入口包裹；同时修复 A 阶段遗留的
+用户可见文件名误改（默认配置 `cxx_pkg.toml`、工作目录 `.cxx_pkg-work`）。
+
+仍剩余的重复（进入 C11~C13，按价值排序）：
+
+1. audit sanitizer 族：`asan.py` / `ubsan.py` / `valgrind.py` 的"构建→运行→
+   报告"流程（CPD min=80 唯一剩余块 80 tok，语义 35~40%）；抽公共基类时需保持
+   报告字段、SKIP 语义与命令行为不变；
+2. `pkg/formats/run.py` ↔ `tar.py` 语义 60%：同构的归档产出 + 校验和流程；
+3. 30 token 级碎片（`ci/hooks.py` ↔ `standardize/cli.py`、sanitizer 族交叉块）
+   与 tests min=50 的集成 fixture 样板，D 阶段用共享 fixture 收口。
+
+D 阶段门禁目标按复测结果修订：src min=80 已 ≤500 tok；tests min=50 距 6,000 tok
+仍远，主要靠 tests 集成 fixture 共享（tests min=80 已降到 2,043 tok，说明大块
+样板基本消除，剩余以 50~80 tok 的夹具碎片为主）。

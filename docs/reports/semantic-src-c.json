@@ -1,0 +1,283 @@
+{
+ "files": 108,
+ "directories": [
+  "src"
+ ],
+ "k": 20,
+ "file_pairs": [
+  {
+   "a": "src/cxx_tools/pkg/formats/run.py",
+   "b": "src/cxx_tools/pkg/formats/tar.py",
+   "modules": [
+    "pkg"
+   ],
+   "same_module": true,
+   "containment": 0.6029,
+   "shared_grams": 41
+  },
+  {
+   "a": "src/cxx_tools/audit/checks/asan.py",
+   "b": "src/cxx_tools/audit/checks/ubsan.py",
+   "modules": [
+    "audit"
+   ],
+   "same_module": true,
+   "containment": 0.404,
+   "shared_grams": 301
+  },
+  {
+   "a": "src/cxx_tools/audit/checks/ubsan.py",
+   "b": "src/cxx_tools/audit/checks/valgrind.py",
+   "modules": [
+    "audit"
+   ],
+   "same_module": true,
+   "containment": 0.3945,
+   "shared_grams": 286
+  },
+  {
+   "a": "src/cxx_tools/audit/checks/asan.py",
+   "b": "src/cxx_tools/audit/checks/valgrind.py",
+   "modules": [
+    "audit"
+   ],
+   "same_module": true,
+   "containment": 0.3531,
+   "shared_grams": 256
+  },
+  {
+   "a": "src/cxx_tools/audit/config/parse.py",
+   "b": "src/cxx_tools/common/config.py",
+   "modules": [
+    "audit",
+    "common"
+   ],
+   "same_module": false,
+   "containment": 0.2712,
+   "shared_grams": 144
+  }
+ ],
+ "callables": [
+  {
+   "digest": "ac7575255978",
+   "modules": [
+    "audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "src/cxx_tools/audit/build.py",
+     "name": "build_asan",
+     "line": 548
+    },
+    {
+     "file": "src/cxx_tools/audit/build.py",
+     "name": "build_ubsan",
+     "line": 562
+    },
+    {
+     "file": "src/cxx_tools/audit/build.py",
+     "name": "build_debug",
+     "line": 576
+    }
+   ]
+  },
+  {
+   "digest": "ec2b40adceec",
+   "modules": [
+    "audit"
+   ],
+   "count": 3,
+   "entries": [
+    {
+     "file": "src/cxx_tools/audit/checks/asan.py",
+     "name": "_runner",
+     "line": 204
+    },
+    {
+     "file": "src/cxx_tools/audit/checks/ubsan.py",
+     "name": "_runner",
+     "line": 158
+    },
+    {
+     "file": "src/cxx_tools/audit/checks/valgrind.py",
+     "name": "_runner",
+     "line": 147
+    }
+   ]
+  },
+  {
+   "digest": "c7dc47a3ac1e",
+   "modules": [
+    "audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "src/cxx_tools/audit/registry.py",
+     "name": "_validate_compat",
+     "line": 74
+    },
+    {
+     "file": "src/cxx_tools/audit/registry.py",
+     "name": "_validate_cpd",
+     "line": 128
+    }
+   ]
+  },
+  {
+   "digest": "c00d41409715",
+   "modules": [
+    "audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "src/cxx_tools/audit/registry.py",
+     "name": "_validate_asan",
+     "line": 140
+    },
+    {
+     "file": "src/cxx_tools/audit/registry.py",
+     "name": "_validate_ubsan",
+     "line": 154
+    }
+   ]
+  },
+  {
+   "digest": "95cd590f0ac9",
+   "modules": [
+    "audit"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "src/cxx_tools/audit/registry.py",
+     "name": "_describe_asan",
+     "line": 231
+    },
+    {
+     "file": "src/cxx_tools/audit/registry.py",
+     "name": "_describe_valgrind",
+     "line": 247
+    }
+   ]
+  },
+  {
+   "digest": "ca0c3a4a4263",
+   "modules": [
+    "ci",
+    "standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "src/cxx_tools/ci/__init__.py",
+     "name": "main",
+     "line": 16
+    },
+    {
+     "file": "src/cxx_tools/standardize/__init__.py",
+     "name": "main",
+     "line": 15
+    }
+   ]
+  },
+  {
+   "digest": "4c0f7f9af633",
+   "modules": [
+    "common"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "src/cxx_tools/common/host.py",
+     "name": "exe_suffix",
+     "line": 52
+    },
+    {
+     "file": "src/cxx_tools/common/host.py",
+     "name": "path_sep",
+     "line": 230
+    }
+   ]
+  },
+  {
+   "digest": "b6376fdde1e4",
+   "modules": [
+    "common"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "src/cxx_tools/common/host.py",
+     "name": "_is_utf8_codec",
+     "line": 351
+    },
+    {
+     "file": "src/cxx_tools/common/process.py",
+     "name": "_is_utf8_codec",
+     "line": 82
+    }
+   ]
+  },
+  {
+   "digest": "efedcd96783b",
+   "modules": [
+    "common"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "src/cxx_tools/common/log.py",
+     "name": "warn",
+     "line": 131
+    },
+    {
+     "file": "src/cxx_tools/common/log.py",
+     "name": "error",
+     "line": 143
+    }
+   ]
+  },
+  {
+   "digest": "789b20439aa5",
+   "modules": [
+    "common",
+    "standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "src/cxx_tools/common/paths.py",
+     "name": "resolve",
+     "line": 45
+    },
+    {
+     "file": "src/cxx_tools/standardize/compile_commands.py",
+     "name": "_resolve_database_path",
+     "line": 318
+    }
+   ]
+  },
+  {
+   "digest": "ce7ff9e490c4",
+   "modules": [
+    "pkg"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "src/cxx_tools/pkg/core.py",
+     "name": "run",
+     "line": 172
+    },
+    {
+     "file": "src/cxx_tools/pkg/core.py",
+     "name": "list_package",
+     "line": 188
+    }
+   ]
+  }
+ ]
+}

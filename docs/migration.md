@@ -51,15 +51,76 @@
 - skip 11 项全部是 cxx_pkg 的 Windows-only 用例（POSIX 平台不适用），与基线相同。
 - 入口自检：`cxx_tools`、`cxx_tools.audit`、`cxx_tools.ci`、`cxx_tools.standardize`、
   `cxx_tools.pkg` 的 `--version` 均输出 1.0.0；`python3 check.py --help` 正常。
-- 遗留项：`check.py` 的 `--cxx-ci` / `CXX_CI_HOME` / `args.cxx_ci` 命名沿用旧仓，
-  为兼容既有门禁脚本而保留，在 D 阶段统一门禁时处理。
+- 遗留项：`check.py` 的旧仓命名（`--cxx-ci` / `CXX_CI_HOME` / `find_cxx_ci`）
+  已在统一重构提交中改为 `--cxx-tools` / `CXX_TOOLS_HOME` / `find_cxx_tools`，
+  不再保留兼容别名。
 
 ## 阶段状态
 
 - [x] A 导入与结构落位（基线全绿）
 - [x] B PMD CPD 重复审查与基线报告（见 `docs/reports/duplication.md`）
-- [ ] C 抽取公共模块
+- [x] C1 TOML 子集解析器三合一
+- [x] C2 host/平台层四合一
+- [x] C3 进程执行层统一
+- [x] C4 路径与文件系统层统一
+- [x] C5 错误类型与退出码统一
+- [x] C6 日志层统一
+- [x] C7 配置字段层统一（ci 已接入，audit/pkg 待迁移）
+- [x] C8 工具探测统一
+- [x] C9 CLI 骨架与入口包裹统一
+- [x] C10 外部工具探针表驱动化
+- [x] 统一重构：单一错误模型、去兼容层、check.py 去旧仓命名
+- [ ] C11 audit sanitizer 族公共基类
+- [ ] C12 pkg formats 归档流程统一
+- [ ] C13 tests 集成 fixture 与模块内碎片
+- [ ] C14 compile_db / compile_commands 语义重叠评估
 - [ ] D 统一、门禁与质量优化
 - [ ] E 收尾（CPD 前后对比、旧仓归档说明）
 
 三个旧仓保持只读，不再改动。
+
+## C 阶段记录（2026-11-23）
+
+提交序列（新仓 `main`）：
+
+| 提交 | 内容 |
+| --- | --- |
+| `8d2aa3e` | C1 TOML 子集解析器三合一（删除 audit/pkg 副本，哈希 pin） |
+| `a6c5122` | C2 host/平台层四合一 |
+| `5219322` | C3 进程执行层统一（CommandResult/run_command/…） |
+| `21c3eff` | C4 路径与文件系统层统一（common.paths + common.fs） |
+| `dd97e3e` | C5 错误类型与退出码统一 |
+| `26605e5` | C6+C7 日志层与配置字段层统一 |
+| `c6ec002` | C8+C9 工具探测与 CLI 骨架统一（含用户可见文件名修复） |
+| `2162a5b` | 统一重构：单一错误模型、删除 audit.process 再导出、check.py 去旧名 |
+| `7ad0cca` | C10 外部工具探针表驱动化 |
+
+全量用例数变化（每次提交前跑全量）：
+
+| 时点 | 用例数 | 说明 |
+| --- | --- | --- |
+| A 基线 | 1,559 | 三仓基线之和 |
+| C1 | 1,520 | 3 份 TOML 解析器测试合一 |
+| C2 | 1,496 | host 测试去重 |
+| C3 | 1,496 | 进程/脚本测试合并 |
+| C4 | 1,496 | 路径/文件系统测试合并 |
+| C5 | 1,495 | 四份 errors 测试合并 |
+| C6+C7 | 1,495 | 字段测试迁移到 common |
+| C8+C9 | 1,514 | 新增 common 预检/CLI 单测 |
+| 统一重构 | 1,511 | 错误模型测试按新模型重写 |
+| C10 | 1,511 | 探针数量不变（表驱动） |
+
+环境策略：honor 只做文件落盘与提交，所有测试/编译在开发机执行。开发机缺
+`rpmbuild` 时该探针按仓库约定记 BLOCKED（不算通过），需在装有 rpmbuild 的
+Linux 环境复验；Windows 用例在 Windows 机器上复验。
+
+统一后的代码模型（D 阶段门禁以此为准）：
+
+1. 依赖方向：`common` 不 import 任何业务模块；四个工具互不 import；
+2. 错误：`common.errors.ToolError` 下只有 `ConfigError`（退出码 2）与
+   `RunError`（1），各工具只保留领域运行期异常名；
+3. 输出：统一 `[cxx-*]` 前缀；日志/静默/日志文件只在 `common.log`；
+4. 入口：`common.cli.run_main` 统一 Windows stdio 与 Ctrl-C → 130；
+5. 配置：`common.config` 统一字段校验，各工具不再各写一份类型检查；
+6. 外部工具：`common.preflight.require_tool` 统一存在性判断与平台候选提示。
+
