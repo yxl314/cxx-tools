@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from ...common import host
-from ..config import Config
+from ..config.model import Config
 from ..config.model import LifecycleConfig
 from ..errors import BuildError
 from ...common.paths import ensure_dir

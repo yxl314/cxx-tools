@@ -11,7 +11,8 @@ import shutil
 from ...common import host
 from ..deps.pe import is_pe, read_imports
 from ..layout import find_qmake, find_windeployqt
-from ..support.command import log, warn, run
+from ...common.log import log, warn
+from ..support.run import run
 from ...common.fs import copy_file, copy_tree, ensure_dir
 from ...common.errors import ConfigError
 from ..errors import PackError

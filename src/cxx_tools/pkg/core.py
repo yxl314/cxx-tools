@@ -24,7 +24,7 @@ from .formats import (FORMATS, WINDOWS_FORMATS, PackageContext,
 from .layout import detect_arch, package_names
 from .qt.deployer import QtDeployer
 from .stage.stager import Stager
-from .support.command import log, set_quiet, warn
+from ..common.log import log, set_quiet, warn
 
 # 包文件名里的非法字符：name/version 会直接拼进 dist 下的文件名，含路径
 # 分隔符时产物会写到不存在的子目录甚至逃出 dist（"../evil"）。
@@ -89,7 +89,7 @@ class Packager(object):
         """初始化打包门面。
 
         构造过程只做配置校验。``quiet`` 会写入进程级的日志状态，影响本进程
-        后续所有工具消息（见 :func:`cxx_tools.pkg.support.command.set_quiet`）。
+        后续所有工具消息（见 :func:`cxx_tools.common.log.set_quiet`）。
 
         Args:
             config (Config): 已加载的项目配置。

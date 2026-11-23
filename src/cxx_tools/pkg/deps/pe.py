@@ -11,7 +11,7 @@ import struct
 
 from ...common import host
 from ..errors import PackError
-from ..support.command import warn
+from ...common.log import warn
 
 _DOS_MAGIC = b"MZ"
 _PE_MAGIC = b"PE\0\0"

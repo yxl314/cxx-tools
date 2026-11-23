@@ -6,7 +6,8 @@ import shutil
 
 from ...common import host
 from ..deps.elf import has_dynamic_section, is_elf
-from ..support.command import log, run, warn
+from ...common.log import log, warn
+from ..support.run import run
 from ...common.fs import copy_file, find_executables, copy_tree, ensure_dir, remove_tree
 from ...common.errors import ConfigError
 from ..errors import PackError

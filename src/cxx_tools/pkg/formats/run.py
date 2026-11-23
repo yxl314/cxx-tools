@@ -6,7 +6,7 @@ import shlex
 import shutil
 import stat
 
-from ..support.command import log
+from ...common.log import log
 from .common import output_path, payload_tar
 
 

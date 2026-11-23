@@ -1,24 +1,18 @@
 # -*- coding: utf-8 -*-
-"""pkg 的子进程与日志适配层。
+"""pkg 的外部命令执行端口。
 
-日志设施（``--quiet`` / ``--log-file`` / 结果行）在
-:mod:`cxx_tools.common.log`，进程执行在 :mod:`cxx_tools.common.process`；
-这里只保留 pkg 特有的错误类型与输出编排。
+与 :mod:`cxx_tools.common.process` 的唯一差别是错误类型：pkg 要求命令失败/
+无法启动收敛为 :class:`cxx_tools.pkg.errors.PackError`，调用方不必再包一层
+try。日志设施直接用 :mod:`cxx_tools.common.log`，本模块不转导出任何日志名。
 """
 
 import os
 import sys
 
 from ...common import host
-from ...common.log import (close_log_file, configure, emit, error, is_quiet, warn,
-                           log, set_log_file, set_quiet, write_log,
-                           write_stream)
-from ...common.process import run_capture, split_args
-from ...common.errors import ConfigError
+from ...common.log import is_quiet, log, write_log, write_stream
+from ...common.process import run_capture
 from ..errors import PackError
-
-
-configure("[cxx-pkg]")
 
 
 def run(command, cwd=None, env=None, check=True):

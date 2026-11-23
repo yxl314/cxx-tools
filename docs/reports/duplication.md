@@ -208,7 +208,7 @@ D 阶段门禁目标按复测结果修订：src min=80 已 ≤500 tok；tests mi
 
 | 门禁项 | 实测 | 阈值 | 结果 |
 | --- | --- | --- | --- |
-| src CPD min=80 | 0 tok | ≤ 500 tok | PASS |
+| src CPD min=80 | 81 tok | ≤ 500 tok | PASS（asan/ubsan 相同的 import 头） |
 | 跨模块 src min=30（allowlist 之外） | 0 tok | 0 | PASS（登记 `audit + common` 77、`ci + standardize` 31） |
 | tests CPD min=80 | 2,043 tok | ≤ 2,500 tok | PASS |
 | 跨模块同构可调用体 | 0 组 | 0 | PASS（登记入口薄壳、resolve 相邻实现各 1 组） |

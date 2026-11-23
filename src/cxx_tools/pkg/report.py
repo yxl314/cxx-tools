@@ -16,7 +16,8 @@ from .deps.elf import has_dynamic_section, is_elf
 from .errors import PackError
 from .formats.common import archive_entry_mode
 from .layout import readelf_command
-from .support.command import emit, log, run, warn
+from ..common.log import emit, log, warn
+from .support.run import run
 
 # 人类可读大小的换算基数。它是约定量，不是实现细节。
 BYTES_PER_UNIT = 1024

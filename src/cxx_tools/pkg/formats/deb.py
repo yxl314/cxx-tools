@@ -6,7 +6,8 @@ import re
 import shutil
 
 from ...common.errors import ConfigError
-from ..support.command import log, run
+from ...common.log import log
+from ..support.run import run
 from ...common.fs import copy_tree, ensure_dir, remove_tree
 from .common import output_path
 

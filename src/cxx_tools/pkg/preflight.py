@@ -29,7 +29,7 @@ from .layout import (cmake_install_prefix_override, configured_arch,
                      qmake_project_file, readelf_command,
                      resolve_install_prefix, validate_install_prefix)
 from .stage.stager import validate_extra
-from .support.command import log, warn
+from ..common.log import log, warn
 
 
 def validate(config, formats, no_build):

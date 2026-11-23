@@ -72,9 +72,9 @@ python3 tools/quality.py dup    # PMD CPD + 语义重复（需要 pmd）
 
 验证记录（细节见迁移记录）：
 
-- Linux 环境：全量 1,543 例，0 error；仅 rpmbuild 探针因环境未安装记
+- Linux 环境：全量 1,542 例，0 error；仅 rpmbuild 探针因环境未安装记
   BLOCKED（按约定不算通过）。
-- Windows 10 环境：全量 1,543 例，0 error；仅 pmd 探针因环境未安装记
+- Windows 10 环境：全量 1,542 例，0 error；仅 pmd 探针因环境未安装记
   BLOCKED；POSIX/Windows 专属用例按平台 skip。
 - 发行包：wheel 与 sdist 都能在干净 venv 安装，五个入口命令与
   `cxx-tools` 分发器均输出 1.0.0。

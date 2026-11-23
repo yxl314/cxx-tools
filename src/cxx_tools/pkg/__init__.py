@@ -6,9 +6,14 @@
 
 from cxx_tools import __version__
 
-from .config import Config
+from ..common.log import configure as _configure_log
+
+from .config.reader import Config
 from .core import Packager
 from ..common.errors import ConfigError
 from .errors import PackError
+
+# 日志前缀是 pkg 的身份，只在包入口配置一次。
+_configure_log("[cxx-pkg]")
 
 __all__ = ["Config", "ConfigError", "Packager", "PackError", "__version__"]

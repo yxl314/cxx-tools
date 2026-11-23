@@ -4,7 +4,7 @@
 import os
 import tarfile
 
-from ..support.command import log
+from ...common.log import log
 from .common import add_stage, output_path
 
 

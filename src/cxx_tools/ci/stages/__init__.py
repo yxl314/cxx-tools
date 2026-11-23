@@ -1,9 +1,5 @@
-"""流水线阶段。
+"""流水线阶段：基类与注册表。
 
-只暴露注册表与基类；具体阶段按顺序在 :mod:`ci_tool.stages.registry` 里登记。
+实现见 :mod:`cxx_tools.ci.stages.base` 与
+:mod:`cxx_tools.ci.stages.registry`；调用方按需 import 具体模块。
 """
-
-from .base import Stage
-from .registry import STAGES, select, stage_names
-
-__all__ = ["STAGES", "Stage", "select", "stage_names"]

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.common.process`` 的单元测试。
 
-合并前 audit 的 process、ci 的 common.script、pkg 的 support.command.run 各
+合并前 audit 的 process、ci 的 common.script、pkg 的命令执行适配各
 有一份进程执行实现；现在都落到 common.process。本文件覆盖一次性命令、
 脚本执行器（argv 校验/超时/进程树收尾）与结果解码。
 """
@@ -23,8 +23,9 @@ setup()
 from cxx_tools.common import process
 from cxx_tools.common.process import (EXIT_COMMAND_MISSING, EXIT_TIMEOUT,
                                       CommandResult, run_command,
-                                      run_shell_command, run_script)
+                                      run_shell_command, run_script, split_args)
 from tests.support.ci.fakes import FakeProcess
+from tests.support.pkg.fake_host import fake_host
 
 
 class TestCommandResult(unittest.TestCase):
@@ -183,6 +184,74 @@ class TestScriptTermination(unittest.TestCase):
         self.assertEqual(stdout, "partial")
         self.assertIn("script timed out after 5s", stderr)
         terminate.assert_called_once_with(fake)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestSplitArgs(unittest.TestCase):
+    """平台感知的参数文本拆分（cmake_args/make_args 的公开约定）。"""
+
+    def test_empty_text_returns_empty_list(self):
+        """空文本/纯空白返回空列表。"""
+        self.assertEqual([], split_args(""))
+        self.assertEqual([], split_args("   \t  "))
+
+    def test_posix_uses_shell_semantics(self):
+        """POSIX：引号内空格保持一个参数，反斜杠按 shell 转义。"""
+        with fake_host(False):
+            self.assertEqual(["-DFOO=a b", "-DBAR=1"],
+                             split_args('-DFOO="a b" -DBAR=1'))
+            self.assertEqual(["/opt/Qt"], split_args("/opt/Qt"))
+
+    def test_windows_keeps_backslashes_in_paths(self):
+        """Windows：反斜杠路径不被当转义符删掉（回归点）。"""
+        with fake_host(True):
+            self.assertEqual(
+                [r"-DCMAKE_PREFIX_PATH=C:\Qt\6.12.3\msvc2019_64",
+                 "-DFOO=1"],
+                split_args(r"-DCMAKE_PREFIX_PATH=C:\Qt\6.12.3\msvc2019_64 "
+                           r"-DFOO=1"))
+            self.assertNotIn("-DCMAKE_PREFIX_PATH=C:Qt6.12.3msvc2019_64",
+                             split_args(r"-DCMAKE_PREFIX_PATH=C:\Qt\6.12.3"
+                                        r"\msvc2019_64"))
+
+    def test_windows_quoted_path_with_spaces(self):
+        """Windows：双引号包住含空格路径时引号被去掉、参数保持完整。"""
+        with fake_host(True):
+            self.assertEqual(
+                [r"-DCMAKE_PREFIX_PATH=C:\Program Files\Qt", "-DFOO=1"],
+                split_args(r'-DCMAKE_PREFIX_PATH="C:\Program Files\Qt" '
+                           r"-DFOO=1"))
+
+    def test_windows_separated_define_keeps_backslashes(self):
+        """Windows：-D 与值分开写时值里的反斜杠保留。"""
+        with fake_host(True):
+            self.assertEqual(["-D", r"CMAKE_INSTALL_PREFIX=C:\stage\demo"],
+                             split_args(r"-D CMAKE_INSTALL_PREFIX=C:\stage\demo"))
+
+    def test_windows_trailing_backslashes_and_literal_quote(self):
+        """Windows：结尾反斜杠原样保留，反斜杠+引号按字面量引号处理。"""
+        with fake_host(True):
+            self.assertEqual([r"-DPATH=C:\Qt\\"],
+                             split_args(r"-DPATH=C:\Qt\\"))
+            self.assertEqual([r'-DNAME=C:\Qt\x"'],
+                             split_args(r'-DNAME=C:\Qt\x\"'))
+
+    def test_make_args_style_tokens(self):
+        """make_args 常见形态（VERBOSE=1/-jN）两端都正常拆分。"""
+        for windows in (False, True):
+            with fake_host(windows):
+                self.assertEqual(["VERBOSE=1", "-j4"],
+                                 split_args("VERBOSE=1 -j4"))
+
+    def test_unbalanced_quote_is_lenient(self):
+        """引号不配对时不抛异常，按尽量拆分返回（不中断打包）。"""
+        with fake_host(False):
+            self.assertEqual(['-DFOO="a', "b"], split_args('-DFOO="a b'))
+        with fake_host(True):
+            self.assertEqual(["-DFOO=a b"], split_args('-DFOO="a b'))
 
 
 if __name__ == "__main__":

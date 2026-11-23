@@ -7,7 +7,7 @@ from pathlib import Path
 import os
 import shutil
 
-from .config import Config
+from .config.model import Config
 from .config.model import LifecycleConfig
 from .config.validate import check_build_dir
 from .compile_db import (check_staleness, describe_db_problems,

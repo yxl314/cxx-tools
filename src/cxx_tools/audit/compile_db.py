@@ -24,7 +24,7 @@ import re
 import shlex
 from pathlib import Path
 
-from .config import Config
+from .config.model import Config
 from .sources import TRANSLATION_UNIT_SUFFIXES, iter_sources
 from ..common import host
 

@@ -28,7 +28,7 @@ from .checks.ubsan import (run_ubsan,
 from .checks.valgrind import (run_valgrind,
                               unavailable_reason as valgrind_unavailable_reason)
 from .compile_db import describe_db_problems, validate_compile_db
-from .config import Config
+from .config.model import Config
 from .config.validate import (check_build_dir, require_paths,
                               require_project_file)
 from ..common.errors import ConfigError

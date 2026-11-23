@@ -12,7 +12,8 @@ import tarfile
 
 from ...common.errors import ConfigError
 from ..errors import PackError
-from ..support.command import log, run
+from ...common.log import log
+from ..support.run import run
 from ...common.fs import ensure_dir
 from .common import add_stage
 

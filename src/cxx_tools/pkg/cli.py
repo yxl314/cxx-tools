@@ -2,7 +2,7 @@
 """cxx_tools.pkg 命令行入口的内部实现。
 
 CLI 是进程边界，不是库的使用者：它需要在加载配置之前打开 ``--log-file``、
-把用户可读结果与工具日志分开输出，因此直接使用 ``support.command`` 的日志
+把用户可读结果与工具日志分开输出，因此直接使用 ``common.log`` 的日志
 设施。安装后由 ``cxx-pkg`` 控制台脚本转发到本模块的 ``main``，库的公开
 API 不因 CLI 需要而扩大。
 
@@ -17,7 +17,7 @@ from ..common.exit_codes import EXIT_INTERRUPTED
 
 from . import Config, ConfigError, Packager, PackError, __version__
 from .core import DEFAULT_JOBS
-from .support.command import close_log_file, emit, error, set_log_file
+from ..common.log import close_log_file, emit, error, set_log_file
 
 # 进程被 Ctrl-C 中断时的退出码（POSIX 惯例：128 + SIGINT）。
 __all__ = ["main"]

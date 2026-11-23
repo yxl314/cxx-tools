@@ -13,7 +13,7 @@ import re
 from ...common import host
 from ..build import Builder
 from ..compile_db import entry_arguments
-from ..config import Config
+from ..config.model import Config
 from ..errors import BuildError
 from ...common.errors import ConfigError
 from ...common.paths import display_path, ensure_dir

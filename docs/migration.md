@@ -155,8 +155,8 @@ D 阶段内容：
 
 | 环境 | 全量测试 | 说明 |
 | --- | --- | --- |
-| Linux 环境 | 1,543 例：0 error / 1 BLOCKED / 11 skip | BLOCKED 为 rpmbuild 探针（环境未安装）；skip 为 Windows-only 用例；CPD/语义/门禁与 wheel/sdist 安装均通过 |
-| Windows 10 环境 | 1,543 例：0 error / 1 BLOCKED / 63 skip | BLOCKED 为 pmd 探针（环境未安装，门禁 dup 需 pmd）；skip 为 POSIX-only 与 Windows-only 互补用例；arch 门禁通过 |
+| Linux 环境 | 1,542 例：0 error / 1 BLOCKED / 11 skip | BLOCKED 为 rpmbuild 探针（环境未安装）；skip 为 Windows-only 用例；CPD/语义/门禁与 wheel/sdist 安装均通过 |
+| Windows 10 环境 | 1,542 例：0 error / 1 BLOCKED / 63 skip | BLOCKED 为 pmd 探针（环境未安装，门禁 dup 需 pmd）；skip 为 POSIX-only 与 Windows-only 互补用例；arch 门禁通过 |
 
 BLOCKED 按仓库约定不算通过，需在装有对应工具的环境复验。
 

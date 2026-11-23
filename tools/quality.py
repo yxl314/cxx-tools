@@ -75,6 +75,7 @@ FORBIDDEN_MODULES = (
     "src/cxx_tools/standardize/host.py",
     "src/cxx_tools/pkg/host.py",
     "src/cxx_tools/pkg/support/fs.py",
+    "src/cxx_tools/pkg/support/command.py",
     "src/cxx_tools/pkg/support/toml_parser.py",
     "src/cxx_tools/audit/toml_parser.py",
     "src/cxx_tools/pkg/toml_parser.py",

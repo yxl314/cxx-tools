@@ -27,7 +27,7 @@ from cxx_tools.pkg import __version__, cli
 from cxx_tools.common import host
 from tests.support.pkg.platform import posix_only
 from cxx_tools.pkg.cli import main
-from cxx_tools.pkg.support.command import set_quiet
+from cxx_tools.common.log import set_quiet
 
 
 class TestCli(unittest.TestCase):

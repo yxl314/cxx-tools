@@ -26,7 +26,7 @@ from tests.support.pkg.fs import toml_quote, write_text
 from cxx_tools.pkg import Config, ConfigError
 from cxx_tools.pkg import preflight
 from tests.support.pkg.platform import posix_only
-from cxx_tools.pkg.support.command import set_quiet
+from cxx_tools.common.log import set_quiet
 
 
 class TestPreflight(unittest.TestCase):

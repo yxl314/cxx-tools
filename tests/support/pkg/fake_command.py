@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """假的外部命令端口：替身产品模块里的 ``run``，记录调用并返回受控结果。
 
-产品代码用 ``from ..support.command import run`` 取到模块级名字，因此测试按
+产品代码用 ``from ..support.run import run`` 取到模块级名字，因此测试按
 模块替换 ``run`` 属性即可把外部边界换成替身（不启动任何真实外部工具）。
 副作用（写安装产物、构建产物、包文件、Qt 插件）由本模块提供的 effect 编排；
 unit / integration 测试统一通过 :class:`FakeToolchain` 注入，并在清理阶段恢复。

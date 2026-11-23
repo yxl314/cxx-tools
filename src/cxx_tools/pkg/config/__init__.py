@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""公开的配置子包。"""
+"""TOML 配置读取子包。
 
-from .reader import Config
-
-__all__ = ["Config"]
+实现见 :mod:`cxx_tools.pkg.config.reader`。
+"""

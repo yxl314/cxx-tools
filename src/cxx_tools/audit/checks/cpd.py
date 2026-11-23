@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 
 from ...common import host
-from ..config import Config
+from ..config.model import Config
 from ...common.paths import ensure_dir
 from ...common.process import run_command, which
 from ..report import error_result, skipped_result

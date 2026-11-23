@@ -17,12 +17,12 @@ from .errors import BuildError
 from ..common.errors import ConfigError
 from ..common.toml import TomlError
 from .types import is_failure, result_label
-from .config import load_config
+from .config.parse import load_config
 from .preflight import check_config, print_plan
 from ..common.process import which
 from .registry import CHECKS, enabled_checks, find
 from .report import write_summary, write_text_summary
-from . import __version__
+from cxx_tools import __version__
 
 
 # "全跳过"总结行里通用原因标签的最大长度；平台/缺工具原因有专门短标签，

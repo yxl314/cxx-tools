@@ -15,7 +15,7 @@ from .constants import DEFAULT_JOBS
 from ..common.errors import ConfigError
 from .errors import StageError
 from .hooks import run_post_hook
-from .stages import STAGES, stage_names
+from .stages.registry import STAGES, stage_names
 from .preflight import check_config, print_header, print_plan
 
 

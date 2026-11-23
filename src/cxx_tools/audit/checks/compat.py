@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 from ..types import CheckResult
-from ..config import Config
+from ..config.model import Config
 from ...common.paths import display_path, ensure_dir
 from ..report import error_result
 from ..rules import COMPAT_RULES

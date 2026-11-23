@@ -3,7 +3,7 @@
 
 import os
 
-from ..support.command import run
+from ..support.run import run
 from ..errors import PackError
 
 

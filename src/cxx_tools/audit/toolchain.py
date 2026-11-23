@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from ..common import host
-from .config import Config
+from .config.model import Config
 from .config.model import LifecycleConfig
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool as _require_tool

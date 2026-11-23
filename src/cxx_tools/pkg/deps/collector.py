@@ -9,7 +9,7 @@ import os
 import shutil
 
 from ...common import host
-from ..support.command import log
+from ...common.log import log
 from ..layout import config_lib_dirs, readelf_command
 from .elf import has_dynamic_section, ldd_map, read_needed
 from ...common.fs import ensure_dir

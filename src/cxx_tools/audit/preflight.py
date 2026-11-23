@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from .config import Config
+from .config.model import Config
 from .config.validate import (check_build_dir, check_project_root,
                               require_project_file)
 from ..common.errors import ConfigError

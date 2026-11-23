@@ -22,7 +22,7 @@ import os
 
 from ..errors import PackError
 from ..layout import config_lib_dirs
-from ..support.command import log
+from ...common.log import log
 from ...common.fs import copy_file
 from .pe import import_basename, is_pe, is_system_dll, read_imports
 

@@ -3,7 +3,7 @@
 
 from pathlib import Path
 
-from cxx_tools.audit.config import load_config
+from cxx_tools.audit.config.parse import load_config
 
 
 def write_text(path: Path, text: str) -> Path:

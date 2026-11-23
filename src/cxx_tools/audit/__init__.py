@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
-"""cxx-tools 的 audit 模块。"""
+"""cxx-tools 的 audit 模块：兼容性/静态/动态审计。
 
-from cxx_tools import __version__
+公开入口是 :mod:`cxx_tools.audit.cli` 的 ``main``（`cxx-audit` 控制台脚本），
+配置、检查与报告实现都在子模块里。
+"""

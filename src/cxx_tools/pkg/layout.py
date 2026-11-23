@@ -13,7 +13,8 @@ from .deps.elf import machine_arch
 from .deps.pe import machine_arch as pe_machine_arch
 from ..common.errors import ConfigError
 from .errors import PackError
-from .support.command import run, split_args
+from ..common.process import split_args
+from .support.run import run
 
 
 def package_name(fmt, name, version, arch):

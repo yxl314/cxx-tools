@@ -9,7 +9,7 @@ import os
 import stat
 import zipfile
 
-from ..support.command import log
+from ...common.log import log
 from .common import archive_entry_mode, output_path
 
 # 固定时间戳（zip 能表示的最早时间），保证同样输入产生同样字节。

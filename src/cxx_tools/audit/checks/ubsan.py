@@ -8,7 +8,7 @@ from pathlib import Path
 from ...common import host
 from ..build import Builder
 from .runtime import RuntimeCheck
-from ..config import Config
+from ..config.model import Config
 from ..errors import BuildError
 from ...common.paths import display_path, ensure_dir
 from ...common.process import CommandResult
