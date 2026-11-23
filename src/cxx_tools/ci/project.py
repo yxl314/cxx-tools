@@ -10,7 +10,7 @@ from cxx_tools.common.paths import is_within, resolve, same_path
 from ..common import host
 from .constants import (BUILD_KEYS, BUILD_MODES, OUTPUT_BUILD_MODES,
                         OUTPUT_KEYS, OUTPUT_TEST_MODES, TOOL_KEYS)
-from .errors import ConfigError
+from ..common.errors import ConfigError
 from ..common.config import as_string, check_keys, command_value, string
 
 

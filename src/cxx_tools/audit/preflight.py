@@ -12,10 +12,10 @@ from __future__ import annotations
 from .config import Config
 from .config.validate import (check_build_dir, check_project_root,
                               require_project_file)
-from .errors import ConfigError
+from ..common.errors import ConfigError
 from .registry import CHECKS, enabled_checks, find
 from .toolchain import require_run_env, require_tool
-from .process import which
+from ..common.process import which
 
 
 def _check_build_env(cfg: Config, kind: str | None) -> None:

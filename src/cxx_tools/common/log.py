@@ -12,24 +12,20 @@ import sys
 from .errors import ConfigError
 
 
-# 启动时由各工具配置：前缀（如 "[cxx-pkg]"）与日志路径错误使用的异常类型。
+# 启动时由各工具配置消息前缀（如 "[cxx-pkg]"）。
 _PREFIX = ""
-_ERROR_CLS = ConfigError
 _QUIET = False
 _LOG_STREAM = None
 
 
-def configure(prefix, error_cls=None):
-    """配置模块级前缀与错误类型。
+def configure(prefix):
+    """配置模块级消息前缀。
 
     Args:
         prefix (str): 每行消息前缀，例如 ``[cxx-pkg]``。
-        error_cls (type | None): 日志路径错误使用的异常类型；None 表示公共
-            ``ConfigError``。
     """
-    global _PREFIX, _ERROR_CLS
+    global _PREFIX
     _PREFIX = prefix
-    _ERROR_CLS = error_cls or ConfigError
 
 
 def is_quiet():
@@ -58,7 +54,7 @@ def set_log_file(path):
         path (str): 日志文件路径；空值表示关闭文件日志。
 
     Raises:
-        _ERROR_CLS: 父目录或日志文件无法创建（路径错误，CLI 退出码 2）。
+        ConfigError: 父目录或日志文件无法创建（路径错误，CLI 退出码 2）。
     """
     global _LOG_STREAM
     close_log_file()
@@ -70,12 +66,12 @@ def set_log_file(path):
         try:
             os.makedirs(parent, exist_ok=True)
         except OSError as exc:
-            raise _ERROR_CLS(
+            raise ConfigError(
                 "cannot create log directory %s: %s" % (parent, exc))
     try:
         _LOG_STREAM = open(absolute, "a", encoding="utf-8")
     except OSError as exc:
-        raise _ERROR_CLS("cannot open log file %s: %s" % (absolute, exc))
+        raise ConfigError("cannot open log file %s: %s" % (absolute, exc))
 
 
 def close_log_file():

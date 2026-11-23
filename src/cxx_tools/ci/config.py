@@ -7,7 +7,7 @@ from cxx_tools.common.paths import is_within, resolve
 from cxx_tools.common.toml import TomlError, load_file
 
 from .constants import BUILD_SYSTEMS, TOP_KEYS
-from .errors import ConfigError
+from ..common.errors import ConfigError
 from ..common.config import (as_string, check_keys, env_map, reject_jobs_args,
                      string, string_list)
 from .hooks import parse_hooks

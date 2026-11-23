@@ -13,12 +13,13 @@ from ..common.cli import (add_config_argument, add_jobs_argument,
                           add_mode_arguments, add_version_argument,
                           validate_jobs)
 from .build import Builder, target_names
-from .errors import BuildError, ConfigError
+from .errors import BuildError
+from ..common.errors import ConfigError
 from ..common.toml import TomlError
 from .types import is_failure, result_label
 from .config import load_config
 from .preflight import check_config, print_plan
-from .process import which
+from ..common.process import which
 from .registry import CHECKS, enabled_checks, find
 from .report import write_summary, write_text_summary
 from . import __version__

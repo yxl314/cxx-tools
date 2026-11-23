@@ -6,7 +6,7 @@ import sys
 
 from cxx_tools.common.process import run_script
 
-from .errors import ConfigError
+from ..common.errors import ConfigError
 
 
 _HOOK_KEYS = frozenset(("post", "timeout_sec"))

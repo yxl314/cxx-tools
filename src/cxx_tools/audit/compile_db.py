@@ -468,7 +468,7 @@ def parse_make_dry_run(text: str, build_dir: Path,
     """按 UTF-8 文本解析 ``make -n -B`` 输出，生成编译数据库条目。
 
     compiledb 的缺陷在非 UTF-8 解码，无法通过环境变量绕过；这里自己解析
-    make 干跑日志（文本已由 :func:`cxx_tools.audit.process.run_command` 按 UTF-8
+    make 干跑日志（文本已由 :func:`cxx_tools.common.process.run_command` 按 UTF-8
     解码）。只保留"编译器命令 + 真实存在的 C/C++ 源文件"的条目：qmake/cmake
     的 moc/uic 等生成步骤、以及干跑阶段还不存在的生成源文件都会被排除。
 

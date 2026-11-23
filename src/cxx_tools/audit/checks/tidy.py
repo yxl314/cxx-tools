@@ -14,9 +14,10 @@ from ...common import host
 from ..build import Builder
 from ..compile_db import entry_arguments
 from ..config import Config
-from ..errors import BuildError, ConfigError
+from ..errors import BuildError
+from ...common.errors import ConfigError
 from ...common.paths import display_path, ensure_dir
-from ..process import CommandResult, run_command, which
+from ...common.process import CommandResult, run_command, which
 from ..report import error_result
 from ..sources import TRANSLATION_UNIT_SUFFIXES, iter_sources
 from ..types import CheckResult

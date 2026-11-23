@@ -1,18 +1,19 @@
 # -*- coding: utf-8 -*-
-"""CI 配置和路径错误。"""
+"""CI 运行期异常。
 
-from ..common.errors import ConfigError
+配置错误统一用 :class:`cxx_tools.common.errors.ConfigError`；这里只保留
+"配置没问题、按它跑起来失败"的阶段错误。
+"""
+
 from ..common.errors import RunError
 
 
-__all__ = ["ConfigError", "StageError"]
+__all__ = ["StageError"]
 
 
 class StageError(RunError):
     """阶段运行期失败。
 
-    与 ``ConfigError`` 分列是有意义的：配置错误意味着"这份配置本身不能用"，
-    运行期失败意味着"配置没问题，但按它跑起来失败了"（构建目录建不出来、
-    测试工作目录不存在、构建没产出测试程序）。两者对应不同的退出码，CI 需要
-    据此判断该改配置还是该查代码。
+    与配置错误分列是有意义的：配置错误意味着"这份配置本身不能用"，运行期
+    失败意味着"配置没问题，但按它跑起来失败了"。两者对应不同的退出码。
     """

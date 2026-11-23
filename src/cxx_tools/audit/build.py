@@ -13,9 +13,10 @@ from .config.validate import check_build_dir
 from .compile_db import (check_staleness, describe_db_problems,
                          format_staleness, parse_make_dry_run,
                          validate_compile_db, write_compile_db)
-from .errors import BuildError, ConfigError
+from .errors import BuildError
+from ..common.errors import ConfigError
 from ..common.paths import EXECUTABLE_BITS, ensure_dir, find_executable
-from .process import CommandResult, run_command, which
+from ..common.process import CommandResult, run_command, which
 from .toolchain import make_executable
 
 

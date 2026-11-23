@@ -13,7 +13,7 @@ from tests.support.bootstrap import setup
 setup()
 
 from cxx_tools.common import config as fields
-from cxx_tools.ci.errors import ConfigError
+from cxx_tools.common.errors import ConfigError
 
 
 class TestFields(unittest.TestCase):

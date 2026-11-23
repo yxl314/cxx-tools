@@ -6,7 +6,7 @@ import os
 from cxx_tools.common.paths import is_within, resolve
 
 from .constants import BUILD_SYSTEMS, FRAMEWORKS, TEST_KEYS, TEST_PROJECT_KEYS
-from .errors import ConfigError
+from ..common.errors import ConfigError
 from ..common.config import (as_string, check_keys, commands, env_map,
                      reject_jobs_args, string, string_list)
 from .project import checked_build_dir, resolve_project_file

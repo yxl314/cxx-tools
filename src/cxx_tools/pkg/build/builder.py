@@ -9,7 +9,8 @@ import shutil
 from ...common import host
 from ..support.command import log, run, split_args, warn
 from ...common.fs import copy_file, find_executables, ensure_dir
-from ..errors import ConfigError, PackError
+from ...common.errors import ConfigError
+from ..errors import PackError
 from ..layout import (configured_install_prefix, detect_system, find_cmake,
                       find_make, find_qmake, install_mode, qmake_project_file,
                       resolve_install_prefix)

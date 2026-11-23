@@ -19,7 +19,7 @@ setup()
 from cxx_tools.audit.checks.ubsan import (has_ubsan_error, run_ubsan,
                                     unavailable_reason, _ubsan_options)
 from cxx_tools.audit.errors import BuildError
-from cxx_tools.audit.process import CommandResult
+from cxx_tools.common.process import CommandResult
 from tests.support.audit.project import load_config_text, prepare_project
 
 BASE = """

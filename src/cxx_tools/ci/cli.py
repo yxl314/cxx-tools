@@ -12,7 +12,8 @@ from ..common.cli import (add_config_argument, add_jobs_argument,
 from .config import load_config
 from .. import __version__
 from .constants import DEFAULT_JOBS
-from .errors import ConfigError, StageError
+from ..common.errors import ConfigError
+from .errors import StageError
 from .hooks import run_post_hook
 from .stages import STAGES, stage_names
 from .preflight import check_config, print_header, print_plan

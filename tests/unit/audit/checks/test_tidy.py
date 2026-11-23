@@ -27,8 +27,9 @@ from cxx_tools.audit.checks.tidy import (_compile_db_files,
                                    _is_inside_project,
                                    _is_pch_include,
                                    _prepare_tidy_compile_db)
-from cxx_tools.audit.errors import BuildError, ConfigError
-from cxx_tools.audit.process import CommandResult
+from cxx_tools.audit.errors import BuildError
+from cxx_tools.common.errors import ConfigError
+from cxx_tools.common.process import CommandResult
 from tests.support.audit.project import load_config_text, prepare_project, write_text
 
 BASE = """

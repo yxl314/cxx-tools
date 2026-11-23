@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable
 
-from ..errors import ConfigError
+from ...common.errors import ConfigError
 from .model import Config
 
 

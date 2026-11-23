@@ -20,7 +20,7 @@ setup()
 
 from cxx_tools.audit.checks.lifecycle import run_lifecycle
 from cxx_tools.audit.errors import BuildError
-from cxx_tools.audit.process import EXIT_TIMEOUT
+from cxx_tools.common.process import EXIT_TIMEOUT
 
 
 class TestRunFlow(unittest.TestCase):

@@ -9,7 +9,8 @@
 from ..common.cli import run_main
 from .cli import main as _main
 from .config import load_config
-from .errors import ConfigError, StageError
+from ..common.errors import ConfigError
+from .errors import StageError
 
 
 def main(argv=None):

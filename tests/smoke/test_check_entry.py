@@ -72,13 +72,13 @@ class TestCheckEntry(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("invalid choice", stderr)
 
-    def test_missing_cxx_ci_is_config_error(self):
+    def test_missing_cxx_tools_is_config_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, _stdout, stderr = _run(
                 ["ci", "--root", tmp,
-                 "--cxx-ci", os.path.join(tmp, "nope")], tmp)
+                 "--cxx-tools", os.path.join(tmp, "nope")], tmp)
         self.assertEqual(code, 2)
-        self.assertIn("cannot find cxx_ci", stderr)
+        self.assertIn("cannot find cxx_tools", stderr)
 
     def test_root_must_be_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -93,7 +93,7 @@ class TestCheckEntry(unittest.TestCase):
                             create_file=os.path.join(tmp, "built.txt"))
             _write_ci_config(tmp, tool.config_path)
             code, _stdout, stderr = _run(
-                ["ci", "--root", tmp, "--cxx-ci", PROJECT_ROOT,
+                ["ci", "--root", tmp, "--cxx-tools", PROJECT_ROOT,
                  "--jobs", "2"], tmp)
             self.assertEqual(code, 0, stderr)
             self.assertTrue(os.path.isfile(os.path.join(tmp, "built.txt")))
@@ -103,7 +103,7 @@ class TestCheckEntry(unittest.TestCase):
             tool = FakeTool(tmp, name="fake-fail", exit_code=1)
             _write_ci_config(tmp, tool.config_path)
             code, _stdout, _stderr = _run(
-                ["ci", "--root", tmp, "--cxx-ci", PROJECT_ROOT], tmp)
+                ["ci", "--root", tmp, "--cxx-tools", PROJECT_ROOT], tmp)
         self.assertEqual(code, 1)
 
     def test_config_error_dominates(self):
@@ -111,7 +111,7 @@ class TestCheckEntry(unittest.TestCase):
             tool = FakeTool(tmp, name="fake-fail", exit_code=1)
             _write_ci_config(tmp, tool.config_path)
             code, _stdout, _stderr = _run(
-                ["all", "--root", tmp, "--cxx-ci", PROJECT_ROOT], tmp)
+                ["all", "--root", tmp, "--cxx-tools", PROJECT_ROOT], tmp)
         self.assertEqual(code, 2)
 
     def test_jobs_zero_passes_cpu_count_to_stage_environment(self):
@@ -120,7 +120,7 @@ class TestCheckEntry(unittest.TestCase):
             tool = FakeTool(tmp, name="fake-build", env_name="JOBS")
             _write_ci_config(tmp, tool.config_path)
             code, _stdout, stderr = _run(
-                ["ci", "--root", tmp, "--cxx-ci", PROJECT_ROOT,
+                ["ci", "--root", tmp, "--cxx-tools", PROJECT_ROOT,
                  "--jobs", "0"], tmp)
             env_file = Path(tool.calls_path + ".env")
             self.assertTrue(env_file.is_file())
@@ -165,12 +165,12 @@ class TestCheckEntry(unittest.TestCase):
     def test_missing_ci_config_is_config_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, _stdout, stderr = _run(
-                ["ci", "--root", tmp, "--cxx-ci", PROJECT_ROOT,
+                ["ci", "--root", tmp, "--cxx-tools", PROJECT_ROOT,
                  "--ci-config", "tools/missing.toml"], tmp)
         self.assertEqual(code, 2)
         self.assertIn("--ci-config not found", stderr)
 
-    def test_ci_config_is_passed_to_cxx_ci(self):
+    def test_ci_config_is_passed_to_cxx_tools(self):
         with tempfile.TemporaryDirectory() as tmp:
             tool = FakeTool(tmp, name="fake-build",
                             create_file=os.path.join(tmp, "built.txt"))
@@ -183,7 +183,7 @@ class TestCheckEntry(unittest.TestCase):
                     '[test]\nframework = "none"\n'.format(
                         tool.config_path))
             code, _stdout, stderr = _run(
-                ["ci", "--root", tmp, "--cxx-ci", PROJECT_ROOT,
+                ["ci", "--root", tmp, "--cxx-tools", PROJECT_ROOT,
                  "--ci-config", "tools/ci.toml"], tmp)
             self.assertEqual(code, 0, stderr)
             self.assertTrue(os.path.isfile(os.path.join(tmp, "built.txt")))
@@ -205,7 +205,7 @@ class TestCheckEntry(unittest.TestCase):
                 'clang_format = "{0}"\n'.format(
                     formatter.config_path), encoding="utf-8")
             code, _stdout, stderr = _run(
-                ["style", "--root", tmp, "--cxx-ci", PROJECT_ROOT,
+                ["style", "--root", tmp, "--cxx-tools", PROJECT_ROOT,
                  "--style-config", "tools/standardize.toml",
                  "--", "--diff", "passthrough.diff"], tmp)
             self.assertEqual(code, 0, stderr)
@@ -230,18 +230,18 @@ class TestCheckEntry(unittest.TestCase):
                 'clang_format = "{0}"\n'.format(
                     formatter.config_path), encoding="utf-8")
             code, _stdout, stderr = _run(
-                ["style", "--root", tmp, "--cxx-ci", PROJECT_ROOT,
+                ["style", "--root", tmp, "--cxx-tools", PROJECT_ROOT,
                  "--style-config", "tools/standardize.toml"], tmp)
             self.assertEqual(code, 0, stderr)
             self.assertTrue((root / "tools.diff").is_file())
 
-    def test_finds_cxx_ci_from_environment(self):
+    def test_finds_cxx_tools_from_environment(self):
         with tempfile.TemporaryDirectory() as tmp:
             tool = FakeTool(tmp, name="fake-build",
                             create_file=os.path.join(tmp, "built.txt"))
             _write_ci_config(tmp, tool.config_path)
             environment = dict(os.environ)
-            environment["CXX_CI_HOME"] = PROJECT_ROOT
+            environment["CXX_TOOLS_HOME"] = PROJECT_ROOT
             process = subprocess.Popen(
                 [sys.executable, str(CHECK), "ci", "--root", tmp],
                 cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

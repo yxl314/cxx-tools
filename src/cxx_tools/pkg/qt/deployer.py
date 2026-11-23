@@ -13,7 +13,8 @@ from ..deps.pe import is_pe, read_imports
 from ..layout import find_qmake, find_windeployqt
 from ..support.command import log, warn, run
 from ...common.fs import copy_file, copy_tree, ensure_dir
-from ..errors import ConfigError, PackError
+from ...common.errors import ConfigError
+from ..errors import PackError
 
 
 _WINDOWS_PLATFORM_PLUGINS = (

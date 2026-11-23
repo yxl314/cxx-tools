@@ -31,8 +31,8 @@ from .compile_db import describe_db_problems, validate_compile_db
 from .config import Config
 from .config.validate import (check_build_dir, require_paths,
                               require_project_file)
-from .errors import ConfigError
-from .process import which
+from ..common.errors import ConfigError
+from ..common.process import which
 from .toolchain import (make_executable, require_run_env, require_target,
                         require_tool)
 

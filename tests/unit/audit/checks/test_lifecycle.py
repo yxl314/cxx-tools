@@ -23,7 +23,7 @@ from cxx_tools.audit.checks.lifecycle import (collect_target_sections, pick,
                                         run_lifecycle, select_hooks,
                                         target_report_path)
 from cxx_tools.audit.errors import BuildError
-from cxx_tools.audit.process import (EXIT_TIMEOUT, CommandResult,
+from cxx_tools.common.process import (EXIT_TIMEOUT, CommandResult,
                                EXIT_COMMAND_MISSING)
 from tests.support.audit.fakes import FakePopen, FakeTimeoutPopen
 from tests.support.audit.project import load_config_text, prepare_project

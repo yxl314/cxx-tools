@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""错误类型体系与退出码映射的单元测试。
+"""错误模型的单元测试。
 
-合并前 audit / ci / standardize / pkg 各有一份 errors 测试；异常基类与退出码
-现在只有 common.errors 一份映射，领域异常名在各工具包内保留。
+统一后的模型只有一层：``ToolError`` 基类下分 ``ConfigError``（配置/用法，
+退出码 2）与 ``RunError``（运行期失败，退出码 1）；各工具只保留领域内的
+运行期异常名（BuildError / StageError / StandardizeError / PackError）。
 """
 
 from pathlib import Path
@@ -17,17 +18,17 @@ from tests.support.bootstrap import setup
 
 setup()
 
-from cxx_tools.audit import errors as audit_errors
-from cxx_tools.ci import errors as ci_errors
+from cxx_tools.audit.errors import BuildError
+from cxx_tools.ci.errors import StageError
 from cxx_tools.common import errors as common_errors
-from cxx_tools.pkg import errors as pkg_errors
-from cxx_tools.standardize import errors as standardize_errors
+from cxx_tools.pkg.errors import PackError
+from cxx_tools.standardize.errors import StandardizeError
 
 
-class TestErrorHierarchy(unittest.TestCase):
-    """公共基类、领域异常名与既有继承契约。"""
+class TestErrorModel(unittest.TestCase):
+    """公共基类、退出码映射与领域异常名。"""
 
-    def test_common_base_and_exit_codes(self):
+    def test_base_classes_and_exit_codes(self):
         self.assertTrue(issubclass(common_errors.ConfigError,
                                    common_errors.ToolError))
         self.assertTrue(issubclass(common_errors.RunError,
@@ -36,52 +37,28 @@ class TestErrorHierarchy(unittest.TestCase):
         self.assertEqual(1, common_errors.RunError.exit_code)
         self.assertEqual(1, common_errors.ToolError.exit_code)
 
-    def test_audit_errors_keep_stdlib_bases(self):
-        self.assertTrue(issubclass(audit_errors.ConfigError, ValueError))
-        self.assertTrue(issubclass(audit_errors.BuildError, RuntimeError))
-        self.assertEqual(2, audit_errors.ConfigError.exit_code)
-        self.assertEqual(1, audit_errors.BuildError.exit_code)
-
-    def test_audit_errors_carry_message(self):
-        with self.assertRaises(audit_errors.ConfigError) as raised:
-            raise audit_errors.ConfigError("bad config")
-        self.assertEqual(str(raised.exception), "bad config")
-
-    def test_ci_errors_distinct_types(self):
-        self.assertNotEqual(ci_errors.ConfigError, ci_errors.StageError)
-        self.assertTrue(issubclass(ci_errors.ConfigError,
-                                   common_errors.ConfigError))
-        self.assertTrue(issubclass(ci_errors.StageError,
-                                   common_errors.RunError))
-        self.assertEqual(2, ci_errors.ConfigError.exit_code)
-        self.assertEqual(1, ci_errors.StageError.exit_code)
-
-    def test_standardize_error_is_run_error(self):
-        self.assertTrue(issubclass(standardize_errors.StandardizeError,
-                                   common_errors.RunError))
-        self.assertEqual("bad config",
-                         str(standardize_errors.StandardizeError("bad config")))
-
-    def test_pkg_config_error_inherits_pack_error_and_maps_to_two(self):
-        self.assertTrue(issubclass(pkg_errors.ConfigError,
-                                   pkg_errors.PackError))
-        self.assertEqual(2, pkg_errors.ConfigError.exit_code)
-        with self.assertRaises(pkg_errors.PackError):
-            raise pkg_errors.ConfigError("configuration failure")
-
-    def test_every_tool_error_is_tool_error(self):
-        for cls in (audit_errors.ConfigError, audit_errors.BuildError,
-                    ci_errors.ConfigError, ci_errors.StageError,
-                    standardize_errors.StandardizeError,
-                    pkg_errors.PackError, pkg_errors.ConfigError):
+    def test_domain_run_errors_share_base(self):
+        for cls in (BuildError, StageError, StandardizeError, PackError):
             with self.subTest(cls=cls.__name__):
-                self.assertTrue(issubclass(cls, common_errors.ToolError))
+                self.assertTrue(issubclass(cls, common_errors.RunError))
+                self.assertEqual(1, cls.exit_code)
+
+    def test_domain_errors_are_distinct_types(self):
+        classes = [BuildError, StageError, StandardizeError, PackError,
+                   common_errors.ConfigError]
+        self.assertEqual(len(classes), len({id(cls) for cls in classes}))
 
     def test_messages_are_preserved(self):
-        for cls in (ci_errors.ConfigError, ci_errors.StageError,
-                    pkg_errors.PackError):
+        for cls in (BuildError, StageError, StandardizeError, PackError,
+                    common_errors.ConfigError):
             with self.subTest(cls=cls.__name__):
                 self.assertEqual("failure", str(cls("failure")))
+
+    def test_tools_export_config_error_from_common(self):
+        from cxx_tools.pkg import ConfigError as pkg_config_error
+        from cxx_tools.ci import ConfigError as ci_config_error
+        self.assertIs(common_errors.ConfigError, pkg_config_error)
+        self.assertIs(common_errors.ConfigError, ci_config_error)
 
 
 if __name__ == "__main__":

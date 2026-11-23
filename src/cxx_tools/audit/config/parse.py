@@ -16,7 +16,7 @@ from dataclasses import fields
 from pathlib import Path
 
 from ...common import toml
-from ..errors import ConfigError
+from ...common.errors import ConfigError
 from ..rules import (ASAN_CHECKS, COMPAT_RULES, DB_STALE_POLICIES,
                      TIDY_GROUPS, UBSAN_CHECKS, VALGRIND_CHECKS)
 from .model import (AsanConfig, CompatConfig, Config, CpdConfig,

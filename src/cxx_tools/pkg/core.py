@@ -17,7 +17,8 @@ from .build.builder import Builder
 from .deps.collector import make_collector
 from .deps.elf import is_elf
 from .deps.pe import is_pe
-from .errors import ConfigError, PackError
+from ..common.errors import ConfigError
+from .errors import PackError
 from .formats import (FORMATS, WINDOWS_FORMATS, PackageContext,
                       validate_metadata, write_packages)
 from .layout import detect_arch, package_names

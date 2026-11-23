@@ -15,7 +15,7 @@ from tests.support.bootstrap import setup
 setup()
 
 from cxx_tools.ci import config, preflight
-from cxx_tools.ci.errors import ConfigError
+from cxx_tools.common.errors import ConfigError
 
 
 class TestPreflight(unittest.TestCase):

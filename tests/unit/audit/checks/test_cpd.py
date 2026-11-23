@@ -16,7 +16,7 @@ from tests.support.bootstrap import setup
 setup()
 
 from cxx_tools.audit.checks.cpd import run_cpd
-from cxx_tools.audit.process import CommandResult
+from cxx_tools.common.process import CommandResult
 from tests.support.audit.project import load_config_text, prepare_project
 
 BASE = """

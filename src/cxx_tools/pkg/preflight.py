@@ -21,7 +21,7 @@ from .deps.collector import is_system_library
 from .deps.elf import has_dynamic_section, is_elf, read_needed
 from .deps.pe import is_pe
 from .deps.windows import search_directories
-from .errors import ConfigError
+from ..common.errors import ConfigError
 from .formats import WINDOWS_FORMATS
 from .layout import (cmake_install_prefix_override, configured_arch,
                      detect_system, find_cmake, find_make, find_qmake,

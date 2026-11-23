@@ -20,7 +20,7 @@ setup()
 
 from cxx_tools.audit.build import Builder, target_names
 from cxx_tools.audit.errors import BuildError
-from cxx_tools.audit.process import CommandResult
+from cxx_tools.common.process import CommandResult
 from cxx_tools.audit.toolchain import make_executable
 from tests.support.audit.project import load_config_text, prepare_project, write_text
 

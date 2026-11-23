@@ -8,6 +8,7 @@ from cxx_tools import __version__
 
 from .config import Config
 from .core import Packager
-from .errors import ConfigError, PackError
+from ..common.errors import ConfigError
+from .errors import PackError
 
 __all__ = ["Config", "ConfigError", "Packager", "PackError", "__version__"]

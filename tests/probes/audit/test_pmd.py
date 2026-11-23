@@ -15,7 +15,7 @@ setup()
 
 import shutil
 
-from cxx_tools.audit.process import run_command
+from cxx_tools.common.process import run_command
 from tests.support.requirements import needs_tool
 
 

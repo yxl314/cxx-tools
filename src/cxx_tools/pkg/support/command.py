@@ -14,10 +14,11 @@ from ...common.log import (close_log_file, configure, emit, error, is_quiet, war
                            log, set_log_file, set_quiet, write_log,
                            write_stream)
 from ...common.process import run_capture, split_args
-from ..errors import ConfigError, PackError
+from ...common.errors import ConfigError
+from ..errors import PackError
 
 
-configure("[cxx-pkg]", ConfigError)
+configure("[cxx-pkg]")
 
 
 def run(command, cwd=None, env=None, check=True):

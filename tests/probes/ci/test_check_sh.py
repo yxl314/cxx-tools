@@ -40,7 +40,7 @@ class TestCheckSh(unittest.TestCase):
                 shutil.copy(str(Path(PROJECT_ROOT) / name),
                             str(project / name))
             environment = dict(os.environ)
-            environment["CXX_CI_HOME"] = PROJECT_ROOT
+            environment["CXX_TOOLS_HOME"] = PROJECT_ROOT
             process = subprocess.Popen(
                 ["sh", str(project / "check.sh"), "ci"],
                 cwd=str(elsewhere), stdout=subprocess.PIPE,

@@ -11,7 +11,8 @@ import shutil
 from ..common import host
 from .deps.elf import machine_arch
 from .deps.pe import machine_arch as pe_machine_arch
-from .errors import ConfigError, PackError
+from ..common.errors import ConfigError
+from .errors import PackError
 from .support.command import run, split_args
 
 

@@ -8,7 +8,7 @@
 import os
 
 from ...common.toml import TomlError, load_file
-from ..errors import ConfigError
+from ...common.errors import ConfigError
 
 __all__ = ["Config"]
 

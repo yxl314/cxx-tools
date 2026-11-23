@@ -7,7 +7,7 @@ import os
 from cxx_tools.common.paths import is_within, resolve, same_path
 
 from ..common import host
-from .errors import ConfigError
+from ..common.errors import ConfigError
 
 
 def _check_clean_path(path, real, root_real, source_dirs):

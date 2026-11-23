@@ -11,7 +11,7 @@ from ..build import Builder, target_names
 from ..config import Config
 from ..errors import BuildError
 from ...common.paths import display_path, ensure_dir
-from ..process import CommandResult
+from ...common.process import CommandResult
 from ..report import error_result, merge_sections, skipped_result
 from ..types import CheckResult
 from .lifecycle import (collect_target_sections, resolve_command, run_env,

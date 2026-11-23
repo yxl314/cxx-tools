@@ -9,7 +9,7 @@
 
 用法::
 
-    python3 check.py [all|ci|style] [--root DIR] [--cxx-ci DIR] [--jobs N]
+    python3 check.py [all|ci|style] [--root DIR] [--cxx-tools DIR] [--jobs N]
                      [--ci-config PATH] [--style-config PATH] [-- ARGS...]
 
 ``--jobs 0``（缺省）表示使用本机逻辑核数，代替 POSIX 的 ``nproc``。
@@ -37,7 +37,7 @@ STYLE_ENTRY = os.path.join("src", "cxx_tools", "standardize", "__init__.py")
 STAGES = ("all", "ci", "style")
 
 # 与 common/exit_codes.py 的约定同值：130 = 用户中断。check.py 是仓库根的
-# 独立入口，可能在定位到 cxx_ci 之前就用到它，所以这里保留一个入口级常量。
+# 独立入口，可能在定位到 cxx_tools 之前就用到它，所以这里保留一个入口级常量。
 EXIT_INTERRUPTED = 130
 # Windows 控制台 Ctrl-C 终止子进程时 GetExitCodeProcess 返回的状态码。
 WINDOWS_CONTROL_C_EXIT = 3221225786  # 0xC000013A
@@ -46,7 +46,7 @@ WINDOWS_CONTROL_C_EXIT = 3221225786  # 0xC000013A
 def configure_stdio():
     """在 Windows 上把 stdout/stderr 切到 UTF-8。
 
-    check.py 是独立入口，可能在定位到 cxx_ci 之前就打印中文错误信息；
+    check.py 是独立入口，可能在定位到 cxx_tools 之前就打印中文错误信息；
     Windows 重定向输出时默认 locale 代码页编码不了中文会抛
     ``UnicodeEncodeError``。POSIX 保持原样。
 
@@ -81,9 +81,9 @@ def build_parser():
         "--root", default=os.getcwd(),
         help="project root that owns ci.toml/standardize.toml (default: cwd)")
     parser.add_argument(
-        "--cxx-ci", default=None,
-        help="path of the cxx_ci checkout (default: CXX_CI_HOME, the "
-             "script's own checkout, or ../cxx_ci next to the project)")
+        "--cxx-tools", default=None,
+        help="path of the cxx_tools checkout (default: CXX_TOOLS_HOME, the "
+             "script's own checkout, or ../cxx_tools next to the project)")
     parser.add_argument(
         "--jobs", type=int, default=0,
         help="parallel jobs (default: 0 = this machine's CPU count)")
@@ -97,21 +97,21 @@ def build_parser():
     return parser
 
 
-def _default_jobs(cxx_ci):
+def _default_jobs(cxx_tools):
     """返回默认并行度。
 
     优先复用平台层的 ``default_jobs()``（本机逻辑核数，代替 POSIX 的
-    ``nproc``）；cxx_ci 目录不可用、版本较老或导入失败时退回标准库
+    ``nproc``）；cxx_tools 目录不可用、版本较老或导入失败时退回标准库
     ``os.cpu_count()``，入口脚本不能因为导入失败打 traceback。
 
     Args:
-        cxx_ci (str | None): cxx_ci 仓库根目录；未知时为 None。
+        cxx_tools (str | None): cxx_tools 仓库根目录；未知时为 None。
 
     Returns:
         int: 并行度；拿不到核数时退回 4。
     """
-    if cxx_ci is not None:
-        src = os.path.join(cxx_ci, "src")
+    if cxx_tools is not None:
+        src = os.path.join(cxx_tools, "src")
         if src not in sys.path:
             sys.path.insert(0, src)
         try:
@@ -123,36 +123,36 @@ def _default_jobs(cxx_ci):
     return os.cpu_count() or 4
 
 
-def find_cxx_ci(explicit, root, script_dir):
-    """定位 cxx_ci 仓库根目录。
+def find_cxx_tools(explicit, root, script_dir):
+    """定位 cxx_tools 仓库根目录。
 
-    显式给定的 ``--cxx-ci`` 与 ``CXX_CI_HOME`` 是权威值：给了但目录不对就
+    显式给定的 ``--cxx-tools`` 与 ``CXX_TOOLS_HOME`` 是权威值：给了但目录不对就
     直接报错，不静默回退到其它候选，否则用户会以为用的是自己指定的那一份。
     都没给时按脚本自己所在的 checkout（脚本就在仓库根时）、项目根的兄弟目录
-    ``../cxx_ci`` 猜测——这样 ``check.py`` 既可以留在 cxx_ci 仓库里被直接
+    ``../cxx_tools`` 猜测——这样 ``check.py`` 既可以留在 cxx_tools 仓库里被直接
     调用，也可以随 ``check.sh`` 一起拷到消费工程根目录使用。
 
     Args:
-        explicit (str | None): ``--cxx-ci`` 的值。
+        explicit (str | None): ``--cxx-tools`` 的值。
         root (str): 项目根目录。
         script_dir (str): 本脚本所在目录。
 
     Returns:
-        str | None: 找到的 cxx_ci 根目录；找不到时为 None。
+        str | None: 找到的 cxx_tools 根目录；找不到时为 None。
     """
-    explicit = explicit or os.environ.get("CXX_CI_HOME")
+    explicit = explicit or os.environ.get("CXX_TOOLS_HOME")
     if explicit:
         absolute = os.path.abspath(explicit)
-        return absolute if _is_cxx_ci(absolute) else None
+        return absolute if _is_cxx_tools(absolute) else None
     for candidate in (script_dir, os.path.join(root, os.pardir, "cxx_tools")):
         absolute = os.path.abspath(candidate)
-        if _is_cxx_ci(absolute):
+        if _is_cxx_tools(absolute):
             return absolute
     return None
 
 
-def _is_cxx_ci(path):
-    """判断目录是不是一个可用的 cxx_ci checkout。
+def _is_cxx_tools(path):
+    """判断目录是不是一个可用的 cxx_tools checkout。
 
     Args:
         path (str): 待判断的目录。
@@ -164,13 +164,13 @@ def _is_cxx_ci(path):
             and os.path.isfile(os.path.join(path, STYLE_ENTRY)))
 
 
-def stage_commands(stage, cxx_ci, root, jobs, ci_config=None,
+def stage_commands(stage, cxx_tools, root, jobs, ci_config=None,
                    style_config=None, extra_args=None):
     """返回阶段对应的 ``(名字, 命令)`` 列表。
 
     Args:
         stage (str): ``all``、``ci`` 或 ``style``。
-        cxx_ci (str): cxx_ci 仓库根目录。
+        cxx_tools (str): cxx_tools 仓库根目录。
         root (str): 项目根目录。
         jobs (int): 并行度。
         ci_config (str | None): 传给 cxx-ci 的配置文件路径。
@@ -317,23 +317,23 @@ def main(argv=None):
         sys.stderr.write("[cxx-ci] error: {0}\n".format(exc))
         return 2
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    cxx_ci = find_cxx_ci(args.cxx_ci, root, script_dir)
-    if cxx_ci is None:
+    cxx_tools = find_cxx_tools(args.cxx_tools, root, script_dir)
+    if cxx_tools is None:
         sys.stderr.write(
-            "[cxx-ci] error: cannot find cxx_ci checkout; use --cxx-ci or "
-            "CXX_CI_HOME\n")
+            "[cxx-ci] error: cannot find cxx_tools checkout; use --cxx-tools or "
+            "CXX_TOOLS_HOME\n")
         return 2
-    jobs = args.jobs if args.jobs > 0 else _default_jobs(cxx_ci)
+    jobs = args.jobs if args.jobs > 0 else _default_jobs(cxx_tools)
     print("[cxx-ci] project root: {0}".format(root))
-    print("[cxx-ci] cxx_ci: {0}".format(cxx_ci))
+    print("[cxx-ci] cxx_tools: {0}".format(cxx_tools))
     print("[cxx-ci] jobs: {0}".format(jobs))
     env = dict(os.environ)
-    src = os.path.join(cxx_ci, "src")
+    src = os.path.join(cxx_tools, "src")
     old = env.get("PYTHONPATH")
     env["PYTHONPATH"] = src if not old else src + os.pathsep + old
     status = 0
     for name, command in stage_commands(
-            args.stage, cxx_ci, root, jobs, ci_config, style_config,
+            args.stage, cxx_tools, root, jobs, ci_config, style_config,
             extra_args):
         code = run_stage(name, command, root, env)
         if code == EXIT_INTERRUPTED:

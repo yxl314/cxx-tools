@@ -10,7 +10,8 @@ import re
 import shutil
 import tarfile
 
-from ..errors import ConfigError, PackError
+from ...common.errors import ConfigError
+from ..errors import PackError
 from ..support.command import log, run
 from ...common.fs import ensure_dir
 from .common import add_stage

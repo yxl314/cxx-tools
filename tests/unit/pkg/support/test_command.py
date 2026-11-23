@@ -21,7 +21,8 @@ setup()
 from tests.support.pkg import fake_proc
 from tests.support.pkg.fake_host import fake_host
 
-from cxx_tools.pkg.errors import ConfigError, PackError
+from cxx_tools.common.errors import ConfigError
+from cxx_tools.pkg.errors import PackError
 from cxx_tools.pkg.support import command
 
 
@@ -117,7 +118,7 @@ class TestCommand(unittest.TestCase):
         blocker = os.path.join(self.tmp, "blocked")
         with open(blocker, "w", encoding="utf-8") as stream:
             stream.write("x")
-        from cxx_tools.pkg.errors import ConfigError
+        from cxx_tools.common.errors import ConfigError
         with self.assertRaises(ConfigError):
             command.set_log_file(os.path.join(blocker, "pkg.log"))
 

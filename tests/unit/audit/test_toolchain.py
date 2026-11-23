@@ -16,7 +16,7 @@ from tests.support.bootstrap import setup
 
 setup()
 
-from cxx_tools.audit.errors import ConfigError
+from cxx_tools.common.errors import ConfigError
 from cxx_tools.audit.toolchain import (make_executable, require_build_tools,
                                  require_run_env, require_target, require_tool)
 from tests.support.audit.project import (load_config_text, prepare_project,

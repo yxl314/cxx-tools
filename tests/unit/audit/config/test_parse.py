@@ -15,7 +15,7 @@ from tests.support.bootstrap import setup
 setup()
 
 from cxx_tools.audit.config import load_config
-from cxx_tools.audit.errors import ConfigError
+from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.toml import TomlError
 from tests.support.audit.project import load_config_text, prepare_project, write_text
 

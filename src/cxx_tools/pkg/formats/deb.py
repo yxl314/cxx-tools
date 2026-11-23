@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 
-from ..errors import ConfigError
+from ...common.errors import ConfigError
 from ..layout import package_name
 from ..support.command import log, run
 from ...common.fs import copy_tree, ensure_dir, remove_tree

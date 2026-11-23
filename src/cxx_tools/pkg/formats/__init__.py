@@ -5,7 +5,7 @@
 不需要动打包流程本身。
 """
 
-from ..errors import ConfigError
+from ...common.errors import ConfigError
 from .context import PackageContext
 from .deb import validate_metadata as validate_deb_metadata
 from .deb import write_deb

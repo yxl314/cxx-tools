@@ -16,7 +16,7 @@ setup()
 
 from cxx_tools.audit.config.validate import (check_build_dir, check_project_root,
                                        require_paths, require_project_file)
-from cxx_tools.audit.errors import ConfigError
+from cxx_tools.common.errors import ConfigError
 from tests.support.audit.project import load_config_text, prepare_project
 
 BASE = ('[project]\nname = "demo"\nroot = "."\nbuild_system = "cmake"\n'

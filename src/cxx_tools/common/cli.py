@@ -10,8 +10,7 @@ import argparse
 import sys
 
 from . import host
-from .errors import ToolError
-from .exit_codes import EXIT_FAILURE, EXIT_INTERRUPTED
+from .exit_codes import EXIT_INTERRUPTED
 
 
 def add_version_argument(parser, prog, version):
