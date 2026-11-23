@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """测试替身（Fake/Stub）集中存放。
 
-规范（TEST_REFACTOR_SPEC §4.1）：替身统一放 ``tests/support/fakes.py``，
-命名 ``Fake<接口>``；测试文件里不再内联定义假进程/假可执行文件生成逻辑。
+约定：替身按工具放在 ``tests/support/<tool>/fakes.py``，命名
+``Fake<接口>``；测试文件里不内联定义假进程/假可执行文件生成逻辑。
 
 所有替身只做受控返回并记录调用，不验证外部库自身的正确性。
 """

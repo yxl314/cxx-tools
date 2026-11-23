@@ -9,7 +9,7 @@ import unittest
 import unittest.mock as mock
 
 
-from cxx_tools.common.config import (Reader, command_value, load_toml,
+from cxx_tools.common.config import (Reader, _command_value, load_toml,
                                      reject_jobs_args)
 from cxx_tools.common.errors import ConfigError
 from tests.support.pkg.fs import write_text
@@ -176,16 +176,16 @@ class TestReader(unittest.TestCase):
         self.assertFalse(self._reader({}).has("k"))
 
     def test_command_value_keeps_string_and_argv(self):
-        self.assertEqual("make all", command_value("make all", "where"))
-        self.assertEqual(["make", "-j2"], command_value(["make", "-j2"], "where"))
+        self.assertEqual("make all", _command_value("make all", "where"))
+        self.assertEqual(["make", "-j2"], _command_value(["make", "-j2"], "where"))
         with self.assertRaises(ConfigError):
-            command_value("", "where")
+            _command_value("", "where")
         with self.assertRaises(ConfigError):
-            command_value([], "where")
+            _command_value([], "where")
         with self.assertRaises(ConfigError):
-            command_value(["a", 1], "where")
+            _command_value(["a", 1], "where")
         with self.assertRaises(ConfigError):
-            command_value(42, "where")
+            _command_value(42, "where")
 
     def test_command_and_commands(self):
         self.assertEqual(["sh", "-c", "true"],

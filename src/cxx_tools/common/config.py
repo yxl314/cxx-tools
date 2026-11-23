@@ -417,7 +417,7 @@ class Reader(object):
             if default is None:
                 return self.required(key)
             return default
-        return command_value(self.data[key], self._label(key))
+        return _command_value(self.data[key], self._label(key))
 
     def commands(self, key):
         """读取命令列表：每项是 shell 字符串或 argv 数组。
@@ -436,7 +436,7 @@ class Reader(object):
         return _command_values(self.data[key], self._label(key))
 
 
-def command_value(value, where):
+def _command_value(value, where):
     """校验单个命令值。
 
     命令不是"列表字段"：字符串表示交给 shell 的整条命令，数组表示直接
@@ -493,7 +493,7 @@ def _command_values(value, where):
                     "{0}[{1}] must not be empty".format(where, index))
             result.append(item)
         elif isinstance(item, list):
-            result.append(command_value(item, "{0}[{1}]".format(where, index)))
+            result.append(_command_value(item, "{0}[{1}]".format(where, index)))
         else:
             raise ConfigError(
                 "{0}[{1}] must be a string or a list of strings".format(

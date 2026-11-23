@@ -244,8 +244,10 @@ class Packager(object):
             depends=", ".join(self._config.get_list("package", "depends")),
             description=self._config.get(
                 "package", "description", self._name),
-            maintainer=self._config.get(
-                "package", "maintainer", "unknown"),
+            maintainer=(
+                self._config.get(
+                    "package", "maintainer", "unknown").strip()
+                or "unknown"),
             license=self._config.get("package", "license", "Proprietary"),
             extra_paths=stager.extra_paths)
         created = write_packages(ctx, self._formats)

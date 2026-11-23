@@ -269,5 +269,50 @@ class TestProcess(unittest.TestCase):
         self.assertIn("boom", result["error"])
 
 
+class TestFinalizeHeaderSteps(unittest.TestCase):
+    """外部命令扩展之后的头文件内部步骤补跑。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.header = self.root / "widget.hpp"
+        self.header.write_text("class A {};\n", encoding="utf-8")
+        self.cfg = {"root": str(self.root), "tidy": False, "format": True,
+                    "clang_format": "clang-format",
+                    "stage_dir": str(self.root / ".standardize"),
+                    "tidy_extra_args": []}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_skips_entirely_when_format_disabled(self):
+        """format=false 时不补跑，也不调用内部步骤。"""
+        cfg = dict(self.cfg, format=False)
+        with mock.patch.object(process, "_apply_header_steps") as steps:
+            self.assertEqual(
+                0, process.finalize_header_steps(cfg, [str(self.header)]))
+            steps.assert_not_called()
+
+    def test_read_failure_is_wrapped(self):
+        """读取头文件失败转成 StandardizeError，不泄漏 OSError。"""
+        with mock.patch.object(
+                process, "_read_bytes", side_effect=OSError("boom")):
+            with self.assertRaises(StandardizeError):
+                process.finalize_header_steps(
+                    self.cfg, [str(self.header)])
+
+    def test_non_headers_are_skipped(self):
+        """非头文件不参与补跑。"""
+        source = self.root / "main.cpp"
+        source.write_text("int main(){return 0;}\n", encoding="utf-8")
+        with mock.patch.object(process, "_apply_header_steps") as steps:
+            self.assertEqual(
+                0, process.finalize_header_steps(
+                    self.cfg, [str(source)]))
+            steps.assert_not_called()
+
+
 if __name__ == "__main__":
+    unittest.main()
+
     unittest.main()
