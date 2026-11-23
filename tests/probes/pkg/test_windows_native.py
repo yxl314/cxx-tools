@@ -415,7 +415,7 @@ no_build = true
 binary = %s
 
 [package]
-formats = "zip"
+formats = ["zip"]
 install_dir = "/opt/nativeprebuilt"
 """ % toml_quote(binary))
         process = subprocess.Popen(

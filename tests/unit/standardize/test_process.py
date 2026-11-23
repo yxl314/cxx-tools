@@ -73,7 +73,9 @@ class TestProcess(unittest.TestCase):
             self._header_cfg(tool.path), str(header), "widget.hpp", None)
         self.assertTrue(result["ok"])
         self.assertTrue(result["changed"])
-        self.assertIn("public:\n  int value", result["result"])
+        self.assertIn(
+            "public:\n  int value",
+            result["result"].replace("\r\n", "\n"))
         self.assertEqual(
             result["header_steps"]["order_header_sections"],
             {"classes": 1, "skipped": 0})
