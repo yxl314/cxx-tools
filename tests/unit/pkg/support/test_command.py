@@ -174,7 +174,7 @@ class TestCommand(unittest.TestCase):
     def test_set_log_file_without_parent_skips_directory_creation(self):
         """父目录为空（文件系统根）时跳过目录创建直接打开日志。"""
         path = os.path.join(self.tmp, "root-log.txt")
-        with mock.patch("cxx_tools.pkg.support.command.os.path.dirname",
+        with mock.patch("cxx_tools.common.log.os.path.dirname",
                         return_value=""):
             command.set_log_file(path)
         self.assertTrue(os.path.isfile(path))

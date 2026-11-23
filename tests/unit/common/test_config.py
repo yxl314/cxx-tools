@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ci_tool/fields 的单元测试。"""
+"""common/config 配置字段校验的单元测试。"""
 
 from pathlib import Path
 import sys
@@ -12,7 +12,7 @@ from tests.support.bootstrap import setup
 
 setup()
 
-from cxx_tools.ci import fields
+from cxx_tools.common import config as fields
 from cxx_tools.ci.errors import ConfigError
 
 

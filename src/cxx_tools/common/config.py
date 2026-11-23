@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""配置字段读取和类型校验。
+"""TOML 配置字段读取与类型校验（通用层）。
 
-TOML 文本解析在 :mod:`common.toml`；这里只负责从已解析的表里取字段、
-给默认值，并在类型不符时抛出统一的 ``ConfigError``。
+TOML 文本解析在 :mod:`cxx_tools.common.toml`；这里只负责从已解析的表里
+取字段、给默认值，并在类型不符时抛出统一的 ``ConfigError``。目前 ci 已
+接入；audit / standardize / pkg 仍有各自的字段读取逻辑（错误类型不同），
+后续按需迁移。
 """
 
 from .errors import ConfigError
