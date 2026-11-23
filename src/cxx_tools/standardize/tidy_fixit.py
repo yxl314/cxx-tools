@@ -6,7 +6,9 @@ import re
 import shutil
 import tempfile
 
-from cxx_tools.common.compile_db import tidy_target_arguments
+from cxx_tools.common import host
+from cxx_tools.common.compile_db import (database_compiler,
+                                         tidy_target_arguments)
 from cxx_tools.common.paths import is_absolute_path
 
 from .config import resolve_clang_tidy
@@ -319,9 +321,13 @@ def tidy_file(cfg, path, compile_dir):
         if compile_dir:
             command.extend(["-p", compile_dir])
         # Windows + MinGW 编译数据库：补 --target，让 pip 版 clang-tidy 不再按
-        # MSVC 目标解析标准库。用户配置的参数之后追加，可以覆盖/补充。
-        command.extend(tidy_target_arguments(
-            compile_dir, cfg.get("tidy_extra_args")))
+        # MSVC 目标解析标准库。编译器从数据库首条命令读取；只有确认是
+        # MinGW/GCC 家族才追加（audit 与 standardize 共用同一实现）。这里先按
+        # 平台短路，避免 POSIX 上每个文件都重复解析整个编译数据库。用户配置的
+        # 参数之后追加，可以覆盖/补充。
+        if host.is_windows():
+            command.extend(tidy_target_arguments(
+                database_compiler(compile_dir), cfg.get("tidy_extra_args")))
         command.extend(cfg.get("tidy_extra_args") or [])
         command.append(path)
         code, stdout, stderr = run_tool(command, cfg["root"])

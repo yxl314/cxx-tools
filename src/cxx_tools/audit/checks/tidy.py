@@ -14,7 +14,7 @@ from ...common import host
 from ...common.compile_db import (
     TRANSLATION_UNIT_SUFFIXES, clean_database_entries,
     database_source_files, is_mingw_compiler, load_entries,
-    mingw_tidy_arguments, write_database)
+    tidy_target_arguments, write_database)
 from ..build import Builder
 from ..config.model import Config
 from ..errors import BuildError
@@ -391,7 +391,7 @@ def _prepare_tidy_compile_db(
                      None)
     extra: list[str] = []
     if mingw is not None:
-        extra = mingw_tidy_arguments(mingw, extra_args)
+        extra = tidy_target_arguments(mingw, extra_args)
 
     if not changed and mingw is None:
         return compile_db, extra, notes

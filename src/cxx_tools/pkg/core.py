@@ -61,7 +61,8 @@ def _validate_package_component(label, value):
             raise ConfigError(
                 "%s contains characters invalid in Windows file names: %r"
                 % (label, value))
-from ..common.fs import ensure_dir, remove_tree
+from ..common.fs import remove_tree
+from ..common.paths import ensure_dir
 
 __all__ = ["Packager"]
 

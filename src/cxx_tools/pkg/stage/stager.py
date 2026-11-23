@@ -8,7 +8,9 @@ from ...common import host
 from ..deps.elf import has_dynamic_section, is_elf
 from ...common.log import log, warn
 from ..support.run import run
-from ...common.fs import copy_file, find_executables, copy_tree, ensure_dir, remove_tree
+from ...common.fs import (copy_file, copy_tree, find_executables,
+                          remove_tree)
+from ...common.paths import ensure_dir
 from ...common.errors import ConfigError
 from ..errors import PackError
 

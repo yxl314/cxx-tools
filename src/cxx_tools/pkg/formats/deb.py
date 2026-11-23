@@ -8,7 +8,8 @@ import shutil
 from ...common.errors import ConfigError
 from ...common.log import log
 from ..support.run import run
-from ...common.fs import copy_tree, ensure_dir, remove_tree
+from ...common.fs import copy_tree, remove_tree
+from ...common.paths import ensure_dir
 from .common import output_path
 
 # Debian 包名规则：小写字母/数字/+/-/.，至少两个字符，以字母或数字开头。

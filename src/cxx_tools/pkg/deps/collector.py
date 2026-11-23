@@ -12,7 +12,7 @@ from ...common import host
 from ...common.log import log
 from ..layout import config_lib_dirs, readelf_command
 from .elf import has_dynamic_section, ldd_map, read_needed
-from ...common.fs import ensure_dir
+from ...common.paths import ensure_dir
 from ...common.errors import ConfigError
 from ..errors import PackError
 from .windows import WindowsDependencyCollector

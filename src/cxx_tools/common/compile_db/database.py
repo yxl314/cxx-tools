@@ -1,0 +1,331 @@
+# -*- coding: utf-8 -*-
+"""编译数据库读写、查找与健全性校验。
+
+数据库文件本身是标准 compile_commands.json：这里负责按 UTF-8（容忍 BOM）
+读取、UTF-8 写出、在候选目录里查找，以及在做 clang-tidy 等消费前做结构/
+路径/编码校验并给出可操作的错误文案。
+
+校验只收集问题、不决定是否致命：audit 对显式数据库报配置错误，standardize
+只告警并在编码损坏时回退重新生成，策略留在各自工具里。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+
+from .constants import DB_FILENAME, PROBLEM_LIMIT
+from .entries import (entry_arguments, entry_directory,
+                      entry_include_dirs, entry_is_encoding_damaged)
+
+
+# ---- 读写与查找 ----
+
+
+def load_entries(path: Path) -> list | None:
+    """读取 compile_commands.json 的原始条目列表。
+
+    Args:
+        path (Path): 数据库路径。
+
+    Returns:
+        list | None: JSON 数组内容；文件不可读、不是 JSON 或不是数组时为 None。
+    """
+    try:
+        # utf-8-sig：Windows 工具（PowerShell/记事本等）可能给 JSON 加 BOM，
+        # json.loads 不接受 BOM 字符，但 UTF-8 BOM 本身是合法的文件头。
+        text = Path(path).read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return None
+    try:
+        entries = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(entries, list):
+        return None
+    return entries
+
+
+def database_path(directory) -> Path:
+    """返回目录下 compile_commands.json 的路径（不检查存在性）。
+
+    Args:
+        directory (str | Path): 数据库所在目录。
+
+    Returns:
+        Path: 数据库路径。
+    """
+    return Path(directory) / DB_FILENAME
+
+
+def load_database(directory) -> list | None:
+    """读取目录下的 compile_commands.json。
+
+    Args:
+        directory (str | Path | None): 数据库所在目录；None 时返回 None。
+
+    Returns:
+        list | None: 条目列表；不可用时为 None。
+    """
+    if directory is None:
+        return None
+    return load_entries(database_path(directory))
+
+
+def write_database(path: Path, entries: list) -> None:
+    """以 UTF-8 写出编译数据库（保留非 ASCII 字符、缩进 2）。
+
+    Args:
+        path (Path): 目标路径。
+        entries (list): JSON 数组内容。
+
+    Raises:
+        OSError: 创建目录或写入失败。
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as stream:
+        json.dump(entries, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+
+
+def find_database(directories) -> str | None:
+    """在候选目录里查找 compile_commands.json，返回所在目录。
+
+    Args:
+        directories (Iterable[str | Path]): 候选目录，按顺序优先。
+
+    Returns:
+        str | None: 数据库所在目录的绝对路径；都没找到时为 None。
+    """
+    seen = set()
+    for directory in directories:
+        if directory is None:
+            continue
+        absolute = os.path.abspath(str(directory))
+        if absolute in seen:
+            continue
+        seen.add(absolute)
+        if database_path(absolute).is_file():
+            return absolute
+    return None
+
+
+def database_source_files(path: Path) -> set[Path] | None:
+    """返回编译数据库里登记过的源文件集合。
+
+    Args:
+        path (Path): compile_commands.json 路径。
+
+    Returns:
+        set[Path] | None: 绝对路径集合；数据库无法读取/解析时为 None。
+    """
+    entries = load_entries(path)
+    if entries is None:
+        return None
+    files: set[Path] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        raw = entry.get("file")
+        if not raw:
+            continue
+        source = Path(str(raw))
+        if not source.is_absolute():
+            directory = entry.get("directory")
+            if not directory:
+                continue
+            source = Path(str(directory)) / source
+        try:
+            files.add(source.resolve())
+        except OSError:
+            files.add(source)
+    return files
+
+
+# ---- 校验 ----
+
+@dataclass
+class DatabaseReport:
+    """编译数据库健全性校验结果。
+
+    Attributes:
+        path (Path): 被校验的数据库路径。
+        readable (bool): 文件可读且顶层是 JSON 数组。
+        entries (int): 条目数量。
+        encoding_damaged (bool): 任一路径/命令带 latin-1 乱码特征。
+        problems (list[str]): 面向用户的问题描述（含条目序号）；有数量上限。
+        missing_files (list[str]): 不存在的 ``file`` 样例（去重、最多 5 条）。
+        missing_file_count (int): ``file`` 不存在的条目数。
+        missing_include_dirs (list[str]): 缺失的 include 目录样例（去重）。
+        missing_include_dir_count (int): 缺失的 include 目录数（去重）。
+    """
+
+    path: Path
+    readable: bool = False
+    entries: int = 0
+    encoding_damaged: bool = False
+    problems: list[str] = field(default_factory=list)
+    missing_files: list[str] = field(default_factory=list)
+    missing_file_count: int = 0
+    missing_include_dirs: list[str] = field(default_factory=list)
+    missing_include_dir_count: int = 0
+
+
+def _append_sample(samples: list[str], value: str) -> None:
+    """收集问题样例（去重 + 数量上限）。
+
+    Args:
+        samples (list[str]): 结果列表。
+        value (str): 新样例。
+    """
+    if len(samples) < PROBLEM_LIMIT and value not in samples:
+        samples.append(value)
+
+
+def _truncate_problems(report: DatabaseReport) -> None:
+    """把问题列表截到上限并追加说明。
+
+    Args:
+        report (DatabaseReport): 结果对象。
+    """
+    report.problems = report.problems[:PROBLEM_LIMIT]
+    report.problems.append("（问题过多，仅列前 {0} 条）".format(PROBLEM_LIMIT))
+
+
+def _resolve_path(base: Path, value: str) -> Path:
+    """解析数据库里的路径。
+
+    Args:
+        base (Path): 条目 ``directory``（或数据库所在目录）。
+        value (str): 路径原始值。
+
+    Returns:
+        Path: 绝对路径或相对 ``base`` 拼接后的路径。
+    """
+    path = Path(value)
+    if path.is_absolute():
+        return path
+    return base / path
+
+
+def inspect_database(path: Path) -> DatabaseReport:
+    """校验编译数据库并返回结构化报告。
+
+    检查项：条目 ``file`` 存在、``-I``/``-isystem`` 等目录存在、路径/命令
+    是否带 latin-1 乱码特征、条目是否缺 ``command``/``arguments``。空数据库
+    不算损坏；``missing_files``/``missing_include_dirs`` 只作为样例收集，
+    是否致命由各工具按自己的策略决定（audit 对显式数据库报配置错误，
+    standardize 只告警并在编码损坏时回退重新生成）。
+
+    Args:
+        path (Path): compile_commands.json 路径。
+
+    Returns:
+        DatabaseReport: 校验结果。
+    """
+    path = Path(path)
+    report = DatabaseReport(path)
+    entries = load_entries(path)
+    if entries is None:
+        return report
+    report.readable = True
+    report.entries = len(entries)
+    seen_include_dirs: set[str] = set()
+    for index, entry in enumerate(entries):
+        label = "第 {0} 条".format(index + 1)
+        if not isinstance(entry, dict):
+            report.problems.append("{0}不是 JSON 对象".format(label))
+            if len(report.problems) >= PROBLEM_LIMIT:
+                _truncate_problems(report)
+                break
+            continue
+        base = entry_directory(entry, path)
+        if entry_is_encoding_damaged(entry):
+            report.encoding_damaged = True
+            report.problems.append(
+                "{0}的路径/命令疑似编码损坏（latin-1 乱码特征）".format(label))
+        raw_file = entry.get("file")
+        if not isinstance(raw_file, str) or not raw_file.strip():
+            report.problems.append("{0}缺少 file 字段".format(label))
+        else:
+            resolved = _resolve_path(base, raw_file)
+            if not resolved.is_file():
+                report.missing_file_count += 1
+                _append_sample(report.missing_files, str(resolved))
+                report.problems.append(
+                    "{0}的 file 不存在：{1}".format(label, resolved))
+        arguments = entry_arguments(entry)
+        if arguments is None:
+            # compile_commands 规范要求每条记录至少有一个非空的 command 或
+            # arguments；两者都缺时 clang-tidy 对每个文件报难以定位的错误，
+            # 这里按数据库结构问题提前拦下。
+            report.problems.append(
+                "{0}缺少 command 或非空 arguments".format(label))
+        else:
+            for include in entry_include_dirs(arguments):
+                resolved = _resolve_path(base, include)
+                if resolved.is_dir():
+                    continue
+                key = os.path.normcase(str(resolved))
+                if key not in seen_include_dirs:
+                    seen_include_dirs.add(key)
+                    report.missing_include_dir_count += 1
+                    _append_sample(report.missing_include_dirs, str(resolved))
+                report.problems.append(
+                    "{0} 的 -I/-isystem 目录不存在：{1}".format(
+                        label, resolved))
+        if len(report.problems) >= PROBLEM_LIMIT:
+            _truncate_problems(report)
+            break
+    return report
+
+
+def validate_database(path: Path) -> list[str]:
+    """校验编译数据库，返回问题描述列表；空列表表示通过。
+
+    Args:
+        path (Path): compile_commands.json 路径。
+
+    Returns:
+        list[str]: 问题描述列表。
+    """
+    report = inspect_database(path)
+    if not report.readable:
+        return ["无法按 UTF-8 读取或解析为 JSON 数组：{0}".format(path)]
+    return report.problems
+
+
+def describe_db_problems(path: Path, problems: list[str]) -> str:
+    """把校验问题拼成带可操作修复建议的错误信息。
+
+    显式指定的数据库校验失败按配置错误（退出 2）处理；这里按问题类别给出
+    修复方向，避免用户只看到 "file not found" 式的间接症状。
+
+    Args:
+        path (Path): 校验失败的数据库路径。
+        problems (list[str]): :func:`validate_database` 的返回值。
+
+    Returns:
+        str: 多行错误信息（含逐条修复建议）。
+    """
+    lines = ["编译数据库校验失败：{0}".format(path)]
+    lines.extend("- " + problem for problem in problems)
+    lines.append("修复建议：")
+    lines.append(
+        "  - 条目 file 或 -I/-isystem 目录不存在：数据库多半来自另一次构建或"
+        "另一台机器（源文件移动、构建目录变化后旧数据库即失效）；请重新生成，"
+        "或删除 tidy.compile_commands 让 cxx-audit 自动生成（回退到内置 "
+        "make -n 解析器）。")
+    lines.append(
+        "  - 路径/命令疑似 latin-1 乱码：工作区路径含非 ASCII 字符时，"
+        "compiledb 等外部工具可能按非 UTF-8 解码（PYTHONUTF8=1 无法修复）；"
+        "请删除 tidy.compile_commands 交给内置 UTF-8 解析器重新生成，或重新"
+        "生成数据库。")
+    lines.append(
+        "  - 重新生成时遇到 qmake PCH 冲突：设置 "
+        "project.configure_args = [\"-after\", \"CONFIG-=precompile_header\"]。")
+    return "\n".join(lines)
+

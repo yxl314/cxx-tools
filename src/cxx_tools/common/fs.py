@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """文件系统操作：复制（含符号链接策略）、删除与可执行文件扫描。
 
-四个工具共用；目录创建在 :mod:`cxx_tools.common.paths`，平台差异在
+四个工具共用；目录创建只在 :mod:`cxx_tools.common.paths` 定义（本模块内部
+用 ``paths.ensure_dir``，不再转出该名字），平台差异在
 :mod:`cxx_tools.common.host`。
 """
 
 import os
 import shutil
 
-from . import host
-from .paths import ensure_dir
+from . import host, paths
 
 
 def copy_file(source, destination):
@@ -26,7 +26,7 @@ def copy_file(source, destination):
         source (str): 源文件路径。
         destination (str): 目标文件路径。
     """
-    ensure_dir(os.path.dirname(destination))
+    paths.ensure_dir(os.path.dirname(destination))
     if os.path.islink(source):
         target = os.readlink(source)
         # 绝对链接只在构建机上成立，搬进包里会变成指向宿主路径的悬空链接，
@@ -59,7 +59,7 @@ def copy_tree(source, destination):
         source (str): 源目录。
         destination (str): 目标目录。
     """
-    ensure_dir(destination)
+    paths.ensure_dir(destination)
     for name in os.listdir(source):
         child = os.path.join(source, name)
         target = os.path.join(destination, name)

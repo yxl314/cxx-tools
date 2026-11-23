@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 from cxx_tools.standardize import tidy_fixit
@@ -277,6 +278,85 @@ class TestFrameworkHeaderAdvice(unittest.TestCase):
         self.assertIsNone(
             tidy_fixit.framework_header_advice("Error while processing x", str(self.root)))
         self.assertIsNone(tidy_fixit.framework_header_advice(None, str(self.root)))
+
+class TestWindowsMinGWTargetArguments(unittest.TestCase):
+    """Windows 上 clang-tidy 的 MinGW target 参数走公共单实现。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "src").mkdir()
+        self.source = self.root / "src" / "main.cpp"
+        self.source.write_text("int x = 0;\n", encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _write_database(self, arguments):
+        (self.root / "compile_commands.json").write_text(
+            json.dumps([{
+                "directory": str(self.root),
+                "file": "src/main.cpp",
+                "arguments": arguments,
+            }]), encoding="utf-8")
+
+    def _run(self, arguments, windows=True):
+        """用给定数据库跑一次带假 clang-tidy 的 tidy_file，返回其 argv。"""
+        self._write_database(arguments)
+        from tests.support.ci.fakes import FakeTool
+        tool = FakeTool(str(self.root), name="clang-tidy")
+        cfg = {"root": str(self.root),
+               "clang_tidy_candidates": [tool.path],
+               "tidy_extra_args": []}
+        with mock.patch("cxx_tools.common.host.is_windows",
+                        return_value=windows):
+            tidy_fixit.tidy_file(cfg, str(self.source), str(self.root))
+        lines = Path(tool.calls_path).read_text(encoding="utf-8").splitlines()
+        return json.loads(lines[-1])
+
+    def test_mingw_compiler_gets_gnu_target(self):
+        argv = self._run(["g++", "-c", "src/main.cpp"])
+        self.assertIn("--extra-arg=--target=x86_64-w64-windows-gnu", argv)
+
+    def test_i686_mingw_compiler_gets_i686_target(self):
+        argv = self._run(["i686-w64-mingw32-g++", "-c", "src/main.cpp"])
+        self.assertIn("--extra-arg=--target=i686-w64-windows-gnu", argv)
+
+    def test_mingw_toolchain_root_gets_gcc_toolchain(self):
+        (self.root / "mingw64" / "bin").mkdir(parents=True)
+        (self.root / "mingw64" / "include").mkdir()
+        compiler = str(self.root / "mingw64" / "bin" / "g++.exe")
+        argv = self._run([compiler, "-c", "src/main.cpp"])
+        toolchain = str(self.root / "mingw64").replace("\\", "/")
+        self.assertIn("--extra-arg=--target=x86_64-w64-windows-gnu", argv)
+        self.assertIn("--extra-arg=--gcc-toolchain=" + toolchain, argv)
+
+    def test_msvc_and_clang_compilers_do_not_get_gnu_target(self):
+        # 行为收敛：旧实现只排除 cl 一个名字，clang++/clang-cl 也会被强加
+        # GNU target；现在只对确认的 MinGW/GCC 编译器追加。
+        for compiler in ("cl.exe", "clang-cl.exe", "clang++.exe"):
+            argv = self._run([compiler, "-c", "src/main.cpp"])
+            self.assertFalse(
+                [item for item in argv if "--target=" in item],
+                (compiler, argv))
+
+    def test_posix_short_circuits_before_reading_database(self):
+        # POSIX 上不需要 MinGW target，也不能为每个文件重复解析数据库。
+        self._write_database(["g++", "-c", "src/main.cpp"])
+        from tests.support.ci.fakes import FakeTool
+        tool = FakeTool(str(self.root), name="clang-tidy")
+        cfg = {"root": str(self.root),
+               "clang_tidy_candidates": [tool.path],
+               "tidy_extra_args": []}
+        with mock.patch("cxx_tools.common.host.is_windows",
+                        return_value=False), \
+                mock.patch("cxx_tools.standardize.tidy_fixit."
+                           "database_compiler") as compiler:
+            tidy_fixit.tidy_file(cfg, str(self.source), str(self.root))
+        compiler.assert_not_called()
+        lines = Path(tool.calls_path).read_text(encoding="utf-8").splitlines()
+        argv = json.loads(lines[-1])
+        self.assertFalse([item for item in argv if "--target=" in item])
 
 
 if __name__ == "__main__":

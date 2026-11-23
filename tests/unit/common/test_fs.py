@@ -15,7 +15,7 @@ from tests.support.pkg.fs import ensure_parent, write_text
 from tests.support.pkg.pe import write_pe
 from tests.support.pkg.platform import posix_only
 
-from cxx_tools.common import fs
+from cxx_tools.common import fs, paths
 
 
 class TestFs(unittest.TestCase):
@@ -25,16 +25,6 @@ class TestFs(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-fs-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
-
-    def test_ensure_dir_creates_nested_directories(self):
-        """ensure_dir 递归创建不存在目录。"""
-        target = os.path.join(self.tmp, "a", "b", "c")
-        fs.ensure_dir(target)
-        self.assertTrue(os.path.isdir(target))
-
-    def test_ensure_dir_on_existing_directory_is_noop(self):
-        """已存在目录不报错。"""
-        fs.ensure_dir(self.tmp)
 
     def _library_link_fixture(self, with_destination=False):
         """准备 ``src/lib.so -> lib.so.1`` 相对链接夹具。
@@ -48,10 +38,10 @@ class TestFs(unittest.TestCase):
         destination_dir = None
         if with_destination:
             destination_dir = os.path.join(self.tmp, "dest")
-            fs.ensure_dir(destination_dir)
+            paths.ensure_dir(destination_dir)
             write_text(os.path.join(destination_dir, "lib.so.1"), "library\n")
         source_dir = os.path.join(self.tmp, "src")
-        fs.ensure_dir(source_dir)
+        paths.ensure_dir(source_dir)
         write_text(os.path.join(source_dir, "lib.so.1"), "library\n")
         link = os.path.join(source_dir, "lib.so")
         os.symlink("lib.so.1", link)
@@ -143,10 +133,6 @@ class TestFs(unittest.TestCase):
             found = fs.find_executables(self.tmp)
         self.assertEqual([os.path.join(self.tmp, "app.exe")], found)
 
-
-    def test_ensure_dir_empty_path_is_noop(self):
-        """空路径表示无操作，不创建也不报错。"""
-        fs.ensure_dir("")
 
     @posix_only("符号链接是 POSIX 语义")
     def test_copy_file_drops_unresolvable_relative_symlink(self):

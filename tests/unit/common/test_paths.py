@@ -78,6 +78,15 @@ class TestPathHelpers(unittest.TestCase):
             self.assertEqual(ensure_dir(target), target)
             self.assertTrue(target.is_dir())
 
+    def test_ensure_dir_on_existing_directory_is_noop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ensure_dir(Path(tmp))
+            self.assertTrue(Path(tmp).is_dir())
+
+    def test_ensure_dir_empty_path_is_noop(self):
+        # 空路径解析为当前目录；不创建也不报错。
+        ensure_dir("")
+
     @unittest.skipIf(os.name == "nt",
                      "平台不适用: POSIX 的 os.path.isabs 语义")
     def test_is_absolute_path_posix_semantics(self):

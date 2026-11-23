@@ -10,7 +10,8 @@ from ...common import host
 from ...common.log import log, warn
 from ...common.process import split_args
 from ..support.run import run
-from ...common.fs import copy_file, find_executables, ensure_dir
+from ...common.fs import copy_file, find_executables
+from ...common.paths import ensure_dir
 from ...common.errors import ConfigError
 from ..errors import PackError
 from ..layout import (configured_install_prefix, detect_system, find_cmake,
