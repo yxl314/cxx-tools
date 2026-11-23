@@ -54,6 +54,24 @@ class TestArchGate(unittest.TestCase):
         violations = quality.arch_metrics(str(self.root))
         self.assertIn("third-party-import", self.rules(violations))
 
+    def test_unused_import_is_violation(self):
+        """src 里导入了但没使用的名字是违规。"""
+        self.write("src/cxx_tools/common/bad.py",
+                   "import json\n\n\nVALUE = 1\n")
+        violations = quality.arch_metrics(str(self.root))
+        self.assertIn("unused-import", self.rules(violations))
+
+    def test_used_import_passes(self):
+        """被使用的导入与 __all__ 导出不算未使用。"""
+        self.write("src/cxx_tools/common/good.py",
+                   "import json\n\nfrom os import path\n\n"
+                   "def dump(value, name):\n"
+                   "    return path.join(name, json.dumps(value))\n")
+        self.write("src/cxx_tools/common/pkg.py",
+                   "from .good import dump\n\n__all__ = [\"dump\"]\n")
+        violations = quality.arch_metrics(str(self.root))
+        self.assertNotIn("unused-import", self.rules(violations))
+
     def test_tests_allowed_modules_pass(self):
         """tests 允许标准库、cxx_tools、tests 与仓库根 check。"""
         self.write("tests/unit/ok.py",

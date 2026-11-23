@@ -49,6 +49,12 @@ def module_of(path):
     return "other"
 
 
+class ToolUnavailable(RuntimeError):
+    """必需的外部工具不可用（BLOCKED，不算通过）。"""
+
+    blocked = True
+
+
 def run_cpd(directories, minimum_tokens, cwd):
     """运行 pmd cpd 并返回 CSV 文本。
 
@@ -65,7 +71,7 @@ def run_cpd(directories, minimum_tokens, cwd):
     """
     pmd = shutil.which("pmd")
     if pmd is None:
-        raise RuntimeError("pmd 不在 PATH（CPD 统计需要 pmd + Java）")
+        raise ToolUnavailable("pmd 不在 PATH（CPD 统计需要 pmd + Java）")
     command = [pmd, "cpd", "-l", "python",
                "--minimum-tokens", str(minimum_tokens),
                "--skip-lexical-errors", "--format=csv"]

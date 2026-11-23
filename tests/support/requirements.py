@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """外部工具缺失时的 blocked 语义。
 
-测试约定：工具/产物缺失记 failed/blocked，不能记通过，也不能用
-skip 掩盖。``needs_tool`` 包装的用例在工具缺失时以 ``BLOCKED`` 断言失败，
-测试入口 ``tests/run.py`` 会把它计入 failures 并返回非 0。
+测试约定：工具/产物缺失记 blocked，不能记通过，也不能用 skip 掩盖。
+``needs_tool`` 包装的用例在工具缺失时以 ``BLOCKED`` 断言失败，测试入口
+``tests/run.py`` 把这类 failure 单独计数（blocked=N）并返回 3；真实
+failure/error 仍返回 1。
 """
 
 import functools

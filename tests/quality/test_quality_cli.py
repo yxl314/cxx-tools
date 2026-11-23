@@ -28,6 +28,15 @@ class TestQualityCli(unittest.TestCase):
             quality.main(["nope"])
         self.assertEqual(2, raised.exception.code)
 
+    def test_all_subcommand_is_not_offered(self):
+        """文档不再宣传 all；它不再是合法子命令（argparse 用法错误）。"""
+        import contextlib
+        import io
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as caught:
+                quality.main(["all"])
+        self.assertEqual(2, caught.exception.code)
+
     def test_arch_json_output_is_valid(self):
         """arch --json 写出可解析的违规列表。"""
         with tempfile.TemporaryDirectory() as tmp:

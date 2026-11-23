@@ -61,14 +61,14 @@ class TestDupPolicy(unittest.TestCase):
     def test_baseline_passes(self):
         """当前仓库的测得值应全部通过。"""
         report = self.evaluate(
-            _cpd({"src": 120, "tests": 900, "tests50": 5000},
-                 [("audit + common", 77), ("ci + standardize", 31)]),
+            _cpd({"src": 81, "tests": 900, "tests50": 5000},
+                 [("audit + common", 36), ("ci + standardize", 31)]),
             _semantic())
         self.assertTrue(all(check["ok"] for check in report["checks"]))
 
     def test_src_tokens_over_limit_fails(self):
-        """src min=80 超过 500 token 失败。"""
-        report = self.evaluate(_cpd({"src": 501, "tests": 0}), _semantic())
+        """src min=80 超过 120 token 失败。"""
+        report = self.evaluate(_cpd({"src": 121, "tests": 0}), _semantic())
         self.assertFalse(self.checks(report)["src_min80_tokens"]["ok"])
 
     def test_unregistered_cross_module_fails(self):
@@ -83,14 +83,14 @@ class TestDupPolicy(unittest.TestCase):
     def test_allowlisted_cross_module_passes(self):
         """已登记且在上限内的跨模块重复通过。"""
         report = self.evaluate(
-            _cpd({"src": 0, "tests": 0}, [("audit + common", 77)]),
+            _cpd({"src": 0, "tests": 0}, [("audit + common", 36)]),
             _semantic())
         self.assertTrue(self.checks(report)["src_cross_min30"]["ok"])
 
     def test_allowlisted_cross_module_over_budget_fails(self):
         """已登记但超过额度的跨模块重复失败。"""
         report = self.evaluate(
-            _cpd({"src": 0, "tests": 0}, [("audit + common", 78)]),
+            _cpd({"src": 0, "tests": 0}, [("audit + common", 46)]),
             _semantic())
         self.assertFalse(self.checks(report)["src_cross_min30"]["ok"])
 
@@ -102,7 +102,7 @@ class TestDupPolicy(unittest.TestCase):
     def test_tests_min50_over_limit_fails(self):
         """tests min=50 超过 6,000 token 失败。"""
         report = self.evaluate(
-            _cpd({"src": 0, "tests": 0, "tests50": 6001}), _semantic())
+            _cpd({"src": 0, "tests": 0, "tests50": 6201}), _semantic())
         self.assertFalse(self.checks(report)["tests_min50_tokens"]["ok"])
 
     def test_unregistered_callable_group_fails(self):
@@ -125,9 +125,10 @@ class TestDupPolicy(unittest.TestCase):
 
     def test_cli_dup_returns_blocked_when_pmd_missing(self):
         """pmd 缺失时 dup 以 3（BLOCKED）退出，不算通过。"""
-        with mock.patch.object(
-                quality, "cpd_metrics",
-                side_effect=RuntimeError("pmd 不在 PATH")):
+        unavailable = quality._load_tool("dup_report").ToolUnavailable(
+            "pmd 不在 PATH")
+        with mock.patch.object(quality, "cpd_metrics",
+                               side_effect=unavailable):
             self.assertEqual(3, quality.main(["dup"]))
 
     @needs_tool("pmd")

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """``examples/`` 配置样例的回归测试：所有样例都必须能被内置 TOML 解析器读回。"""
 
+from cxx_tools.ci import constants as ci_constants
 from tests.support.bootstrap import PROJECT_ROOT
 import glob
 import os
@@ -45,9 +46,7 @@ class TestExamples(unittest.TestCase):
 
     def test_ci_examples_have_known_top_level_keys(self):
         """ci 样例的顶层键都在已知集合内（防止示例与配置模型漂移）。"""
-        known = {"name", "build_system", "source_dir", "build_dir",
-                 "project_file", "configure_args", "build", "test",
-                 "test_project", "tools", "clean", "hooks", "output"}
+        known = ci_constants.TOP_KEYS
         for path in _examples("examples/ci/**/*.toml*"):
             with self.subTest(path=os.path.relpath(path, PROJECT_ROOT)):
                 data = load_file(path)
