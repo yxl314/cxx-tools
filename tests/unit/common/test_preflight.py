@@ -71,6 +71,8 @@ class TestRequireTool(unittest.TestCase):
         self.assertIn("Windows alias", message)
         self.assertIn("qmake-qt5", message)
 
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 没有 POSIX 权限位，X_OK 语义不同")
     def test_absolute_path_must_be_executable(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "tool"
