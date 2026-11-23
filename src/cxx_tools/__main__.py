@@ -15,6 +15,8 @@ command:
 用 ``cxx-tools <command> --help`` 查看对应工具的参数。
 """
 
+# 四个子工具的命令行入口都只有 ``main`` 一个：包 ``__init__`` 不保留第二层
+# 入口包装，因此这里必须指向 ``<tool>.cli``，不能指向包本身。
 COMMANDS = {
     "ci": "cxx_tools.ci.cli",
     "standardize": "cxx_tools.standardize.cli",
