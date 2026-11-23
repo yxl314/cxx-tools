@@ -36,7 +36,7 @@ paths = ["src", "include"]
 exclude = ["third_party", "generated/**"]
 ```
 
-完整字段见 [CI 文档](ci.md) 与 [standardize 文档](standardize.md)。
+完整字段见 [CI 文档](ci.md) 与 [standardize 文档](../standardize/standardize.md)。
 
 ## 常用命令
 
@@ -82,10 +82,10 @@ python3 check.py style --root /path/to/project -- --jobs 8
 ## 文档与示例
 
 - [CI 文档](ci.md)
-- [standardize 文档](standardize.md)
+- [standardize 文档](../standardize/standardize.md)
 - [Windows 支持](windows.md)
 - 配置模板与可运行工程：[../../../examples/](../../../examples/)
 
 ## 许可证
 
-MIT，见 [LICENSE](LICENSE)。
+MIT，见 [LICENSE](../../../LICENSE)。

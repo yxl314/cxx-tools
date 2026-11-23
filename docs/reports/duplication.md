@@ -202,17 +202,17 @@ D 阶段门禁目标按复测结果修订：src min=80 已 ≤500 tok；tests mi
 
 - 门禁工具：`tools/quality.py dup|arch`（策略、allowlist 与原因写在同一文件的
   `DUP_POLICY` / `DUP_ALLOWLIST` / `SEMANTIC_ALLOWLIST`，可诊断、可收紧）。
-- 指标定义：CPD 三档（src min=80、跨模块 src min=30、tests min=80）+ 语义扫描
-  的跨模块同构可调用体组；arch 另扫 import 图与已删除兼容壳清单。
-- 实测（D 阶段收尾）：
+- 指标定义：CPD 三档（src min=80、跨模块 src min=30、tests min=50/80）+ 语义
+  扫描的跨模块同构可调用体组；arch 另扫 import 图、已删除兼容壳与 src 未使用导入。
+- 实测（评审改进收尾）：
 
 | 门禁项 | 实测 | 阈值 | 结果 |
 | --- | --- | --- | --- |
-| src CPD min=80 | 81 tok | ≤ 500 tok | PASS（asan/ubsan 相同的 import 头） |
-| 跨模块 src min=30（allowlist 之外） | 0 tok | 0 | PASS（登记 `audit + common` 上限 77/实测 36、`ci + standardize` 上限 31/实测 31） |
-| tests CPD min=50 | 5,846 tok | ≤ 6,000 tok | PASS（C13 收尾后） |
-| tests CPD min=80 | 948 tok | ≤ 1,200 tok | PASS（C13 收尾后） |
-| 跨模块同构可调用体 | 0 组 | 0 | PASS（登记入口薄壳、resolve 相邻实现各 1 组） |
+| src CPD min=80 | 0 tok | ≤ 80 tok | PASS（评审改进：删死代码 + 统一 Windows 拆分后归零） |
+| 跨模块 src min=30（allowlist 之外） | 0 tok | 0 | PASS（登记 `audit + common` 上限 45/实测 36、`ci + standardize` 上限 32/实测 31） |
+| tests CPD min=50 | 5,750 tok | ≤ 6,200 tok | PASS |
+| tests CPD min=80 | 948 tok | ≤ 1,200 tok | PASS |
+| 跨模块同构可调用体 | 0 组 | 0 | PASS（登记入口薄壳、resolve 相邻实现、standardize 配置包装各 1 组） |
 | arch | 0 违规 | 0 | PASS |
 
 - C13 收口：tests 重复从 min=50 的 15,846 tok / 261 块降到 5,846 tok / 97 块
@@ -226,5 +226,10 @@ D 阶段门禁目标按复测结果修订：src min=80 已 ≤500 tok；tests mi
   `steps.unit_tool_names`；sanitizer 子类里重复的 `report_path`/`section` 方法
   收进 `RuntimeCheck` 基类。pkg 的配置是"惰性字符串默认值"模型，与逐字段校验
   不同，保留在 `pkg/config/reader.py` 并在模块文档说明。
+- 评审改进（旁观者审查后的收口）：门禁可信度（BLOCKED 机器可判定、pmd 按异常
+  类型分类、阈值按实测基线重设、arch 增未使用导入检查）；入口/错误契约（四工具
+  统一 run_main、错误写 stderr、删除无人使用的 exit_code 名义契约）；平台层去重
+  （Windows argv 拆分与 compile_db 解析并入 `common.process.split_args`，删死代码）；
+  src CPD min=80 从 81 tok 归零，src min=50 跨模块重复归零。
 - 证据文件：`docs/reports/cpd-*-c.csv`、`docs/reports/semantic-*-c.json`
   （复测时点同步刷新）。

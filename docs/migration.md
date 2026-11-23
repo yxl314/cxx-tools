@@ -65,15 +65,16 @@
 - [x] C4 路径与文件系统层统一
 - [x] C5 错误类型与退出码统一
 - [x] C6 日志层统一
-- [x] C7 配置字段层统一（ci 已接入，audit/pkg 待迁移）
+- [x] C7 配置字段层统一（C14 后 ci/audit 共用 common.config；standardize 待
+  错误模型统一，pkg 惰性字符串默认值模型保留）
 - [x] C8 工具探测统一
 - [x] C9 CLI 骨架与入口包裹统一
 - [x] C10 外部工具探针表驱动化
 - [x] 统一重构：单一错误模型、去兼容层、check.py 去旧仓命名
-- [ ] C11 audit sanitizer 族公共基类
-- [ ] C12 pkg formats 归档流程统一
+- [x] C11 audit sanitizer 族公共基类（`db90e62`）
+- [x] C12 pkg formats 归档流程统一（`397b0d8`）
 - [x] C13 tests 集成 fixture 与模块内碎片（tests min=50 纳入门禁）
-- [x] C14 compile_db / compile_commands 语义重叠评估（结论：契约不同，allowlist 登记）
+- [x] C14 评估项：compile_db / compile_commands 语义重叠（结论：契约不同；Windows 拆分已并入 common.process.split_args，残余短片段 allowlist 登记）
 - [x] D 统一、门禁与质量优化（门禁/文档/打包）
 - [x] E 收尾（CPD 前后对比、旧仓归档说明）
 
@@ -117,12 +118,27 @@ rpmbuild 的 Linux 环境复验；Windows 用例在 Windows 环境复验。
 统一后的代码模型（D 阶段门禁以此为准）：
 
 1. 依赖方向：`common` 不 import 任何业务模块；四个工具互不 import；
-2. 错误：`common.errors.ToolError` 下只有 `ConfigError`（退出码 2）与
-   `RunError`（1），各工具只保留领域运行期异常名；
-3. 输出：统一 `[cxx-*]` 前缀；日志/静默/日志文件只在 `common.log`；
-4. 入口：`common.cli.run_main` 统一 Windows stdio 与 Ctrl-C → 130；
-5. 配置：`common.config` 统一字段校验，各工具不再各写一份类型检查；
-6. 外部工具：`common.preflight.require_tool` 统一存在性判断与平台候选提示。
+2. 错误：`common.errors.ToolError` 下只有 `ConfigError` 与 `RunError`，各工具只
+   保留领域运行期异常名；退出码由各 CLI 的 except 分支显式映射（不挂在异常类上）；
+3. 输出：统一 `[cxx-*]` 前缀写 stdout；错误写 stderr（四个工具一致）；
+4. 入口：`common.cli.run_main` 统一 Windows stdio 与 Ctrl-C → 130（四工具均接入）；
+5. 配置：`common.config` 是 ci/audit 的唯一字段校验实现；standardize 仍用自有
+   包装（抛 `StandardizeError`，待错误模型统一）；pkg 是惰性字符串默认值模型；
+6. 外部工具：`common.preflight.require_tool` 统一 ci/audit 的存在性判断与平台
+   候选提示；pkg 保留自己的工具判断。
+
+公共层落地矩阵（如实，避免"宣称已完成"与代码不符）：
+
+| 公共层 | 落地情况 |
+| --- | --- |
+| `common.toml` | 唯一解析器，四工具共用 |
+| `common.host` / `paths` / `fs` | 四工具共用 |
+| `common.process` | 四工具共用；提供 `run_command` / `run_capture` / `run_script` 三种入口，按场景选用（docstring 说明差异） |
+| `common.errors` | 统一基类；退出码由 CLI 显式映射 |
+| `common.log` | pkg 使用；ci/standardize 仍直接 print（未迁移） |
+| `common.config` | ci/audit 共用；standardize 自有包装、pkg 惰性模型 |
+| `common.preflight` | ci/audit 接入；pkg 保留自有判断 |
+| `common.cli.run_main` | 四工具入口统一 stdio/Ctrl-C |
 
 ## D 阶段记录（2026-11-23）
 
@@ -131,15 +147,17 @@ rpmbuild 的 Linux 环境复验；Windows 用例在 Windows 环境复验。
 | `db90e62` | C11 运行型检查公共骨架（ASan/UBSan/Valgrind） |
 | `397b0d8` | C12 包输出路径统一；D1 `tools/quality.py dup/arch` 门禁 |
 | `d42692c` | preflight 可执行位用例改为 POSIX 专属（Windows 语义不同） |
-| 本提交 | C13 测试夹具收口、C14 配置原语全量统一与门禁收尾 |
+| `c8087ef` | C13 测试夹具收口、C14 配置原语全量统一与门禁收尾 |
+| `158418c` | 评审改进：BLOCKED 可机器判定、pmd 分类、阈值收紧、未用导入门禁 |
+| `f049650` | 评审改进：入口/错误/平台契约收口、死代码与重复实现清理 |
 
 D 阶段内容：
 
 1. **门禁**：`tools/quality.py dup`（CPD 三档 + 语义扫描，阈值/allowlist 内置）
    与 `arch`（import 图：common 不依赖业务模块、业务模块互不 import、src 只用
    标准库、tests 只用标准库/cxx_tools/tests/check；拒绝已删除兼容壳文件）。
-   pmd 缺失时 `dup` 以 3（BLOCKED）退出，不算通过。`tests/quality/` 共 21 例
-   覆盖规则命中/放行、策略额度、BLOCKED 语义与 CLI。
+   pmd 缺失时 `dup` 以 3（BLOCKED）退出，不算通过；arch 另扫 src 未使用导入。
+   `tests/quality/` 共 39 例覆盖规则命中/放行、策略额度、BLOCKED 语义与 CLI。
 2. **文档**：根 README 补质量门禁、目录与验证状态；模块 README 的旧参数名与
    相对链接修正；`docs/reports/duplication.md` 增门禁实测与阈值修订说明；
    本文件补 D/E 记录。
@@ -164,10 +182,11 @@ D 阶段内容：
 
 | 环境 | 全量测试 | 说明 |
 | --- | --- | --- |
-| Linux 环境 | 1,543 例：0 error / 1 BLOCKED / 11 skip | BLOCKED 为 rpmbuild 探针（环境未安装）；skip 为 Windows-only 用例；CPD/语义/门禁与 wheel/sdist 安装均通过 |
-| Windows 10 环境 | 1,543 例：0 error / 1 BLOCKED / 63 skip | BLOCKED 为 pmd 探针（环境未安装，门禁 dup 需 pmd）；skip 为 POSIX-only 与 Windows-only 互补用例；arch 门禁通过 |
+| Linux 环境 | 1,551 例：0 failure/error / 1 BLOCKED / 11 skip | BLOCKED 为 rpmbuild 探针（环境未安装）；skip 为 Windows-only 用例；CPD/语义/门禁与 wheel/sdist 安装均通过 |
+| Windows 10 环境 | 1,551 例：0 failure/error / 1 BLOCKED / 63 skip | BLOCKED 为 pmd 探针（环境未安装，门禁 dup 需 pmd）；skip 为 POSIX-only 与 Windows-only 互补用例；arch 门禁通过 |
 
-BLOCKED 按仓库约定不算通过，需在装有对应工具的环境复验。
+BLOCKED 按仓库约定不算通过，需在装有对应工具的环境复验。测试入口把
+BLOCKED 单独计数（`blocked=N`）并在仅剩 BLOCKED 时退出 3，CI 无需解析字符串。
 
 ## E 阶段收尾（2026-11-23）
 

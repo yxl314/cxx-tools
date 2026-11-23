@@ -1,7 +1,7 @@
 # cxx-standardize
 
 基于 clang-format / clang-tidy 对 C/C++ 文件批量排版与风格处理，生成 unified
-diff，确认后应用结果。平台差异见 [Windows 支持](windows.md)。
+diff，确认后应用结果。平台差异见 [Windows 支持](../ci/windows.md)。
 
 ## 使用
 

@@ -74,10 +74,10 @@ BLOCKED（不算通过）。
 
 ## 文档
 
-- [配置与使用](docs/usage.md)
-- [Windows 支持](docs/windows.md)
-- [配置示例](examples/)
+- [配置与使用](usage.md)
+- [Windows 支持](windows.md)
+- [配置示例](../../../examples/audit/)
 
 ## 许可证
 
-MIT License，见 [LICENSE](LICENSE)。
+MIT License，见 [LICENSE](../../../LICENSE)。

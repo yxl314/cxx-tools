@@ -23,6 +23,8 @@ cxx-audit --version
 | `--version` | 打印版本 |
 
 `--check-config` 与 `--dry-run` 互斥；两者之外必须给出子命令，否则用法错误。
+全局参数（`-c/--jobs/--clang-tidy/--check-config/--dry-run`）写在子命令之前
+或之后都可以：`cxx-audit tidy -c x.toml` 与 `cxx-audit -c x.toml tidy` 等价。
 
 ### 退出码
 

@@ -1,7 +1,7 @@
 # cxx_tools
 
 C++ / Qt 项目工具集：审计、构建测试流水线、批量排版、构建打包，合为一个仓库、
-一个发行包（`cxx-tools`）、四个入口命令。
+一个发行包（`cxx-tools`）、四个工具入口加一个统一分发入口（共五个命令）。
 
 | 入口命令 | 模块 | 说明 |
 | --- | --- | --- |
@@ -42,10 +42,14 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
 python3 tests/run.py
 ```
 
+输出 `TEST-RESULT tests=... failures=... errors=... skipped=... blocked=...`；
+仅剩 BLOCKED（环境缺必需工具）时退出 3，真实 failure/error 退出 1，
+二者都不算通过。
+
 ## 质量门禁
 
 ```bash
-python3 tools/quality.py arch   # import 图与已删除兼容壳的自检
+python3 tools/quality.py arch   # import 图、已删除兼容壳与未使用导入自检
 python3 tools/quality.py dup    # PMD CPD + 语义重复（需要 pmd）
 ```
 
@@ -72,10 +76,10 @@ python3 tools/quality.py dup    # PMD CPD + 语义重复（需要 pmd）
 
 验证记录（细节见迁移记录）：
 
-- Linux 环境：全量 1,543 例，0 error；仅 rpmbuild 探针因环境未安装记
-  BLOCKED（按约定不算通过）。
-- Windows 10 环境：全量 1,543 例，0 error；仅 pmd 探针因环境未安装记
-  BLOCKED；POSIX/Windows 专属用例按平台 skip。
+- Linux 环境：全量 1,551 例，0 failure/error；1 个 BLOCKED（rpmbuild 探针，
+  环境未安装，按约定不算通过），11 个平台 skip。
+- Windows 10 环境：全量 1,551 例，0 failure/error；1 个 BLOCKED（pmd 探针，
+  环境未安装），63 个平台 skip。
 - 发行包：wheel 与 sdist 都能在干净 venv 安装，五个入口命令与
   `cxx-tools` 分发器均输出 1.0.0。
 

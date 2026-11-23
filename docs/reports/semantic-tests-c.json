@@ -1,5 +1,5 @@
 {
- "files": 178,
+ "files": 179,
  "directories": [
   "tests"
  ],
@@ -88,6 +88,17 @@
    "shared_grams": 245
   },
   {
+   "a": "tests/unit/ci/test_cli.py",
+   "b": "tests/unit/standardize/test_cli.py",
+   "modules": [
+    "tests/unit/ci",
+    "tests/unit/standardize"
+   ],
+   "same_module": false,
+   "containment": 0.4168,
+   "shared_grams": 263
+  },
+  {
    "a": "tests/probes/audit/test_tool_probes.py",
    "b": "tests/probes/ci/test_tool_probes.py",
    "modules": [
@@ -97,17 +108,6 @@
    "same_module": false,
    "containment": 0.404,
    "shared_grams": 40
-  },
-  {
-   "a": "tests/unit/ci/test_cli.py",
-   "b": "tests/unit/standardize/test_cli.py",
-   "modules": [
-    "tests/unit/ci",
-    "tests/unit/standardize"
-   ],
-   "same_module": false,
-   "containment": 0.3884,
-   "shared_grams": 214
   },
   {
    "a": "tests/integration/audit/test_platform_flow.py",
@@ -777,7 +777,7 @@
     {
      "file": "tests/unit/ci/test_cli.py",
      "name": "tearDown",
-     "line": 24
+     "line": 26
     },
     {
      "file": "tests/unit/ci/test_config.py",
@@ -1369,6 +1369,45 @@
    ]
   },
   {
+   "digest": "80867cba9126",
+   "modules": [
+    "tests/quality"
+   ],
+   "count": 6,
+   "entries": [
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_common_importing_business_is_violation",
+     "line": 39
+    },
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_business_cross_import_is_violation",
+     "line": 45
+    },
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_src_third_party_import_is_violation",
+     "line": 51
+    },
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_unused_import_is_violation",
+     "line": 57
+    },
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_tests_third_party_import_is_violation",
+     "line": 83
+    },
+    {
+     "file": "tests/quality/test_arch_gate.py",
+     "name": "test_compat_shim_is_violation",
+     "line": 89
+    }
+   ]
+  },
+  {
    "digest": "e8895b330b6c",
    "modules": [
     "tests/unit/pkg"
@@ -1443,40 +1482,6 @@
      "file": "tests/unit/standardize/test_extensions.py",
      "name": "test_align_comments_supports_other_doxygen_commands",
      "line": 259
-    }
-   ]
-  },
-  {
-   "digest": "80867cba9126",
-   "modules": [
-    "tests/quality"
-   ],
-   "count": 5,
-   "entries": [
-    {
-     "file": "tests/quality/test_arch_gate.py",
-     "name": "test_common_importing_business_is_violation",
-     "line": 39
-    },
-    {
-     "file": "tests/quality/test_arch_gate.py",
-     "name": "test_business_cross_import_is_violation",
-     "line": 45
-    },
-    {
-     "file": "tests/quality/test_arch_gate.py",
-     "name": "test_src_third_party_import_is_violation",
-     "line": 51
-    },
-    {
-     "file": "tests/quality/test_arch_gate.py",
-     "name": "test_tests_third_party_import_is_violation",
-     "line": 65
-    },
-    {
-     "file": "tests/quality/test_arch_gate.py",
-     "name": "test_compat_shim_is_violation",
-     "line": 71
     }
    ]
   },
@@ -1863,17 +1868,17 @@
     {
      "file": "tests/unit/audit/test_cli.py",
      "name": "test_cmd_build_asan_success_returns_0",
-     "line": 163
-    },
-    {
-     "file": "tests/unit/audit/test_cli.py",
-     "name": "test_cmd_build_debug_success_returns_0",
      "line": 172
     },
     {
      "file": "tests/unit/audit/test_cli.py",
-     "name": "test_cmd_build_ubsan_success_returns_0",
+     "name": "test_cmd_build_debug_success_returns_0",
      "line": 181
+    },
+    {
+     "file": "tests/unit/audit/test_cli.py",
+     "name": "test_cmd_build_ubsan_success_returns_0",
+     "line": 190
     }
    ]
   },
@@ -1960,7 +1965,7 @@
     {
      "file": "tests/unit/ci/test_cli.py",
      "name": "setUp",
-     "line": 16
+     "line": 18
     },
     {
      "file": "tests/unit/standardize/test_formatting.py",
@@ -1985,12 +1990,12 @@
     {
      "file": "tests/unit/ci/test_cli.py",
      "name": "test_main_negative_jobs_is_usage_error",
-     "line": 36
+     "line": 49
     },
     {
      "file": "tests/unit/ci/test_cli.py",
      "name": "test_main_check_config_and_dry_run_conflict",
-     "line": 41
+     "line": 54
     },
     {
      "file": "tests/unit/standardize/test_cli.py",
@@ -2399,12 +2404,12 @@
     {
      "file": "tests/quality/test_arch_gate.py",
      "name": "test_cmd_arch_returns_zero_for_repository",
-     "line": 77
+     "line": 95
     },
     {
      "file": "tests/quality/test_dup_gate.py",
      "name": "test_repository_dup_gate_passes",
-     "line": 134
+     "line": 135
     }
    ]
   },
@@ -2953,12 +2958,12 @@
     {
      "file": "tests/unit/audit/test_cli.py",
      "name": "test_cmd_build_ubsan_failure_returns_2",
-     "line": 190
+     "line": 199
     },
     {
      "file": "tests/unit/audit/test_cli.py",
      "name": "test_cmd_build_failure_returns_2",
-     "line": 204
+     "line": 213
     }
    ]
   },
@@ -3067,12 +3072,12 @@
     {
      "file": "tests/unit/ci/test_cli.py",
      "name": "test_main_skips_unselected_stages",
-     "line": 88
+     "line": 101
     },
     {
      "file": "tests/unit/ci/test_cli.py",
      "name": "test_main_jobs_zero_uses_default",
-     "line": 99
+     "line": 112
     }
    ]
   },

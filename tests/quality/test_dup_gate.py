@@ -61,14 +61,14 @@ class TestDupPolicy(unittest.TestCase):
     def test_baseline_passes(self):
         """当前仓库的测得值应全部通过。"""
         report = self.evaluate(
-            _cpd({"src": 81, "tests": 900, "tests50": 5000},
+            _cpd({"src": 0, "tests": 900, "tests50": 5000},
                  [("audit + common", 36), ("ci + standardize", 31)]),
             _semantic())
         self.assertTrue(all(check["ok"] for check in report["checks"]))
 
     def test_src_tokens_over_limit_fails(self):
-        """src min=80 超过 120 token 失败。"""
-        report = self.evaluate(_cpd({"src": 121, "tests": 0}), _semantic())
+        """src min=80 超过 80 token 失败。"""
+        report = self.evaluate(_cpd({"src": 81, "tests": 0}), _semantic())
         self.assertFalse(self.checks(report)["src_min80_tokens"]["ok"])
 
     def test_unregistered_cross_module_fails(self):

@@ -33,9 +33,10 @@ TEST_ALLOWED_MODULES = ("cxx_tools", "tests", "check")
 # ---------------------------------------------------------------- dup 策略
 # 阈值是实测基线上的棘轮：按"当前实测 × 约 1.2~1.3"留少量余量，后续只允许
 # 下降。不要原地留 5 倍余量（门禁形同虚设），也不要贴着实测值（改个测试就误红）。
-# 实测与阈值记录见 docs/reports/duplication.md 第 9/10 节。
+# 实测与阈值记录见 docs/reports/duplication.md 第 9/10 节。src min=80 在评审
+# 改进后实测为 0（删死代码/统一 Windows 拆分），阈值取 80 tok 留少量余量。
 DUP_POLICY = {
-    "src_min80_tokens": {"max": 120,
+    "src_min80_tokens": {"max": 80,
                          "desc": "src CPD min=80 总重复 token"},
     "src_cross_min30": {"max": 0,
                         "desc": "跨模块 src CPD min=30 token（allowlist 之外必须为 0）"},

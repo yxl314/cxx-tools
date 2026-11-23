@@ -287,4 +287,4 @@ POSIX 默认 `install_dir = /opt/<name>`：
 错误；构建模式下 `readelf`/`ldd`/`patchelf` 缺失只告警，预编译静态入口
 不要求这些工具。
 
-平台差异见 [Windows 支持](windows.md)，配置示例见 [examples/](../examples/)。
+平台差异见 [Windows 支持](windows.md)，配置示例见 [examples/](../../../examples/pkg/)。
