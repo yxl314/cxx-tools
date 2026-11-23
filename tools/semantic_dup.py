@@ -80,8 +80,11 @@ def python_files(directories):
             dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
             for name in sorted(filenames):
                 if name.endswith(".py"):
-                    found.append(os.path.relpath(
-                        os.path.join(dirpath, name), REPO_ROOT))
+                    rel = os.path.relpath(
+                        os.path.join(dirpath, name), REPO_ROOT)
+                    # 统一成 /：仓库相对路径跨平台一致，allowlist/输出不受
+                    # Windows 反斜杠影响。
+                    found.append(rel.replace(os.sep, "/"))
     return sorted(found)
 
 
@@ -128,6 +131,35 @@ def kgrams(tokens, size):
             for i in range(len(tokens) - size + 1)}
 
 
+def _is_stub_function(node):
+    """判断函数是否只是占位/抽象钩子（不应算作重复实现）。
+
+    只看"去掉 docstring 后只剩一条 Pass/Raise/Return None"的函数：这类函数
+    是同构的接口占位，按重复计会让门禁随抽象层数量漂移。
+
+    Args:
+        node (ast.FunctionDef): 待判断的函数节点。
+
+    Returns:
+        bool: 是占位钩子时返回 True。
+    """
+    body = [stmt for stmt in node.body
+            if not (isinstance(stmt, ast.Expr)
+                    and isinstance(stmt.value, ast.Constant)
+                    and isinstance(stmt.value.value, str))]
+    if len(body) != 1:
+        return False
+    stmt = body[0]
+    if isinstance(stmt, (ast.Pass, ast.Raise)):
+        return True
+    if isinstance(stmt, ast.Return):
+        if stmt.value is None:
+            return True
+        return (isinstance(stmt.value, ast.Constant)
+                and stmt.value.value is None)
+    return False
+
+
 def callable_fingerprints(path):
     """返回归一化后的可调用体指纹。
 
@@ -135,7 +167,7 @@ def callable_fingerprints(path):
         path (str): 文件路径。
 
     Returns:
-        list[tuple]: (函数名, 行号, 指纹, 归一化长度)。
+        list[tuple]: (函数名, 行号, 指纹, 归一化 AST 节点数)。
     """
     try:
         with open(path, "rb") as stream:
@@ -179,9 +211,14 @@ def callable_fingerprints(path):
             dump = ast.dump(normalized)
         except (AttributeError, RecursionError):
             continue
+        if _is_stub_function(node):
+            continue
+        # 长度用归一化 AST 节点数而不是 dump 字符串长度：后者随 Python 版本的
+        # ast.dump 字段变化（如 type_params）而漂移，会让门禁结果跨版本不一致。
+        size = sum(1 for _ in ast.walk(normalized))
         found.append((node.name, node.lineno,
                       hashlib.sha1(dump.encode("utf-8")).hexdigest()[:12],
-                      len(dump)))
+                      size))
     return found
 
 
@@ -226,7 +263,7 @@ def scan_callables(files, min_dump_size):
 
     Args:
         files (list[str]): 相对路径列表。
-        min_dump_size (int): 归一化 AST 长度下限（过滤一行小函数）。
+        min_dump_size (int): 归一化 AST 节点数下限（过滤一行小函数）。
 
     Returns:
         list[dict]: 同构可调用体分组。
@@ -268,8 +305,8 @@ def main(argv=None):
                         help="文件对共享 gram 下限（缺省 40）")
     parser.add_argument("--min-containment", type=float, default=0.20,
                         help="文件对包含率下限（缺省 0.20）")
-    parser.add_argument("--min-dump", type=int, default=200,
-                        help="同构可调用体的归一化 AST 长度下限（缺省 200）")
+    parser.add_argument("--min-dump", type=int, default=30,
+                        help="同构可调用体的归一化 AST 节点数下限（缺省 200）")
     parser.add_argument("--json", default=None,
                         help="把完整结果写到 JSON 文件")
     args = parser.parse_args(argv)

@@ -121,7 +121,7 @@ def relativize(blocks, root):
     for block in blocks:
         block["occurrences"] = [
             (line, source.replace(prefix, "") if source.startswith(prefix)
-             else os.path.relpath(source, root))
+             else os.path.relpath(source, root).replace(os.sep, "/"))
             for line, source in block["occurrences"]]
     return blocks
 

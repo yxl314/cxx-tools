@@ -62,7 +62,8 @@ DUP_ALLOWLIST = [
 SEMANTIC_ALLOWLIST = [
     {"files": ["src/cxx_tools/ci/__init__.py",
                "src/cxx_tools/standardize/__init__.py"],
-     "reason": "入口分发薄壳：各工具保留显式 main 以便测试替换 _main"},
+     "reason": "入口分发薄壳：显式 main 便于测试替换 _main；当前节点数低于"
+               "扫描下限，保留登记防回归"},
     {"files": ["src/cxx_tools/common/paths.py",
                "src/cxx_tools/standardize/compile_commands.py"],
      "reason": "C14 待评估：resolve 与 compile database 路径解析语义相邻但契约不同"},
@@ -143,7 +144,7 @@ def semantic_metrics(root=REPO_ROOT):
     """
     sem = _load_tool("semantic_dup")
     files = sem.python_files(["src"])
-    callables = sem.scan_callables(files, 200)
+    callables = sem.scan_callables(files, 30)
     pairs = sem.scan_file_pairs(files, 20, 40, 0.20)
     cross = [item for item in callables if len(item["modules"]) > 1]
     return {"files": files, "callables": callables,
