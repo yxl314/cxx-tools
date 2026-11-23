@@ -131,7 +131,7 @@ rpmbuild 的 Linux 环境复验；Windows 用例在 Windows 环境复验。
 | `db90e62` | C11 运行型检查公共骨架（ASan/UBSan/Valgrind） |
 | `397b0d8` | C12 包输出路径统一；D1 `tools/quality.py dup/arch` 门禁 |
 | `d42692c` | preflight 可执行位用例改为 POSIX 专属（Windows 语义不同） |
-| 本提交 | C13 测试夹具收口与 tests min=50 门禁；D 阶段文档收尾 |
+| 本提交 | C13 测试夹具收口、C14 配置原语全量统一与门禁收尾 |
 
 D 阶段内容：
 
@@ -154,6 +154,11 @@ D 阶段内容：
    包格式（pkg）、audit CLI 流程、编译数据库（standardize）、fs 链接等夹具
    抽成基类/辅助函数。tests CPD min=50 从 15,846 降到 5,846 tok，min=80 从
    2,427 降到 948 tok，两者均纳入 `tools/quality.py` 门禁。
+6. **C14 配置原语全量统一**：`common/config.py` 成为 ci/audit 共用的唯一字段
+   校验实现（table/string/string_list/string_or_list/boolean/integer/map 等），
+   audit 私有 helper 改为别名 + 严格口径策略包装；ci build/configure 的工具名
+   列表抽成 `steps.unit_tool_names`；sanitizer 子类的重复方法收进 `RuntimeCheck`。
+   pkg 的惰性字符串默认值模型不同，保留并记录原因。
 
 环境验证矩阵：
 

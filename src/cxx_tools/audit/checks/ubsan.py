@@ -128,13 +128,6 @@ class _UbsanCheck(RuntimeCheck):
     label = "UBSan"
     empty_section_text = "（未找到 UBSan 运行日志）"
 
-    def report_path(self, cfg):
-        """返回 UBSan 报告路径。"""
-        return cfg.ubsan.report
-
-    def section(self, cfg):
-        """返回 UBSan 配置段。"""
-        return cfg.ubsan
 
     def unavailable_reason(self, cfg):
         """平台策略跳过原因。"""

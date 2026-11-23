@@ -5,7 +5,7 @@ import os
 from ..errors import StageError
 
 from ..steps import (Step, as_command, command_executable,
-                     jobs_args, build_units)
+                     jobs_args, build_units, unit_tool_names)
 from .base import Stage
 
 
@@ -84,11 +84,7 @@ class BuildStage(Stage):
         if custom is not None:
             executable = command_executable(custom[0])
             return [executable] if executable else []
-        names = []
-        for _label, unit in build_units(cfg):
-            names.append(cfg["tools"]["cmake"] if unit["build_system"] == "cmake"
-                         else cfg["tools"]["make"])
-        return names
+        return unit_tool_names(cfg, "cmake", "make")
 
     def prepare(self, cfg, env, jobs):
         """确认构建目录已由 configure 阶段创建。

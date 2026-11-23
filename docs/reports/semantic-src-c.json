@@ -12,8 +12,8 @@
     "audit"
    ],
    "same_module": true,
-   "containment": 0.3445,
-   "shared_grams": 237
+   "containment": 0.3167,
+   "shared_grams": 209
   },
   {
    "a": "src/cxx_tools/audit/checks/ubsan.py",
@@ -22,8 +22,8 @@
     "audit"
    ],
    "same_module": true,
-   "containment": 0.3139,
-   "shared_grams": 215
+   "containment": 0.2846,
+   "shared_grams": 187
   },
   {
    "a": "src/cxx_tools/audit/checks/asan.py",
@@ -32,19 +32,8 @@
     "audit"
    ],
    "same_module": true,
-   "containment": 0.2847,
-   "shared_grams": 195
-  },
-  {
-   "a": "src/cxx_tools/audit/config/parse.py",
-   "b": "src/cxx_tools/common/config.py",
-   "modules": [
-    "audit",
-    "common"
-   ],
-   "same_module": false,
-   "containment": 0.2712,
-   "shared_grams": 144
+   "containment": 0.2542,
+   "shared_grams": 167
   }
  ],
  "callables": [
@@ -82,65 +71,17 @@
     {
      "file": "src/cxx_tools/audit/checks/asan.py",
      "name": "run_asan",
-     "line": 213
+     "line": 206
     },
     {
      "file": "src/cxx_tools/audit/checks/ubsan.py",
      "name": "run_ubsan",
-     "line": 164
+     "line": 157
     },
     {
      "file": "src/cxx_tools/audit/checks/valgrind.py",
      "name": "run_valgrind",
-     "line": 155
-    }
-   ]
-  },
-  {
-   "digest": "bee53343631c",
-   "modules": [
-    "audit"
-   ],
-   "count": 3,
-   "entries": [
-    {
-     "file": "src/cxx_tools/audit/checks/asan.py",
-     "name": "report_path",
-     "line": 179
-    },
-    {
-     "file": "src/cxx_tools/audit/checks/ubsan.py",
-     "name": "report_path",
-     "line": 131
-    },
-    {
-     "file": "src/cxx_tools/audit/checks/valgrind.py",
-     "name": "report_path",
-     "line": 110
-    }
-   ]
-  },
-  {
-   "digest": "31890035f5ee",
-   "modules": [
-    "audit"
-   ],
-   "count": 3,
-   "entries": [
-    {
-     "file": "src/cxx_tools/audit/checks/asan.py",
-     "name": "section",
-     "line": 183
-    },
-    {
-     "file": "src/cxx_tools/audit/checks/ubsan.py",
-     "name": "section",
-     "line": 135
-    },
-    {
-     "file": "src/cxx_tools/audit/checks/valgrind.py",
-     "name": "section",
-     "line": 114
+     "line": 148
     }
    ]
   },
@@ -154,17 +95,17 @@
     {
      "file": "src/cxx_tools/audit/checks/asan.py",
      "name": "unavailable_reason",
-     "line": 187
+     "line": 180
     },
     {
      "file": "src/cxx_tools/audit/checks/ubsan.py",
      "name": "unavailable_reason",
-     "line": 139
+     "line": 132
     },
     {
      "file": "src/cxx_tools/audit/checks/valgrind.py",
      "name": "unavailable_reason",
-     "line": 118
+     "line": 111
     }
    ]
   },
@@ -178,17 +119,17 @@
     {
      "file": "src/cxx_tools/audit/checks/asan.py",
      "name": "run_target",
-     "line": 191
+     "line": 184
     },
     {
      "file": "src/cxx_tools/audit/checks/ubsan.py",
      "name": "run_target",
-     "line": 143
+     "line": 136
     },
     {
      "file": "src/cxx_tools/audit/checks/valgrind.py",
      "name": "run_target",
-     "line": 130
+     "line": 123
     }
    ]
   },
@@ -266,6 +207,26 @@
      "file": "src/cxx_tools/standardize/__init__.py",
      "name": "main",
      "line": 15
+    }
+   ]
+  },
+  {
+   "digest": "487d926deddf",
+   "modules": [
+    "common",
+    "standardize"
+   ],
+   "count": 2,
+   "entries": [
+    {
+     "file": "src/cxx_tools/common/config.py",
+     "name": "boolean",
+     "line": 153
+    },
+    {
+     "file": "src/cxx_tools/standardize/config.py",
+     "name": "_boolean",
+     "line": 169
     }
    ]
   },

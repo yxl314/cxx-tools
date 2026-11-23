@@ -65,6 +65,10 @@ SEMANTIC_ALLOWLIST = [
     {"files": ["src/cxx_tools/common/paths.py",
                "src/cxx_tools/standardize/compile_commands.py"],
      "reason": "C14 待评估：resolve 与 compile database 路径解析语义相邻但契约不同"},
+    {"files": ["src/cxx_tools/common/config.py",
+               "src/cxx_tools/standardize/config.py"],
+     "reason": "standardize 配置校验仍抛 StandardizeError（运行期错误模型），"
+               "与 common.config 的 boolean 同形但错误类型不同，待其错误模型统一"},
 ]
 
 # 已删除的兼容壳/重复实现：出现即失败，防止"为了兼容"把旧导入路径加回来。

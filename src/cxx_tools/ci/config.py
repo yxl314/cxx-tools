@@ -8,7 +8,7 @@ from cxx_tools.common.toml import TomlError, load_file
 
 from .constants import BUILD_SYSTEMS, TOP_KEYS
 from ..common.errors import ConfigError
-from ..common.config import (as_string, check_keys, env_map, reject_jobs_args,
+from ..common.config import (as_string, check_keys, string_map, reject_jobs_args,
                      string, string_list)
 from .hooks import parse_hooks
 from .paths import resolve_clean_targets
@@ -125,7 +125,7 @@ def load_config(path):
         "build_args": build_args,
         "build_config": build_config,
         "output": output_config,
-        "env": env_map(data, "env", "config"),
+        "env": string_map(data, "env", "config"),
         "tools": parse_tools(data),
         "test": test,
         "test_project": test_project,

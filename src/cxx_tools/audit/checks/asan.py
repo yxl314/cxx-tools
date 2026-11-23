@@ -176,13 +176,6 @@ class _AsanCheck(RuntimeCheck):
     label = "ASan"
     empty_section_text = "（无 ASan 报告）"
 
-    def report_path(self, cfg):
-        """返回 ASan 报告路径。"""
-        return cfg.asan.report
-
-    def section(self, cfg):
-        """返回 ASan 配置段。"""
-        return cfg.asan
 
     def unavailable_reason(self, cfg):
         """平台策略跳过原因。"""

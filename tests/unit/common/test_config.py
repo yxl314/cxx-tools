@@ -32,11 +32,11 @@ class TestFields(unittest.TestCase):
         with self.assertRaises(ConfigError):
             fields.reject_jobs_args(["--", "-j4"], "build_args")
 
-    def test_env_map_requires_string_values(self):
-        self.assertEqual(fields.env_map({"env": {"A": "b"}}, "env", "config"),
+    def test_string_map_requires_string_values(self):
+        self.assertEqual(fields.string_map({"env": {"A": "b"}}, "env", "config"),
                          {"A": "b"})
         with self.assertRaises(ConfigError):
-            fields.env_map({"env": {"A": 1}}, "env", "config")
+            fields.string_map({"env": {"A": 1}}, "env", "config")
 
     def test_string_list_copies_default_and_validates_items(self):
         default = ["a"]
@@ -49,9 +49,9 @@ class TestFields(unittest.TestCase):
         with self.assertRaises(ConfigError):
             fields.string_list({"k": ["x", 1]}, "k", [], "w")
 
-    def test_env_map_rejects_non_table(self):
+    def test_string_map_rejects_non_table(self):
         with self.assertRaises(ConfigError):
-            fields.env_map({"env": ["A=b"]}, "env", "config")
+            fields.string_map({"env": ["A=b"]}, "env", "config")
 
     def test_command_value_rejects_invalid_shapes(self):
         with self.assertRaises(ConfigError):

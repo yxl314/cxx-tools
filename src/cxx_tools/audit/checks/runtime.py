@@ -33,13 +33,13 @@ class RuntimeCheck:
     empty_section_text = "（无报告）"
 
     # ---- 领域钩子 -------------------------------------------------------
+    def section(self, cfg):
+        """返回该检查的配置段对象（配置段名与 ``key`` 相同）。"""
+        return getattr(cfg, self.key)
+
     def report_path(self, cfg):
         """返回该检查的报告路径。"""
-        raise NotImplementedError
-
-    def section(self, cfg):
-        """返回该检查的配置段对象。"""
-        raise NotImplementedError
+        return self.section(cfg).report
 
     def unavailable_reason(self, cfg):
         """返回平台策略跳过的原因；可用时返回 None。"""

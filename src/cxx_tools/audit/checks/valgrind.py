@@ -107,13 +107,6 @@ class _ValgrindCheck(RuntimeCheck):
     label = "Valgrind"
     empty_section_text = "（未找到 Valgrind 日志）"
 
-    def report_path(self, cfg):
-        """返回 Valgrind 报告路径。"""
-        return cfg.valgrind.report
-
-    def section(self, cfg):
-        """返回 Valgrind 配置段。"""
-        return cfg.valgrind
 
     def unavailable_reason(self, cfg):
         """平台策略跳过原因。"""

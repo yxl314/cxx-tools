@@ -4,7 +4,7 @@ import os
 
 from ..errors import StageError
 
-from ..steps import Step, build_units
+from ..steps import Step, build_units, unit_tool_names
 from .base import Stage
 
 
@@ -60,11 +60,7 @@ class ConfigureStage(Stage):
         Returns:
             list[str]: cmake 或 qmake 命令。
         """
-        names = []
-        for _label, unit in build_units(cfg):
-            names.append(cfg["tools"]["cmake"] if unit["build_system"] == "cmake"
-                         else cfg["tools"]["qmake"])
-        return names
+        return unit_tool_names(cfg, "cmake", "qmake")
 
     def execute(self, cfg, env, jobs):
         """逐个单元执行 configure，每步之前才建它自己的构建目录。

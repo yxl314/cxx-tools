@@ -100,6 +100,25 @@ def build_units(cfg):
     return units
 
 
+def unit_tool_names(cfg, cmake_key, fallback_key):
+    """按单元构建系统返回要用的工具名列表。
+
+    Args:
+        cfg (dict): 完整配置。
+        cmake_key (str): cmake 单元使用的 ``[tools]`` 键名。
+        fallback_key (str): qmake 单元使用的 ``[tools]`` 键名。
+
+    Returns:
+        list[str]: 每个构建单元对应的工具名。
+    """
+    names = []
+    for _label, unit in build_units(cfg):
+        names.append(cfg["tools"][cmake_key]
+                     if unit["build_system"] == "cmake"
+                     else cfg["tools"][fallback_key])
+    return names
+
+
 def _executable_pattern(path):
     """返回补充可执行文件后缀后的匹配模式。
 

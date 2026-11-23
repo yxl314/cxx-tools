@@ -16,6 +16,7 @@ from dataclasses import fields
 from pathlib import Path
 
 from ...common import toml
+from ...common import config as config_fields
 from ...common.errors import ConfigError
 from ..rules import (ASAN_CHECKS, COMPAT_RULES, DB_STALE_POLICIES,
                      TIDY_GROUPS, UBSAN_CHECKS, VALGRIND_CHECKS)
@@ -96,263 +97,36 @@ def _report_path(base: Path, table: dict, reports_dir: Path,
     return reports_dir / filename
 
 
-def _table(raw: dict, name: str) -> dict:
-    """读取表并校验类型。
-
-    Args:
-        raw (dict): 根配置表。
-        name (str): 表名。
-
-    Returns:
-        dict: 表内容。
-
-    Raises:
-        ConfigError: 配置值不是表。
-    """
-    value = raw.get(name, {})
-    if not isinstance(value, dict):
-        raise ConfigError("{0} must be a table".format(name))
-    return value
-
-
-def _check_keys(table: dict, allowed: frozenset[str], where: str) -> None:
-    """拒绝未知键。
-
-    Args:
-        table (dict): 待检查的表。
-        allowed (frozenset[str]): 允许的键集合。
-        where (str): 错误信息里的配置位置。
-
-    Raises:
-        ConfigError: 存在未知键。
-    """
-    for key in table:
-        if key not in allowed:
-            raise ConfigError("unknown key {0!r} in {1}".format(key, where))
-
-
-def _string(table: dict, key: str, default: str, where: str,
-            empty: bool = True) -> str:
-    """读取字符串字段。
-
-    Args:
-        table (dict): 待读取的表。
-        key (str): 键名。
-        default (str): 键缺失时的默认值。
-        where (str): 错误信息里的配置位置。
-        empty (bool): 为 False 时拒绝空字符串。
-
-    Returns:
-        str: 配置值或默认值。
-
-    Raises:
-        ConfigError: 值不是字符串，或不允许为空却为空。
-    """
-    if key not in table:
-        return default
-    value = table[key]
-    if not isinstance(value, str):
-        raise ConfigError("{0}.{1} must be a string".format(where, key))
-    if not empty and not value.strip():
-        raise ConfigError("{0}.{1} must not be empty".format(where, key))
-    return value
-
-
+# 字段读取原语统一在 common.config：这里只保留审计侧的短别名，不维护第二份
+# 实现。任何字段语义变化（如空字符串口径）都只改 common.config 一处。
+_table = config_fields.table_value
+_check_keys = config_fields.check_keys
+_string = config_fields.string
 def _string_list(table: dict, key: str, default: list[str], where: str,
                  allow_empty: bool = True) -> list[str]:
-    """读取字符串列表字段。
-
-    Args:
-        table (dict): 待读取的表。
-        key (str): 键名。
-        default (list[str]): 键缺失时的默认值。
-        where (str): 错误信息里的配置位置。
-        allow_empty (bool): 为 False 时拒绝空列表。
-
-    Returns:
-        list[str]: 配置值或默认值的副本。
-
-    Raises:
-        ConfigError: 值不是字符串列表、含空字符串，或被要求非空却为空。
-    """
-    if key not in table:
-        return list(default)
-    value = table[key]
-    if not isinstance(value, list):
-        raise ConfigError(
-            "{0}.{1} must be a list of strings".format(where, key))
-    result = []
-    for index, item in enumerate(value):
-        if not isinstance(item, str):
-            raise ConfigError(
-                "{0}.{1}[{2}] must be a string".format(where, key, index))
-        if not item.strip():
-            raise ConfigError(
-                "{0}.{1}[{2}] must not be empty".format(where, key, index))
-        result.append(item)
-    if not allow_empty and not result:
-        raise ConfigError("{0}.{1} must not be empty".format(where, key))
-    return result
+    """audit 的字符串列表口径：拒绝空字符串元素（比 ci 更严格）。"""
+    return config_fields.string_list(
+        table, key, default, where, allow_empty=allow_empty, reject_blank=True)
 
 
 def _string_or_list(table: dict, key: str, default: list[str], where: str,
                     allow_empty: bool = True) -> list[str]:
-    """读取字符串或字符串列表字段。
-
-    Args:
-        table (dict): 待读取的表。
-        key (str): 键名。
-        default (list[str]): 键缺失时的默认值。
-        where (str): 错误信息里的配置位置。
-        allow_empty (bool): 为 False 时拒绝空列表。
-
-    Returns:
-        list[str]: 统一成列表的配置值。
-
-    Raises:
-        ConfigError: 值既不是字符串也不是合法的字符串列表。
-    """
+    """audit 的"字符串或列表"口径：单字符串与列表元素都不允许为空。"""
     if key not in table:
         return list(default)
     value = table[key]
     if isinstance(value, str):
         if not value.strip():
-            raise ConfigError("{0}.{1} must not be empty".format(where, key))
+            raise ConfigError('{0}.{1} must not be empty'.format(where, key))
         return [value]
-    return _string_list(table, key, default, where, allow_empty)
+    return _string_list(table, key, default, where, allow_empty=allow_empty)
 
 
-def _bool(table: dict, key: str, default: bool, where: str) -> bool:
-    """读取布尔字段。
-
-    Args:
-        table (dict): 待读取的表。
-        key (str): 键名。
-        default (bool): 键缺失时的默认值。
-        where (str): 错误信息里的配置位置。
-
-    Returns:
-        bool: 配置值或默认值。
-
-    Raises:
-        ConfigError: 值不是布尔。
-    """
-    value = table.get(key, default)
-    if not isinstance(value, bool):
-        raise ConfigError("{0}.{1} must be a boolean".format(where, key))
-    return value
-
-
-def _int_or_none(table: dict, key: str, where: str,
-                 minimum: int | None = None) -> int | None:
-    """读取可缺省的整数字段。
-
-    None 表示"这一项没配，继承 [run] 的缺省值"——用 0 当哨兵是不行的：
-    0 本身可能是合法配置，且 int 与 None 混用时 or 链会把 0 当成没配。
-
-    Args:
-        table (dict): 待读取的 TOML 表。
-        key (str): 键名。
-        where (str): 错误信息里的配置位置。
-        minimum (int | None): 允许的最小值；None 表示不校验。
-
-    Returns:
-        int | None: 配置值；未配置时为 None。
-
-    Raises:
-        ConfigError: 值不是整数或小于最小值。
-    """
-    if key not in table:
-        return None
-    value = table[key]
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ConfigError("{0}.{1} must be an integer".format(where, key))
-    if minimum is not None and value < minimum:
-        raise ConfigError(
-            "{0}.{1} must be >= {2}".format(where, key, minimum))
-    return value
-
-
-def _int(table: dict, key: str, default: int, where: str,
-         minimum: int | None = None) -> int:
-    """读取整数字段并校验范围。
-
-    Args:
-        table (dict): 待读取的表。
-        key (str): 键名。
-        default (int): 键缺失时的默认值。
-        where (str): 错误信息里的配置位置。
-        minimum (int | None): 允许的最小值；None 表示不校验。
-
-    Returns:
-        int: 配置值或默认值。
-
-    Raises:
-        ConfigError: 值不是整数或小于最小值。
-    """
-    if key not in table:
-        return default
-    return _int_or_none(table, key, where, minimum=minimum)
-
-
-def _map_lists(table: dict, key: str, where: str) -> dict[str, list[str]]:
-    """读取字符串到字符串列表的映射。
-
-    Args:
-        table (dict): 待读取的表。
-        key (str): 键名。
-        where (str): 错误信息里的配置位置。
-
-    Returns:
-        dict[str, list[str]]: 映射内容。
-
-    Raises:
-        ConfigError: 结构或元素类型不合法。
-    """
-    value = table.get(key, {})
-    if not isinstance(value, dict):
-        raise ConfigError("{0}.{1} must be a table".format(where, key))
-    result = {}
-    for name, items in value.items():
-        if not isinstance(name, str) or not isinstance(items, list):
-            raise ConfigError(
-                "{0}.{1} must map target names to argument lists".format(
-                    where, key))
-        args = []
-        for index, item in enumerate(items):
-            if not isinstance(item, str):
-                raise ConfigError(
-                    "{0}.{1}.{2}[{3}] must be a string".format(
-                        where, key, name, index))
-            args.append(item)
-        result[name] = args
-    return result
-
-
-def _map(table: dict, key: str, where: str) -> dict[str, str]:
-    """读取字符串映射字段。
-
-    Args:
-        table (dict): 待读取的表。
-        key (str): 键名。
-        where (str): 错误信息里的配置位置。
-
-    Returns:
-        dict[str, str]: 映射内容。
-
-    Raises:
-        ConfigError: 结构或元素类型不合法。
-    """
-    value = table.get(key, {})
-    if not isinstance(value, dict):
-        raise ConfigError("{0}.{1} must be a table".format(where, key))
-    result = {}
-    for name, item in value.items():
-        if not isinstance(name, str) or not isinstance(item, str):
-            raise ConfigError(
-                "{0}.{1} must map strings to strings".format(where, key))
-        result[name] = item
-    return result
+_bool = config_fields.boolean
+_int_or_none = config_fields.integer_or_none
+_int = config_fields.integer
+_map_lists = config_fields.string_list_map
+_map = config_fields.string_map
 
 
 def _detect_build_system(root: Path) -> str:

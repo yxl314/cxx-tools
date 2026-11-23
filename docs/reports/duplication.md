@@ -209,7 +209,7 @@ D 阶段门禁目标按复测结果修订：src min=80 已 ≤500 tok；tests mi
 | 门禁项 | 实测 | 阈值 | 结果 |
 | --- | --- | --- | --- |
 | src CPD min=80 | 81 tok | ≤ 500 tok | PASS（asan/ubsan 相同的 import 头） |
-| 跨模块 src min=30（allowlist 之外） | 0 tok | 0 | PASS（登记 `audit + common` 77、`ci + standardize` 31） |
+| 跨模块 src min=30（allowlist 之外） | 0 tok | 0 | PASS（登记 `audit + common` 上限 77/实测 36、`ci + standardize` 上限 31/实测 31） |
 | tests CPD min=50 | 5,846 tok | ≤ 6,000 tok | PASS（C13 收尾后） |
 | tests CPD min=80 | 948 tok | ≤ 1,200 tok | PASS（C13 收尾后） |
 | 跨模块同构可调用体 | 0 组 | 0 | PASS（登记入口薄壳、resolve 相邻实现各 1 组） |
@@ -220,5 +220,11 @@ D 阶段门禁目标按复测结果修订：src min=80 已 ≤500 tok；tests mi
   到 `tests` 包（不再每个文件推导仓库根/装 sys.path）；临时工程、包格式、
   audit CLI 流程、编译数据库等夹具抽成基类/辅助函数。tests min=80 同步从
   2,427 降到 948 tok（-61%）。
+- C14 收口：配置字段原语全量收敛到 `common/config.py`——audit 的字段 helper
+  改为 common 原语的别名（空串/列表严格口径用薄策略包装表达），ci 的 env_map
+  更名为通用 string_map；ci build/configure 的工具名列表抽成
+  `steps.unit_tool_names`；sanitizer 子类里重复的 `report_path`/`section` 方法
+  收进 `RuntimeCheck` 基类。pkg 的配置是"惰性字符串默认值"模型，与逐字段校验
+  不同，保留在 `pkg/config/reader.py` 并在模块文档说明。
 - 证据文件：`docs/reports/cpd-*-c.csv`、`docs/reports/semantic-*-c.json`
   （复测时点同步刷新）。
