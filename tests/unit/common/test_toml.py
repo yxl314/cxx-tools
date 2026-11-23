@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""``cxx_tools.audit.toml_parser`` 的单元测试（Python 3.8 可用的 TOML 子集）。"""
+"""``cxx_tools.common.toml`` 的单元测试（Python 3.8 可用的 TOML 子集）。
+
+三仓合并后解析器只保留这一份实现，本文件是它的唯一测试入口：覆盖文本
+解析、文件解码（BOM/编码）、严格表语义与解析器内容护栏。
+"""
 
 import hashlib
 import sys
@@ -11,17 +15,17 @@ PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-# 三仓库共用的规范版解析器哈希；单仓修改解析器文件会让本文件测试立刻变红。
+# 解析器内容护栏：解析器是单仓唯一实现，任何改动都必须同步更新此常量。
 TOML_PARSER_SHA256 = (
-    "c7d8c44e66b94eafdd9d26a7421866a90b514091a87318f6c59222b8a976da31")
-TOML_PARSER_PATH = (Path(PROJECT_ROOT) / "src" / "cxx_tools" / "audit"
-                    / "toml_parser.py")
+    "b7568e5849d57a794d462c21f7ec890f888b787ba17728a1cea87d2f979bed85")
+TOML_PARSER_PATH = (Path(PROJECT_ROOT) / "src" / "cxx_tools" / "common"
+                    / "toml.py")
 
 from tests.support.bootstrap import setup
 
 setup()
 
-from cxx_tools.audit.toml_parser import TomlError, load_file, loads
+from cxx_tools.common.toml import TomlError, load_file, loads
 
 EXAMPLES_DIR = Path(PROJECT_ROOT) / "examples" / "audit"
 
@@ -192,6 +196,14 @@ class TestLoads(unittest.TestCase):
             loads(text)
 
 
+    def test_brackets_inside_strings_are_not_structural(self):
+        data = loads(
+            'array = ["[", "]", "x, y"]\n'
+            'table = { key = "[not a bracket]" }\n')
+        self.assertEqual(data["array"], ["[", "]", "x, y"])
+        self.assertEqual(data["table"], {"key": "[not a bracket]"})
+
+
 class TestLoadFile(unittest.TestCase):
     """文件读取、BOM 与编码处理。"""
 
@@ -230,6 +242,13 @@ class TestLoadFile(unittest.TestCase):
                 self.assertIsInstance(data, dict)
 
 
+    def test_load_file_with_bom_and_invalid_toml_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.toml"
+            path.write_bytes(b"\xef\xbb\xbfkey = [")
+            with self.assertRaises(TomlError):
+                load_file(path)
+
 class TestStrictTableSemantics(unittest.TestCase):
     """与 tomllib 一致的表/行内表/点分键严格性（bug-hunt 2026-11-21）。"""
 
@@ -256,8 +275,40 @@ class TestStrictTableSemantics(unittest.TestCase):
         self.assertEqual(data, {"a": {"b": {"x": 1}, "y": 2}})
 
 
+    def test_duplicate_table_header_reports_message_and_line(self):
+        with self.assertRaises(TomlError) as ctx:
+            loads("[a]\nx = 1\n\n[a]\ny = 2\n")
+        self.assertIn("duplicate table definition: a", str(ctx.exception))
+        self.assertEqual(4, ctx.exception.line)
+
+    def test_inline_table_extension_reports_message_and_line(self):
+        with self.assertRaises(TomlError) as ctx:
+            loads("a = {x = 1}\n[a]\ny = 2\n")
+        self.assertIn("cannot extend inline table: a", str(ctx.exception))
+        self.assertEqual(2, ctx.exception.line)
+
+    def test_nested_inline_table_cannot_be_extended(self):
+        with self.assertRaises(TomlError):
+            loads("a = {b = {x = 1}}\n[a.b]\ny = 2\n")
+
+    def test_value_error_reports_line_and_reason(self):
+        with self.assertRaises(TomlError) as ctx:
+            loads('[a]\nx = "bad \\q"\n')
+        self.assertEqual(2, ctx.exception.line)
+        self.assertIn("invalid escape", str(ctx.exception))
+
+    def test_duplicate_table_detected_with_crlf(self):
+        with self.assertRaises(TomlError) as ctx:
+            loads("[a]\r\nx = 1\r\n[a]\r\ny = 2\r\n")
+        self.assertEqual(3, ctx.exception.line)
+
+    def test_duplicate_key_in_table_reports_line(self):
+        with self.assertRaises(TomlError) as ctx:
+            loads("[a]\nx = 1\nx = 2\n")
+        self.assertEqual(3, ctx.exception.line)
+
 class TestParserHashGuard(unittest.TestCase):
-    """解析器文件跨仓库逐字节一致的护栏（任一仓库单独改动都会失败）。"""
+    """解析器内容护栏：单仓唯一实现，改动必须同步更新哈希常量。"""
 
     def test_parser_file_matches_pinned_sha256(self):
         content = TOML_PARSER_PATH.read_bytes()
@@ -266,10 +317,10 @@ class TestParserHashGuard(unittest.TestCase):
         digest = hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest()
         self.assertEqual(
             TOML_PARSER_SHA256, digest,
-            "解析器文件与三仓库规范版不一致：修改必须同步三处并更新哈希常量")
+            "解析器与 pin 的哈希不一致：修改解析器必须同步更新本常量")
         head = content[:2048].decode("utf-8", "replace")
-        self.assertIn("逐字节一致", head)
-        self.assertIn("三处同步", head)
+        self.assertIn("单仓唯一实现", head)
+        self.assertIn("哈希常量", head)
 
 
 if __name__ == "__main__":

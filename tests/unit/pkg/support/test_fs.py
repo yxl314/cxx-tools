@@ -21,7 +21,7 @@ from tests.support.pkg.pe import write_pe
 from tests.support.pkg.platform import posix_only
 
 from cxx_tools.pkg.support import fs
-from cxx_tools.pkg.support.toml_parser import load_file
+from cxx_tools.common.toml import load_file
 
 
 class TestFs(unittest.TestCase):

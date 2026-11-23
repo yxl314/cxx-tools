@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """配置字段读取和类型校验。
 
-TOML 文本解析在 :mod:`common.toml_parser`；这里只负责从已解析的表里取字段、
+TOML 文本解析在 :mod:`common.toml`；这里只负责从已解析的表里取字段、
 给默认值，并在类型不符时抛出统一的 ``ConfigError``。
 """
 

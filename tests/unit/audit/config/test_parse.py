@@ -16,7 +16,7 @@ setup()
 
 from cxx_tools.audit.config import load_config
 from cxx_tools.audit.errors import ConfigError
-from cxx_tools.audit.toml_parser import TomlError
+from cxx_tools.common.toml import TomlError
 from tests.support.audit.project import load_config_text, prepare_project, write_text
 
 BASE = '[project]\nname = "demo"\nroot = "."\nbuild_system = "cmake"\n'
@@ -360,7 +360,7 @@ class TestConfigTomlStrictness(unittest.TestCase):
     """重复表头等非法 TOML 不能被静默合并。"""
 
     def test_duplicate_table_header_raises(self):
-        from cxx_tools.audit.toml_parser import TomlError
+        from cxx_tools.common.toml import TomlError
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             prepare_project(root)

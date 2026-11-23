@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import fields
 from pathlib import Path
 
-from .. import toml_parser
+from ...common import toml
 from ..errors import ConfigError
 from ..rules import (ASAN_CHECKS, COMPAT_RULES, DB_STALE_POLICIES,
                      TIDY_GROUPS, UBSAN_CHECKS, VALGRIND_CHECKS)
@@ -914,13 +914,13 @@ def load_config(path: str | Path) -> Config:
 
     Raises:
         FileNotFoundError: 配置文件不存在。
-        toml_parser.TomlError: TOML 语法错误（含编码非法/BOM 处理失败）。
+        toml.TomlError: TOML 语法错误（含编码非法/BOM 处理失败）。
         ConfigError: 未知键、类型错误或非法范围。
     """
     cfg_path = Path(path).expanduser().resolve()
     if not cfg_path.is_file():
         raise FileNotFoundError(f"config not found: {cfg_path}")
-    raw = toml_parser.load_file(cfg_path)
+    raw = toml.load_file(cfg_path)
     base = cfg_path.parent
 
     _check_keys(raw, _TOP_KEYS, "config")

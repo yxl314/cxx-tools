@@ -7,7 +7,7 @@
 
 import os
 
-from ..support.toml_parser import TomlError, load_file
+from ...common.toml import TomlError, load_file
 from ..errors import ConfigError
 
 __all__ = ["Config"]

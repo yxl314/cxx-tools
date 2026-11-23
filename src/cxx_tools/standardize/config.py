@@ -5,7 +5,7 @@ import os
 import shutil
 
 from cxx_tools.common.paths import resolve
-from cxx_tools.common.toml_parser import TomlError, load_file
+from cxx_tools.common.toml import TomlError, load_file
 
 from . import host
 from .errors import StandardizeError

@@ -10,7 +10,7 @@ import sys
 
 from .build import Builder, target_names
 from .errors import BuildError, ConfigError
-from .toml_parser import TomlError
+from ..common.toml import TomlError
 from .types import is_failure, result_label
 from .config import load_config
 from .preflight import check_config, print_plan

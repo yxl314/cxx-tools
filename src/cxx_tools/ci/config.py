@@ -4,7 +4,7 @@
 import os
 
 from cxx_tools.common.paths import is_within, resolve
-from cxx_tools.common.toml_parser import TomlError, load_file
+from cxx_tools.common.toml import TomlError, load_file
 
 from .constants import BUILD_SYSTEMS, TOP_KEYS
 from .errors import ConfigError

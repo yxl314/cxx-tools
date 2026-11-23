@@ -152,7 +152,7 @@ class TestReader(unittest.TestCase):
     def test_unreadable_file_raises_config_error(self):
         """文件存在但读不出来（IO 错误）同样收敛成 ConfigError。"""
         write_text(self.path, '[project]\nname= "demo"\n')
-        with mock.patch("cxx_tools.pkg.support.toml_parser.open",
+        with mock.patch("cxx_tools.common.toml.open",
                         side_effect=OSError("denied"), create=True):
             with self.assertRaises(ConfigError):
                 Config(self.path)

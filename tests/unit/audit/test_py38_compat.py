@@ -80,7 +80,7 @@ class TestPython38Compatibility(unittest.TestCase):
                           feature_version=(3, 8))
 
     def test_no_tomllib_import(self):
-        # tomllib 是 Python 3.11+ 标准库；配置解析必须走内置 toml_parser。
+        # tomllib 是 Python 3.11+ 标准库；配置解析必须走内置 common.toml。
         for path in _python_files():
             source = path.read_text(encoding="utf-8")
             tree = ast.parse(source)
