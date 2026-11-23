@@ -135,8 +135,10 @@ class TestProject(unittest.TestCase):
             project.parse_output({"output": {"build": "bogus"}}, str(self.root))
         with self.assertRaises(ConfigError):
             project.parse_output({"output": {"test": "bogus"}}, str(self.root))
-        with self.assertRaises(ConfigError):
-            project.parse_output({"output": {"dir": ""}}, str(self.root))
+
+    def test_parse_output_blank_dir_uses_default(self):
+        output = project.parse_output({"output": {"dir": "  "}}, str(self.root))
+        self.assertEqual(output["dir"], str(self.root / "ci-logs"))
 
     def test_resolve_project_file_validates_explicit_value(self):
         with self.assertRaises(ConfigError):

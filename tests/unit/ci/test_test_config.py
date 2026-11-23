@@ -92,6 +92,16 @@ class TestTestConfig(unittest.TestCase):
                                   "build_args": ["-j4"]}},
                 str(self.root), self._main_info())
 
+    def test_parse_test_project_blank_paths_use_defaults(self):
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "CMakeLists.txt").write_text(
+            "project(t CXX)\n", encoding="utf-8")
+        parsed = test_config.parse_test_project(
+            {"test_project": {"source_dir": "  ", "build_dir": ""}},
+            str(self.root), self._main_info())
+        self.assertEqual(parsed["source"], str(self.root / "tests"))
+        self.assertEqual(parsed["build"], str(self.root / "build-tests"))
+
     def test_parse_test_project_inherits_build_args_for_same_system(self):
         (self.root / "tests").mkdir()
         (self.root / "tests" / "CMakeLists.txt").write_text(
@@ -134,11 +144,14 @@ class TestTestConfig(unittest.TestCase):
             {"test": {"framework": "custom",
                       "commands": [["sh", "-c", "true"]],
                       "cwd": "sub"}}, str(self.root / "sub"), "build")
-        with self.assertRaises(ConfigError):
-            test_config.parse_test(
-                {"test": {"framework": "custom",
-                          "commands": [["sh", "-c", "true"]],
-                          "cwd": ""}}, str(self.root), "build")
+        # cwd 为空串/纯空白视同未设置，回退到该框架的默认工作目录。
+        for blank in ("", "   "):
+            with self.subTest(blank=blank):
+                parsed = test_config.parse_test(
+                    {"test": {"framework": "custom",
+                              "commands": [["sh", "-c", "true"]],
+                              "cwd": blank}}, str(self.root), "build")
+                self.assertEqual(parsed["cwd"], str(self.root))
         test_project = {"build": str(self.root / "build-tests")}
         parsed = test_config.parse_test(
             {"test": {"framework": "ctest"}}, str(self.root), "build",

@@ -41,6 +41,27 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg["build_config"]["mode"], "auto")
         self.assertEqual(cfg["output"]["build"], "all")
 
+    def test_load_name_defaults_to_project_root_basename(self):
+        cfg = self._load("")
+        self.assertEqual(cfg["name"], self.root.name)
+
+    def test_load_blank_name_falls_back_to_project_root_basename(self):
+        for value in ('""', '"   "'):
+            with self.subTest(value=value):
+                cfg = self._load("name = {0}\n".format(value))
+                self.assertEqual(cfg["name"], self.root.name)
+
+    def test_load_keeps_explicit_name(self):
+        cfg = self._load('name = "My App"\n')
+        self.assertEqual(cfg["name"], "My App")
+
+    def test_load_blank_optional_strings_use_defaults(self):
+        cfg = self._load('project_root = ""\nsource_dir = "  "\n'
+                         'build_dir = ""\n[output]\ndir = ""\n')
+        self.assertEqual(cfg["root"], str(self.root))
+        self.assertEqual(cfg["build"], str(self.root / "build" / "ci"))
+        self.assertEqual(cfg["output"]["dir"], str(self.root / "ci-logs"))
+
     def test_load_custom_command_build(self):
         cfg = self._load('[build]\nmode = "command"\ncommand = ["sh", "-c", "true"]\n')
         self.assertEqual(cfg["build_config"]["mode"], "command")
@@ -63,6 +84,22 @@ class TestConfig(unittest.TestCase):
             self._load('[build]\nmode = "command"\ncommand = ["sh"]\n'
                        '[test]\nframework = "none"\n'
                        '[test_project]\nsource_dir = "tests"\n')
+
+    def test_load_rejects_custom_build_with_project_file(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('project_file = "CMakeLists.txt"\n'
+                       '[build]\nmode = "command"\ncommand = ["sh"]\n')
+        message = str(caught.exception)
+        self.assertIn("custom build mode", message)
+        self.assertIn("project_file", message)
+
+    def test_load_rejects_custom_build_with_build_system(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('build_system = "cmake"\n'
+                       '[build]\nmode = "command"\ncommand = ["sh"]\n')
+        message = str(caught.exception)
+        self.assertIn("custom build mode", message)
+        self.assertIn("build_system", message)
 
     def test_load_invalid_toml_raises(self):
         with self.assertRaises(ConfigError):

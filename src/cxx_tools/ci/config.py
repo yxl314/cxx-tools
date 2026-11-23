@@ -32,13 +32,19 @@ def load_config(path):
     root_reader = Reader(data, "config")
     root_reader.check_keys(TOP_KEYS)
 
+    # 可选字符串统一口径：显式空串/纯空白视同未设置，回退该字段默认值。
     config_dir = os.path.dirname(config_path)
     project_root = root_reader.string("project_root", ".")
+    if not project_root.strip():
+        project_root = "."
     root = resolve(config_dir, project_root)
     if not os.path.isdir(root):
         raise ConfigError('project_root is not a directory: {0}'.format(root))
 
-    source = resolve(root, root_reader.string("source_dir", "."))
+    source_dir = root_reader.string("source_dir", ".")
+    if not source_dir.strip():
+        source_dir = "."
+    source = resolve(root, source_dir)
     if not os.path.isdir(source):
         raise ConfigError('source_dir is not a directory: {0}'.format(source))
 
@@ -47,8 +53,11 @@ def load_config(path):
     if not is_within(root_real, source_real):
         raise ConfigError('source_dir must be inside project_root: {0}'.format(source))
 
+    build_dir = root_reader.string("build_dir", "build/ci")
+    if not build_dir.strip():
+        build_dir = "build/ci"
     build = checked_build_dir(
-        root_reader.string("build_dir", "build/ci"), root, root_real,
+        build_dir, root, root_real,
         "build_dir", [(root_real, "project_root"), (source_real, "source_dir")])
     build_real = os.path.realpath(build)
 
@@ -58,6 +67,13 @@ def load_config(path):
             raise ConfigError(
                 "custom build mode cannot be combined with test_project; "
                 "the build script/command owns all builds")
+        # 自定义模式的构建入口完全由 script/command 决定；显式写这两个键说明
+        # 配置意图互相矛盾，明确报错而不是静默忽略。
+        for key in ("project_file", "build_system"):
+            if root_reader.has(key):
+                raise ConfigError(
+                    "custom build mode cannot be combined with {0}; "
+                    "the build script/command owns all builds".format(key))
         build_system = "custom"
         project_file = None
     else:
@@ -78,6 +94,11 @@ def load_config(path):
     default_name = os.path.basename(root.rstrip(os.sep))
     if not default_name:
         default_name = os.path.basename(config_path)
+
+    # 显示名允许不写；显式写成空串/纯空白也算未设置，回退项目目录名。
+    name = root_reader.string("name", default_name)
+    if not name.strip():
+        name = default_name
 
     configure_args = root_reader.string_list("configure_args", [])
     build_args = root_reader.string_list("build_args", [])
@@ -108,7 +129,7 @@ def load_config(path):
 
     # 返回 dict 只放运行期消费的键：配置路径与源码目录在加载期已用完，不暴露。
     return {
-        "name": root_reader.string("name", default_name),
+        "name": name,
         "root": root,
         "build": build,
         "build_system": build_system,

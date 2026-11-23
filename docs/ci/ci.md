@@ -31,7 +31,7 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `name` | 项目目录名 | 显示名称 |
+| `name` | 项目目录名 | 显示名称；显式空串或纯空白时用项目目录名 |
 | `project_root` | 配置文件目录 | 项目根，其他路径相对它解析 |
 | `source_dir` | `.` | 源码目录，必须在项目根内 |
 | `build_system` | 自动检测 | `cmake` 或 `qmake`；两种入口同时存在时必须显式指定 |
@@ -47,6 +47,12 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 | `test` | 无 | 测试配置；省略表示不运行测试 |
 | `test_project` | 无 | 独立测试工程 |
 | `hooks` | 无 | 流水线结束后的后置脚本 |
+
+可选字符串的空值按"未设置"处理：`name`、`project_root`、`source_dir`、
+`build_dir` 以及各配置段的路径字段写成空串或纯空白时回退默认值；枚举型字段
+（`build_system`、`build.mode`、`output.build`/`output.test`）、命令字段
+（`[tools]`、`script`、`command`）与显式指定的 `project_file` 的空串仍按非法
+配置报错。
 
 ### `[tools]`
 
@@ -69,8 +75,11 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 
 - `script` 与 `command` 互斥，且必须与 `mode` 匹配。
 - `script`/`command` 以项目根为 cwd；字符串命令交给 shell，argv 不经过 shell。
-- 自定义模式不能与 `test_project` 组合；`configure_args`、`build_args` 不参与执行。
+- 自定义模式不能与 `test_project` 组合，也不接受顶层 `build_system`/
+  `project_file`；这两个键显式出现即配置错误，构建入口与命令完全由
+  `script`/`command` 负责。
 - 自定义模式下 `build_system` 显示为 `custom`，不要求存在 CMakeLists.txt/`.pro`。
+- `configure_args`、`build_args` 在自定义模式下不参与执行。
 - 所有阶段环境变量 `JOBS` 为所选并行度；`build_args` 中出现 `-jN` 直接报错。
 - 自定义脚本/命令产生 `build_dir` 之外的目录时，需自行加入 `clean_paths`。
 

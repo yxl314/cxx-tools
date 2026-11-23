@@ -32,7 +32,11 @@ def parse_test_project(data, root, main):
     value.check_keys(TEST_PROJECT_KEYS)
 
     root_real = os.path.realpath(root)
-    source = resolve(root, value.string("source_dir", "tests"))
+    # 可选字符串空值统一按"未设置"处理，回退默认值。
+    source_dir = value.string("source_dir", "tests")
+    if not source_dir.strip():
+        source_dir = "tests"
+    source = resolve(root, source_dir)
     if not os.path.isdir(source):
         raise ConfigError(
             'test_project.source_dir is not a directory: {0}'.format(source))
@@ -50,8 +54,11 @@ def parse_test_project(data, root, main):
         build_system = main["build_system"]
 
     default_build = main["build"] + "-tests"
+    build_dir = value.string("build_dir", default_build)
+    if not build_dir.strip():
+        build_dir = default_build
     build = checked_build_dir(
-        value.string("build_dir", default_build),
+        build_dir,
         root, root_real, "test_project.build_dir",
         [(root_real, "project_root"), (source_real, "source_dir"),
          (main["build_real"], "main build dir"),
@@ -110,10 +117,8 @@ def parse_test(data, root, build, test_project=None):
     executables = test.string_list("executables", [])
     command_list = test.commands("commands")
 
-    if test.has("cwd"):
-        raw_cwd = test.string("cwd", "")
-        if not raw_cwd:
-            raise ConfigError("test.cwd must not be empty")
+    raw_cwd = test.string("cwd", "")
+    if raw_cwd.strip():
         cwd = resolve(root, raw_cwd)
     elif framework == "ctest":
         # ctest 在构建目录里找 CTestTestfile.cmake；独立测试工程用它的构建目录。

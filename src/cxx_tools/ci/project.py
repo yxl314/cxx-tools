@@ -274,8 +274,8 @@ def parse_output(data, root):
         raise ConfigError(
             'output.test must be one of: {0}'.format(', '.join(OUTPUT_TEST_MODES)))
     raw_dir = value.string("dir", "ci-logs")
-    if not raw_dir:
-        raise ConfigError("output.dir must not be empty")
+    if not raw_dir.strip():
+        raw_dir = "ci-logs"
     return {
         "build": build_mode,
         "test": test_mode,

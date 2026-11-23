@@ -46,6 +46,20 @@ class TestCli(unittest.TestCase):
         self.assertIn("[cxx-ci] error:", err.getvalue())
         self.assertNotIn("error:", out.getvalue())
 
+    def test_custom_build_with_project_file_exits_two(self):
+        """custom 模式下写 project_file 是配置错误：退出码 2 且写 stderr。"""
+        bad = self.root / "bad.toml"
+        bad.write_text(
+            'project_file = "CMakeLists.txt"\n'
+            '[build]\nmode = "command"\ncommand = ["./build.sh"]\n',
+            encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = cli.main(["-c", str(bad)])
+        self.assertEqual(code, 2)
+        self.assertIn("[cxx-ci] error:", err.getvalue())
+        self.assertIn("project_file", err.getvalue())
+
     def test_main_negative_jobs_is_usage_error(self):
         with self.assertRaises(SystemExit) as caught:
             cli.main(["-c", str(self.config), "--jobs", "-1"])
