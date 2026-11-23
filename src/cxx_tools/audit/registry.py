@@ -14,27 +14,24 @@ from __future__ import annotations
 
 from collections import namedtuple
 from dataclasses import dataclass, field
+from shutil import which
 from typing import Callable
 
 from .types import CheckResult
-from .checks.asan import (run_asan,
-                          unavailable_reason as asan_unavailable_reason)
+from .checks.asan import ASAN_CHECK
 from .checks.compat import run_compat
 from .checks.cpd import missing_tool as cpd_missing_tool, run_cpd
 from .checks.tidy import (resolve_clang_tidy, run_tidy, tidy_checks,
                           tidy_header_filter)
-from .checks.ubsan import (run_ubsan,
-                           unavailable_reason as ubsan_unavailable_reason)
-from .checks.valgrind import (run_valgrind,
-                              unavailable_reason as valgrind_unavailable_reason)
+from .checks.ubsan import UBSAN_CHECK
+from .checks.valgrind import VALGRIND_CHECK
 from ..common.compile_db import describe_db_problems, validate_database
 from .config.model import Config
 from .config.validate import (check_build_dir, require_paths,
                               require_project_file)
 from ..common.errors import ConfigError
-from ..common.process import which
-from .toolchain import (make_executable, require_run_env, require_target,
-                        require_tool)
+from ..common.preflight import require_tool
+from .toolchain import (make_executable, require_run_env, require_target)
 
 # 一种外部工具的声明。
 #
@@ -286,27 +283,27 @@ CHECKS = (
     CheckSpec(
         name="asan",
         enabled=lambda cfg: cfg.asan.enabled,
-        run=run_asan,
+        run=ASAN_CHECK.run,
         tools=lambda cfg: [],
         describe=_describe_asan,
         validate=_validate_asan,
-        unsupported=asan_unavailable_reason),
+        unsupported=ASAN_CHECK.unavailable_reason),
     CheckSpec(
         name="ubsan",
         enabled=lambda cfg: cfg.ubsan.enabled,
-        run=run_ubsan,
+        run=UBSAN_CHECK.run,
         tools=lambda cfg: [],
         describe=_describe_ubsan,
         validate=_validate_ubsan,
-        unsupported=ubsan_unavailable_reason),
+        unsupported=UBSAN_CHECK.unavailable_reason),
     CheckSpec(
         name="valgrind",
         enabled=lambda cfg: cfg.valgrind.enabled,
-        run=run_valgrind,
+        run=VALGRIND_CHECK.run,
         tools=lambda cfg: [Tool("valgrind", False)],
         describe=_describe_valgrind,
         validate=_validate_valgrind,
-        unsupported=valgrind_unavailable_reason),
+        unsupported=VALGRIND_CHECK.unavailable_reason),
 )
 
 

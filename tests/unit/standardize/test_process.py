@@ -147,7 +147,6 @@ class TestProcess(unittest.TestCase):
         formatter = FakeTool.clang_format(
             str(self.root), replace=[format_pair])
         cfg = {"root": str(self.root), "tidy": True, "format": True,
-               "clang_tidy": tidy.config_path,
                "clang_tidy_path": tidy.path,
                "clang_format": formatter.config_path,
                "tidy_extra_args": [],
@@ -205,7 +204,6 @@ class TestProcess(unittest.TestCase):
         tidy = FakeTool.clang_tidy(
             str(self.root), self._fixes_yaml("main.cpp", offset, 1, "7"))
         cfg = {"root": str(self.root), "tidy": True, "format": False,
-               "clang_tidy": tidy.config_path,
                "clang_tidy_path": tidy.path,
                "tidy_extra_args": [], "tidy_apply": False,
                "stage_dir": str(self.root / ".standardize")}
@@ -221,7 +219,6 @@ class TestProcess(unittest.TestCase):
         tidy = FakeTool.clang_tidy(str(self.root), "")
         formatter = FakeTool.clang_format(str(self.root))
         cfg = {"root": str(self.root), "tidy": True, "format": True,
-               "clang_tidy": tidy.config_path,
                "clang_tidy_path": tidy.path,
                "clang_format": formatter.config_path,
                "tidy_extra_args": [],
@@ -255,7 +252,7 @@ class TestProcess(unittest.TestCase):
         tool = FakeTool.clang_tidy(str(self.root), "", exit_code=1,
                                    stderr="boom")
         cfg = {"root": str(self.root), "tidy": True, "format": False,
-               "clang_tidy": tool.path, "tidy_extra_args": [],
+               "clang_tidy_candidates": [tool.path], "tidy_extra_args": [],
                "stage_dir": str(self.root / ".standardize")}
         result = process.process_file(cfg, str(self.source), "main.cpp", None)
         self.assertFalse(result["ok"])

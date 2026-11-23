@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 from pathlib import Path
+from shutil import which
 import sys
 from ..common.cli import (add_config_argument, add_jobs_argument,
                           add_mode_arguments, add_version_argument,
@@ -16,7 +17,6 @@ from ..common.errors import ConfigError
 from .types import is_failure, result_label
 from .config.parse import load_config
 from .preflight import check_config, print_plan
-from ..common.process import which
 from .registry import CHECKS, enabled_checks, find
 from .report import write_summary, write_text_summary
 from cxx_tools import __version__

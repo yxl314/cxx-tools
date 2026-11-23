@@ -12,6 +12,7 @@ import re
 import tempfile
 
 from ..common import host
+from ..common.cli import DEFAULT_JOBS
 from . import preflight, report
 from .build.builder import Builder
 from .deps.collector import make_collector
@@ -63,9 +64,6 @@ def _validate_package_component(label, value):
 from ..common.fs import ensure_dir, remove_tree
 
 __all__ = ["Packager"]
-
-# 默认构建并行度：公共 API 默认值、CLI 帮助与构建器只引用这一处。
-DEFAULT_JOBS = 4
 
 
 class Packager(object):

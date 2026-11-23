@@ -119,19 +119,15 @@ class TestCli(unittest.TestCase):
             encoding="utf-8")
         self.assertEqual(cli.main(["-c", str(config), "--jobs", "0"]), 0)
 
-    def test_package_main_delegates_and_returns_exit_code(self):
-        from cxx_tools import ci as ci_tool
+    def test_main_delegates_and_returns_exit_code(self):
         with self.assertRaises(SystemExit) as caught:
-            ci_tool.main(["--help"])
+            cli.main(["--help"])
         self.assertEqual(caught.exception.code, 0)
 
-    def test_package_main_keyboard_interrupt_returns_130(self):
-        # 只替换入口依赖来模拟 Ctrl-C，不调用任何私有实现。
+    def test_main_keyboard_interrupt_returns_130(self):
         from unittest import mock
-        from cxx_tools import ci as ci_tool
-        with mock.patch.object(ci_tool, "_main",
-                               side_effect=KeyboardInterrupt):
-            self.assertEqual(ci_tool.main([]), 130)
+        with mock.patch.object(cli, "_run", side_effect=KeyboardInterrupt):
+            self.assertEqual(cli.main([]), 130)
 
 
 if __name__ == "__main__":

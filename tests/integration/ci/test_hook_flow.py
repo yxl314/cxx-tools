@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 
-from cxx_tools.ci import main
+from cxx_tools.ci.cli import main
 from tests.support.ci.fakes import FakeTool
 
 

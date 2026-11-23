@@ -115,20 +115,6 @@ def _run_hooks(hooks: Iterable[str], cwd: Path, env: dict[str, str],
     return failures
 
 
-def _terminate(proc: subprocess.Popen, timeout: int) -> None:
-    """结束被测进程及其子进程。
-
-    GUI 程序常会再拉起子进程；只 terminate 直接子进程会把它们留在后台。
-    平台分叉收在 :mod:`cxx_tools.common.host`：POSIX 向独立进程组发信号，Windows
-    用 ``taskkill /T /F`` 结束整棵进程树（Windows 没有 ``os.killpg``）。
-
-    Args:
-        proc (subprocess.Popen): 被测进程。
-        timeout (int): 等待退出的秒数。
-    """
-    host.terminate_process_tree(proc, timeout)
-
-
 def resolve_command(cfg: Config, override: list[str],
                     target: Path | None) -> list[str]:
     """解析 ASan/UBSan/Valgrind 要运行的目标命令。
@@ -229,14 +215,14 @@ def run_lifecycle(
             try:
                 proc.wait(timeout=timeout_sec)
             except subprocess.TimeoutExpired:
-                _terminate(proc, stop_timeout_sec)
+                host.terminate_process_tree(proc, stop_timeout_sec)
                 return CommandResult(command, EXIT_TIMEOUT, "", "run timeout",
                                      time.monotonic() - started)
     finally:
         # 任何异常路径都要把子进程收掉：否则钩子报错后，被测程序会留在后台
         # 一直跑到超时，用户看不到任何提示。
         if proc is not None and proc.poll() is None:
-            _terminate(proc, stop_timeout_sec)
+            host.terminate_process_tree(proc, stop_timeout_sec)
         failed = _run_hooks(post_hooks, cfg.project.root, env, log_path,
                             hook_timeout_sec)
         if failed:

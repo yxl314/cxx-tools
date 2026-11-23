@@ -20,6 +20,10 @@ def _parser():
 class TestArguments(unittest.TestCase):
     """通用参数的注册与解析。"""
 
+    def test_default_jobs_is_positive_int(self):
+        self.assertIsInstance(cli.DEFAULT_JOBS, int)
+        self.assertGreaterEqual(cli.DEFAULT_JOBS, 1)
+
     def test_version_argument_prints_prog_and_version(self):
         parser = _parser()
         cli.add_version_argument(parser, "cxx-demo", "1.2.3")

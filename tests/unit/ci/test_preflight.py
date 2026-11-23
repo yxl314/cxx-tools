@@ -31,18 +31,18 @@ class TestPreflight(unittest.TestCase):
 
     def test_check_config_missing_tool_raises_config_error(self):
         cfg = self._config("")
-        with mock.patch("shutil.which", return_value=None):
+        with mock.patch("cxx_tools.common.preflight.which", return_value=None):
             with self.assertRaises(ConfigError):
                 preflight.check_config(cfg, {"configure"})
 
     def test_check_config_skipped_stage_does_not_require_tools(self):
         cfg = self._config('[build]\nmode = "command"\ncommand = ["./build.sh"]\n')
-        with mock.patch("shutil.which", return_value=None):
+        with mock.patch("cxx_tools.common.preflight.which", return_value=None):
             preflight.check_config(cfg, {"build"})
 
     def test_check_config_no_tests_does_not_require_ctest(self):
         cfg = self._config('[test]\nframework = "none"\n')
-        with mock.patch("shutil.which", return_value=None):
+        with mock.patch("cxx_tools.common.preflight.which", return_value=None):
             preflight.check_config(cfg, {"test"})
 
     def test_print_header_includes_test_project(self):

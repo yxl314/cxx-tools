@@ -11,11 +11,11 @@ API 不因 CLI 需要而扩大。
 
 import argparse
 
-from ..common.cli import (add_config_argument, add_jobs_argument,
-                          add_version_argument, run_main, validate_jobs)
+from ..common.cli import (DEFAULT_JOBS, add_config_argument,
+                          add_jobs_argument, add_version_argument, run_main,
+                          validate_jobs)
 
 from . import Config, ConfigError, Packager, PackError, __version__
-from .core import DEFAULT_JOBS
 from ..common.log import (close_log_file, configure as _configure_log,
                           emit, error, set_log_file)
 

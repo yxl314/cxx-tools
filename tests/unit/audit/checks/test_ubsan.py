@@ -9,8 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 
-from cxx_tools.audit.checks.ubsan import (has_ubsan_error, run_ubsan,
-                                    unavailable_reason, _ubsan_options)
+from cxx_tools.audit.checks.ubsan import (UBSAN_CHECK, _ubsan_options,
+                                          has_ubsan_error)
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.process import CommandResult
 from tests.support.audit.project import load_config_text, prepare_project
@@ -66,7 +66,7 @@ class TestUbsan(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
-            self.assertIsNone(unavailable_reason(cfg))
+            self.assertIsNone(UBSAN_CHECK.unavailable_reason(cfg))
 
     def test_unavailable_reason_windows_returns_reason(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
@@ -74,30 +74,30 @@ class TestUbsan(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
-            self.assertIsNotNone(unavailable_reason(cfg))
+            self.assertIsNotNone(UBSAN_CHECK.unavailable_reason(cfg))
 
-    def test_run_ubsan_windows_returns_skipped_without_build(self):
+    def test_windows_returns_skipped_without_build(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
-            result = run_ubsan(cfg)
+            result = UBSAN_CHECK.run(cfg)
             self.assertFalse((root / "build").exists())
         self.assertTrue(result.skipped)
         self.assertFalse(result.ok)
 
-    def test_run_ubsan_without_target_returns_error(self):
+    def test_without_target_returns_error(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='""'))
-            result = run_ubsan(cfg)
+            result = UBSAN_CHECK.run(cfg)
         self.assertFalse(result.ok)
         self.assertFalse(result.skipped)
 
-    def test_run_ubsan_single_target_success_returns_ok(self):
+    def test_single_target_success_returns_ok(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_ubsan",
@@ -108,11 +108,11 @@ class TestUbsan(unittest.TestCase):
             cfg = dataclasses.replace(
                 cfg, ubsan=dataclasses.replace(
                     cfg.ubsan, command=[sys.executable, "-c", "pass"]))
-            result = run_ubsan(cfg)
+            result = UBSAN_CHECK.run(cfg)
             self.assertTrue(cfg.ubsan.report.is_file())
         self.assertTrue(result.ok)
 
-    def test_run_ubsan_runtime_error_returns_failure(self):
+    def test_runtime_error_returns_failure(self):
         script = (
             "import sys\n"
             "sys.stderr.write('runtime error: signed integer overflow\\n')\n")
@@ -126,12 +126,12 @@ class TestUbsan(unittest.TestCase):
             cfg = dataclasses.replace(
                 cfg, ubsan=dataclasses.replace(
                     cfg.ubsan, command=[sys.executable, "-c", script]))
-            result = run_ubsan(cfg)
+            result = UBSAN_CHECK.run(cfg)
             report = cfg.ubsan.report.read_text(encoding="utf-8")
         self.assertFalse(result.ok)
         self.assertIn("signed integer overflow", report)
 
-    def test_run_ubsan_build_error_returns_failure(self):
+    def test_build_error_returns_failure(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_ubsan",
@@ -139,10 +139,10 @@ class TestUbsan(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
-            result = run_ubsan(cfg)
+            result = UBSAN_CHECK.run(cfg)
         self.assertFalse(result.ok)
 
-    def test_run_ubsan_multi_target_reports_failures(self):
+    def test_multi_target_reports_failures(self):
         def fake_run_program(cfg, spec, command, env, report,
                              hooks_enabled=True):
             """替身：按命令里的 fail 参数写 stderr 日志。"""
@@ -164,7 +164,7 @@ class TestUbsan(unittest.TestCase):
             prepare_project(root)
             cfg = load_config_text(
                 root, BASE.format(target='"demo"') + MULTI)
-            result = run_ubsan(cfg)
+            result = UBSAN_CHECK.run(cfg)
             self.assertTrue(cfg.ubsan.report.is_file())
             text = cfg.ubsan.report.read_text(encoding="utf-8")
         self.assertFalse(result.ok)

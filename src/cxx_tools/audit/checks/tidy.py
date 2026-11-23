@@ -8,20 +8,21 @@ import json
 import posixpath
 from pathlib import Path
 import re
+from shutil import which
 
 from ...common import host
-from ...common.compile_db import (clean_database_entries,
-                                  database_source_files,
-                                  is_mingw_compiler, load_entries,
-                                  mingw_tidy_arguments, write_database)
+from ...common.compile_db import (
+    TRANSLATION_UNIT_SUFFIXES, clean_database_entries,
+    database_source_files, is_mingw_compiler, load_entries,
+    mingw_tidy_arguments, write_database)
 from ..build import Builder
 from ..config.model import Config
 from ..errors import BuildError
 from ...common.errors import ConfigError
 from ...common.paths import display_path, ensure_dir
-from ...common.process import CommandResult, run_command, which
+from ...common.process import CommandResult, run_command
 from ..report import error_result
-from ..sources import TRANSLATION_UNIT_SUFFIXES, iter_sources
+from ..sources import iter_sources
 from ..types import CheckResult
 from ..rules import TIDY_GROUPS
 
@@ -296,7 +297,7 @@ def _is_parse_like(message: str) -> bool:
 
 def framework_compat_advice(
         outputs: list[tuple[Path, CommandResult]],
-        root: Path | None = None) -> str | None:
+        root: Path) -> str | None:
     """诊断集中在框架头且为 parse/undeclared 类时给出定向建议。
 
     clang 版本过新时（如 clang >= 16 对 Qt 5.6 的 QFlags/Q_DECLARE_FLAGS），
@@ -311,9 +312,8 @@ def framework_compat_advice(
 
     Args:
         outputs (list[tuple[Path, CommandResult]]): 每个文件的 clang-tidy 结果。
-        root (Path | None): 项目根目录；给出时，项目内的文件即使路径里含
-            ``/qml/`` 等框架特征也不计入框架头（避免把项目源码错误误判成
-            框架版本不兼容）。None 表示只按路径特征判断（兼容旧调用）。
+        root (Path): 项目根目录；项目内的文件即使路径里含 ``/qml/`` 等框架
+            特征也不计入框架头（避免把项目源码错误误判成框架版本不兼容）。
 
     Returns:
         str | None: 定向建议；不满足判定条件时返回 None。
@@ -325,8 +325,8 @@ def framework_compat_advice(
         for match in _iter_error_diagnostics(result.output or ""):
             total += 1
             path = match.group("path")
-            if _is_framework_header(path) and (
-                    root is None or not _is_inside_project(path, root)):
+            if _is_framework_header(path) and not _is_inside_project(
+                    path, root):
                 framework += 1
                 if _is_parse_like(match.group("message")):
                     parse_like += 1

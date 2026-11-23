@@ -11,8 +11,8 @@ from unittest import mock
 
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.process import CommandResult
-from cxx_tools.audit.checks.valgrind import (has_valgrind_error, run_valgrind,
-                                       unavailable_reason)
+from cxx_tools.audit.checks.valgrind import (VALGRIND_CHECK,
+                                             has_valgrind_error)
 from tests.support.audit.project import load_config_text, prepare_project
 
 BASE = """
@@ -58,7 +58,7 @@ class TestValgrind(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
-            self.assertIsNone(unavailable_reason(cfg))
+            self.assertIsNone(VALGRIND_CHECK.unavailable_reason(cfg))
 
     def test_unavailable_reason_windows_returns_reason(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
@@ -66,19 +66,19 @@ class TestValgrind(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
-            self.assertIsNotNone(unavailable_reason(cfg))
+            self.assertIsNotNone(VALGRIND_CHECK.unavailable_reason(cfg))
 
-    def test_run_valgrind_windows_returns_skipped_without_build(self):
+    def test_windows_returns_skipped_without_build(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
-            result = run_valgrind(cfg)
+            result = VALGRIND_CHECK.run(cfg)
             self.assertFalse((root / "build").exists())
         self.assertTrue(result.skipped)
 
-    def test_run_valgrind_missing_tool_returns_skipped_without_build(self):
+    def test_missing_tool_returns_skipped_without_build(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
@@ -86,17 +86,17 @@ class TestValgrind(unittest.TestCase):
             cfg = load_config_text(root, BASE.format(target='"demo"'))
             with mock.patch("cxx_tools.audit.checks.valgrind.which",
                             return_value=None):
-                result = run_valgrind(cfg)
+                result = VALGRIND_CHECK.run(cfg)
             self.assertFalse((root / "build").exists())
         self.assertTrue(result.skipped)
 
-    def test_run_valgrind_without_target_returns_error(self):
+    def test_without_target_returns_error(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='""'))
-            result = run_valgrind(cfg)
+            result = VALGRIND_CHECK.run(cfg)
         self.assertFalse(result.ok)
         self.assertFalse(result.skipped)
 
@@ -113,7 +113,7 @@ class TestValgrind(unittest.TestCase):
             log.write_text("ERROR SUMMARY: 0 errors from 0 contexts")
         return CommandResult(command, 0, "", "", 0.0)
 
-    def test_run_valgrind_single_target_success_returns_ok(self):
+    def test_single_target_success_returns_ok(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_debug",
@@ -128,10 +128,10 @@ class TestValgrind(unittest.TestCase):
             cfg = dataclasses.replace(
                 cfg, valgrind=dataclasses.replace(
                     cfg.valgrind, command=[sys.executable, "-c", "pass"]))
-            result = run_valgrind(cfg)
+            result = VALGRIND_CHECK.run(cfg)
         self.assertTrue(result.ok)
 
-    def test_run_valgrind_single_target_missing_command_returns_skipped(self):
+    def test_single_target_missing_command_returns_skipped(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_debug",
@@ -146,10 +146,10 @@ class TestValgrind(unittest.TestCase):
             cfg = dataclasses.replace(
                 cfg, valgrind=dataclasses.replace(
                     cfg.valgrind, command=["no-such-command-audit-xyz"]))
-            result = run_valgrind(cfg)
+            result = VALGRIND_CHECK.run(cfg)
         self.assertTrue(result.skipped)
 
-    def test_run_valgrind_build_error_returns_failure(self):
+    def test_build_error_returns_failure(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_debug",
@@ -159,10 +159,10 @@ class TestValgrind(unittest.TestCase):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(root, BASE.format(target='"demo"'))
-            result = run_valgrind(cfg)
+            result = VALGRIND_CHECK.run(cfg)
         self.assertFalse(result.ok)
 
-    def test_run_valgrind_multi_target_reports_failures(self):
+    def test_multi_target_reports_failures(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_debug",
@@ -178,7 +178,7 @@ class TestValgrind(unittest.TestCase):
                 cfg, valgrind=dataclasses.replace(
                     cfg.valgrind, command=[sys.executable, "-c", "pass"],
                     targets=["a", "b"], target_args={"b": ["fail"]}))
-            result = run_valgrind(cfg)
+            result = VALGRIND_CHECK.run(cfg)
             self.assertTrue(cfg.valgrind.report.is_file())
         self.assertFalse(result.ok)
 

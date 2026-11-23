@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import os
+from shutil import which
 
 from ...common import host
 from ..config.model import Config
 from ...common.paths import ensure_dir
-from ...common.process import run_command, which
+from ...common.process import run_command
 from ..report import error_result, skipped_result
 from ..sources import iter_sources
 from ..types import CheckResult

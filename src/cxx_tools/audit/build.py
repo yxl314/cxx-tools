@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import os
 import shutil
+from shutil import which
 
 from .config.model import Config
 from .config.model import LifecycleConfig
@@ -16,7 +17,7 @@ from ..common.compile_db import (CMAKE_EXPORT_ARGUMENT, check_staleness,
                                  generate_native_database, validate_database)
 from ..common.errors import ConfigError
 from ..common.paths import EXECUTABLE_BITS, ensure_dir, find_executable
-from ..common.process import CommandResult, run_command, which
+from ..common.process import CommandResult, run_command
 from .sources import iter_sources
 from .toolchain import make_executable
 

@@ -196,7 +196,9 @@ def _plan(name, cfg, jobs, required=False):
     if name == "build":
         return plan_build(cfg, jobs)
     if name == "test":
-        return _test_steps(cfg, jobs, required)
+        if required:
+            return _test_steps(cfg, jobs, required=True)
+        return plan_test(cfg, jobs)
     raise ValueError("unknown stage: {0}".format(name))
 
 

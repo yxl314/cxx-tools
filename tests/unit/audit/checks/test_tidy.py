@@ -583,10 +583,12 @@ class TestTidy(unittest.TestCase):
 class TestFrameworkCompatAdvice(unittest.TestCase):
     """clang 版本与框架不兼容的定向建议判定。"""
 
+    root = Path("/tmp/cxx-audit-project")
+
     def _advice(self, output):
         """对单文件输出计算定向建议。"""
         return framework_compat_advice(
-            [(Path("a.cpp"), _result(output))])
+            [(Path("a.cpp"), _result(output))], self.root)
 
     def test_qt_header_parse_errors_trigger_advice(self):
         advice = self._advice(_framework_errors(4))

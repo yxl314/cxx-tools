@@ -8,7 +8,7 @@
 
 from ..common.preflight import require_tool
 from .command import display_path
-from .stages import (STAGE_NAMES, describe_stage, run_stage, skip_reason,
+from .stages import (STAGE_NAMES, run_stage, skip_reason,
                      tools_for_stage)
 
 

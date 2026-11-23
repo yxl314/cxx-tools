@@ -9,6 +9,7 @@
 import os
 import shutil
 
+from cxx_tools.common.cli import DEFAULT_JOBS
 from cxx_tools.common.config import Reader, load_toml
 from cxx_tools.common.paths import resolve
 
@@ -16,9 +17,6 @@ from ..common import host
 from ..common.errors import ConfigError
 from .errors import StandardizeError
 
-
-# 未指定 jobs 时的并行度。CLI 的帮助文本和 _worker_count 都从这里取值。
-DEFAULT_JOBS = 4
 
 # extends 继承链的最大层数（主配置算第 1 层），防止误写的长链拖慢加载。
 MAX_EXTENDS_DEPTH = 8
@@ -53,10 +51,6 @@ _DEFAULTS = {
 
 _KEYS = frozenset(_DEFAULTS)
 _EXTENSION_KEYS = frozenset(("name", "check", "apply", "timeout_sec"))
-
-# 曾经的内置扩展名。现在只是普通内部步骤，配置里再出现时给出迁移提示。
-_REMOVED_BUILTIN_EXTENSIONS = frozenset(
-    ("order_header_sections", "align_comments"))
 
 
 def _require_directory(path, label):
@@ -97,30 +91,29 @@ def _require_file_target(path, label):
 def _clang_tidy_config(table):
     """解析 clang_tidy 配置：单个命令名，或按序探测的候选列表。
 
-    字符串形式保持现状兼容（只用一个命令）；数组形式按顺序交给
-    ``shutil.which`` 探测，第一个存在的候选生效，全部不存在时由
-    :func:`resolve_clang_tidy` 报错并列出已试候选。
+    字符串等价于单元素列表；数组形式按顺序交给 ``shutil.which`` 探测，
+    第一个存在的候选生效，全部不存在时由 :func:`resolve_clang_tidy` 报错
+    并列出已试候选。
 
     Args:
         table (Reader): ``[standardize]`` 表。
 
     Returns:
-        tuple[str, list[str]]: 兼容旧接口的首选命令名、候选列表。
+        list[str]: 非空候选列表。
 
     Raises:
         ConfigError: 类型非法、空列表或含空字符串。
     """
-    candidates = table.string_or_list(
+    return table.string_or_list(
         "clang_tidy", [_DEFAULTS["clang_tidy"]], allow_empty=False)
-    return candidates[0], candidates
 
 
 def resolve_clang_tidy(cfg):
     """按候选顺序探测 clang-tidy，返回可执行文件路径。
 
-    候选列表来自配置解析（``clang_tidy_candidates``）；直接构造的旧配置
-    没有该键时退回单个 ``clang_tidy`` 命令。全部候选都不在 PATH 中时抛出
-    统一错误，错误信息列出所有已试候选，便于定位版本化命令名写错的问题。
+    候选列表来自配置解析（``clang_tidy_candidates``）的唯一形态；全部候选
+    都不在 PATH 中时抛出统一错误，错误信息列出所有已试候选，便于定位版本化
+    命令名写错的问题。
 
     Args:
         cfg (dict): 完整配置。
@@ -129,11 +122,11 @@ def resolve_clang_tidy(cfg):
         str: ``shutil.which`` 解析到的可执行文件路径。
 
     Raises:
-        StandardizeError: 所有候选都不在 PATH 中。
+        StandardizeError: 候选列表为空，或所有候选都不在 PATH 中。
     """
-    candidates = cfg.get("clang_tidy_candidates")
+    candidates = cfg["clang_tidy_candidates"]
     if not candidates:
-        candidates = [cfg.get("clang_tidy", _DEFAULTS["clang_tidy"])]
+        raise StandardizeError("standardize.clang_tidy must not be empty")
     for candidate in candidates:
         executable = shutil.which(candidate)
         if executable is not None:
@@ -193,22 +186,6 @@ def _resolved_qmake(table):
     return qmake
 
 
-def _removed_builtin_error(name, where):
-    """构造"该内置扩展已删除"的迁移提示。
-
-    Args:
-        name (str): 配置里出现的旧内置扩展名。
-        where (str): 错误信息中的配置位置。
-
-    Returns:
-        str: 面向用户的迁移提示。
-    """
-    return (
-        "{0}: built-in extension {1!r} was removed; order_header_sections "
-        "and align_comments now run automatically after clang-format when "
-        "format is enabled; remove this entry".format(where, name))
-
-
 def _extensions(table):
     """解析外部命令扩展列表，默认空。
 
@@ -235,8 +212,6 @@ def _extensions(table):
     for index, item in enumerate(value):
         item_where = "{0}.extensions[{1}]".format(table.where, index)
         if isinstance(item, str):
-            if item in _REMOVED_BUILTIN_EXTENSIONS:
-                raise ConfigError(_removed_builtin_error(item, item_where))
             raise ConfigError(
                 "{0} must be an inline table".format(item_where))
         if not isinstance(item, dict):
@@ -247,10 +222,6 @@ def _extensions(table):
         if not isinstance(name, str) or not name:
             raise ConfigError(
                 "{0}.name must be a non-empty string".format(item_where))
-        if (name in _REMOVED_BUILTIN_EXTENSIONS
-                and not item_reader.has("check")
-                and not item_reader.has("apply")):
-            raise ConfigError(_removed_builtin_error(name, item_where))
         item_reader.check_keys(_EXTENSION_KEYS)
         if name in seen:
             raise ConfigError(
@@ -392,7 +363,6 @@ def load_config(path, root=None, require_paths=True):
     if not os.path.isdir(root):
         raise ConfigError("root is not a directory: {0}".format(root))
 
-    clang_tidy_choice = _clang_tidy_config(table)
     result = {
         "root": root,
         "paths": table.string_list("paths", _DEFAULTS["paths"]),
@@ -406,8 +376,7 @@ def load_config(path, root=None, require_paths=True):
             root, table.string("stage_dir", _DEFAULTS["stage_dir"])),
         "clang_format": table.string(
             "clang_format", _DEFAULTS["clang_format"], empty=False),
-        "clang_tidy": clang_tidy_choice[0],
-        "clang_tidy_candidates": clang_tidy_choice[1],
+        "clang_tidy_candidates": _clang_tidy_config(table),
         "clang_format_config": _optional_config_file(
             table, "clang_format_config", root),
         "clang_tidy_config": _optional_config_file(

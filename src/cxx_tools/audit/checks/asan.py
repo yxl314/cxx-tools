@@ -9,9 +9,7 @@ from pathlib import Path
 from ...common import host
 from ..build import Builder
 from .runtime import RuntimeCheck
-from ..config.model import Config
 from ...common.paths import display_path, ensure_dir
-from ...common.process import CommandResult
 from ..types import CheckResult
 from .lifecycle import resolve_command, run_env, run_program
 
@@ -54,28 +52,6 @@ _WINDOWS_ASAN_REASONS = {
              "是 GNU 风格参数，本工具没有实现 MSVC 风格参数的 ASan 构建路径"),
     "unknown": "未识别的编译器，本工具没有实现 Windows 上的 ASan 构建/运行路径",
 }
-
-
-def unavailable_reason(cfg: Config) -> str | None:
-    """返回本平台 ASan 检查不可用的原因；可用时返回 None。
-
-    这是策略性跳过：本工具没有实现/验证 Windows 的 ASan 构建与运行路径
-    （运行期库、LeakSanitizer、MSVC 参数风格等限制见具体原因）。预检据此
-    跳过构建环境校验，运行时返回 SKIPPED 并打印原因，而不是把"平台不支持"
-    记成"代码有问题"。
-
-    Args:
-        cfg (Config): 完整配置对象，用其 ``asan.compiler`` 区分工具链家族。
-
-    Returns:
-        str | None: Windows 上返回跳过原因，POSIX 上返回 None。
-    """
-    if not host.is_windows():
-        return None
-    family = compiler_family(cfg.asan.compiler)
-    return ("本工具未在 Windows 上实现/验证 ASan 构建与运行路径：{0}。"
-            "请在 Linux 上运行 asan 检查，或设 [asan].enabled = false".format(
-                _WINDOWS_ASAN_REASONS[family]))
 
 
 def _asan_options(report: Path, checks: list[str],
@@ -145,27 +121,7 @@ def _clear_asan_logs(report: Path) -> None:
                 pass
 
 
-def _run_asan_target(cfg: Config, target_name: str, report: Path,
-                     use_hooks: bool) -> tuple[CommandResult, Path, str, bool]:
-    """构建并运行单个 ASan target。"""
-    target = Builder(cfg).build_asan(target_name)
-    _clear_asan_logs(report)
-    env = run_env(cfg, cfg.asan.env)
-    env["ASAN_OPTIONS"] = _asan_options(
-        report, cfg.asan.checks, cfg.asan.options)
-    command = resolve_command(cfg, cfg.asan.command, target)
-    command.extend(cfg.asan.target_args.get(target_name, []))
-    result = run_program(cfg, cfg.asan, command, env, report, use_hooks)
-    _collect_asan(report)
-    details = (report.read_text(encoding="utf-8", errors="replace")
-               if report.is_file() else "")
-    # 只把真正的错误行判红。verbosity 选项会产生 "AddressSanitizer: failed to
-    # intercept ..." 这类正常运行信息，不能按前缀一刀切。
-    bad = has_asan_error(details)
-    return result, target, details, bad
-
-
-class _AsanCheck(RuntimeCheck):
+class AsanCheck(RuntimeCheck):
     """AddressSanitizer 运行型检查。"""
 
     key = "asan"
@@ -173,14 +129,48 @@ class _AsanCheck(RuntimeCheck):
     label = "ASan"
     empty_section_text = "（无 ASan 报告）"
 
-
     def unavailable_reason(self, cfg):
-        """平台策略跳过原因。"""
-        return unavailable_reason(cfg)
+        """返回本平台 ASan 检查不可用的原因；可用时返回 None。
+
+        这是策略性跳过：本工具没有实现/验证 Windows 的 ASan 构建与运行路径
+        （运行期库、LeakSanitizer、MSVC 参数风格等限制见具体原因）。预检据此
+        跳过构建环境校验，运行时返回 SKIPPED 并打印原因，而不是把"平台不支持"
+        记成"代码有问题"。
+
+        Args:
+            cfg (Config): 完整配置对象，用其 ``asan.compiler`` 区分工具链家族。
+
+        Returns:
+            str | None: Windows 上返回跳过原因，POSIX 上返回 None。
+        """
+        if not host.is_windows():
+            return None
+        family = compiler_family(cfg.asan.compiler)
+        return ("本工具未在 Windows 上实现/验证 ASan 构建与运行路径：{0}。"
+                "请在 Linux 上运行 asan 检查，或设 [asan].enabled = false"
+                .format(_WINDOWS_ASAN_REASONS[family]))
 
     def run_target(self, cfg, target_name, report, use_hooks):
-        """构建并运行单个 ASan target。"""
-        return _run_asan_target(cfg, target_name, report, use_hooks)
+        """构建并运行单个 ASan target。
+
+        Returns:
+            tuple: ``(CommandResult, target, details, bad)``。
+        """
+        target = Builder(cfg).build_asan(target_name)
+        _clear_asan_logs(report)
+        env = run_env(cfg, cfg.asan.env)
+        env["ASAN_OPTIONS"] = _asan_options(
+            report, cfg.asan.checks, cfg.asan.options)
+        command = resolve_command(cfg, cfg.asan.command, target)
+        command.extend(cfg.asan.target_args.get(target_name, []))
+        result = run_program(cfg, cfg.asan, command, env, report, use_hooks)
+        _collect_asan(report)
+        details = (report.read_text(encoding="utf-8", errors="replace")
+                   if report.is_file() else "")
+        # 只把真正的错误行判红。verbosity 选项会产生 "AddressSanitizer:
+        # failed to intercept ..." 这类正常运行信息，不能按前缀一刀切。
+        bad = has_asan_error(details)
+        return result, target, details, bad
 
     def single_result(self, cfg, report, target, result, details, bad):
         """单 target：报告由 _collect_asan 写出，摘要说明环境阻塞。"""
@@ -200,13 +190,5 @@ class _AsanCheck(RuntimeCheck):
         return summary
 
 
-def run_asan(cfg: Config) -> CheckResult:
-    """构建并运行 ASan 版本，生成 txt 报告。
-
-    Args:
-        cfg (Config): 完整配置对象。
-
-    Returns:
-        CheckResult: 检查结果；构建、退出码或 ASan/LSan 诊断失败时判红。
-    """
-    return _AsanCheck().run(cfg)
+#: 注册表直接引用这个实例：模块层不再保留 ``run_asan`` 之类的转发函数。
+ASAN_CHECK = AsanCheck()

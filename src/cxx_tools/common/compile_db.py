@@ -1127,26 +1127,6 @@ def clean_arguments(arguments, target: str = "",
     return cleaned
 
 
-def clean_command(command: str, target: str = "",
-                  directory: Path | None = None) -> str:
-    """从单个命令行字符串里剔除 GCC 专有参数和 qmake PCH 引用。
-
-    只在数据库是 ``command`` 字符串形态时使用；按平台命令行规则分词后清洗，
-    再用空格拼回（路径含空格时参数边界会丢失，调用方通常应改写为
-    ``arguments`` 列表）。
-
-    Args:
-        command (str): 完整的编译命令字符串。
-        target (str): 工程目标名（qmake TARGET）。
-        directory (Path | None): 编译命令工作目录。
-
-    Returns:
-        str: 过滤后的命令字符串。
-    """
-    cleaned = clean_arguments(split_args(command), target, directory)
-    return " ".join(item for item in cleaned if isinstance(item, str))
-
-
 def clean_database_entries(entries: list, database, target: str = "",
                            command_style: str = "arguments"):
     """清洗数据库条目里的 GCC 私有参数与 qmake PCH 引用。

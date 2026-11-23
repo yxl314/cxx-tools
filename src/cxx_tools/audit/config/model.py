@@ -70,7 +70,7 @@ class TidyConfig:
         enabled (bool): 是否启用。
         clang_tidy (list[str]): clang-tidy 候选列表，按顺序用 ``shutil.which``
             探测、第一个可用的生效。配置里可写字符串（等价于单元素列表）或
-            字符串数组；字符串形式保持与旧配置兼容。
+            字符串数组；字符串等价于单元素列表。
         compile_commands (Path | None): 显式 compile_commands 路径。
         extra_args (list[str]): 额外 clang-tidy 参数。
         jobs (int): 并行任务数；必须大于 0。

@@ -51,14 +51,14 @@ class TestTidyFixit(unittest.TestCase):
 
     def test_tidy_file_applies_only_current_file_fix(self):
         tool = FakeTool.clang_tidy(str(self.root), self._fixes())
-        cfg = {"root": str(self.root), "clang_tidy": tool.path,
+        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.path],
                "tidy_extra_args": []}
         result = tidy_fixit.tidy_file(cfg, str(self.source), None)
         self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 42;\n")
 
     def test_tidy_file_missing_tool_raises(self):
         cfg = {"root": str(self.root),
-               "clang_tidy": str(self.root / "missing-tidy"),
+               "clang_tidy_candidates": [str(self.root / "missing-tidy")],
                "tidy_extra_args": []}
         with self.assertRaises(StandardizeError):
             tidy_fixit.tidy_file(cfg, str(self.source), None)
@@ -81,7 +81,7 @@ class TestTidyFixit(unittest.TestCase):
         from tests.support.ci.fakes import FakeTool
         tool = FakeTool(str(self.root), name="clang-tidy",
                         fixes_yaml=self._yaml(8, 1, "7"))
-        cfg = {"root": str(self.root), "clang_tidy": tool.config_path,
+        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
                "tidy_extra_args": ["--extra-arg=-DFOO"]}
         result = tidy_fixit.tidy_file(cfg, str(self.source), str(self.root))
         self.assertEqual(result.replace(b"\r\n", b"\n"),
@@ -93,7 +93,7 @@ class TestTidyFixit(unittest.TestCase):
     def test_tidy_file_without_fixes_returns_original(self):
         from tests.support.ci.fakes import FakeTool
         tool = FakeTool(str(self.root), name="clang-tidy")
-        cfg = {"root": str(self.root), "clang_tidy": tool.config_path,
+        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
                "tidy_extra_args": []}
         result = tidy_fixit.tidy_file(cfg, str(self.source), None)
         self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 0;\n")
@@ -102,7 +102,7 @@ class TestTidyFixit(unittest.TestCase):
         from tests.support.ci.fakes import FakeTool
         tool = FakeTool(str(self.root), name="clang-tidy",
                         fixes_yaml=self._yaml(8, 1, "7"), fixes_dir=True)
-        cfg = {"root": str(self.root), "clang_tidy": tool.config_path,
+        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
                "tidy_extra_args": []}
         result = tidy_fixit.tidy_file(cfg, str(self.source), None)
         self.assertEqual(result.replace(b"\r\n", b"\n"),
@@ -115,7 +115,7 @@ class TestTidyFixit(unittest.TestCase):
             tool = FakeTool(str(self.root), name="clang-tidy",
                             exit_code=1, stderr=stderr, stdout=stdout)
             cfg = {"root": str(self.root),
-                   "clang_tidy": tool.config_path,
+                   "clang_tidy_candidates": [tool.config_path],
                    "tidy_extra_args": []}
             with self.assertRaises(StandardizeError) as caught:
                 tidy_fixit.tidy_file(cfg, str(self.source), None)
@@ -125,7 +125,7 @@ class TestTidyFixit(unittest.TestCase):
         from tests.support.ci.fakes import FakeTool
         tool = FakeTool(str(self.root), name="clang-tidy",
                         fixes_yaml=self._yaml(0, 9999, "x"))
-        cfg = {"root": str(self.root), "clang_tidy": tool.config_path,
+        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
                "tidy_extra_args": []}
         with self.assertRaises(StandardizeError):
             tidy_fixit.tidy_file(cfg, str(self.source), None)
@@ -137,7 +137,7 @@ class TestTidyFixit(unittest.TestCase):
         from tests.support.ci.fakes import FakeTool
         tool = FakeTool(str(self.root), name="clang-tidy",
                         fixes_yaml=self._yaml(8, 1, "7"), fixes_dir=True)
-        cfg = {"root": str(self.root), "clang_tidy": tool.config_path,
+        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
                "tidy_extra_args": []}
         real_listdir = os.listdir
 
@@ -164,7 +164,7 @@ class TestTidyFixit(unittest.TestCase):
             config.parent.mkdir(parents=True)
         config.write_text("Checks: '-*'\n", encoding="utf-8")
         tool = FakeTool.clang_tidy(str(self.root), "")
-        cfg = {"root": str(self.root), "clang_tidy": tool.config_path,
+        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
                "clang_tidy_config": str(config), "tidy_extra_args": []}
         tidy_fixit.tidy_file(cfg, str(self.source), None)
         # FakeTool 把 argv 记录成 JSON 行（Windows 路径反斜杠会转义），
@@ -180,7 +180,6 @@ class TestTidyFixit(unittest.TestCase):
         from tests.support.ci.fakes import FakeTool
         tool = FakeTool.clang_tidy(str(self.root), "")
         cfg = {"root": str(self.root),
-               "clang_tidy": "cxx-ci-missing-tidy",
                "clang_tidy_candidates": ["cxx-ci-missing-tidy",
                                          tool.config_path],
                "tidy_extra_args": []}

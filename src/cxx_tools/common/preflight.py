@@ -10,6 +10,7 @@
 """
 
 import os
+from shutil import which
 
 from . import host
 from .errors import ConfigError
@@ -35,19 +36,6 @@ def tool_base_name(name):
     if suffix and base.endswith(suffix):
         base = base[:-len(suffix)]
     return base
-
-
-def find_tool(name):
-    """在 PATH 中查找可执行文件。
-
-    Args:
-        name (str): 命令名或路径。
-
-    Returns:
-        str | None: 找到的路径；找不到时为 None。
-    """
-    import shutil
-    return shutil.which(name)
 
 
 def missing_tool_message(name, label):
@@ -104,6 +92,6 @@ def require_tool(name, label, error_cls=None):
         if not (os.path.isfile(name) and os.access(name, os.X_OK)):
             raise error(missing_tool_message(name, label))
         return name
-    if find_tool(name) is None:
+    if which(name) is None:
         raise error(missing_tool_message(name, label))
     return name

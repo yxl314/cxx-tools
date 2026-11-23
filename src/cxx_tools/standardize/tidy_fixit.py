@@ -305,7 +305,7 @@ def tidy_file(cfg, path, compile_dir):
     executable = cfg.get("clang_tidy_path")
     if not executable:
         # 直接调用 tidy_file 的场景（测试/外部复用）没有预解析结果，按
-        # clang_tidy / clang_tidy_candidates 现场解析一次。
+        # clang_tidy_candidates 现场解析一次。
         executable = resolve_clang_tidy(cfg)
     temp_dir = tempfile.mkdtemp(prefix="standardize-tidy-")
     try:

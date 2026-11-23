@@ -96,14 +96,12 @@ class TestConfig(unittest.TestCase):
 
     def test_load_clang_tidy_string_keeps_single_candidate(self):
         cfg = self._load('[standardize]\nclang_tidy = "clang-tidy-17"\n')
-        self.assertEqual(cfg["clang_tidy"], "clang-tidy-17")
         self.assertEqual(cfg["clang_tidy_candidates"], ["clang-tidy-17"])
 
     def test_load_clang_tidy_candidate_list_preserves_order(self):
         cfg = self._load(
             '[standardize]\n'
             'clang_tidy = ["clang-tidy-17", "clang-tidy"]\n')
-        self.assertEqual(cfg["clang_tidy"], "clang-tidy-17")
         self.assertEqual(cfg["clang_tidy_candidates"],
                          ["clang-tidy-17", "clang-tidy"])
 
@@ -114,8 +112,7 @@ class TestConfig(unittest.TestCase):
 
     def test_resolve_clang_tidy_uses_first_existing_candidate(self):
         from unittest import mock
-        cfg = {"clang_tidy": "c1",
-               "clang_tidy_candidates": ["c1", "c2"]}
+        cfg = {"clang_tidy_candidates": ["c1", "c2"]}
 
         def which(name):
             return "/fake/" + name if name == "c2" else None
@@ -126,21 +123,12 @@ class TestConfig(unittest.TestCase):
 
     def test_resolve_clang_tidy_lists_tried_candidates(self):
         from unittest import mock
-        cfg = {"clang_tidy": "c1",
-               "clang_tidy_candidates": ["c1", "c2"]}
+        cfg = {"clang_tidy_candidates": ["c1", "c2"]}
         with mock.patch("cxx_tools.standardize.config.shutil.which",
                         return_value=None):
             with self.assertRaises(StandardizeError) as caught:
                 config.resolve_clang_tidy(cfg)
         self.assertIn("c1, c2", str(caught.exception))
-
-    def test_resolve_clang_tidy_falls_back_to_single_key(self):
-        from unittest import mock
-        with mock.patch("cxx_tools.standardize.config.shutil.which",
-                        return_value="/fake/tidy"):
-            self.assertEqual(
-                config.resolve_clang_tidy({"clang_tidy": "tidy-x"}),
-                "/fake/tidy")
 
     def test_load_rejects_invalid_compile_database_arguments(self):
         with self.assertRaises(ConfigError):
@@ -326,15 +314,6 @@ class TestConfig(unittest.TestCase):
             ']\n')
         self.assertEqual([item["name"] for item in cfg["extensions"]],
                          ["second", "first"])
-
-    def test_load_extensions_rejects_removed_builtin_names(self):
-        for text in (
-                '[standardize]\nextensions = ["order_header_sections"]\n',
-                '[standardize]\nextensions = ["align_comments"]\n',
-                '[standardize]\nextensions = [{ name = "align_comments", '
-                'tab_width = 4 }]\n'):
-            with self.assertRaisesRegex(ConfigError, "was removed"):
-                self._load(text)
 
     def test_load_extensions_rejects_non_table_entries(self):
         for text in (

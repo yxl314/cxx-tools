@@ -9,8 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 
-from cxx_tools.audit.checks.asan import (compiler_family, has_asan_error, run_asan,
-                                   unavailable_reason)
+from cxx_tools.audit.checks.asan import (ASAN_CHECK, compiler_family,
+                                         has_asan_error)
 from cxx_tools.audit.errors import BuildError
 from tests.support.audit.project import load_config_text, prepare_project
 
@@ -68,7 +68,7 @@ class TestAsan(unittest.TestCase):
             prepare_project(root)
             cfg = load_config_text(
                 root, BASE.format(target='"demo"', extra=""))
-            self.assertIsNone(unavailable_reason(cfg))
+            self.assertIsNone(ASAN_CHECK.unavailable_reason(cfg))
 
     def test_unavailable_reason_windows_returns_reason(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
@@ -77,32 +77,32 @@ class TestAsan(unittest.TestCase):
             prepare_project(root)
             cfg = load_config_text(
                 root, BASE.format(target='"demo"', extra=""))
-            self.assertIsNotNone(unavailable_reason(cfg))
+            self.assertIsNotNone(ASAN_CHECK.unavailable_reason(cfg))
 
-    def test_run_asan_windows_returns_skipped_without_build(self):
+    def test_windows_returns_skipped_without_build(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(
                 root, BASE.format(target='"demo"', extra=""))
-            result = run_asan(cfg)
+            result = ASAN_CHECK.run(cfg)
             self.assertFalse((root / "build").exists())
         self.assertTrue(result.skipped)
         self.assertFalse(result.ok)
 
-    def test_run_asan_without_target_returns_error(self):
+    def test_without_target_returns_error(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             prepare_project(root)
             cfg = load_config_text(
                 root, BASE.format(target='""', extra=""))
-            result = run_asan(cfg)
+            result = ASAN_CHECK.run(cfg)
         self.assertFalse(result.ok)
         self.assertFalse(result.skipped)
 
-    def test_run_asan_multi_target_build_failure_writes_report(self):
+    def test_multi_target_build_failure_writes_report(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_asan",
@@ -111,12 +111,12 @@ class TestAsan(unittest.TestCase):
             prepare_project(root)
             cfg = load_config_text(
                 root, BASE.format(target='"demo"', extra=MULTI))
-            result = run_asan(cfg)
+            result = ASAN_CHECK.run(cfg)
             self.assertTrue((root / "reports" / "asan.txt").is_file())
         self.assertFalse(result.ok)
 
 
-    def test_run_asan_single_target_success_returns_ok(self):
+    def test_single_target_success_returns_ok(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_asan",
@@ -128,10 +128,10 @@ class TestAsan(unittest.TestCase):
             cfg = dataclasses.replace(
                 cfg, asan=dataclasses.replace(
                     cfg.asan, command=[sys.executable, "-c", "pass"]))
-            result = run_asan(cfg)
+            result = ASAN_CHECK.run(cfg)
         self.assertTrue(result.ok)
 
-    def test_run_asan_single_target_env_blocked_is_reported(self):
+    def test_single_target_env_blocked_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_asan",
@@ -147,11 +147,11 @@ class TestAsan(unittest.TestCase):
             cfg = dataclasses.replace(
                 cfg, asan=dataclasses.replace(
                     cfg.asan, command=[sys.executable, "-c", script]))
-            run_asan(cfg)
+            ASAN_CHECK.run(cfg)
             # 报告里应包含 ASan 运行期被环境阻塞的说明（结构化检查：报告存在）
             self.assertTrue(cfg.asan.report.is_file())
 
-    def test_run_asan_multi_target_env_blocked_is_reported(self):
+    def test_multi_target_env_blocked_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False), \
              mock.patch("cxx_tools.audit.build.Builder.build_asan",
@@ -170,7 +170,7 @@ class TestAsan(unittest.TestCase):
             cfg = dataclasses.replace(
                 cfg, asan=dataclasses.replace(
                     cfg.asan, command=[sys.executable, "-c", script]))
-            result = run_asan(cfg)
+            result = ASAN_CHECK.run(cfg)
             self.assertTrue(cfg.asan.report.is_file())
             self.assertIn("CHECK failed", cfg.asan.report.read_text(
                 encoding="utf-8"))

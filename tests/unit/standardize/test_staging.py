@@ -179,24 +179,21 @@ class TestStaging(unittest.TestCase):
                                     staging.sha256_hex(b"y"), 0o644)
         self.assertEqual(entry["path"], "a.cpp")
 
-    def test_write_meta_records_tidy_apply_and_report_only(self):
-        cfg = dict(self.cfg, tidy_apply=False)
+    def test_write_meta_records_report_only(self):
         mode = os.stat(str(self.source)).st_mode
         entry = staging.save_result(
-            cfg, "a.cpp", b"int  a;\n",
+            self.cfg, "a.cpp", b"int  a;\n",
             staging.sha256_hex(b"int a;\n"), mode)
         report_only = [{"path": "b.cpp", "original_sha256": "orig",
                         "reported_sha256": "reported", "stages": {}}]
-        staging.write_meta(cfg, [entry], [], report_only)
-        meta = staging.read_meta(cfg)
-        self.assertFalse(meta["tidy_apply"])
+        staging.write_meta(self.cfg, [entry], [], report_only)
+        meta = staging.read_meta(self.cfg)
         self.assertEqual(meta["report_only"], report_only)
         self.assertEqual(meta["files"][0]["path"], "a.cpp")
 
-    def test_write_meta_defaults_tidy_apply_true(self):
+    def test_write_meta_defaults_report_only_empty(self):
         staging.write_meta(self.cfg, [])
         meta = staging.read_meta(self.cfg)
-        self.assertTrue(meta["tidy_apply"])
         self.assertEqual(meta["report_only"], [])
 
     def test_apply_stage_ignores_report_only_entries(self):
@@ -209,7 +206,7 @@ class TestStaging(unittest.TestCase):
 
     def test_apply_stage_accepts_old_meta_without_new_fields(self):
         self._stage()
-        # 模拟旧版本写出的 meta.json：没有 tidy_apply/report_only/stages。
+        # 只含必需字段的 meta.json：人工编辑或旧运行都可能留下这种文件。
         path = os.path.join(self.cfg["stage_dir"], "meta.json")
         with open(path, "w", encoding="utf-8") as stream:
             json.dump({

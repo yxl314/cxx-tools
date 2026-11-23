@@ -14,7 +14,7 @@ from pathlib import Path
 
 # 解析器内容护栏：解析器是单仓唯一实现，任何改动都必须同步更新此常量。
 TOML_PARSER_SHA256 = (
-    "b7568e5849d57a794d462c21f7ec890f888b787ba17728a1cea87d2f979bed85")
+    "0793cd08f9076bd97087a6862c674e316886c984014e73ef10d91f415afd24d9")
 TOML_PARSER_PATH = (Path(PROJECT_ROOT) / "src" / "cxx_tools" / "common"
                     / "toml.py")
 

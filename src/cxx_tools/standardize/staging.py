@@ -126,8 +126,6 @@ def write_meta(cfg, entries, failed=None, report_only=None):
 
     ``files`` 里只放可应用（进入暂存区）的文件；``report_only`` 记录只进
     diff/报告、不进入可应用暂存的文件（``tidy_apply = false`` 时可能产生）。
-    ``stages``、``tidy_apply``、``report_only`` 都是新增字段，旧版读取方
-    只访问 ``files``/``failed``，保持兼容。
 
     Args:
         cfg (dict): 完整配置。
@@ -145,7 +143,6 @@ def write_meta(cfg, entries, failed=None, report_only=None):
     data = {
         "version": 1,
         "root": os.path.abspath(cfg["root"]),
-        "tidy_apply": bool(cfg.get("tidy_apply", True)),
         "files": entries,
         "report_only": report_only or [],
         "failed": failed or [],

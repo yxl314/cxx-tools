@@ -11,6 +11,10 @@ import sys
 from . import host
 from .exit_codes import EXIT_INTERRUPTED
 
+# 四个工具的 --jobs 缺省并行度只在公共层定义一次：各工具的配置默认值、
+# CLI 帮助与并行度回退都读它，避免同一个数字在三处各写一份。
+DEFAULT_JOBS = 4
+
 
 def add_version_argument(parser, prog, version):
     """注册 ``--version``。

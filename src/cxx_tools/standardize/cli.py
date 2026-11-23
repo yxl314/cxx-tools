@@ -7,15 +7,16 @@ import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from cxx_tools.common.cli import (add_config_argument, add_jobs_argument,
-                                  add_version_argument, validate_jobs)
+from cxx_tools.common.cli import (DEFAULT_JOBS, add_config_argument,
+                                  add_jobs_argument, add_version_argument,
+                                  run_main, validate_jobs)
 from cxx_tools.common.paths import resolve
 from cxx_tools.common.process import run_script
 
 from . import diff, discover, staging
 from .compile_commands import (prepare_compile_commands,
                                prepare_tidy_compile_commands)
-from .config import DEFAULT_JOBS, load_config, resolve_clang_tidy
+from .config import load_config, resolve_clang_tidy
 from .formatting import validate_style
 from .. import __version__
 from ..common.errors import ConfigError
@@ -80,7 +81,6 @@ def _load(args):
     if args.clang_tidy:
         # 命令行覆盖同时替换候选列表，避免配置里的数组在显式指定单个
         # 命令时仍被当作回退候选。
-        cfg["clang_tidy"] = args.clang_tidy
         cfg["clang_tidy_candidates"] = [args.clang_tidy]
     if args.cmake:
         cfg["cmake"] = args.cmake
@@ -154,7 +154,7 @@ def _configure_tools(cfg):
         # 候选列表在这里统一解析并写入 cfg，后续 tidy_fixit 直接复用，
         # 不再逐文件 shutil.which；全部候选缺失时错误信息列出已试候选。
         cfg["clang_tidy_path"] = resolve_clang_tidy(cfg)
-        candidates = cfg.get("clang_tidy_candidates") or [cfg["clang_tidy"]]
+        candidates = cfg["clang_tidy_candidates"]
         if len(candidates) > 1:
             print("[cxx-standardize] clang-tidy: using {0} (candidates: {1})"
                   .format(cfg["clang_tidy_path"], ", ".join(candidates)))
@@ -458,15 +458,14 @@ def build_parser():
     return parser
 
 
-def main(argv=None):
-    """命令行入口，返回退出码。
+def _run(argv=None):
+    """执行一次命令行调用，返回退出码（不含入口层收口）。
 
     Args:
         argv (list[str] | None): 参数列表；None 表示使用进程参数。
 
     Returns:
-        int: 0 无改动且成功，1 ``--check`` 发现改动，2 配置、工具或
-        用法错误。130 由入口脚本在捕获 Ctrl-C 后返回。
+        int: 0 无改动且成功，1 ``--check`` 发现改动，2 配置、工具或用法错误。
     """
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -503,3 +502,20 @@ def main(argv=None):
         # 配置/工具错误和文件系统错误都以统一前缀收尾，不打印 traceback。
         print("[cxx-standardize] error: {0}".format(exc), file=sys.stderr)
         return 2
+
+
+def main(argv=None):
+    """命令行入口，返回进程退出码。
+
+    Windows stdio 与 Ctrl-C → 130 由 :func:`cxx_tools.common.cli.run_main`
+    统一收口；``python -m cxx_tools.standardize`` 与安装后的
+    ``cxx-standardize`` 都走这个函数。
+
+    Args:
+        argv (list[str] | None): 参数列表；None 表示使用进程参数。
+
+    Returns:
+        int: 0 无改动且成功，1 ``--check`` 发现改动，2 配置、工具或用法错误，
+        130 用户中断。
+    """
+    return run_main(_run, argv, "[cxx-standardize]")

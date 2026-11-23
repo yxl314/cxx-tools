@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import os
 import shlex
-import shutil
 import signal
 import subprocess
 from pathlib import Path
@@ -26,7 +25,6 @@ from . import host
 from .exit_codes import (EXIT_CANNOT_EXECUTE,
                          EXIT_COMMAND_MISSING,
                          EXIT_TIMEOUT)
-
 
 
 @dataclass
@@ -65,18 +63,6 @@ class CommandResult:
             bool: 返回码为 0 时返回 True。
         """
         return self.returncode == 0
-
-
-def which(name: str) -> str | None:
-    """在 PATH 中查找可执行文件。
-
-    Args:
-        name (str): 命令名或绝对路径。
-
-    Returns:
-        str | None: 找到的可执行文件路径；找不到时为 None。
-    """
-    return shutil.which(name)
 
 
 def _normalize_newlines(text: str) -> str:

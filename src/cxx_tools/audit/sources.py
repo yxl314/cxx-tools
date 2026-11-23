@@ -7,8 +7,7 @@ import os
 from pathlib import Path
 from typing import Iterable
 
-from ..common.compile_db import (SOURCE_SUFFIXES,
-                                  TRANSLATION_UNIT_SUFFIXES)
+from ..common.compile_db import SOURCE_SUFFIXES
 
 
 def _is_excluded(path: Path, excluded: set[str],

@@ -31,26 +31,16 @@ FORMATS = {
 WINDOWS_FORMATS = ("tar.gz", "zip")
 
 
-def _validate_deb(config):
-    """按 deb 规则校验项目/包元数据。"""
-    validate_deb_metadata(
-        config.name, config.version,
-        config.get("package", "maintainer", "unknown"),
-        ", ".join(config.get_list("package", "depends")))
-
-
-def _validate_rpm(config):
-    """按 rpm 规则校验项目/包元数据。"""
-    validate_rpm_metadata(
-        config.name, config.version,
-        config.get("package", "license", "Proprietary"))
-
-
 # 格式名 → 元数据校验函数。只在请求该格式时才校验，tar.gz/zip 等不写
 # 包管理元数据的格式不做包名约束。
 _METADATA_VALIDATORS = {
-    "deb": _validate_deb,
-    "rpm": _validate_rpm,
+    "deb": lambda config: validate_deb_metadata(
+        config.name, config.version,
+        config.get("package", "maintainer", "unknown"),
+        ", ".join(config.get_list("package", "depends"))),
+    "rpm": lambda config: validate_rpm_metadata(
+        config.name, config.version,
+        config.get("package", "license", "Proprietary")),
 }
 
 

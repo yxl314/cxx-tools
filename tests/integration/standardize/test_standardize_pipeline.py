@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 
-from cxx_tools.standardize import main
+from cxx_tools.standardize.cli import main
 from tests.support.ci.fakes import FakeTool
 
 

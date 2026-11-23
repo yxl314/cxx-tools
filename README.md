@@ -100,7 +100,7 @@ python3 tests/run.py
 | --- | --- |
 | `src/cxx_tools/common/` | TOML、平台、进程、路径/文件、错误、日志、CLI 骨架 |
 | `src/cxx_tools/{audit,ci,standardize,pkg}/` | 四个工具包 |
-| `tests/` | unit / integration / smoke / probes / quality |
+| `tests/` | unit / integration / smoke / probes / support |
 | `examples/` | 各工具配置样例 |
 | `docs/` | 模块文档 |
 

@@ -88,19 +88,15 @@ class TestCli(unittest.TestCase):
         cfg["build_dir"] = str(self.root / "build")
         return cfg
 
-    def test_package_main_delegates_and_returns_exit_code(self):
-        from cxx_tools import standardize as standardize_tool
+    def test_main_delegates_and_returns_exit_code(self):
         with self.assertRaises(SystemExit) as caught:
-            standardize_tool.main(["--help"])
+            cli.main(["--help"])
         self.assertEqual(caught.exception.code, 0)
 
-    def test_package_main_keyboard_interrupt_returns_130(self):
-        # 只替换入口依赖来模拟 Ctrl-C，不调用任何私有实现。
+    def test_main_keyboard_interrupt_returns_130(self):
         from unittest import mock
-        from cxx_tools import standardize as standardize_tool
-        with mock.patch.object(standardize_tool, "_main",
-                               side_effect=KeyboardInterrupt):
-            self.assertEqual(standardize_tool.main([]), 130)
+        with mock.patch.object(cli, "_run", side_effect=KeyboardInterrupt):
+            self.assertEqual(cli.main([]), 130)
 
     def test_main_negative_jobs_is_usage_error(self):
         with self.assertRaises(SystemExit) as caught:
@@ -337,7 +333,6 @@ class TestCli(unittest.TestCase):
         cfg["paths"] = [str(self.root / "src")]
         cfg["tidy"] = True
         cfg["format"] = False
-        cfg["clang_tidy"] = tidy.config_path
         cfg["clang_tidy_candidates"] = [tidy.config_path]
         cfg["auto_compile_commands"] = False
         cfg["build_dir"] = str(build)

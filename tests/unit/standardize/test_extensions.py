@@ -6,7 +6,6 @@ import sys
 import unittest
 
 
-from cxx_tools.standardize import extensions as extensions_package
 from cxx_tools.standardize.extensions.align_comments import transform as align_comments
 from cxx_tools.standardize.extensions.order_header_sections import (
     transform as order_header_sections)
@@ -14,10 +13,6 @@ from cxx_tools.standardize.extensions.order_header_sections import (
 
 class TestHeaderSteps(unittest.TestCase):
     """两个头文件内部步骤的稳定输出。"""
-
-    def test_header_steps_have_no_builtin_registry(self):
-        # 内部步骤是固定流水线的一部分，不再有可配置的注册表/元数据。
-        self.assertFalse(hasattr(extensions_package, "BUILTIN_EXTENSIONS"))
 
     def test_order_header_sections_groups_access_sections(self):
         source = (

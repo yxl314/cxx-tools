@@ -10,8 +10,9 @@ from unittest import mock
 
 
 from cxx_tools.common.errors import ConfigError
+from cxx_tools.common.preflight import require_tool
 from cxx_tools.audit.toolchain import (make_executable, require_build_tools,
-                                 require_run_env, require_target, require_tool)
+                                 require_run_env, require_target)
 from tests.support.audit.project import (load_config_text, prepare_project,
                                     write_text)
 
@@ -69,7 +70,7 @@ class TestToolchain(unittest.TestCase):
             with mock.patch(
                     "cxx_tools.common.preflight.is_absolute_path",
                     return_value=True), \
-                 mock.patch("cxx_tools.common.preflight.find_tool",
+                 mock.patch("cxx_tools.common.preflight.which",
                             side_effect=AssertionError("不应走 PATH 查找")):
                 require_tool(str(tool), "compiler")
 
@@ -98,7 +99,7 @@ class TestToolchain(unittest.TestCase):
 
     def test_require_build_tools_cmake_missing_raises(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.common.preflight.find_tool", return_value=None):
+                "cxx_tools.common.preflight.which", return_value=None):
             cfg = _config(Path(tmp))
             with self.assertRaises(ConfigError):
                 require_build_tools(cfg)
@@ -114,7 +115,7 @@ class TestToolchain(unittest.TestCase):
 
     def test_require_build_tools_cmake_available_passes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.common.preflight.find_tool", return_value="/fake/cmake"):
+                "cxx_tools.common.preflight.which", return_value="/fake/cmake"):
             cfg = _config(Path(tmp))
             require_build_tools(cfg)
 
@@ -128,7 +129,7 @@ class TestToolchain(unittest.TestCase):
 
     def test_require_run_env_with_available_tools_passes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.common.preflight.find_tool", return_value="/fake/tool"):
+                "cxx_tools.common.preflight.which", return_value="/fake/tool"):
             cfg = _config(Path(tmp))
             require_run_env(cfg, "asan", cfg.asan)
 
@@ -145,7 +146,7 @@ class TestToolchain(unittest.TestCase):
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(
                 root, '[project]\nname = "demo"\nbuild_system = "qmake"\n')
-            with mock.patch("cxx_tools.common.preflight.find_tool",
+            with mock.patch("cxx_tools.common.preflight.which",
                             return_value="/fake/tool"):
                 require_build_tools(cfg, need_make=True)
 
@@ -155,7 +156,7 @@ class TestToolchain(unittest.TestCase):
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(
                 root, '[project]\nname = "demo"\nbuild_system = "qmake"\n')
-            with mock.patch("cxx_tools.common.preflight.find_tool",
+            with mock.patch("cxx_tools.common.preflight.which",
                             return_value="/fake/tool"):
                 require_build_tools(cfg, need_make=False)
 

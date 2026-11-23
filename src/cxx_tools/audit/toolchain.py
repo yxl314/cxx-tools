@@ -12,20 +12,7 @@ from ..common.compile_db import make_tool_name
 from .config.model import Config
 from .config.model import LifecycleConfig
 from ..common.errors import ConfigError
-from ..common.preflight import require_tool as _require_tool
-
-
-def require_tool(name: str, label: str) -> None:
-    """要求工具存在且可执行（探测与候选提示在 common.preflight）。
-
-    Args:
-        name (str): 可执行文件名或绝对路径。
-        label (str): 错误信息里的用途说明。
-
-    Raises:
-        ConfigError: 名称为空，或工具不存在/不可执行。
-    """
-    _require_tool(name, label, error_cls=ConfigError)
+from ..common.preflight import require_tool
 
 
 def make_executable(cfg: Config) -> str:

@@ -58,9 +58,6 @@ class TomlError(Exception):
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _DEC_INT_RE = re.compile(r"^[+-]?[0-9](?:_?[0-9])*$")
-_HEX_INT_RE = re.compile(r"^[+-]?0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*$")
-_OCT_INT_RE = re.compile(r"^[+-]?0[oO][0-7](?:_?[0-7])*$")
-_BIN_INT_RE = re.compile(r"^[+-]?0[bB][01](?:_?[01])*$")
 # TOML 浮点：小数必须有小数点两侧的数字，指数形式可无小数点；另有 inf/nan。
 _FLOAT_RE = re.compile(
     r"^[+-]?(?:[0-9](?:_?[0-9])*\.[0-9](?:_?[0-9])*"

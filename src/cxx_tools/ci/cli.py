@@ -7,12 +7,12 @@ import sys
 import time
 
 from ..common import host
-from ..common.cli import (add_config_argument, add_jobs_argument,
-                          add_mode_arguments, add_version_argument,
-                          validate_jobs, validate_mode)
+from ..common.cli import (DEFAULT_JOBS, add_config_argument,
+                          add_jobs_argument, add_mode_arguments,
+                          add_version_argument, run_main, validate_jobs,
+                          validate_mode)
 from .config import load_config
 from .. import __version__
-from .constants import DEFAULT_JOBS
 from ..common.errors import ConfigError
 from .errors import StageError
 from .hooks import run_post_hook
@@ -67,15 +67,14 @@ def _print_summary(results, elapsed):
         print('[cxx-ci] passed in {0:.2f}s'.format(elapsed))
 
 
-def main(argv=None):
-    """命令行入口，执行完整流水线并返回退出码。
+def _run(argv=None):
+    """执行一次完整流水线并返回退出码（不含入口层收口）。
 
     Args:
         argv (list[str] | None): 可选参数列表；None 表示使用 ``sys.argv[1:]``。
 
     Returns:
-        int: 0 成功，1 构建/测试失败，2 配置或用法错误。130 由入口脚本在
-        捕获 Ctrl-C 后返回。
+        int: 0 成功，1 构建/测试失败，2 配置或用法错误。
     """
     parser = argparse.ArgumentParser(
         prog="cxx-ci",
@@ -172,3 +171,18 @@ def main(argv=None):
     elapsed = time.monotonic() - total_start
     _print_summary(results, elapsed)
     return 1 if failed else 0
+
+
+def main(argv=None):
+    """命令行入口，返回进程退出码。
+
+    Windows stdio 与 Ctrl-C → 130 由 :func:`cxx_tools.common.cli.run_main`
+    统一收口；``python -m cxx_tools.ci`` 与安装后的 ``cxx-ci`` 都走这个函数。
+
+    Args:
+        argv (list[str] | None): 可选参数列表；None 表示使用 ``sys.argv[1:]``。
+
+    Returns:
+        int: 0 成功，1 构建/测试失败，2 配置或用法错误，130 用户中断。
+    """
+    return run_main(_run, argv, "[cxx-ci]")

@@ -31,19 +31,19 @@ class TestRequireTool(unittest.TestCase):
     """存在性判断、错误文案与自定义错误类型。"""
 
     def test_found_bare_name_returns_name(self):
-        with mock.patch("cxx_tools.common.preflight.find_tool",
+        with mock.patch("cxx_tools.common.preflight.which",
                         return_value="/usr/bin/cmake"):
             self.assertEqual("cmake", preflight.require_tool("cmake", "cmake"))
 
     def test_missing_bare_name_raises_config_error(self):
-        with mock.patch("cxx_tools.common.preflight.find_tool",
+        with mock.patch("cxx_tools.common.preflight.which",
                         return_value=None):
             with self.assertRaises(ConfigError) as raised:
                 preflight.require_tool("cmake", "cmake tool")
         self.assertIn("cmake tool not found: cmake", str(raised.exception))
 
     def test_windows_make_missing_adds_candidate_hint(self):
-        with mock.patch("cxx_tools.common.preflight.find_tool",
+        with mock.patch("cxx_tools.common.preflight.which",
                         return_value=None), \
                 mock.patch("cxx_tools.common.preflight.host.is_windows",
                            return_value=True):
@@ -54,7 +54,7 @@ class TestRequireTool(unittest.TestCase):
         self.assertIn("mingw32-make", message)
 
     def test_windows_qmake_missing_mentions_alias(self):
-        with mock.patch("cxx_tools.common.preflight.find_tool",
+        with mock.patch("cxx_tools.common.preflight.which",
                         return_value=None), \
                 mock.patch("cxx_tools.common.preflight.host.is_windows",
                            return_value=True):
@@ -88,7 +88,7 @@ class TestRequireTool(unittest.TestCase):
         class OwnError(Exception):
             """调用方自定义错误类型。"""
 
-        with mock.patch("cxx_tools.common.preflight.find_tool",
+        with mock.patch("cxx_tools.common.preflight.which",
                         return_value=None):
             with self.assertRaises(OwnError):
                 preflight.require_tool("x", "tool", error_cls=OwnError)

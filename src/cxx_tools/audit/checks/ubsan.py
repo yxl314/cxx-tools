@@ -8,9 +8,7 @@ from pathlib import Path
 from ...common import host
 from ..build import Builder
 from .runtime import RuntimeCheck
-from ..config.model import Config
 from ...common.paths import display_path, ensure_dir
-from ...common.process import CommandResult
 from ..types import CheckResult
 from .lifecycle import resolve_command, run_env, run_program
 
@@ -22,20 +20,6 @@ _WINDOWS_REASON = (
     "本工具未在 Windows 上实现/验证 UBSan 构建与运行路径"
     "（MSVC 不支持 UBSan，MinGW/Clang 的 UBSan 运行期也未在本项目中验证）。"
     "请在 Linux 上运行 ubsan 检查，或设 [ubsan].enabled = false")
-
-
-def unavailable_reason(cfg: Config) -> str | None:
-    """返回本平台 UBSan 检查不可用的原因；可用时返回 None。
-
-    Args:
-        cfg (Config): 完整配置对象（当前判定与配置内容无关）。
-
-    Returns:
-        str | None: Windows 上返回跳过原因，POSIX 上返回 None。
-    """
-    if host.is_windows():
-        return _WINDOWS_REASON
-    return None
 
 
 def _ubsan_options(options: dict[str, str]) -> str:
@@ -102,22 +86,7 @@ def _read_run_logs(report: Path) -> str:
     return "\n\n".join(parts) if parts else "（未找到 UBSan 运行日志）"
 
 
-def _run_ubsan_target(cfg: Config, target_name: str, report: Path,
-                      use_hooks: bool
-                      ) -> tuple[CommandResult, Path, str, bool]:
-    """构建并运行单个 UBSan target。"""
-    target = Builder(cfg).build_ubsan(target_name)
-    command = resolve_command(cfg, cfg.ubsan.command, target)
-    command.extend(cfg.ubsan.target_args.get(target_name, []))
-    env = run_env(cfg, cfg.ubsan.env)
-    env["UBSAN_OPTIONS"] = _ubsan_options(cfg.ubsan.options)
-    result = run_program(
-        cfg, cfg.ubsan, command, env, report, use_hooks)
-    details = _read_run_logs(report)
-    return result, target, details, has_ubsan_error(details)
-
-
-class _UbsanCheck(RuntimeCheck):
+class UbsanCheck(RuntimeCheck):
     """UndefinedBehaviorSanitizer 运行型检查。"""
 
     key = "ubsan"
@@ -125,14 +94,34 @@ class _UbsanCheck(RuntimeCheck):
     label = "UBSan"
     empty_section_text = "（未找到 UBSan 运行日志）"
 
-
     def unavailable_reason(self, cfg):
-        """平台策略跳过原因。"""
-        return unavailable_reason(cfg)
+        """返回本平台 UBSan 检查不可用的原因；可用时返回 None。
+
+        Args:
+            cfg (Config): 完整配置对象（当前判定与配置内容无关）。
+
+        Returns:
+            str | None: Windows 上返回跳过原因，POSIX 上返回 None。
+        """
+        if host.is_windows():
+            return _WINDOWS_REASON
+        return None
 
     def run_target(self, cfg, target_name, report, use_hooks):
-        """构建并运行单个 UBSan target。"""
-        return _run_ubsan_target(cfg, target_name, report, use_hooks)
+        """构建并运行单个 UBSan target。
+
+        Returns:
+            tuple: ``(CommandResult, target, details, bad)``。
+        """
+        target = Builder(cfg).build_ubsan(target_name)
+        command = resolve_command(cfg, cfg.ubsan.command, target)
+        command.extend(cfg.ubsan.target_args.get(target_name, []))
+        env = run_env(cfg, cfg.ubsan.env)
+        env["UBSAN_OPTIONS"] = _ubsan_options(cfg.ubsan.options)
+        result = run_program(
+            cfg, cfg.ubsan, command, env, report, use_hooks)
+        details = _read_run_logs(report)
+        return result, target, details, has_ubsan_error(details)
 
     def single_result(self, cfg, report, target, result, details, bad):
         """单 target：把运行日志写成汇总报告。"""
@@ -151,14 +140,5 @@ class _UbsanCheck(RuntimeCheck):
             len(targets), len(failed), ",".join(cfg.ubsan.checks))
 
 
-def run_ubsan(cfg: Config) -> CheckResult:
-    """构建并运行 UBSan 版本，生成 txt 报告。
-
-    Args:
-        cfg (Config): 完整配置对象。
-
-    Returns:
-        CheckResult: 检查结果；构建失败、退出码非 0 或日志含 UBSan 诊断时
-        判红；Windows 上标记为 skipped。
-    """
-    return _UbsanCheck().run(cfg)
+#: 注册表直接引用这个实例：模块层不再保留 ``run_ubsan`` 之类的转发函数。
+UBSAN_CHECK = UbsanCheck()

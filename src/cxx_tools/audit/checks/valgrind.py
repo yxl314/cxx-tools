@@ -5,37 +5,17 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+from shutil import which
 
 from ...common import host
 from ..build import Builder
 from .runtime import RuntimeCheck
 from ..config.model import Config
 from ...common.paths import display_path
-from ...common.process import EXIT_COMMAND_MISSING, CommandResult, which
+from ...common.process import EXIT_COMMAND_MISSING
 from ..report import skipped_result
 from ..types import CheckResult
 from .lifecycle import resolve_command, run_env, run_program
-
-
-def unavailable_reason(cfg: Config) -> str | None:
-    """返回"本平台没有 Valgrind"的跳过原因；可用时返回 None。
-
-    Valgrind 没有原生 Windows 版本，``os.killpg`` 之类的 POSIX 设施在
-    Windows 上也不存在；在 Windows 上启用这一项只能是明确跳过，而不是
-    构建/运行失败。注册表的预检也读这个函数，避免拿"这一项本来就不会跑"
-    的构建环境去拦路（退出 2）。
-
-    Args:
-        cfg (Config): 完整配置对象（当前判定与配置内容无关）。
-
-    Returns:
-        str | None: Windows 上返回跳过原因，POSIX 上返回 None。
-    """
-    if host.is_windows():
-        return ("Windows 上没有原生 Valgrind（Valgrind 仅支持 Linux 与类 Unix 系统），"
-                "本项在 Windows 上不执行；如需运行期内存检查，请在 Linux 上跑 "
-                "valgrind 检查，或设 [valgrind].enabled = false")
-    return None
 
 
 def _valgrind_args(cfg: Config, log_path: Path,
@@ -75,29 +55,7 @@ def has_valgrind_error(details: str) -> bool:
         re.search(r"definitely lost:\s*[1-9]", details))
 
 
-def _run_valgrind_target(cfg: Config, target_name: str, report: Path,
-                         use_hooks: bool
-                         ) -> tuple[CommandResult, Path, str, bool]:
-    """构建并运行单个 Valgrind target。"""
-    target = Builder(cfg).build_debug(target_name)
-    command = resolve_command(cfg, cfg.valgrind.command, target)
-    command.extend(cfg.valgrind.target_args.get(target_name, []))
-    log_path = report.with_suffix(".valgrind.log")
-    if log_path.exists():
-        # 上一次运行的日志不能被当成本次结果；valgrind 没来得及写日志时
-        # （参数错误、启动失败）必须表现为失败，而不是读旧文件放行。
-        log_path.unlink()
-    env = run_env(cfg, cfg.valgrind.env)
-    result = run_program(
-        cfg, cfg.valgrind, _valgrind_args(cfg, log_path, command), env,
-        report, use_hooks)
-    details = (log_path.read_text(encoding="utf-8", errors="replace")
-               if log_path.is_file() else "")
-    bad = (not log_path.is_file()) or has_valgrind_error(details)
-    return result, target, details, bad
-
-
-class _ValgrindCheck(RuntimeCheck):
+class ValgrindCheck(RuntimeCheck):
     """Valgrind 运行型检查。"""
 
     key = "valgrind"
@@ -105,10 +63,26 @@ class _ValgrindCheck(RuntimeCheck):
     label = "Valgrind"
     empty_section_text = "（未找到 Valgrind 日志）"
 
-
     def unavailable_reason(self, cfg):
-        """平台策略跳过原因。"""
-        return unavailable_reason(cfg)
+        """返回"本平台没有 Valgrind"的跳过原因；可用时返回 None。
+
+        Valgrind 没有原生 Windows 版本，``os.killpg`` 之类的 POSIX 设施在
+        Windows 上也不存在；在 Windows 上启用这一项只能是明确跳过，而不是
+        构建/运行失败。注册表的预检也读这个函数，避免拿"这一项本来就不会跑"
+        的构建环境去拦路（退出 2）。
+
+        Args:
+            cfg (Config): 完整配置对象（当前判定与配置内容无关）。
+
+        Returns:
+            str | None: Windows 上返回跳过原因，POSIX 上返回 None。
+        """
+        if host.is_windows():
+            return ("Windows 上没有原生 Valgrind（Valgrind 仅支持 Linux 与类 "
+                    "Unix 系统），本项在 Windows 上不执行；如需运行期内存检查，"
+                    "请在 Linux 上跑 valgrind 检查，或设 "
+                    "[valgrind].enabled = false")
+        return None
 
     def precheck(self, cfg):
         """先判工具再构建：缺 valgrind 时不必白跑一次 Debug 构建。"""
@@ -119,8 +93,27 @@ class _ValgrindCheck(RuntimeCheck):
         return None
 
     def run_target(self, cfg, target_name, report, use_hooks):
-        """构建 Debug 版本并运行单个 Valgrind target。"""
-        return _run_valgrind_target(cfg, target_name, report, use_hooks)
+        """构建 Debug 版本并运行单个 Valgrind target。
+
+        Returns:
+            tuple: ``(CommandResult, target, details, bad)``。
+        """
+        target = Builder(cfg).build_debug(target_name)
+        command = resolve_command(cfg, cfg.valgrind.command, target)
+        command.extend(cfg.valgrind.target_args.get(target_name, []))
+        log_path = report.with_suffix(".valgrind.log")
+        if log_path.exists():
+            # 上一次运行的日志不能被当成本次结果；valgrind 没来得及写日志时
+            # （参数错误、启动失败）必须表现为失败，而不是读旧文件放行。
+            log_path.unlink()
+        env = run_env(cfg, cfg.valgrind.env)
+        result = run_program(
+            cfg, cfg.valgrind, _valgrind_args(cfg, log_path, command), env,
+            report, use_hooks)
+        details = (log_path.read_text(encoding="utf-8", errors="replace")
+                   if log_path.is_file() else "")
+        bad = (not log_path.is_file()) or has_valgrind_error(details)
+        return result, target, details, bad
 
     def single_result(self, cfg, report, target, result, details, bad):
         """单 target：valgrind 未安装时记 skipped，而不是代码问题。"""
@@ -143,13 +136,5 @@ class _ValgrindCheck(RuntimeCheck):
             len(targets), len(failed), cfg.valgrind.tool)
 
 
-def run_valgrind(cfg: Config) -> CheckResult:
-    """构建 Debug 版本并运行 Valgrind，生成 txt 报告。
-
-    Args:
-        cfg (Config): 完整配置对象。
-
-    Returns:
-        CheckResult: 检查结果；缺 valgrind 时标记为 skipped。
-    """
-    return _ValgrindCheck().run(cfg)
+#: 注册表直接引用这个实例：模块层不再保留 ``run_valgrind`` 之类的转发函数。
+VALGRIND_CHECK = ValgrindCheck()

@@ -13,8 +13,8 @@ license = {text = "MIT"}
 
 [project.scripts]
 cxx-audit = "cxx_tools.audit.cli:main"
-cxx-ci = "cxx_tools.ci:main"
-cxx-standardize = "cxx_tools.standardize:main"
+cxx-ci = "cxx_tools.ci.cli:main"
+cxx-standardize = "cxx_tools.standardize.cli:main"
 cxx-pkg = "cxx_tools.pkg.cli:main"
 cxx-tools = "cxx_tools.__main__:main"
 
