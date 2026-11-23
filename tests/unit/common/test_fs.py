@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""``cxx_tools.pkg.support.fs`` 的单元测试：复制、清理与可执行文件识别。"""
+"""``cxx_tools.common.fs`` 的单元测试：复制/删除/可执行文件扫描与符号链接策略。"""
 
 import os
 from pathlib import Path
@@ -7,8 +7,9 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-PROJECT_ROOT = str(Path(__file__).resolve().parents[4])
+PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
 sys.path.insert(0, PROJECT_ROOT)
 
 from tests.support.bootstrap import setup
@@ -16,12 +17,11 @@ from tests.support.bootstrap import setup
 setup()
 
 from tests.support.pkg.fake_host import fake_host
-from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
+from tests.support.pkg.fs import ensure_parent, write_text
 from tests.support.pkg.pe import write_pe
 from tests.support.pkg.platform import posix_only
 
-from cxx_tools.pkg.support import fs
-from cxx_tools.common.toml import load_file
+from cxx_tools.common import fs
 
 
 class TestFs(unittest.TestCase):
@@ -31,22 +31,6 @@ class TestFs(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-fs-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
-    def test_toml_quote_escapes_windows_path(self):
-        """Windows 路径的反斜杠转义成合法的 TOML 基本字符串。"""
-        self.assertEqual('"C:\\\\Users\\\\yxl"',
-                         toml_quote("C:\\Users\\yxl"))
-
-    def test_toml_quote_escapes_quotes_and_control_characters(self):
-        """双引号与控制字符按 TOML 基本字符串规则转义。"""
-        self.assertEqual('"a\\"b\\nc"', toml_quote('a"b\nc'))
-
-    def test_toml_quote_round_trips_windows_path_through_parser(self):
-        """转义后的 Windows 路径能被配置解析器原样还原。"""
-        windows_path = "C:\\Users\\yxl\\AppData\\Local\\Temp\\cxx-pkg"
-        config = write_text(
-            os.path.join(self.tmp, "cxx_tools.pkg.toml"),
-            '[build]\nsource= %s\n' % toml_quote(windows_path))
-        self.assertEqual(windows_path, load_file(config)["build"]["source"])
 
     def test_ensure_dir_creates_nested_directories(self):
         """ensure_dir 递归创建不存在目录。"""
@@ -197,7 +181,7 @@ class TestFs(unittest.TestCase):
         link = os.path.join(source_dir, "lib.so")
         os.symlink("lib.so.1", link)
         destination = os.path.join(destination_dir, "lib.so")
-        with mock.patch("cxx_tools.pkg.support.fs.os.symlink",
+        with mock.patch("cxx_tools.common.fs.os.symlink",
                         side_effect=OSError("denied")):
             fs.copy_file(link, destination)
         self.assertFalse(os.path.islink(destination))

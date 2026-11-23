@@ -9,7 +9,7 @@ import re
 
 from ..types import CheckResult
 from ..config import Config
-from ..paths import display_path, ensure_dir
+from ...common.paths import display_path, ensure_dir
 from ..report import error_result
 from ..rules import COMPAT_RULES
 from ..sources import iter_sources, strip_cpp_literals

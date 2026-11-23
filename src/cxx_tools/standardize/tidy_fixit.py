@@ -6,7 +6,7 @@ import re
 import shutil
 import tempfile
 
-from cxx_tools.common.paths import is_abs_path
+from cxx_tools.common.paths import is_absolute_path
 
 from .compile_commands import tidy_target_arguments
 from .config import resolve_clang_tidy
@@ -256,7 +256,7 @@ def _apply_target_fixes(data, path, fixes, bases):
     selected = []
     for fix in fixes:
         file_path = fix["file_path"]
-        if is_abs_path(file_path):
+        if is_absolute_path(file_path):
             candidates = [file_path]
         else:
             candidates = [os.path.join(base, file_path) for base in bases]

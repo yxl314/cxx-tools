@@ -8,7 +8,7 @@ import shutil
 from ..errors import ConfigError
 from ..layout import package_name
 from ..support.command import log, run
-from ..support.fs import copy_tree, ensure_dir, remove_tree
+from ...common.fs import copy_tree, ensure_dir, remove_tree
 
 # Debian 包名规则：小写字母/数字/+/-/.，至少两个字符，以字母或数字开头。
 _DEB_PACKAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")

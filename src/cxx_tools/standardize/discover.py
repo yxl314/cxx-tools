@@ -4,7 +4,7 @@
 import fnmatch
 import os
 
-from cxx_tools.common.paths import is_abs_path, is_within
+from cxx_tools.common.paths import is_absolute_path, is_within
 
 from ..common import host
 from .errors import StandardizeError
@@ -77,7 +77,7 @@ def _is_excluded(root, path, patterns, fixed_dirs):
             return True
     rel = _relative(root, path)
     for pattern in patterns:
-        if is_abs_path(pattern):
+        if is_absolute_path(pattern):
             absolute = os.path.abspath(pattern)
             if path == absolute or is_within(absolute, path):
                 return True

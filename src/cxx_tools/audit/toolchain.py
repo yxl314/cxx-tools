@@ -14,7 +14,7 @@ from ..common import host
 from .config import Config
 from .config.model import LifecycleConfig
 from .errors import ConfigError
-from .paths import is_absolute_path
+from ..common.paths import is_absolute_path
 from .process import which
 
 

@@ -19,7 +19,7 @@ from ...common import host
 from ..config import Config
 from ..config.model import LifecycleConfig
 from ..errors import BuildError
-from ..paths import ensure_dir
+from ...common.paths import ensure_dir
 from ..process import (EXIT_CANNOT_EXECUTE, EXIT_COMMAND_MISSING,
                        EXIT_TIMEOUT, CommandResult, run_shell_command)
 

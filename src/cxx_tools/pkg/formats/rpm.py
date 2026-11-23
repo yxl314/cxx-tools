@@ -12,7 +12,7 @@ import tarfile
 
 from ..errors import ConfigError, PackError
 from ..support.command import log, run
-from ..support.fs import ensure_dir
+from ...common.fs import ensure_dir
 from .common import add_stage
 
 # rpm 的 Summary 是单行字段：完整 description（可能多行、可能很长）直接写

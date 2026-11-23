@@ -10,7 +10,7 @@ from ...common import host
 from ..build import Builder, target_names
 from ..config import Config
 from ..errors import BuildError
-from ..paths import display_path, ensure_dir
+from ...common.paths import display_path, ensure_dir
 from ..process import EXIT_COMMAND_MISSING, CommandResult, which
 from ..report import error_result, merge_sections, skipped_result
 from ..types import CheckResult

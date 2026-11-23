@@ -698,7 +698,7 @@ class TestCompileCommands(unittest.TestCase):
                   "cd C:\\build\\sub && g++ -c -o b.o b.cpp\n")
         with mock.patch.object(compile_commands.host, "is_windows",
                                return_value=True), \
-                mock.patch.object(compile_commands, "is_abs_path",
+                mock.patch.object(compile_commands, "is_absolute_path",
                                   side_effect=lambda value: ":" in value):
             entries = compile_commands.parse_make_dry_run(
                 output, "C:\\build")

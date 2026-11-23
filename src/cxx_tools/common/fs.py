@@ -1,24 +1,15 @@
 # -*- coding: utf-8 -*-
-"""文件系统工具的内部实现，不属于公开 API。"""
+"""文件系统操作：复制（含符号链接策略）、删除与可执行文件扫描。
+
+四个工具共用；目录创建在 :mod:`cxx_tools.common.paths`，平台差异在
+:mod:`cxx_tools.common.host`。
+"""
 
 import os
 import shutil
 
-from ...common import host
-
-
-def ensure_dir(path):
-    """递归创建目录，已存在时不报错。
-
-    Args:
-        path (str): 待创建的目录；空字符串表示无操作。
-
-    Raises:
-        OSError: 目录无法创建（已存在不算失败）。
-    """
-    if not path:
-        return
-    os.makedirs(path, exist_ok=True)
+from . import host
+from ..common.paths import ensure_dir
 
 
 def copy_file(source, destination):

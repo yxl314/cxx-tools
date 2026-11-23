@@ -7,7 +7,7 @@ import os
 
 from ...common import host
 from ..config import Config
-from ..paths import ensure_dir
+from ...common.paths import ensure_dir
 from ..process import run_command, which
 from ..report import error_result, skipped_result
 from ..sources import iter_sources

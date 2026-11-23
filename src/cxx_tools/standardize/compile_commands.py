@@ -7,7 +7,7 @@ import re
 import shlex
 import shutil
 
-from cxx_tools.common.paths import is_abs_path
+from cxx_tools.common.paths import is_absolute_path
 
 from ..common import host
 from .discover import SOURCE_SUFFIXES
@@ -83,7 +83,7 @@ def _is_pch_include(value, directory):
     """
     if not isinstance(value, str) or not value or value.startswith("-"):
         return False
-    if is_abs_path(value):
+    if is_absolute_path(value):
         path = os.path.normpath(value)
     else:
         path = os.path.normpath(os.path.join(directory, value))
@@ -287,7 +287,7 @@ def _database_entry_directory(entry, compile_dir):
     directory = entry.get("directory") if isinstance(entry, dict) else None
     if not isinstance(directory, str) or not directory:
         directory = compile_dir
-    if not is_abs_path(directory):
+    if not is_absolute_path(directory):
         directory = os.path.abspath(directory)
     return directory
 
@@ -325,7 +325,7 @@ def _resolve_database_path(directory, value):
     Returns:
         str: 规范化后的路径。
     """
-    if is_abs_path(value):
+    if is_absolute_path(value):
         return os.path.normpath(value)
     return os.path.normpath(os.path.join(directory, value))
 
@@ -613,7 +613,7 @@ def parse_make_dry_run(output, directory):
         target = tokens[1]
         if target.startswith("-"):
             return current_directory
-        if is_abs_path(target):
+        if is_absolute_path(target):
             return os.path.normpath(target)
         return os.path.normpath(os.path.join(current_directory, target))
 

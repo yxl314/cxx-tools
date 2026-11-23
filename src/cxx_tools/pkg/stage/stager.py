@@ -7,7 +7,7 @@ import shutil
 from ...common import host
 from ..deps.elf import has_dynamic_section, is_elf
 from ..support.command import log, run, warn
-from ..support.fs import copy_file, find_executables, copy_tree, ensure_dir, remove_tree
+from ...common.fs import copy_file, find_executables, copy_tree, ensure_dir, remove_tree
 from ..errors import ConfigError, PackError
 
 _EXTRA_LABELS = ("files", "dirs")

@@ -12,7 +12,7 @@ from pathlib import Path
 import json
 
 from .types import CheckResult, is_failure, result_label
-from .paths import ensure_dir
+from ..common.paths import ensure_dir
 
 __all__ = [
     "error_result",
