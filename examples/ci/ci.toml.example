@@ -2,7 +2,7 @@
 [test]
 framework = "ctest"
 
-# 可选：流水线结束后的项目脚本。
+# 可选：流水线结束后的项目脚本（路径按项目实际布局填写）。
 # [hooks]
-# post = ["python3", "tools/post_pipeline.py"]
+# post = ["python3", "scripts/post_pipeline.py"]
 # timeout_sec = 300

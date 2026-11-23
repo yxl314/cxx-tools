@@ -7,8 +7,10 @@ C++ / Qt 项目的构建与打包工具：读 `cxx_pkg.toml`，用 CMake 或 qma
 
 | 平台 | 格式 |
 | --- | --- |
-| Linux/POSIX | `tar.gz`、`zip`、`.run`、`.deb`、`.rpm` |
+| Linux/POSIX | `tar.gz`、`zip`、`run`、`deb`、`rpm` |
 | Windows | `tar.gz`、`zip` |
+
+表里的名字就是 `[package].formats` 的取值。
 
 ## 环境要求
 

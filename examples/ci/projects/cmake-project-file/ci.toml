@@ -1,7 +1,7 @@
 name = "cmake-project-file-example"
-project_file = "cmake/CMakeLists.txt"
 build_dir = "build/ci"
 
+# 自定义构建模式：工程放在 cmake/ 子目录，configure/build 由脚本自己完成。
 [build]
 mode = "script"
 script = "scripts/build.sh"

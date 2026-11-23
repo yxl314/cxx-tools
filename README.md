@@ -54,8 +54,9 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
   整数。`"true"`、`"4"`、`4.0` 这类"看起来像"的写法一律报配置错误。
 - 列表只接受 TOML 数组（`["tar.gz", "deb"]`），不接受逗号/分号分隔字符串
   （`"tar.gz,deb"`）；数组元素必须是非空字符串。
-- 唯一例外是值本身可以是"单个命令或命令数组"的字段（`clang_tidy`、
-  `command`、`extends`）：字符串等价于单元素列表，数组表示候选/参数序列。
+- 例外是值本身可以是"单个命令或命令数组"的字段（`clang_tidy`、`command`、
+  `extends`）：字符串写法和数组写法都合法，具体含义见各工具文档（例如
+  `clang_tidy` 数组是按序探测的候选，`command` 数组是 argv）。
   `commands`（ci 测试命令）的单项可以是 shell 字符串或 argv 数组。
 - 三态开关（pkg 的 `[build].install`、`[qt].enabled`）接受 TOML 布尔或
   字符串 `"auto"`，其余字符串（如 `"off"`）报错。
@@ -63,8 +64,9 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
 ### 未知键与空值
 
 - 未知键、未知表一律报 `ConfigError`，不做静默忽略或宽松合并。
-- 可选字符串的空值按"未设置"处理，回退该键默认值；显式空数组表示真正的
-  空列表，不回退默认值；必填字段为空报错。
+- 键缺失时使用该键默认值；显式空数组表示真正的空列表，不回退默认值。
+- 显式空字符串按字段语义处理：pkg 的可选字符串把它当作"未设置"回退默认
+  值，其他工具的必填/路径字段为空会报配置错误。
 
 ### 路径解析
 
@@ -82,7 +84,8 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
   `配置位置.键 说明`（例如 `config.tidy.jobs must be >= 1`）。
 - 各工具 CLI 捕获配置错误后按既有前缀写到 stderr（`[cxx-audit] config
   error:`、`[cxx-ci] error:`、`[cxx-standardize] error:`、`[cxx-pkg]
-  error:`）并返回 2；运行期失败返回 1，用户中断返回 130。
+  ERROR:`）并返回 2；用户中断返回 130。检查/阶段/打包失败等其余退出码见
+  各工具文档。
 
 ## 测试
 
@@ -98,7 +101,7 @@ python3 tests/run.py
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/cxx_tools/common/` | TOML、平台、进程、路径/文件、错误、日志、CLI 骨架 |
+| `src/cxx_tools/common/` | TOML、配置读取、平台、进程、路径/文件、编译数据库、工具预检、错误、日志、CLI 骨架 |
 | `src/cxx_tools/{audit,ci,standardize,pkg}/` | 四个工具包 |
 | `tests/` | unit / integration / smoke / probes / support |
 | `examples/` | 各工具配置样例 |

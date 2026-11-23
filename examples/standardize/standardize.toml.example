@@ -5,7 +5,8 @@ exclude = ["third_party", "generated/**"]
 
 # format 开启时自动在 clang-format 之后执行头文件内部步骤
 # （order_header_sections -> align_comments），只处理 .h/.hpp，不可配置。
-# 可选：外部命令扩展；check/apply 为 argv 数组，不经过 shell，cwd 为项目根。
+# 可选：外部命令扩展；check/apply 为 argv 数组，不经过 shell，cwd 为项目根
+# （check 有暂存结果时在临时项目视图中执行）。
 # extensions = [
-#   { name = "project-extra", check = ["python3", "tools/check.py", "--check"], apply = ["python3", "tools/check.py", "--apply"] },
+#   { name = "project-extra", check = ["python3", "scripts/format_extra.py", "--check"], apply = ["python3", "scripts/format_extra.py", "--apply"] },
 # ]

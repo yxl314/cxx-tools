@@ -216,14 +216,14 @@ windeployqt 查找顺序：
 - Windows 上 `extra_plugins` 不生效，插件布局由 windeployqt 决定；`plugins`
   可用于指定补充平台插件时的 Qt 插件根目录。
 
-`qt.conf`（写在可执行文件所在目录）：
+`qt.conf`（写在可执行文件所在目录；Qt 的 INI 格式，不是 TOML）：
 
-```toml
+```ini
 [Paths]
-Prefix= "."
-Plugins= "plugins"
-Libraries= "lib"
-Translations= "translations"
+Prefix=.
+Plugins=plugins
+Libraries=lib
+Translations=translations
 ```
 
 `Prefix` 相对 `qt.conf` 所在目录计算：默认布局下是 `.`，可执行文件位于

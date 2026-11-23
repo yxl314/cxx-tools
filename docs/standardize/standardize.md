@@ -73,14 +73,15 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 `clang_tidy` 字符串表示单个命令；数组表示按序用 `shutil.which` 探测 PATH，第一
 个存在的生效，全部不存在时报错并列出已试候选。配置 `clang_format_config` 时
 clang-format 使用 `-style=file:<path>`；配置 `clang_tidy_config` 时 clang-tidy
-使用 `--config-file=<path>`。未显式配置时从项目根/源文件就近查找
-`.clang-format`/`.clang-tidy`，缺失时对应步骤告警并关闭。
+使用 `--config-file=<path>`。未显式配置时按项目根是否存在
+`.clang-format`/`.clang-tidy` 决定启用，缺失时对应步骤告警并关闭（clang-format
+启用后仍由 `--assume-filename` 就近查找配置）。
 
 ### extends 配置继承
 
 ```toml
 [standardize]
-extends = "tools/standardize-base.toml"
+extends = "config/standardize-base.toml"   # 示例路径，按项目实际布局填写
 jobs = 8
 ```
 
@@ -94,6 +95,7 @@ jobs = 8
 ```text
 clang-tidy -> clang-format -> order_header_sections -> clang-format 归一化
            -> align_comments -> 外部命令扩展
+（--apply 时外部 apply 命令之后再补一次头文件内部步骤，保证重排/对齐最后生效）
 ```
 
 - clang-format 从 stdin 读取，`--assume-filename` 定位配置；最多 3 轮收敛。
@@ -110,9 +112,11 @@ clang-tidy -> clang-format -> order_header_sections -> clang-format 归一化
   - 执行统计打印为 `header step <name>: ...`，阶段归因记录在
     `stages.header_steps`。
 - 外部命令扩展项：`{ name, check, apply, timeout_sec = 300 }`；`check`/`apply`
-  为非空 argv 数组，不经过 shell，cwd 为项目根。`check` 不得修改文件；`apply`
-  在应用内部步骤结果后执行；`check` 退出码 1 表示有差异（`--check` 下计失败），
-  其他非 0 视为执行错误。
+  为非空 argv 数组，不经过 shell。`check` 不修改真实文件：存在暂存结果时会
+  复制一份项目、把内部步骤后的内容覆盖进去，在该临时视图里执行（所以看到的是
+  本次排版/对齐后的文件），临时视图随运行结束丢弃。`apply` 在应用内部步骤
+  结果后执行；`check` 退出码 1 表示有差异（`--check` 下计失败），其他非 0
+  视为执行错误。
 - 外部命令扩展的 `apply` 可能再次改动头文件；执行后会对本次处理的头文件重新
   应用 `order_header_sections -> clang-format -> align_comments`，保证布局重排与
   注释对齐始终是最后生效的改动。

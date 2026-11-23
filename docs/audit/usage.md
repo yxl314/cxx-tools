@@ -77,7 +77,8 @@ configure_args = []           # 自动生成编译数据库时追加给 cmake/qm
 ```
 
 `build_system` 缺省：`CMakeLists.txt` → cmake，`*.pro` → qmake，两者同时存在取
-CMake。`target` 是运行期检查的产物名，可被各检查的 `targets` 覆盖。
+CMake。`sources` 缺省 `["src"]`，该目录不存在时退回项目根。
+`target` 是运行期检查的产物名，可被各检查的 `targets` 覆盖。
 `configure_args` 只用于自动生成 `compile_commands.json`，不参与
 asan/ubsan/valgrind 构建，且不允许覆盖 `CMAKE_EXPORT_COMPILE_COMMANDS`。
 
@@ -85,7 +86,7 @@ asan/ubsan/valgrind 构建，且不允许覆盖 `CMAKE_EXPORT_COMPILE_COMMANDS`�
 
 ```toml
 [run]
-command = []                  # 空则运行构建产物
+command = []                  # 空则运行构建产物；可写字符串（单命令）或数组（argv）
 args = []
 env = {}
 timeout_sec = 60
@@ -176,8 +177,8 @@ common_bugs = true
   "CONFIG-=precompile_header"]`。
 - **健全性校验**：`file` 存在、`-I`/`-isystem` 目录存在、无 latin-1 乱码特征。
   显式数据库失败退出 2；自动生成路径下失败则回退内置解析器。
-- **新鲜度**：与 `.pro`/`.pri`、`CMakeLists.txt`/`*.cmake` 及源码清单的 mtime
-  比较。同步的数据库直接复用，过期时：`warn` 告警（自动路径重新生成）、
+- **新鲜度**：与 `.pro`/`.pri`/`.prf`、`CMakeLists.txt`/`*.cmake` 及源码清单的
+  mtime 比较。同步的数据库直接复用，过期时：`warn` 告警（自动路径重新生成）、
   `regenerate` 自动路径总是重新生成、`ignore` 不检查新鲜度（健全性仍校验）。
 - **非 ASCII 路径**：compiledb 等外部工具可能写出乱码路径，优先使用内置解析器
   自动生成，或删除 `tidy.compile_commands` 后重新生成。
@@ -279,4 +280,5 @@ report = "reports/valgrind.txt"
 具体路径。`all` 额外生成 `summary.txt` 与 `summary.json`。
 
 `summary.json` 顶层字段：`ok`、`skipped_all`、`checks[]`（`name`、`report`、
-`ok`、`summary`、`details`、`skipped`、`skip_reason`）。文本字段为中文。
+`ok`、`summary`、`details`、`skipped`、`skip_reason`）；全部检查被跳过时另有
+`reason`。文本字段为中文。

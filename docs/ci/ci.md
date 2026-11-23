@@ -138,7 +138,7 @@ warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`f
 | configure（CMake） | `cmake <project_file 所在目录> [configure_args]`，cwd 为 build_dir |
 | configure（qmake） | `qmake <project_file> [configure_args]`，cwd 为 build_dir |
 | build（CMake） | `cmake --build . --parallel N [-- build_args]`，cwd 为 build_dir |
-| build（qmake） | `make [-jN] [build_args]`，cwd 为 build_dir |
+| build（qmake） | `make [build_args] [-jN]`，cwd 为 build_dir；`-jN` 只对 make 系工具（make/gmake/mingw32-make/jom）追加 |
 | test（ctest） | `ctest --output-on-failure --parallel N [args]` |
 | test（gtest/qtest） | 逐个执行展开后的测试程序并追加 `args` |
 | test（custom） | 按 `commands` 逐个执行 |

@@ -1,7 +1,8 @@
 # standardize 高级参考模板：列出全部可选字段；普通项目不需要这些。
 [standardize]
 # 可选：继承基础配置（相对本文件目录解析；子覆盖父，数组/extensions 整体覆盖）。
-# extends = "tools/standardize-base.toml"
+# 下面是示例路径，按项目实际布局填写。
+# extends = "config/standardize-base.toml"
 paths = ["src", "include"]
 exclude = ["third_party", "generated/**"]
 jobs = 4
@@ -13,8 +14,8 @@ clang_format = "clang-format"
 clang_tidy = "clang-tidy"
 # clang_tidy = ["clang-tidy-17", "clang-tidy"]
 # 配置集中放在工具目录时显式指定（相对项目根解析，配置了就必须存在）。
-# clang_format_config = "tools/clang-format.yaml"
-# clang_tidy_config = "tools/clang-tidy.yaml"
+# clang_format_config = "config/clang-format.yaml"
+# clang_tidy_config = "config/clang-tidy.yaml"
 cmake = "cmake"
 qmake = "qmake"
 # 自动生成 compile DB 时追加的参数；qmake_args 插在工程文件前面。
@@ -35,8 +36,8 @@ format = true
 # （order_header_sections -> clang-format 归一化 -> align_comments）；它们只
 # 处理 .h/.hpp、不可配置，--no-format（或 format = false）时整体跳过。
 # 可选：外部命令扩展列表；按声明顺序执行，check/apply 为 argv 数组，不经过
-# shell，cwd 为项目根，timeout_sec 默认 300。行内表必须写在同一行（严格
-# TOML），不要跨行拆开。
+# shell，cwd 为项目根（check 有暂存结果时在临时项目视图中执行），timeout_sec
+# 默认 300。行内表必须写在同一行（严格 TOML），不要跨行拆开。
 extensions = [
-  # { name = "project-extra", check = ["python3", "tools/format_extra.py", "--check"], apply = ["python3", "tools/format_extra.py", "--apply"], timeout_sec = 300 },
+  # { name = "project-extra", check = ["python3", "scripts/format_extra.py", "--check"], apply = ["python3", "scripts/format_extra.py", "--apply"], timeout_sec = 300 },
 ]
