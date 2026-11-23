@@ -27,15 +27,6 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 
 ## 配置
 
-### 公共配置
-
-与 `ci.toml` 同目录的 `cxx_tools.toml` 可为以下键提供默认值（`ci.toml` 显式
-配置优先，公共值只补缺省）：`build_dir`、`[tools].cmake/qmake/make`、
-`configure_args`（cmake 项目取公共 `cmake_args`，qmake 项目取公共
-`qmake_args`）、`build_args`（来自公共 `make_args`）。公共配置是平铺、无分节
-的文件，数组整体替换；注意 ci 的 `build_args` 不允许 `-jN`，并行度仍由
-`--jobs` 决定。不存在公共配置时行为不变，规则详见[仓库根 README](../../README.md#公共配置-cxx_toolstoml)。
-
 ### 顶层
 
 | 字段 | 默认值 | 说明 |

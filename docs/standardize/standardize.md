@@ -43,12 +43,6 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 需要时自动准备 `compile_commands.json`。只允许 `[standardize]` 顶层表，未知键
 报错。全部字段可选：
 
-与 `standardize.toml` 同目录的 `cxx_tools.toml` 可为 `build_dir`、`jobs`、
-`cmake`、`qmake`、`make`、`clang_tidy`、`cmake_args`、`qmake_args` 提供默认
-值：`standardize.toml` 显式键优先，公共值只补缺省，数组整体替换。公共配置是
-平铺、无分节的文件，规则详见[仓库根 README](../../README.md#公共配置-cxx_toolstoml)；
-不存在时行为不变。
-
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
 | `paths` | `["."]` | 处理路径，相对项目根 |

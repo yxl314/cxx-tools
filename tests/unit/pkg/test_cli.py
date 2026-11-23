@@ -96,16 +96,6 @@ class TestCli(unittest.TestCase):
         self.assertEqual(2, status)
         self.assertNotEqual("", err)
 
-    def test_invalid_common_config_returns_two_with_prefix(self):
-        """同目录公共配置非法时按配置错误退出 2，错误带工具前缀。"""
-        write_text(os.path.join(self.tmp, "cxx_tools.toml"),
-                   'unknown_key = 1\n')
-        status, _out, err = self._main(
-            ["--config", self.config, "--check-config"])
-        self.assertEqual(2, status)
-        self.assertIn("[cxx-pkg] ERROR:", err)
-        self.assertIn("unknown_key", err)
-
     def test_dry_run_returns_zero_without_dist(self):
         """--dry-run 打印计划后返回 0，不创建 dist。"""
         status, out, _err = self._main(

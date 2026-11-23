@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import fields
 from pathlib import Path
 
-from ...common.config import CommonConfig, Reader, load_common_config, load_toml
+from ...common.config import Reader, load_toml
 from ...common.errors import ConfigError
 from ..rules import (ASAN_CHECKS, COMPAT_RULES, DB_STALE_POLICIES,
                      TIDY_GROUPS, UBSAN_CHECKS, VALGRIND_CHECKS)
@@ -145,18 +145,12 @@ def _project_file(table: Reader, root: Path, build_system: str,
     return default
 
 
-def _project_config(root: Reader, base: Path,
-                    common: CommonConfig) -> ProjectConfig:
+def _project_config(root: Reader, base: Path) -> ProjectConfig:
     """解析 ``[project]`` 段。
-
-    ``build_dir``、``qmake`` 在工具配置缺省时取公共配置的同名键；
-    ``configure_args`` 按构建系统取公共 ``cmake_args``（cmake）或
-    ``qmake_args``（qmake）。
 
     Args:
         root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
-        common (CommonConfig): 同目录公共配置。
 
     Returns:
         ProjectConfig: 项目配置。
@@ -182,12 +176,8 @@ def _project_config(root: Reader, base: Path,
         # 源码直接放在根目录的老项目），避免默认配置直接报路径不存在。
         sources = (list(defaults.sources) if (
             project_root / defaults.sources[0]).is_dir() else ["."])
-    # 公共配置的 cmake_args/qmake_args 按构建系统二选一补缺省。
-    common_configure_key = (
-        "qmake_args" if build_system == "qmake" else "cmake_args")
     configure_args = table.string_list(
-        "configure_args", common.string_list(
-            common_configure_key, defaults.configure_args))
+        "configure_args", defaults.configure_args)
     for item in configure_args:
         if "cmake_export_compile_commands" in item.lower():
             # 编译数据库由工具自己在 configure 时导出；允许覆盖会让
@@ -204,11 +194,9 @@ def _project_config(root: Reader, base: Path,
         project_file=_project_file(
             table, project_root, build_system, defaults.project_file),
         build_dir=_path(base, table.string(
-            "build_dir", common.get("build_dir", str(defaults.build_dir)),
-            empty=False)),
+            "build_dir", str(defaults.build_dir), empty=False)),
         target=table.string("target", defaults.target),
-        qmake=table.string(
-            "qmake", common.get("qmake", defaults.qmake), empty=False),
+        qmake=table.string("qmake", defaults.qmake, empty=False),
         configure_args=configure_args,
     )
 
@@ -277,17 +265,13 @@ def _tidy_groups(table: Reader, defaults: TidyConfig) -> dict[str, bool]:
     return groups
 
 
-def _tidy_config(root: Reader, base: Path, report_dir: Path,
-                 common: CommonConfig) -> TidyConfig:
+def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
     """解析 ``[tidy]`` 段。
-
-    ``clang_tidy`` 与 ``jobs`` 在工具配置缺省时取公共配置的同名键。
 
     Args:
         root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
         report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
-        common (CommonConfig): 同目录公共配置。
 
     Returns:
         TidyConfig: clang-tidy 配置。
@@ -322,13 +306,11 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path,
         enabled=enabled,
         # 字符串=单个命令；数组=按序探测的候选列表（与 cxx_tools.ci 同名字段一致）。
         clang_tidy=table.string_or_list(
-            "clang_tidy", common.string_or_list(
-                "clang_tidy", defaults.clang_tidy), allow_empty=False),
+            "clang_tidy", defaults.clang_tidy, allow_empty=False),
         compile_commands=(
             _path(base, compile_commands) if compile_commands else None),
         extra_args=extra_args,
-        jobs=table.integer(
-            "jobs", common.get("jobs", defaults.jobs), minimum=1),
+        jobs=table.integer("jobs", defaults.jobs, minimum=1),
         report=_report_path(base, table, report_dir, defaults.report.name),
         fail_on_warnings=table.boolean(
             "fail_on_warnings", defaults.fail_on_warnings),
@@ -565,14 +547,11 @@ def _run_config(root: Reader) -> RunConfig:
     )
 
 
-def _tools_config(root: Reader, common: CommonConfig) -> ToolsConfig:
+def _tools_config(root: Reader) -> ToolsConfig:
     """解析 ``[tools]`` 段。
-
-    ``make`` 在工具配置缺省时取公共配置的 ``make``。
 
     Args:
         root (Reader): 根配置表。
-        common (CommonConfig): 同目录公共配置。
 
     Returns:
         ToolsConfig: 外部工具覆盖配置。
@@ -584,8 +563,7 @@ def _tools_config(root: Reader, common: CommonConfig) -> ToolsConfig:
     table.check_keys(_TOOLS_KEYS)
     defaults = ToolsConfig()
     return ToolsConfig(
-        make=table.string(
-            "make", common.get("make", defaults.make), empty=False))
+        make=table.string("make", defaults.make, empty=False))
 
 
 def _reports_config(root: Reader, base: Path) -> ReportConfig:
@@ -660,13 +638,11 @@ def load_config(path: str | Path) -> Config:
     cfg_path = Path(path).expanduser().resolve()
     raw = load_toml(cfg_path)
     base = cfg_path.parent
-    # 同目录 cxx_tools.toml 为缺失键提供默认值；文件不存在时是空设置。
-    common = load_common_config(cfg_path)
 
     root = Reader(raw, "config")
     root.check_keys(_TOP_KEYS)
     reports = _reports_config(root, base)
-    project = _project_config(root, base, common)
+    project = _project_config(root, base)
     asan = _asan_config(root, base, reports.dir)
     ubsan = _ubsan_config(root, base, reports.dir)
     valgrind = _valgrind_config(root, base, reports.dir)
@@ -675,12 +651,12 @@ def load_config(path: str | Path) -> Config:
         path=cfg_path,
         project=project,
         compat=_compat_config(root, base, reports.dir),
-        tidy=_tidy_config(root, base, reports.dir, common),
+        tidy=_tidy_config(root, base, reports.dir),
         asan=asan,
         ubsan=ubsan,
         valgrind=valgrind,
         cpd=_cpd_config(root, base, reports.dir),
         run=_run_config(root),
-        tools=_tools_config(root, common),
+        tools=_tools_config(root),
         reports=reports,
     )

@@ -79,42 +79,6 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
 
 同一个工具内保持同一种写法，不引入第二套隐式基准。
 
-### 公共配置 `cxx_tools.toml`
-
-四个工具可以共用一个**平铺、无分节**的公共配置文件 `cxx_tools.toml`：它放在
-某个工具配置文件所在目录时被自动加载，作为该工具配置缺失键的默认值。这样
-多个工具配置里重复的公共键值（构建目录、cmake/qmake/make、参数数组、并行度
-等）只需写一份。
-
-- 查找规则：只按**工具配置文件所在目录**查找 `cxx_tools.toml`；不存在时
-  不加载，工具行为与没有这个机制时完全一致。不同目录的工具配置互不影响。
-- 公共配置只放"至少两个工具用得到"的键；全部可选，不允许分节/嵌套：
-
-| 键 | 类型 | 映射到的工具字段 |
-| --- | --- | --- |
-| `build_dir` | 字符串 | ci `build_dir`；standardize `build_dir`；audit `[project].build_dir`；pkg `[build].build_dir` |
-| `cmake` | 字符串 | ci `[tools].cmake`；standardize `cmake`；pkg `[build].cmake` |
-| `qmake` | 字符串 | ci `[tools].qmake`；standardize `qmake`；audit `[project].qmake`；pkg `[build].qmake` |
-| `make` | 字符串 | ci `[tools].make`；standardize `make`；audit `[tools].make`；pkg `[build].make` |
-| `cmake_args` | 字符串数组 | ci `configure_args`（cmake 项目）；standardize `cmake_args`；audit `[project].configure_args`（cmake 项目）；pkg `[build].cmake_args` |
-| `qmake_args` | 字符串数组 | ci `configure_args`（qmake 项目）；standardize `qmake_args`；audit `[project].configure_args`（qmake 项目） |
-| `make_args` | 字符串数组 | ci `build_args`；pkg `[build].make_args` |
-| `jobs` | 正整数 | standardize `jobs`；audit `[tidy].jobs` |
-| `clang_tidy` | 字符串或字符串数组 | standardize `clang_tidy`；audit `[tidy].clang_tidy` |
-
-- 类型按 TOML 原生类型严格校验；未知键、错误类型、空列表元素、空字符串、
-  `jobs < 1` 一律报 `ConfigError`，错误信息包含公共配置文件路径与键名。
-  `clang_tidy` 与工具配置一样：字符串=单个候选，数组=按序探测的候选列表。
-- 路径类公共值仍按**接收它的工具的字段语义**解析（例如 audit/pkg 相对配置
-  文件目录，ci/standardize 相对项目根），公共配置不引入新的基准。
-- 优先级：**工具配置显式键 > 公共配置 > 内置默认值**。合并是逐键补缺省，
-  不是覆盖整份配置；数组整体替换、不拼接（显式空数组表示真正的空列表，
-  不回退公共值）。
-- `cmake_args`/`qmake_args`/`make_args` 在 pkg 里是"参数文本"字段，公共配置
-  的数组会渲染成等价的引号文本后写入。
-- 已知的跨工具差异：ci 的 `build_args` 不允许 `-jN`（并行度只能来自
-  `--jobs`），因此若公共 `make_args` 也要被 ci 复用，不要写 `-jN`。
-
 ### 错误与退出码
 
 - 配置错误统一抛 `cxx_tools.common.errors.ConfigError`，信息形如

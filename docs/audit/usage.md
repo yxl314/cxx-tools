@@ -47,15 +47,6 @@ cxx-audit --version
 
 构建目录必须位于项目根内且不能等于项目根。
 
-## 公共配置
-
-与 `audit.toml` 同目录的 `cxx_tools.toml` 可为以下键提供默认值（`audit.toml`
-显式配置优先，公共值只补缺省）：`[project].build_dir`、`[project].qmake`、
-`[project].configure_args`（cmake 项目来自公共 `cmake_args`，qmake 项目来自
-公共 `qmake_args`）、`[tools].make`、`[tidy].clang_tidy`、`[tidy].jobs`。
-公共配置是平铺、无分节的文件，数组整体替换、不拼接；规则与键表见
-[仓库根 README](../../README.md#公共配置-cxx_toolstoml)。
-
 ## 配置段
 
 | 段 | 作用 |

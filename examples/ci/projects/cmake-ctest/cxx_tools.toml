@@ -1,4 +1,0 @@
-# 公共配置示例：本目录的 ci.toml 已删掉 build_dir 与 configure_args，
-# 由这份同目录的 cxx_tools.toml 提供。工具配置显式写出的键仍然优先。
-build_dir = "build/ci"
-cmake_args = ["-DCMAKE_BUILD_TYPE=Debug"]

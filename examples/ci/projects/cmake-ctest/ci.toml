@@ -1,7 +1,8 @@
-# build_dir 与 configure_args 来自同目录 cxx_tools.toml（公共配置示例）。
 name = "cmake-ctest-example"
 build_system = "cmake"
 source_dir = "."
+build_dir = "build/ci"
+configure_args = ["-DCMAKE_BUILD_TYPE=Debug"]
 
 [test]
 framework = "ctest"

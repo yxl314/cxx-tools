@@ -10,10 +10,7 @@
   这类字符串当合法值；
 - 未知配置段/键一律报 ``ConfigError``；
 - 两个三态键（``[build].install``、``[qt].enabled``）接受 TOML 布尔或
-  字符串 ``"auto"``，通过 :meth:`Config.get_choice` 读取；
-- 同目录的公共配置 ``cxx_tools.toml`` 会补齐 ``[build]`` 段未显式配置的
-  ``build_dir``/``cmake``/``qmake``/``make``/``cmake_args``/``make_args``；
-  工具配置显式键优先，公共配置不存在时行为不变。
+  字符串 ``"auto"``，通过 :meth:`Config.get_choice` 读取。
 
 加载后仍是惰性字符串视图：调用方按需用 ``get``/``get_bool``/``get_list``/
 ``get_choice``/``path_value`` 取值。显式空字符串按"未设置"处理（回退默认），
@@ -21,10 +18,8 @@
 """
 
 import os
-import shlex
 
-from ...common import host
-from ...common.config import Reader, load_common_config, load_toml
+from ...common.config import Reader, load_toml
 from ...common.errors import ConfigError
 
 __all__ = ["Config"]
@@ -166,59 +161,6 @@ def _spec(section, key):
     return _SCHEMA.get(section, {}).get(key)
 
 
-#: 公共配置键 → ``[build]`` 段对应键。只在该键没有被工具配置显式写出时
-#: 生效；``cmake_args``/``make_args`` 在公共配置里是数组，写入时渲染成本
-#: 工具"参数文本"的口径，保证下游 split_args 还原出同样的参数。
-_COMMON_BUILD_FALLBACK = {
-    "build_dir": "build_dir",
-    "cmake": "cmake",
-    "qmake": "qmake",
-    "make": "make",
-    "cmake_args": "cmake_args",
-    "make_args": "make_args",
-}
-
-
-def _quote_windows_arg(value):
-    """按 Windows 命令行规则给单个参数加引号。
-
-    与 :func:`cxx_tools.common.process._split_windows_args` 配套：含空白或
-    双引号的 token 用双引号包裹，内部双引号转义；末尾反斜杠成对翻倍，避免
-    收尾引号被当成转义。
-
-    Args:
-        value (str): 参数 token。
-
-    Returns:
-        str: 可被 ``split_args`` 还原的参数文本片段。
-    """
-    if value and not any(char.isspace() for char in value) and '"' not in value:
-        return value
-    escaped = value.replace('"', '\\"')
-    trailing = len(escaped) - len(escaped.rstrip("\\"))
-    if trailing:
-        escaped = escaped[:-trailing] + "\\" * (trailing * 2)
-    return '"{0}"'.format(escaped)
-
-
-def _args_text(values):
-    """把公共配置的参数数组渲染成 ``[build]`` 的参数文本。
-
-    cxx-pkg 的参数键是"按平台引号规则拆分的文本"，公共配置统一是数组；
-    这里做序列化，使下游 ``split_args`` 得到的参数与公共配置一致。POSIX 上
-    用 shell 引号规则（可无损还原），Windows 上用双引号包裹含空白的 token。
-
-    Args:
-        values (list[str]): 公共配置里已校验的参数数组。
-
-    Returns:
-        str: 参数文本。
-    """
-    if host.is_windows():
-        return " ".join(_quote_windows_arg(value) for value in values)
-    return " ".join(shlex.quote(value) for value in values)
-
-
 class Config(object):
     """单个 ``cxx_pkg.toml`` 文件的只读视图。
 
@@ -231,38 +173,17 @@ class Config(object):
     def __init__(self, path):
         """加载并解析配置文件。
 
-        同目录若存在 ``cxx_tools.toml``，其 ``build_dir``/``cmake``/``qmake``/
-        ``make``/``cmake_args``/``make_args`` 会补齐 ``[build]`` 段未显式
-        配置的键；公共配置不存在时行为与没有这套机制时一致。
-
         Args:
             path (str): 配置文件路径。
 
         Raises:
             ConfigError: 配置文件不存在、读不出来、TOML 语法有误、存在
-                未知段/键，或已知键的类型与 TOML 原生类型不符；同目录公共
-                配置非法时同样报配置错误。
+                未知段/键，或已知键的类型与 TOML 原生类型不符。
         """
         self._path = os.path.abspath(path)
         self.base_dir = os.path.dirname(self._path)
         raw = load_toml(self._path)
-        self._data, self._explicit = self._parse(raw)
-        self._common = load_common_config(self._path)
-        self._apply_common_defaults()
-
-    def _apply_common_defaults(self):
-        """用公共配置补齐 ``[build]`` 段未显式配置的键。
-
-        显式配置（包括显式空值）优先，公共配置只补缺省。
-        """
-        for key, common_key in _COMMON_BUILD_FALLBACK.items():
-            if (("build", key) in self._explicit
-                    or not self._common.has(common_key)):
-                continue
-            value = self._common.get(common_key)
-            if common_key in ("cmake_args", "make_args"):
-                value = _args_text(value)
-            self._data["build"][key] = value
+        self._data = self._parse(raw)
 
     def _parse(self, raw):
         """按 schema 严格校验并保存原生值。
@@ -271,8 +192,7 @@ class Config(object):
             raw (dict): TOML 解析结果。
 
         Returns:
-            tuple[dict, set]: 段名到字段原生值的映射，以及显式写出的
-                ``(段名, 键名)`` 集合（公共配置默认值只在缺失时补位）。
+            dict[str, dict]: 段名到字段原生值的映射。
 
         Raises:
             ConfigError: 未知段/键或字段类型不符。
@@ -280,16 +200,13 @@ class Config(object):
         root = Reader(raw, "config")
         root.check_keys(_SCHEMA)
         data = {}
-        explicit = set()
         for section, kinds in _SCHEMA.items():
             table = root.table(section)
             table.check_keys(kinds)
             data[section] = {}
             for key, (kind, default) in kinds.items():
                 data[section][key] = _read_field(table, key, kind, default)
-                if table.has(key):
-                    explicit.add((section, key))
-        return data, explicit
+        return data
 
     @property
     def path(self):

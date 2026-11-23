@@ -6,7 +6,7 @@ import os
 from cxx_tools.common.paths import is_within, resolve
 
 from .constants import BUILD_SYSTEMS, TOP_KEYS
-from ..common.config import Reader, load_common_config, load_toml, reject_jobs_args
+from ..common.config import Reader, load_toml, reject_jobs_args
 from ..common.errors import ConfigError
 from .hooks import parse_hooks
 from .paths import resolve_clean_targets
@@ -29,9 +29,6 @@ def load_config(path):
     """
     config_path = os.path.abspath(path)
     data = load_toml(config_path)
-    # 同目录 cxx_tools.toml 为缺失键提供默认值；文件不存在时是空设置，
-    # 行为与没有公共配置完全一致。显式写在本配置里的键始终优先。
-    common = load_common_config(config_path)
     root_reader = Reader(data, "config")
     root_reader.check_keys(TOP_KEYS)
 
@@ -56,8 +53,7 @@ def load_config(path):
     if not is_within(root_real, source_real):
         raise ConfigError('source_dir must be inside project_root: {0}'.format(source))
 
-    build_dir = root_reader.string(
-        "build_dir", common.get("build_dir", "build/ci"))
+    build_dir = root_reader.string("build_dir", "build/ci")
     if not build_dir.strip():
         build_dir = "build/ci"
     build = checked_build_dir(
@@ -104,15 +100,8 @@ def load_config(path):
     if not name.strip():
         name = default_name
 
-    # 公共配置的 cmake_args/qmake_args 对应本工具的 configure_args（按项目
-    # 构建系统二选一），make_args 对应 build_args；数组整体替换：显式写了
-    # （含显式空数组）就不再取公共值。
-    common_configure_args = common.string_list(
-        "qmake_args" if build_system == "qmake" else "cmake_args", [])
-    configure_args = root_reader.string_list(
-        "configure_args", common_configure_args)
-    build_args = root_reader.string_list(
-        "build_args", common.string_list("make_args", []))
+    configure_args = root_reader.string_list("configure_args", [])
+    build_args = root_reader.string_list("build_args", [])
     reject_jobs_args(build_args, "build_args")
     main_info = {
         "source": source,
@@ -151,7 +140,7 @@ def load_config(path):
         "build_config": build_config,
         "output": output_config,
         "env": root_reader.string_map("env"),
-        "tools": parse_tools(data, common),
+        "tools": parse_tools(data),
         "test": test,
         "test_project": test_project,
         "hooks": parse_hooks(data),
