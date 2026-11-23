@@ -7,6 +7,7 @@ import argparse
 import dataclasses
 from pathlib import Path
 import sys
+from ..common.exit_codes import EXIT_INTERRUPTED
 
 from .build import Builder, target_names
 from .errors import BuildError, ConfigError
@@ -19,8 +20,6 @@ from .registry import CHECKS, enabled_checks, find
 from .report import write_summary, write_text_summary
 from . import __version__
 
-
-EXIT_INTERRUPTED = 130
 
 # "全跳过"总结行里通用原因标签的最大长度；平台/缺工具原因有专门短标签，
 # 只有未知情况才落到这里，截断避免撑爆一行。

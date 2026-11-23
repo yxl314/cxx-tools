@@ -1,17 +1,14 @@
 # -*- coding: utf-8 -*-
 """CI 配置和路径错误。"""
 
+from ..common.errors import ConfigError
+from ..common.errors import RunError
+
 
 __all__ = ["ConfigError", "StageError"]
 
 
-class ConfigError(Exception):
-    """配置非法、字段缺失或路径不满足约束时抛出的异常。"""
-
-    pass
-
-
-class StageError(Exception):
+class StageError(RunError):
     """阶段运行期失败。
 
     与 ``ConfigError`` 分列是有意义的：配置错误意味着"这份配置本身不能用"，

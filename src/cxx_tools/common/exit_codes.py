@@ -7,6 +7,15 @@
 """
 
 
+# 成功。
+EXIT_OK = 0
+
+# 执行期失败：检查不通过、构建/测试失败等。
+EXIT_FAILURE = 1
+
+# 配置或用法错误：配置键非法、参数冲突、前置条件不满足等。
+EXIT_USAGE = 2
+
 # Ctrl-C 打断。CLI 入口捕获 KeyboardInterrupt 后以它退出。
 EXIT_INTERRUPTED = 130
 

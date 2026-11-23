@@ -10,14 +10,13 @@ API 不因 CLI 需要而扩大。
 """
 
 import argparse
+from ..common.exit_codes import EXIT_INTERRUPTED
 
 from . import Config, ConfigError, Packager, PackError, __version__
 from .core import DEFAULT_JOBS
 from .support.command import close_log_file, emit, error, set_log_file
 
 # 进程被 Ctrl-C 中断时的退出码（POSIX 惯例：128 + SIGINT）。
-EXIT_INTERRUPTED = 130
-
 __all__ = ["main"]
 
 
