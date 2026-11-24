@@ -1,0 +1,85 @@
+# clang-format 配置：C++ 排版规则
+
+---
+Language: Cpp
+
+# 基础格式：缩进宽度、Tab、行宽与基础风格
+BasedOnStyle: LLVM
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 120
+
+# 访问修饰符：public/protected/private 的缩进偏移
+AccessModifierOffset: -4
+
+# 大括号：各类声明、控制语句与空块的大括号位置
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterClass: true
+  AfterStruct: true
+  AfterUnion: true
+  AfterFunction: true
+  AfterEnum: true
+  AfterNamespace: true
+  AfterControlStatement: Always
+  AfterCaseLabel: true
+  AfterExternBlock: true
+  BeforeCatch: true
+  BeforeElse: true
+  BeforeLambdaBody: true
+  BeforeWhile: true
+  IndentBraces: false
+  SplitEmptyFunction: false
+  SplitEmptyRecord: false
+  SplitEmptyNamespace: false
+
+# 指针与引用：*、& 符号的贴靠位置与自动推导
+PointerAlignment: Right
+DerivePointerAlignment: false
+
+# 对齐：连续声明与赋值按列对齐
+AlignConsecutiveDeclarations:
+  Enabled: true
+  AcrossEmptyLines: true
+  AcrossComments: true
+AlignConsecutiveAssignments:
+  Enabled: true
+  AcrossEmptyLines: true
+  AcrossComments: true
+
+# 换行与参数：长参数列表、函数调用的换行与参数打包
+AlignAfterOpenBracket: Align
+BinPackArguments: false
+BinPackParameters: false
+
+# 短语句：空函数体、控制语句、枚举是否允许单行
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortBlocksOnASingleLine: Never
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+
+# 预处理与 include：预处理指令、switch case 标签缩进，以及 include 排序与分组
+IndentPPDirectives: None
+IndentCaseLabels: false
+SortIncludes: false
+IncludeBlocks: Preserve
+
+# 注释与空行：注释重排、行尾注释对齐、空行与访问修饰符前空行
+ReflowComments: false
+AlignTrailingComments: true
+SpacesBeforeTrailingComments: 1
+MaxEmptyLinesToKeep: 1
+KeepEmptyLinesAtTheStartOfBlocks: true
+EmptyLineBeforeAccessModifier: Leave
+
+# 构造函数与空格：初始化列表换行，以及冒号、括号、类型转换前后的空格
+BreakConstructorInitializers: BeforeColon
+ConstructorInitializerIndentWidth: 4
+SpaceBeforeCtorInitializerColon: false
+SpaceBeforeInheritanceColon: true
+SpaceBeforeParens: ControlStatements
+SpaceAfterCStyleCast: false
+Cpp11BracedListStyle: true

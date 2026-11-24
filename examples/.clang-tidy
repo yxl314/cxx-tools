@@ -1,0 +1,147 @@
+# clang-tidy 配置：检查项、头文件过滤、修复格式与命名规则
+---
+
+# 检查项：启用的检查类别与逐项禁用列表
+Checks: >
+  clang-analyzer-*,
+  bugprone-*,
+  performance-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape,
+  -bugprone-narrowing-conversions,
+  -bugprone-forward-declaration-namespace,
+  -readability-magic-numbers,
+  -readability-identifier-length,
+  -readability-function-cognitive-complexity,
+  -readability-function-size,
+  -readability-implicit-bool-conversion,
+  -readability-redundant-access-specifiers,
+  -readability-uppercase-literal-suffix,
+  -readability-non-const-parameter,
+  -readability-make-member-function-const,
+  -readability-convert-member-functions-to-static,
+  -performance-no-int-to-ptr,
+  -clang-analyzer-optin.cplusplus.UninitializedObject,
+  -clang-analyzer-cplusplus.NewDelete,
+  -clang-diagnostic-deprecated-copy-with-user-provided-copy
+
+# 头文件过滤：按项目源码目录填写（如 'src/.*'）；空字符串表示不额外报告头文件
+HeaderFilterRegex: ''
+
+# 修复格式：应用 fix-it 时使用项目 .clang-format
+FormatStyle: file
+
+# 命名与检查选项：CheckOptions 中的命名规则与检查参数
+CheckOptions:
+
+  # 宏：忽略宏名，宏展开生成的名字不参与命名检查
+  - key: readability-identifier-naming.IgnoreMacros
+    value: 'true'
+
+  # 类型：类、结构体、联合、枚举、typedef、类型别名使用 PascalCase
+  - key: readability-identifier-naming.ClassCase
+    value: CamelCase
+  - key: readability-identifier-naming.StructCase
+    value: CamelCase
+  - key: readability-identifier-naming.UnionCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumCase
+    value: CamelCase
+  - key: readability-identifier-naming.TypedefCase
+    value: CamelCase
+  - key: readability-identifier-naming.TypeAliasCase
+    value: CamelCase
+
+  # 枚举值：枚举值使用 PascalCase
+  - key: readability-identifier-naming.EnumConstantCase
+    value: CamelCase
+  - key: readability-identifier-naming.ScopedEnumConstantCase
+    value: CamelCase
+
+  # 全局变量：全局变量、常量与指针使用 g_ + lower_snake
+  - key: readability-identifier-naming.GlobalVariableCase
+    value: lower_case
+  - key: readability-identifier-naming.GlobalVariablePrefix
+    value: g_
+  - key: readability-identifier-naming.GlobalConstantCase
+    value: lower_case
+  - key: readability-identifier-naming.GlobalConstantPrefix
+    value: g_
+  - key: readability-identifier-naming.GlobalPointerCase
+    value: lower_case
+  - key: readability-identifier-naming.GlobalPointerPrefix
+    value: g_
+  - key: readability-identifier-naming.GlobalConstantPointerCase
+    value: lower_case
+  - key: readability-identifier-naming.GlobalConstantPointerPrefix
+    value: g_
+
+  # 静态变量：函数内 static 变量、常量与指针使用 s_ + lower_snake
+  - key: readability-identifier-naming.StaticVariableCase
+    value: lower_case
+  - key: readability-identifier-naming.StaticVariablePrefix
+    value: s_
+  - key: readability-identifier-naming.StaticConstantCase
+    value: lower_case
+  - key: readability-identifier-naming.StaticConstantPrefix
+    value: s_
+  - key: readability-identifier-naming.StaticPointerCase
+    value: lower_case
+  - key: readability-identifier-naming.StaticPointerPrefix
+    value: s_
+  - key: readability-identifier-naming.StaticConstantPointerCase
+    value: lower_case
+  - key: readability-identifier-naming.StaticConstantPointerPrefix
+    value: s_
+
+  # constexpr 变量：constexpr 变量使用 lower_snake
+  - key: readability-identifier-naming.ConstexprVariableCase
+    value: lower_case
+
+  # 类成员与结构体字段：public 成员使用 t_，protected/private 成员使用 m_
+  - key: readability-identifier-naming.PublicMemberCase
+    value: lower_case
+  - key: readability-identifier-naming.PublicMemberPrefix
+    value: t_
+  - key: readability-identifier-naming.ProtectedMemberCase
+    value: lower_case
+  - key: readability-identifier-naming.ProtectedMemberPrefix
+    value: m_
+  - key: readability-identifier-naming.PrivateMemberCase
+    value: lower_case
+  - key: readability-identifier-naming.PrivateMemberPrefix
+    value: m_
+
+  # 局部变量：局部变量、常量与指针使用 lower_snake
+  - key: readability-identifier-naming.LocalVariableCase
+    value: lower_case
+  - key: readability-identifier-naming.LocalConstantCase
+    value: lower_case
+  - key: readability-identifier-naming.LocalPointerCase
+    value: lower_case
+  - key: readability-identifier-naming.LocalConstantPointerCase
+    value: lower_case
+
+  # 成员方法与信号槽：成员函数使用 lower_snake，豁免 Qt/QtTest 重写方法
+  - key: readability-identifier-naming.MethodCase
+    value: lower_case
+  - key: readability-identifier-naming.MethodIgnoredRegexp
+    value: '^(.*Event|event|eventFilter|metaObject|qt_[A-Za-z0-9_]+|sizeHint[A-Za-z0-9_]*|tr[A-Za-z0-9_]*|initTestCase|cleanupTestCase)$'
+
+  # 全局函数：全局函数使用 lower_snake
+  - key: readability-identifier-naming.GlobalFunctionCase
+    value: lower_case
+
+  # 函数参数：函数参数使用 v_ + lower_snake，豁免 argc/argv
+  - key: readability-identifier-naming.ParameterCase
+    value: lower_case
+  - key: readability-identifier-naming.ParameterPrefix
+    value: v_
+  - key: readability-identifier-naming.ParameterIgnoredRegexp
+    value: '^(argc|argv)$'
+
+  # 命名空间：命名空间使用 CamelCase
+  - key: readability-identifier-naming.NamespaceCase
+    value: CamelCase
+...
