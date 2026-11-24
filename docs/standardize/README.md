@@ -25,7 +25,7 @@ PYTHONPATH=src python3 -m cxx_tools.standardize --help
 ```bash
 cxx-standardize                  # 扫描项目根，生成 diff 与暂存结果
 cxx-standardize src include      # 只处理指定路径
-cxx-standardize --check          # 只检查：有差异返回 1
+cxx-standardize --check          # 有差异返回 1；重算 diff/暂存，不写源码
 cxx-standardize --apply          # 应用暂存结果
 ```
 

@@ -276,6 +276,15 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(("riscv64", "riscv64", "riscv64"),
                          layout.detect_arch(config, "ignored"))
 
+    def test_detect_arch_maps_explicit_aliases_per_format(self):
+        """显式 x86_64/armhf 要落成各格式自己的架构名。"""
+        config = self._config('[package]\narch= "x86_64"\n')
+        self.assertEqual(("x86_64", "amd64", "x86_64"),
+                         layout.detect_arch(config, "ignored"))
+        config = self._config('[package]\narch= "armhf"\n')
+        self.assertEqual(("armv7l", "armhf", "armv7hl"),
+                         layout.detect_arch(config, "ignored"))
+
     def test_detect_arch_uses_readelf_machine_on_posix(self):
         """POSIX 上按 readelf Machine 映射三套架构名。"""
         self.chain.runner.machine = "AArch64"

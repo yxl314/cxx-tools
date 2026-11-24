@@ -7,9 +7,8 @@ import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from cxx_tools.common.cli import (DEFAULT_JOBS, add_config_argument,
-                                  add_jobs_argument, add_version_argument,
-                                  run_main, validate_jobs)
+from cxx_tools.common.cli import (add_config_argument, add_version_argument,
+                                  run_main)
 from cxx_tools.common.paths import resolve
 from cxx_tools.common.process import run_script
 
@@ -26,12 +25,10 @@ from .tidy_fixit import framework_header_advice
 
 
 def _load(args):
-    """读取配置并应用本次运行的命令行覆盖。
+    """读取配置并应用本次运行的路径列表覆盖。
 
-    命令行可以覆盖本次运行的处理路径、追加忽略、并行度、处理开关，以及
-    产物/暂存路径和工具位置（路径类按 ``--root`` 解析）。项目默认值仍写在
-    ``standardize.toml``；``--apply`` 只接受 ``--root``/``--config``/
-    ``--stage-dir``/``--keep-stage``，处理类覆盖参数会被拒绝。
+    除位置参数 ``paths`` 外，所有行为参数都来自 ``standardize.toml``；
+    ``--apply`` 不接受位置路径。路径类配置由配置加载阶段相对 ``root`` 解析。
 
     Args:
         args (argparse.Namespace): 已解析的命令行参数。
@@ -66,41 +63,20 @@ def _load(args):
                 raise StandardizeError("path does not exist: {0}".format(absolute))
             paths.append(absolute)
         cfg["paths"] = paths
-    if args.exclude:
-        cfg["exclude"] = list(cfg["exclude"]) + list(args.exclude)
-    if args.jobs is not None:
-        cfg["jobs"] = args.jobs
-    if args.build_dir:
-        cfg["build_dir"] = resolve(root, args.build_dir)
-    if args.diff:
-        cfg["diff"] = resolve(root, args.diff)
-    if args.stage_dir:
-        cfg["stage_dir"] = resolve(root, args.stage_dir)
-    if args.clang_format:
-        cfg["clang_format"] = args.clang_format
-    if args.clang_tidy:
-        # 命令行覆盖同时替换候选列表，避免配置里的数组在显式指定单个
-        # 命令时仍被当作回退候选。
-        cfg["clang_tidy_candidates"] = [args.clang_tidy]
-    if args.cmake:
-        cfg["cmake"] = args.cmake
-    if args.no_tidy:
-        cfg["tidy"] = False
-    if args.no_format:
-        cfg["format"] = False
     return cfg
 
 
-def _worker_count(jobs):
-    """按显式 jobs 计算并行数。
+def _format_effective(cfg):
+    """返回 format 是否真的可用（配置 + 配置文件 + 命令）。
 
-    Args:
-        jobs (int): 配置或命令行给出的并行度；0 表示使用默认值。
-
-    Returns:
-        int: 实际使用的线程数。
+    ``apply`` 不走 ``_configure_tools``，但 finalize 头文件仍需要与 run 相同
+    的可用性判断；否则缺少 .clang-format 时会退回 clang-format 默认风格。
     """
-    return jobs if jobs > 0 else DEFAULT_JOBS
+    if not cfg.get("format"):
+        return False
+    configured = bool(cfg.get("clang_format_config")) or os.path.isfile(
+        os.path.join(cfg["root"], ".clang-format"))
+    return configured and shutil.which(cfg["clang_format"]) is not None
 
 
 def _has_processing(cfg):
@@ -281,7 +257,7 @@ def _print_summary(cfg, files, results):
     if changed:
         print("[cxx-standardize] diff: {0}".format(cfg["diff"]))
     if applicable:
-        print("[cxx-standardize] apply with: standardize --apply")
+        print("[cxx-standardize] apply with: cxx-standardize --apply")
     elif changed:
         print("[cxx-standardize] no applicable changes (report-only run)")
     for result in results:
@@ -319,7 +295,7 @@ def run(cfg, check=False):
                 compile_dir = prepare_tidy_compile_commands(
                     prepare_compile_commands(cfg, files))
 
-            workers = _worker_count(cfg["jobs"])
+            workers = cfg["jobs"]
             results = []
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = {}
@@ -416,12 +392,25 @@ def apply(cfg, keep_stage):
               "(tidy_apply = false)".format(report_only))
     command_returncode = _run_command_extensions(cfg, "apply")
     # 外部命令扩展可能再次改动头文件：开启 header_steps 时内部步骤必须在它们
-    # 之后重新应用，否则布局重排/注释对齐会被外部命令覆盖。默认关闭时既不
-    # 补跑也不改动头文件。
-    if cfg.get("extensions") and header_steps_enabled(cfg):
-        finalize_header_steps(cfg, discover.discover_files(cfg))
+    # 之后重新应用，否则布局重排/注释对齐会被外部命令覆盖。默认关闭或
+    # format 实际不可用时不补跑，避免退回 clang-format 默认风格。
+    if (command_returncode == 0 and cfg.get("extensions")
+            and header_steps_enabled(cfg) and _format_effective(cfg)):
+        applied_paths = [
+            os.path.join(cfg["root"], entry["path"])
+            for entry in (meta.get("files") or [])
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+        ]
+        rewritten = finalize_header_steps(cfg, applied_paths)
+        if rewritten:
+            print("[cxx-standardize] finalized header steps: {0} "
+                  "file(s)".format(rewritten))
     if not keep_stage:
-        staging.clear_stage(cfg)
+        if command_returncode == 0:
+            staging.clear_stage(cfg)
+        else:
+            print("[cxx-standardize] extension apply failed; stage kept "
+                  "for inspection/retry")
     if command_returncode != 0:
         return 2
     return 0
@@ -439,21 +428,6 @@ def build_parser():
     parser.add_argument("paths", nargs="*", help="files or directories to process")
     parser.add_argument("--root", default=os.getcwd(), help="project root")
     add_config_argument(parser, None, "standardize.toml", metavar=None)
-    add_jobs_argument(parser, None, "parallel jobs (0 uses the default)")
-    parser.add_argument("--exclude", action="append", default=[],
-                        help="blacklist path or glob")
-    parser.add_argument("--build-dir", default=None,
-                        help="directory for compile_commands.json")
-    parser.add_argument("--diff", default=None, help="diff output path")
-    parser.add_argument("--stage-dir", default=None, help="staged result directory")
-    parser.add_argument("--clang-format", default=None,
-                        help="clang-format executable")
-    parser.add_argument("--clang-tidy", default=None,
-                        help="clang-tidy executable (overrides the config "
-                             "candidate list)")
-    parser.add_argument("--cmake", default=None, help="cmake executable")
-    parser.add_argument("--no-tidy", action="store_true", help="skip clang-tidy")
-    parser.add_argument("--no-format", action="store_true", help="skip clang-format")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--apply", action="store_true",
                         help="apply staged results instead of processing")
@@ -476,30 +450,10 @@ def _run(argv=None):
     """
     parser = build_parser()
     args = parser.parse_args(argv)
-    validate_jobs(parser, args.jobs)
     if args.keep_stage and not args.apply:
         parser.error("--keep-stage requires --apply")
-    if args.apply:
-        if args.paths:
-            parser.error("--apply does not accept paths")
-        ignored = [
-            flag for flag, present in (
-                ("--jobs", args.jobs is not None),
-                ("--exclude", bool(args.exclude)),
-                ("--build-dir", args.build_dir is not None),
-                ("--diff", args.diff is not None),
-                ("--clang-format", args.clang_format is not None),
-                ("--clang-tidy", args.clang_tidy is not None),
-                ("--cmake", args.cmake is not None),
-                ("--no-tidy", args.no_tidy),
-                ("--no-format", args.no_format),
-            ) if present
-        ]
-        if ignored:
-            parser.error(
-                "--apply does not accept {0}; only --root, --config, "
-                "--stage-dir and --keep-stage apply".format(
-                    ", ".join(ignored)))
+    if args.apply and args.paths:
+        parser.error("--apply does not accept paths")
     try:
         cfg = _load(args)
         if args.apply:

@@ -5,7 +5,7 @@
 文件目标）与真实运行共用：:func:`validate_paths` 也会在 ``run()`` /
 ``list_package()`` 开始前调用，配置或路径错误因此在创建 ``dist`` 和工作目录
 之前就以 ``ConfigError`` 报出。外部工具是否可用只在 ``--check-config`` /
-``--dry-run`` 中检查：预编译入口（``--no-build``）的链接方式现在就能从
+``--dry-run`` 中检查：预编译入口（``[build].no_build = true``）的链接方式现在就能从
 ELF 动态段读出，给出确定结论；构建模式的产物尚未生成，静态与动态链接产物
 需要的工具不同，预检只警告、不硬失败，运行期再按实际产物判定并明确报错。
 Windows 上不要求 readelf/ldd/patchelf，改为检查 windeployqt 与格式支持。
@@ -18,15 +18,16 @@ import shutil
 
 from ..common import host
 from .deps.collector import is_system_library
-from .deps.elf import has_dynamic_section, is_elf, read_needed
-from .deps.pe import is_pe
+from .deps.elf import (has_dynamic_section, is_elf, is_elf_executable,
+                       read_needed)
+from .deps.pe import is_pe, is_pe_executable
 from .deps.windows import search_directories
 from ..common.errors import ConfigError
 from .formats import WINDOWS_FORMATS
 from .layout import (cmake_install_prefix_override, configured_arch,
-                     detect_system, find_cmake, find_make, find_qmake,
-                     find_windeployqt, install_mode, package_names,
-                     qmake_project_file, readelf_command,
+                     configured_install_prefix, detect_system, find_cmake,
+                     find_make, find_qmake, find_windeployqt, install_mode,
+                     package_names, qmake_project_file, readelf_command,
                      resolve_install_prefix, validate_install_prefix)
 from .stage.stager import validate_extra
 from ..common.log import log, warn
@@ -69,6 +70,13 @@ def validate_paths(config, no_build):
     # dist 和工作目录之前就报出，与真实运行共用同一批规则函数。
     install_mode(config)
     validate_install_prefix(config)
+    override = cmake_install_prefix_override(config)
+    if override:
+        # 构建器会用 --install --prefix 覆盖该参数；预编译入口下则完全
+        # 不执行 cmake。两种情况都不应静默接受一个不会生效的选项。
+        raise ConfigError(
+            "[build] cmake_args must not override CMAKE_INSTALL_PREFIX "
+            "(%s); use [build] install_prefix instead" % override)
     if host.is_windows() and config.get_bool("cross", "enabled"):
         raise ConfigError(
             "[cross].enabled is not supported on Windows; "
@@ -100,11 +108,14 @@ def _prebuilt_binary(config):
     # 预编译入口必须真的是本平台的可执行格式：run() 在 staging 之后会对
     # 格式不符直接失败，预检放行就成了"预检通过、构建必失败"。
     if host.is_windows():
-        if not is_pe(binary):
+        if not is_pe_executable(binary):
             raise ConfigError(
-                "build.binary is not a PE executable: %s" % binary)
-    elif not is_elf(binary):
-        raise ConfigError("build.binary is not an ELF executable: %s" % binary)
+                "build.binary is not a PE executable (EXE, not DLL): %s"
+                % binary)
+    elif not is_elf_executable(binary):
+        raise ConfigError(
+            "build.binary is not an executable ELF (EXE/PIE, not a shared "
+            "library): %s" % binary)
     return binary
 
 
@@ -147,6 +158,10 @@ def _validate_build_paths(config):
     else:
         # .pro 缺失或有歧义属于配置问题；构建阶段用的是同一个判定函数。
         qmake_project_file(config, source)
+        if configured_install_prefix(config):
+            raise ConfigError(
+                "[build] install_prefix is not supported for qmake; qmake "
+                "uses INSTALL_ROOT/staging only")
 
 
 def _validate_common_paths(config):
@@ -178,16 +193,8 @@ def _validate_common_paths(config):
             if qml_source and not os.path.isdir(qml_source):
                 raise ConfigError(
                     "qt.qmldir is not a directory: %s" % qml_source)
-        # Windows 包是自包含 staging：安装前缀由工具决定并靠 DESTDIR 收编，
-        # 用户从 cmake_args 覆盖只会把包内布局改成嵌套目录。需要改前缀时用
-        # [build] install_prefix，本检查与运行期使用同一份结论。
-        override = cmake_install_prefix_override(config)
-        if override:
-            raise ConfigError(
-                "[build] cmake_args must not override CMAKE_INSTALL_PREFIX "
-                "on Windows (%s): Windows packages are self-contained and "
-                "the install prefix is redirected into staging; use "
-                "[build] install_prefix instead" % override)
+        # Windows 包是自包含 staging：安装前缀由工具决定并靠 DESTDIR 收编。
+        # cmake_args 覆盖在 _validate_build_paths 中已统一拒绝。
     else:
         if config.get_bool("cross", "enabled"):
             toolchain = config.path_value("cross", "toolchain", "")
@@ -232,7 +239,7 @@ def _validate_elf_tools(config, no_build):
     构建模式下架构识别始终需要 readelf，除非配置了显式 ``[package].arch``；
     ldd/patchelf 是否真的需要取决于产物是否动态链接，因此缺这两个工具时
     只在预检阶段警告，构建后按实际产物的 ``.dynamic`` 段判定。预编译入口
-    （``--no-build``）能立即读取动态段，按同一规则给出确定结论。
+    （``[build].no_build = true``）能立即读取动态段，按同一规则给出确定结论。
 
     Args:
         config (Config): 项目配置。
@@ -246,13 +253,18 @@ def _validate_elf_tools(config, no_build):
     if not no_build:
         _require_build_tools(config)
         has_readelf = shutil.which(readelf) is not None
-        if not has_readelf and configured_arch(config) is None:
+        max_glibc = config.get("package", "max_glibc")
+        if not has_readelf and (configured_arch(config) is None or max_glibc):
             # 构建模式虽然还没产物，但架构识别在打包阶段一定需要 readelf；
-            # 静态产物也不例外。显式 [package].arch 可以跳过这一步。
+            # 设置 max_glibc 时还必须审计版本需求。显式 [package].arch 只能
+            # 跳过架构识别，不能跳过 GLIBC 审计。
             raise ConfigError(
-                "readelf not found: %s; required to determine target "
-                "architecture (set [package] arch to skip architecture "
-                "detection)" % readelf)
+                "readelf not found: %s; required to %s (set [package] arch to "
+                "skip architecture detection)" % (
+                    readelf,
+                    "audit GLIBC requirements for dynamic ELF files"
+                    if max_glibc else
+                    "determine target architecture"))
         missing = []
         if not has_readelf:
             missing.append(readelf)

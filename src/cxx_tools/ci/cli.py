@@ -7,10 +7,8 @@ import sys
 import time
 
 from ..common import host
-from ..common.cli import (DEFAULT_JOBS, add_config_argument,
-                          add_jobs_argument, add_mode_arguments,
-                          add_version_argument, run_main, validate_jobs,
-                          validate_mode)
+from ..common.cli import (add_config_argument, add_mode_arguments,
+                          add_version_argument, run_main, validate_mode)
 from .config import load_config
 from .. import __version__
 from ..common.errors import ConfigError
@@ -20,36 +18,15 @@ from .preflight import check_config, print_header, print_plan
 from .stages import STAGE_NAMES, run_stage, skip_reason
 
 
-def _parse_steps(value):
-    """解析 --steps 参数。
-
-    Args:
-        value (str): 逗号分隔的阶段名。
-
-    Returns:
-        set: 选中的阶段名集合。
-
-    Raises:
-        ConfigError: 列表为空或包含未知阶段名。
-    """
-    requested = [item.strip() for item in value.split(",") if item.strip()]
-    if not requested:
-        raise ConfigError("--steps must not be empty")
-    names = STAGE_NAMES
-    unknown = [item for item in requested if item not in names]
-    if unknown:
-        raise ConfigError(
-            'unknown step(s): {0} (choose from {1})'.format(
-                ', '.join(unknown), ', '.join(names)))
-    return set(requested)
-
-
 def _print_summary(results, elapsed):
     """打印流水线阶段汇总。
 
     Args:
         results (list[tuple]): 每个阶段的 ``(阶段名, 状态, 耗时)``。
         elapsed (float): 流水线总耗时（秒）。
+
+    Returns:
+        None: 只负责输出汇总。
     """
     print("[cxx-ci] summary")
     for name, status, duration in results:
@@ -61,8 +38,15 @@ def _print_summary(results, elapsed):
             # status 里可能带跳过原因（"skipped (custom build)"），原样打出来：
             # 丢掉原因等于让读者去猜这个阶段为什么没跑
             print('[cxx-ci]   {0:10} {1}'.format(name, status))
-    if any(status in ("FAILED", "ERROR") for _name, status, _duration in results):
+    failed = any(status in ("FAILED", "ERROR")
+                 for _name, status, _duration in results)
+    skipped = sum(1 for name, status, _duration in results
+                  if name in STAGE_NAMES and status.startswith("skipped"))
+    if failed:
         print('[cxx-ci] FAILED in {0:.2f}s'.format(elapsed))
+    elif skipped:
+        print('[cxx-ci] passed with {0} skipped stage(s) in {1:.2f}s'
+              .format(skipped, elapsed))
     else:
         print('[cxx-ci] passed in {0:.2f}s'.format(elapsed))
 
@@ -81,33 +65,21 @@ def _run(argv=None):
         description="Clean/configure/build/test pipeline for C++ and Qt projects.")
     add_config_argument(
         parser, "ci.toml", "TOML config file (default: ci.toml)")
-    parser.add_argument(
-        "--steps", default=",".join(STAGE_NAMES),
-        help='comma separated steps (default: {0})'.format(','.join(STAGE_NAMES)))
-    add_jobs_argument(
-        parser, DEFAULT_JOBS,
-        "parallel build/test jobs (default: %d; 0 uses the default)"
-        % DEFAULT_JOBS)
     add_mode_arguments(
         parser,
         "validate configuration and required tools without building",
         "validate configuration and print the execution plan")
     add_version_argument(parser, "cxx-ci", __version__)
     args = parser.parse_args(argv)
-    validate_jobs(parser, args.jobs)
-    # 0 表示使用默认并行度，与 standardize 的 --jobs/配置 jobs 语义一致。
-    jobs = args.jobs if args.jobs > 0 else DEFAULT_JOBS
     validate_mode(parser, args)
     config_path = args.config
 
     try:
         cfg = load_config(config_path)
-        selected = _parse_steps(args.steps)
         # 正常执行、--check-config、--dry-run 都先做同一份只读预检：缺失的工具
         # 和非法路径属于"这份配置本身不能用"，无论从哪个入口进来都归退出码 2；
         # 也避免先 clean 掉构建目录、再报一个本可以在产生副作用前发现的问题。
-        # 预检只问选中且不会被跳过的阶段，不会比实际执行更严。
-        check_config(cfg, selected)
+        check_config(cfg)
     except ConfigError as exc:
         print('[cxx-ci] error: {0}'.format(exc), file=sys.stderr)
         return 2
@@ -116,24 +88,21 @@ def _run(argv=None):
         print('[cxx-ci] check-config: ok')
         return 0
     if args.dry_run:
-        print_plan(cfg, selected, jobs)
+        print_plan(cfg)
         return 0
 
     # [env] 合并交给 host：Windows 变量名大小写不敏感，配置写 Path 时要
     # 覆盖已有的 PATH 而不是产生两个键。
     base_env = host.merge_env(dict(os.environ), cfg["env"])
-    base_env["JOBS"] = str(jobs)
+    base_env["JOBS"] = str(cfg["jobs"])
 
-    print_header(cfg, jobs)
+    print_header(cfg)
 
     results = []
     failed = False
     total_start = time.monotonic()
 
     for name in STAGE_NAMES:
-        if name not in selected:
-            results.append((name, "skipped", 0.0))
-            continue
         if failed:
             results.append((name, "skipped (previous stage failed)", 0.0))
             continue
@@ -143,7 +112,7 @@ def _run(argv=None):
             continue
         start = time.monotonic()
         try:
-            ok = run_stage(name, cfg, base_env, jobs)
+            ok = run_stage(name, cfg, base_env, cfg["jobs"])
         except StageError as exc:
             # 运行期失败：配置没错，是按它跑起来错了。退出码落在"构建/测试
             # 失败"那一档，免得 CI 把"构建没产出测试程序"当成配置问题去改配置。

@@ -85,6 +85,10 @@ def glibc_requirement(stage_root, readelf):
         tuple[tuple[int, int] or None, int]: 最高 ``(主版本, 次版本)`` 需求；
             没有任何 GLIBC 需求时为 None；第二项为包含 GLIBC 需求的 ELF
             文件数。
+
+    Raises:
+        PackError: 有动态 ELF 但 readelf 不可用，或 readelf 执行失败；
+            此时不能把"无法审计"伪装成"没有 GLIBC 需求"。
     """
     found = []
     # 静态链接的 ELF 没有动态段，也就不可能有 GLIBC 版本需求：先按纯 Python
@@ -100,18 +104,27 @@ def glibc_requirement(stage_root, readelf):
     if not dynamic:
         return None, 0
     if not shutil.which(readelf):
-        # 动态产物仍在预检/依赖收集阶段由各调用点报错；这里退化为跳过审计，
-        # 但不能静默：max_glibc 的约束无法验证。
-        warn("readelf not found: %s; skipping GLIBC audit" % readelf)
-        return None, 0
+        raise PackError(
+            "readelf not found: %s; cannot audit GLIBC requirements for "
+            "%d dynamic ELF file(s)" % (readelf, len(dynamic)))
+    failed = []
     for path in dynamic:
         # 与 readelf -h/-d 的解析一致：用 C locale 固定输出，不受宿主语言
         # 环境影响（readelf 的提示文本会被 gettext 翻译）。
-        _, output = run([readelf, "--version-info", path],
-                        env={"LC_ALL": "C", "LANG": "C"}, check=False)
+        returncode, output = run(
+            [readelf, "--version-info", path],
+            env={"LC_ALL": "C", "LANG": "C"}, check=False)
+        if returncode != 0:
+            failed.append((path, returncode))
+            continue
         for match in re.finditer(r"GLIBC_(\d+)\.(\d+)", output):
             found.append(
                 (int(match.group(1)), int(match.group(2)), path))
+    if failed:
+        path, returncode = failed[0]
+        raise PackError(
+            "readelf --version-info failed (exit %s) for %s; cannot audit "
+            "GLIBC requirements" % (returncode, path))
     if not found:
         return None, 0
     required = max((item[0], item[1]) for item in found)
@@ -127,13 +140,22 @@ def check_glibc(config, stage_root, enforce=True):
         enforce (bool): 为 True 时超限即失败；否则只报告。
 
     Raises:
-        PackError: 需求超过 ``[package] max_glibc``。
+        PackError: 需求超过 ``[package] max_glibc``，或设置了 max_glibc
+            但无法完成审计。
     """
-    required, count = glibc_requirement(
-        stage_root, readelf_command(config))
     limit_text = config.get("package", "max_glibc")
+    try:
+        required, count = glibc_requirement(
+            stage_root, readelf_command(config))
+    except PackError as exc:
+        # max_glibc 是硬约束：不能审计时不能放行。没有设置上限时只警告，
+        # 因为这里只是附加报告，不改变包能否使用。
+        if enforce and limit_text:
+            raise
+        warn("glibc: audit unavailable: %s" % exc)
+        return
     if required is None:
-        log("glibc: required max unknown (%d files), limit %s" % (
+        log("glibc: no GLIBC version requirement (%d file(s)), limit %s" % (
             count, limit_text or "none"))
         return
     text = "%d.%d" % required

@@ -37,11 +37,6 @@ class TestArguments(unittest.TestCase):
         cli.add_config_argument(parser, "demo.toml", "config file")
         self.assertEqual("demo.toml", parser.parse_args([]).config)
 
-    def test_jobs_argument_parses_int(self):
-        parser = _parser()
-        cli.add_jobs_argument(parser, None, "jobs")
-        self.assertEqual(4, parser.parse_args(["--jobs", "4"]).jobs)
-
     def test_mode_arguments_exclusive(self):
         parser = _parser()
         cli.add_mode_arguments(parser, "check", "dry", exclusive=True)
@@ -52,17 +47,6 @@ class TestArguments(unittest.TestCase):
 
 class TestValidation(unittest.TestCase):
     """参数校验的错误文案与退出码。"""
-
-    def test_validate_jobs_rejects_negative(self):
-        parser = _parser()
-        with self.assertRaises(SystemExit) as raised:
-            cli.validate_jobs(parser, -1)
-        self.assertEqual(raised.exception.code, 2)
-
-    def test_validate_jobs_accepts_none_and_zero(self):
-        parser = _parser()
-        cli.validate_jobs(parser, None)
-        cli.validate_jobs(parser, 0)
 
     def test_validate_mode_rejects_conflict(self):
         parser = _parser()

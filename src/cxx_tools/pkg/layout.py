@@ -406,6 +406,35 @@ def configured_arch(config):
     return None
 
 
+_EXPLICIT_ARCH_ALIASES = {
+    "x86_64": ("x86_64", "amd64", "x86_64"),
+    "amd64": ("x86_64", "amd64", "x86_64"),
+    "aarch64": ("aarch64", "arm64", "aarch64"),
+    "arm64": ("aarch64", "arm64", "aarch64"),
+    "armv7l": ("armv7l", "armhf", "armv7hl"),
+    "armhf": ("armv7l", "armhf", "armv7hl"),
+    "i686": ("i686", "i386", "i686"),
+    "i386": ("i686", "i386", "i686"),
+}
+
+
+def _explicit_arch_tuple(value):
+    """把显式架构别名展开为 tar/deb/rpm 三套名称。
+
+    ``[package].arch`` 是人类写的单值；deb 的 ``x86_64`` 必须落成
+    ``amd64``，rpm 的 ``armhf`` 必须落成 ``armv7hl``。未知值原样保留，
+    由用户对目标格式负责。
+
+    Args:
+        value (str): 显式架构。
+
+    Returns:
+        tuple[str, str, str]: 三套格式的架构名。
+    """
+    return _EXPLICIT_ARCH_ALIASES.get(
+        value.lower(), (value, value, value))
+
+
 def detect_arch(config, app_path):
     """确定 tar、deb、rpm、zip 使用的架构标识。
 
@@ -424,7 +453,7 @@ def detect_arch(config, app_path):
     """
     explicit = configured_arch(config)
     if explicit:
-        return (explicit, explicit, explicit)
+        return _explicit_arch_tuple(explicit)
     if host.is_windows():
         name = pe_machine_arch(app_path)
         if name == "unknown":

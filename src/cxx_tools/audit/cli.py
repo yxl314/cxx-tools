@@ -4,14 +4,11 @@
 from __future__ import annotations
 
 import argparse
-import dataclasses
 from pathlib import Path
 from shutil import which
 import sys
-from ..common.cli import (DEFAULT_JOBS, add_config_argument,
-                          add_jobs_argument, add_mode_arguments,
-                          add_version_argument, run_main, validate_jobs)
-from .checks.builds import build_variant
+from ..common.cli import (add_config_argument, add_mode_arguments,
+                          add_version_argument, run_main)
 from .errors import BuildError
 from ..common.errors import ConfigError
 from .types import is_failure, result_label
@@ -56,26 +53,6 @@ def cmd_check(cfg, name: str) -> int:
     return 1 if is_failure(result) else 0
 
 
-def cmd_build(cfg, kind: str) -> int:
-    """构建一种检查变体的产物，不运行程序。
-
-    Args:
-        cfg: 完整配置对象。
-        kind (str): ``asan``、``ubsan`` 或 ``debug``。
-
-    Returns:
-        int: 0 成功；2 目标缺失或构建失败。
-    """
-    config_kind = kind
-    try:
-        artifact = build_variant(cfg, config_kind)
-    except BuildError as exc:
-        print(f"[FAIL] 构建 {kind}: {exc}", file=sys.stderr)
-        return 2
-    print(f"[BUILT] {kind}: {artifact}")
-    return 0
-
-
 def _skip_tag(spec, cfg, entry) -> str:
     """给"全跳过"总结行生成短原因标签（只用于提示，不参与判定）。
 
@@ -113,21 +90,17 @@ def _print_skipped_all(cfg, runs) -> None:
     print("no check was executed; {0} skipped: {1}".format(len(runs), tags))
 
 
-def cmd_all(cfg) -> int:
-    """执行所有启用检查、构建启用的变体并写 summary。
-
-    没有任何检查真正执行（全部 SKIPPED）时不能报通过：返回 2 并逐条打印
-    "哪个检查被跳过、为什么"，summary 里 ``ok`` 为 false、``skipped_all``
-    为 true。单检查子命令不受影响（显式只跑一项时 SKIPPED 有明确输出）。
+def _run_specs(cfg, specs) -> int:
+    """执行给定检查列表并写 summary。
 
     Args:
         cfg: 完整配置对象。
+        specs: 要执行的 ``CheckSpec`` 序列；可为空。
 
     Returns:
-        int: 0 有检查执行且全部通过，1 有检查失败，2 没有任何检查被执行
-            或构建失败。
+        int: 0 有检查执行且全部通过，1 有检查失败，2 没有检查可执行或构建失败。
     """
-    runs = [(spec, spec.run(cfg)) for spec in enabled_checks(cfg)]
+    runs = [(spec, spec.run(cfg)) for spec in specs]
     entries = [entry for _spec, entry in runs]
     failed = any(is_failure(entry) for entry in entries)
     executed = [entry for entry in entries if not entry.skipped]
@@ -147,23 +120,52 @@ def cmd_all(cfg) -> int:
     return 1 if failed else 0
 
 
+def cmd_all(cfg) -> int:
+    """执行全部注册检查并写 summary。
+
+    ``all`` 不读各项的 ``enabled``：注册表里的 compat、tidy、cpd、
+    asan、ubsan、debug 全部执行。需要只跑 ``enabled = true`` 的检查时使用
+    ``enabled`` 子命令。
+
+    没有任何检查真正执行（全部 SKIPPED）时不能报通过：返回 2 并逐条打印
+    "哪个检查被跳过、为什么"，summary 里 ``ok`` 为 false、``skipped_all``
+    为 true。
+
+    Args:
+        cfg: 完整配置对象。
+
+    Returns:
+        int: 0 有检查执行且全部通过，1 有检查失败，2 没有任何检查被执行
+            或构建失败。
+    """
+    return _run_specs(cfg, CHECKS)
+
+
+def cmd_enabled(cfg) -> int:
+    """执行配置中 ``enabled = true`` 的检查并写 summary。
+
+    这是旧版 ``all`` 的行为：只跑启用的检查、只构建启用的变体。
+
+    Args:
+        cfg: 完整配置对象。
+
+    Returns:
+        int: 0 有检查执行且全部通过，1 有检查失败，2 没有任何启用的检查
+            被执行或构建失败。
+    """
+    return _run_specs(cfg, enabled_checks(cfg))
+
+
 def _global_parser() -> argparse.ArgumentParser:
     """构造可重复挂载的全局参数解析器（不注册 help）。
 
     Returns:
-        argparse.ArgumentParser: 含 ``-c/--jobs/--clang-tidy`` 与模式开关的
-        parent parser；顶层与各子命令共用，保证全局参数写在子命令前后都成立。
+        argparse.ArgumentParser: 含 ``-c`` 与模式开关的 parent parser；
+        顶层与各子命令共用，保证全局参数写在子命令前后都成立。
     """
     parser = argparse.ArgumentParser(add_help=False)
     add_config_argument(parser, "audit.toml",
                         "TOML config (default: audit.toml)")
-    add_jobs_argument(parser, None,
-                      "parallel clang-tidy/build jobs "
-                      "(default: config value; 0 uses %d)" % DEFAULT_JOBS)
-    parser.add_argument("--clang-tidy", default=None,
-                        help="clang-tidy executable (overrides "
-                             "[tidy].clang_tidy; use the TOML list form for "
-                             "candidate probing)")
     add_mode_arguments(
         parser, "validate configuration without building",
         "validate configuration and print the plan without building",
@@ -183,7 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
     """
     common = _global_parser()
     # 子命令用同一组参数但默认值设为 SUPPRESS：否则 argparse 会在子命令解析
-    # 阶段重新写入默认值，把写在子命令之前的 -c/--jobs 覆盖掉。
+    # 阶段重新写入默认值，把写在子命令之前的 -c 覆盖掉。
     sub_options = _global_parser()
     for action in sub_options._actions:
         action.default = argparse.SUPPRESS
@@ -203,10 +205,10 @@ def build_parser() -> argparse.ArgumentParser:
             help=help_text.get(spec.name, f"{spec.name} checks"))
     sub.add_parser(
         "all", parents=[sub_options],
-        help="run checks and build enabled variants")
-    p = sub.add_parser("build", parents=[sub_options], help="build only")
-    p.add_argument("--kind", choices=["asan", "ubsan", "debug"],
-                   required=True)
+        help="run every registered check")
+    sub.add_parser(
+        "enabled", parents=[sub_options],
+        help="run checks enabled in config")
     return parser
 
 
@@ -237,7 +239,6 @@ def _run(argv: list[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
-    validate_jobs(parser, args.jobs)
     if args.check_config and args.command:
         parser.error("--check-config cannot be combined with a command")
     if args.dry_run and not args.command:
@@ -249,37 +250,21 @@ def _run(argv: list[str] | None = None) -> int:
     except (ConfigError, OSError) as exc:
         print(f"[cxx-audit] config error: {exc}", file=sys.stderr)
         return 2
-    # 命令行覆盖用 dataclasses.replace 生成新配置，而不是就地改写：
-    # 配置是"读进来就不再变"的值对象，任何模块都不该在半路改它。
-    tidy_overrides = {}
-    if args.jobs is not None:
-        # 0 与 ci/pkg/standardize 一致，表示本次使用默认并行度，而不是
-        # 保留配置值。
-        cfg = dataclasses.replace(
-            cfg, project=dataclasses.replace(
-                cfg.project, jobs=args.jobs or DEFAULT_JOBS))
-    if args.clang_tidy:
-        # 命令行只给一个命令名：等价于单元素候选列表（与配置字符串语义一致）。
-        tidy_overrides["clang_tidy"] = [args.clang_tidy]
-    if tidy_overrides:
-        cfg = dataclasses.replace(
-            cfg, tidy=dataclasses.replace(cfg.tidy, **tidy_overrides))
     try:
         if args.check_config:
-            check_config(cfg, "all", validate_only=True)
+            check_config(cfg, "enabled", validate_only=True)
             print("[cxx-audit] check-config: ok")
             return 0
-        kind = getattr(args, "kind", None)
         # 所有可执行命令都先过同一道预检：同一份坏配置不能因为入口不同
         # 得到 0/1/2 三种退出码。
-        check_config(cfg, args.command, kind)
+        check_config(cfg, args.command)
         if args.dry_run:
-            print_plan(cfg, args.command, kind)
+            print_plan(cfg, args.command)
             return 0
-        if args.command == "build":
-            return cmd_build(cfg, args.kind)
         if args.command == "all":
             return cmd_all(cfg)
+        if args.command == "enabled":
+            return cmd_enabled(cfg)
         return cmd_check(cfg, args.command)
     except BuildError as exc:
         print(f"[cxx-audit] build error: {exc}", file=sys.stderr)

@@ -2,9 +2,9 @@
 """检查器注册表。
 
 每一种检查用一条 :class:`CheckSpec` 描述：怎么判断启用、怎么执行、需要哪些
-外部工具、执行前要满足哪些前置条件。命令行子命令、``all`` 的遍历、配置预检
-都只读这张表——新增一种检查就是在 ``CHECKS`` 里加一条，不需要再去改 cli、
-preflight 和报告。
+外部工具、执行前要满足哪些前置条件。命令行子命令、``all``/``enabled`` 的遍历、
+配置预检都只读这张表——新增一种检查就是在 ``CHECKS`` 里加一条，不需要再去改
+cli、preflight 和报告。
 
 ``run`` 一律返回 :class:`CheckResult`，因此 ``cli`` 可以循环遍历全部检查，
 不必为某一个检查单写特判。
@@ -43,7 +43,8 @@ class CheckSpec:
 
     Attributes:
         name (str): 子命令名，同时用于报告里的检查项名称。
-        enabled (Callable[[Config], bool]): 判断本项是否启用。
+        enabled (Callable[[Config], bool]): 是否进入 ``enabled`` 子命令的检查
+            列表；``all`` 不读取此开关。
         run (Callable[[Config], CheckResult]): 执行本项检查的函数。
         tools (Callable[[Config], list[Tool]]): 本项需要的外部工具。
         validate (Callable[[Config], None]): 本项特有的前置条件校验（路径、
@@ -167,9 +168,15 @@ def _validate_debug(cfg: Config) -> None:
 def _describe_tidy(cfg: Config) -> str:
     """返回 tidy 的计划摘要（与报告一致：组、检查项、header filter）。"""
     groups = [name for name, enabled in cfg.tidy.groups.items() if enabled]
+    # 显式数据库时运行期 -p 指向数据库所在目录，不是项目构建目录。
+    # 自动生成数据库时仍会用 build_dir；清洗后的 clang-tidy-db 只在运行时
+    # 才确定，dry-run 不冒充知道它。
+    database_dir = (cfg.tidy.compile_commands.parent
+                    if cfg.tidy.compile_commands is not None
+                    else cfg.project.build_dir)
     return ("{0} -p {1} groups={2} checks={3} header_filter={4} "
             "db_stale_policy={5} cwd={6} report={7}").format(
-                ",".join(cfg.tidy.clang_tidy), cfg.project.build_dir,
+                ",".join(cfg.tidy.clang_tidy), database_dir,
                 ",".join(groups) or "（无）",
                 ",".join(tidy_checks(cfg.tidy.groups)),
                 tidy_header_filter(cfg.project.sources),

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """命令行入口骨架：通用参数、退出码与 Ctrl-C 收口。
 
-四个工具的参数表各不相同，但``-c/--config``、``--jobs``、``--version``、
+四个工具的参数表各不相同，但 ``-c/--config``、``--version``、
 ``--check-config``/``--dry-run`` 这些通用项的声明方式、校验口径与中断行为
 应该只有一份。参数文案（默认值、说明）仍由各工具传入，保证帮助输出不变。
 """
@@ -11,8 +11,8 @@ import sys
 from . import host
 from .exit_codes import EXIT_INTERRUPTED
 
-# 四个工具的 --jobs 缺省并行度只在公共层定义一次：各工具的配置默认值、
-# CLI 帮助与并行度回退都读它，避免同一个数字在三处各写一份。
+# 并行度不再有 CLI 参数；各工具的配置默认值统一从这里取，避免同一个
+# 数字在审计/CI/打包/标准化四处各写一份。
 DEFAULT_JOBS = 4
 
 
@@ -41,17 +41,6 @@ def add_config_argument(parser, default, help_text, metavar="CONFIG"):
                         help=help_text)
 
 
-def add_jobs_argument(parser, default, help_text):
-    """注册 ``--jobs``。
-
-    Args:
-        parser (argparse.ArgumentParser): 解析器。
-        default (int | None): 默认并行度。
-        help_text (str): 帮助文本。
-    """
-    parser.add_argument("--jobs", type=int, default=default, help=help_text)
-
-
 def add_mode_arguments(parser, check_help, dry_help, exclusive=False):
     """注册 ``--check-config`` / ``--dry-run``。
 
@@ -66,21 +55,6 @@ def add_mode_arguments(parser, check_help, dry_help, exclusive=False):
     target.add_argument("--check-config", action="store_true",
                         help=check_help)
     target.add_argument("--dry-run", action="store_true", help=dry_help)
-
-
-def validate_jobs(parser, jobs, message="--jobs must be >= 0"):
-    """校验并行度。
-
-    Args:
-        parser (argparse.ArgumentParser): 解析器（用于抛用法错误）。
-        jobs (int | None): 并行度；None 表示未显式指定。
-        message (str): 用法错误文案。
-
-    Raises:
-        SystemExit: 并行度为负数（argparse 用法错误，退出码 2）。
-    """
-    if jobs is not None and jobs < 0:
-        parser.error(message)
 
 
 def validate_mode(parser, args,

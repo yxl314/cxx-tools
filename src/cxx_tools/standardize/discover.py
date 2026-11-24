@@ -86,6 +86,10 @@ def discover_files(cfg):
         if os.path.islink(path) or any(
                 is_within(item, path) for item in fixed_dirs):
             return
+        # 固定排除任意层级的 VCS 元数据；只检查 root 下的固定路径会漏掉
+        # sub/.git 这类被复制进来的嵌套仓库。
+        if os.path.basename(path) in (".git", ".svn", ".hg"):
+            return
         if matcher.matches(path):
             return
         if os.path.isfile(path):

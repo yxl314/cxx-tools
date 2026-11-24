@@ -112,7 +112,7 @@ class TestTestEnvironment(unittest.TestCase):
         self.assertNotIn("Path", env)
 
 class TestStageNames(unittest.TestCase):
-    """阶段顺序是 --steps 校验与 dry-run 的单一事实来源。"""
+    """阶段顺序是 dry-run 与执行循环的单一事实来源。"""
 
     def test_stage_names_keep_pipeline_order(self):
         self.assertEqual(stages.STAGE_NAMES,

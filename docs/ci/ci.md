@@ -6,21 +6,20 @@
 ## 命令行
 
 ```text
-cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
+cxx-ci [-c CONFIG] [--check-config] [--dry-run]
 ```
 
 | 参数 | 说明 |
 | --- | --- |
 | `-c, --config FILE` | 配置文件，默认 `ci.toml` |
-| `--steps LIST` | 逗号分隔的阶段，默认 `clean,configure,build,test` |
-| `--jobs N` | 并行度，默认 4；`0` 表示默认值 |
 | `--check-config` | 只校验配置、路径与工具，不执行 |
 | `--dry-run` | 校验并打印执行计划，不产生副作用 |
 | `--version` | 打印版本 |
 
 `--check-config` 与 `--dry-run` 互斥。正常执行、`--check-config`、`--dry-run`
 都先做同一份只读预检：配置、输出目录、显式测试 cwd、hook 命令或工具非法时
-退出 2，不会先清理构建目录。
+退出 2，不会先清理构建目录。gtest/qtest 的 `executables` 是构建产物，预检
+不会声称它们已验证；`--dry-run` 会明确打印这一点。
 `--dry-run` 额外打印并行度、clean 目标、各阶段命令与 cwd。
 
 配置文件可放在别处，用顶层 `project_root` 指向项目根；路径类字段相对
@@ -37,6 +36,7 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 | `source_dir` | `.` | 源码目录，必须在项目根内 |
 | `build_system` | 自动检测 | `cmake` 或 `qmake`；两种入口同时存在时必须显式指定 |
 | `build_dir` | `build/ci` | 构建目录，必须在项目根内，不能等于或包含源码目录 |
+| `jobs` | `4` | 构建与测试并行度；必须是大于等于 1 的整数 |
 | `clean_paths` | `[]` | 构建目录之外的额外清理路径，支持 glob |
 | `configure_args` | `[]` | 传给 cmake 或 qmake 的参数 |
 | `build_args` | `[]` | 传给原生构建工具的额外参数；不允许 `-jN` |
@@ -80,7 +80,8 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
   `project_file`、`configure_args`、`build_args`；这些键显式出现即配置错误，
   构建入口与参数完全由 `script`/`command` 负责。
 - 自定义模式下 `build_system` 显示为 `custom`，不要求存在 CMakeLists.txt/`.pro`。
-- 所有阶段环境变量 `JOBS` 为所选并行度；`build_args` 中出现 `-jN` 直接报错。
+- 所有阶段环境变量 `JOBS` 为顶层 `jobs` 配置的并行度；`build_args` 中出现 `-jN`、`-j`、
+  `--jobs`、`--jobs=N` 直接报错；并行度只来自顶层 `jobs`。
 - 自定义脚本/命令产生 `build_dir` 之外的目录时，需自行加入 `clean_paths`。
 
 ### `[output]`
@@ -94,6 +95,8 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 失败命令始终打印完整输出，完整输出始终写入日志。构建/配置过滤按文本匹配
 warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`failures`
 在成功时不显示输出、失败时完整显示。custom 命令没有统一 skip 语义。
+ctest 成功退出但输出 `No tests were found` 时按测试失败处理，不再把零测试
+显示成 `ok`。
 
 ### `[test]`
 
@@ -162,23 +165,24 @@ warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`f
 
 - 配置路径相对 `project_root`，可用绝对路径。
 - clean 总是清理主项目与测试工程的 `build_dir`，并清理 `clean_paths` 中存在的
-  路径；不存在的跳过。
+  文件或目录；不存在的跳过。
 - `clean_paths` 必须在项目根内，拒绝项目根、源码目录及其内部内容（构建目录
   除外）、`.git` 元数据以及项目根之外的路径。
 - 字面路径存在时按字面路径处理，不做 glob 展开；不存在且含 `*?[` 时按 glob 展开。
-- clean 只删除配置列出的目录，不是 `git clean`，不会改动源码。
+- clean 只删除配置列出的路径（文件或目录），不是 `git clean`，不会改动源码。
 
 ## 退出码
 
 | 退出码 | 含义 |
 | --- | --- |
-| 0 | 所有阶段成功 |
+| 0 | 全部阶段成功；有阶段因配置原因跳过时汇总会明确标注 skipped |
 | 1 | 阶段执行失败：configure/build/test 失败、hook 非 0 |
-| 2 | 配置/用法错误：配置、路径、工具或 `--steps` 非法 |
+| 2 | 配置/用法错误：配置、路径或工具非法 |
 | 130 | 用户中断 |
 
-构建失败后后续阶段记为 `skipped (previous stage failed)`；未选中的阶段记为
-`skipped`。测试阶段尽量执行完所有用例再汇总。
+构建失败后后续阶段记为 `skipped (previous stage failed)`；因配置不适用的阶段
+（例如 `framework="none"` 时的 test）记为 `skipped (原因)`。流水线总是按
+clean→configure→build→test 顺序执行全部阶段；测试阶段尽量执行完所有用例再汇总。
 
 ## 限制
 

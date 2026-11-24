@@ -31,7 +31,6 @@ framework = "ctest"
 ```bash
 cxx-ci                                  # 运行全部阶段
 cxx-ci -c path/to/ci.toml
-cxx-ci --steps clean,configure,build
 cxx-ci --check-config                   # 只校验配置、路径与工具
 cxx-ci --dry-run                        # 校验并打印计划
 ```
@@ -42,7 +41,7 @@ cxx-ci --dry-run                        # 校验并打印计划
 
 | 退出码 | 含义 |
 | --- | --- |
-| 0 | 所有阶段成功 |
+| 0 | 全部阶段成功；跳过项在汇总中明确标注 |
 | 1 | 阶段执行失败（含 hook 非 0） |
 | 2 | 配置或用法错误 |
 | 130 | 用户中断 |

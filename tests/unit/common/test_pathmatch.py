@@ -50,6 +50,12 @@ class TestExcludeMatcher(unittest.TestCase):
             self._matched(["build"], component_names=True),
             ["build/a.cpp", "src/build/b.cpp"])
 
+    def test_trailing_slash_keeps_path_semantics(self):
+        self.assertEqual(self._matched(["build/"]), ["build/a.cpp"])
+        self.assertEqual(
+            sorted(self._matched(["src/"])),
+            ["src/a.cpp", "src/build/b.cpp", "src/gen/x.generated.cpp"])
+
     def test_glob_matches_file_name_at_any_level(self):
         self.assertEqual(
             self._matched(["*.generated.cpp"]), ["src/gen/x.generated.cpp"])

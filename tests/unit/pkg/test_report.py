@@ -74,6 +74,27 @@ class TestReport(unittest.TestCase):
                          report.glibc_requirement(stage, "readelf"))
         self.assertEqual([], self.chain.runner.calls)
 
+    def test_glibc_requirement_missing_readelf_dynamic_raises(self):
+        """有动态 ELF 但缺 readelf 时不能伪装成“没有 GLIBC 需求”。"""
+        stage = os.path.join(self.tmp, "stage")
+        write_elf(os.path.join(stage, "app"))
+        old_path = os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        os.environ["PATH"] = self.chain.bin.bindir
+        self.chain.bin.remove("readelf")
+        with self.assertRaises(PackError):
+            report.glibc_requirement(stage, "readelf")
+
+    def test_glibc_requirement_readelf_failure_raises(self):
+        """readelf 执行失败时不能把空输出当成“没有 GLIBC 需求”。"""
+        stage = os.path.join(self.tmp, "stage")
+        write_elf(os.path.join(stage, "app"))
+        self.chain.runner.expect(
+            lambda call: "--version-info" in call.command,
+            output="", returncode=1)
+        with self.assertRaises(PackError):
+            report.glibc_requirement(stage, "readelf")
+
     def test_glibc_requirement_returns_max_and_file_count(self):
         """返回最高的 GLIBC 需求与参与统计的文件数。"""
         stage = os.path.join(self.tmp, "stage")
@@ -109,6 +130,18 @@ class TestReport(unittest.TestCase):
         self.chain.runner.version_info_output = "Name: GLIBC_2.34\n"
         config = self._config('[package]\nmax_glibc= "2.28"\n')
         report.check_glibc(config, stage, enforce=False)
+
+    def test_check_glibc_unavailable_with_limit_raises(self):
+        """设置了 max_glibc 但无法审计时不能静默放行。"""
+        stage = os.path.join(self.tmp, "stage")
+        write_elf(os.path.join(stage, "app"))
+        old_path = os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        os.environ["PATH"] = self.chain.bin.bindir
+        self.chain.bin.remove("readelf")
+        config = self._config('[package]\nmax_glibc= "2.28"\n')
+        with self.assertRaises(PackError):
+            report.check_glibc(config, stage)
 
     def test_write_checksums_writes_sha256sums(self):
         """默认生成 SHA256SUMS，内容含真实摘要与包名。"""

@@ -19,6 +19,7 @@
 
 import os
 
+from ...common.cli import DEFAULT_JOBS
 from ...common.config import Reader, load_toml
 from ...common.paths import resolve
 from ...common.errors import ConfigError
@@ -47,6 +48,7 @@ _SCHEMA = {
         "qmake": ("string", ""),
         "make": ("string", ""),
         "cmake": ("string", "cmake"),
+        "jobs": ("int", DEFAULT_JOBS),
         "cmake_args": ("string", ""),
         "make_args": ("string", ""),
         "lib_dirs": ("list", []),
@@ -169,6 +171,8 @@ def _read_field(table, key, kind, default):
     """
     if kind == "bool":
         return table.boolean(key, default)
+    if kind == "int":
+        return table.integer(key, default, minimum=1)
     if kind == "list":
         return table.string_list(key, default)
     if kind == "switch":
@@ -340,6 +344,25 @@ class Config(object):
             raise ValueError(
                 "config {0}.{1} is not a declared bool key".format(
                     section, key))
+        return self._data[section][key]
+
+    def get_int(self, section, key):
+        """读取整数字段。
+
+        Args:
+            section (str): 配置段名。
+            key (str): 配置项名。
+
+        Returns:
+            int: 配置值（已声明键总有内置默认值）。
+
+        Raises:
+            ValueError: 该键未声明或不是整数字段。
+        """
+        spec = self._require(section, key, "int")
+        if spec is None:
+            raise ValueError(
+                "config {0}.{1} is not a known integer".format(section, key))
         return self._data[section][key]
 
     def get_list(self, section, key):

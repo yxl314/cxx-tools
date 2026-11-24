@@ -216,15 +216,13 @@ class Stager(object):
                 if os.path.basename(path) == name:
                     self.app_path = path
                     return path
-        found = find_executables(self.app_dir)
-        if not found:
-            raise PackError(
-                "no installed executable named %s found in staging; "
-                "qmake projects need target.path/INSTALLS, "
-                "CMake projects need install(TARGETS ...)"
-                % (", ".join(names) or "(unnamed)"))
-        self.app_path = found[0]
-        return self.app_path
+        # 不再用“staging 里唯一的可执行文件”兜底：target 名字不匹配时
+        # 静默打包另一个程序，产物看起来成功但装错程序。
+        raise PackError(
+            "no installed executable named %s found in staging; "
+            "qmake projects need target.path/INSTALLS, "
+            "CMake projects need install(TARGETS ...)"
+            % (", ".join(names) or "(unnamed)"))
 
     def copy_extra(self, config):
         """复制用户配置的额外文件和目录到 stage。
@@ -366,6 +364,25 @@ class Stager(object):
                     if name.endswith(".so") and is_elf(path):
                         self._set_rpath(patchelf, path,
                                         self._origin_rpath(base))
+        # 安装目录之外的额外 ELF（package.files/dirs）也要能找自带库；
+        # 它们不在上面任何固定目录里。
+        app_root = os.path.realpath(os.path.dirname(self.app_path))
+        plugin_root = os.path.realpath(self.plugin_dir)
+        lib_root = os.path.realpath(self.lib_dir)
+        for base, dirs, files in os.walk(self.root):
+            real_base = os.path.realpath(base)
+            if (real_base == app_root
+                    or real_base.startswith(app_root + os.sep)
+                    or real_base == plugin_root
+                    or real_base.startswith(plugin_root + os.sep)
+                    or real_base == lib_root
+                    or real_base.startswith(lib_root + os.sep)):
+                continue
+            for name in files:
+                path = os.path.join(base, name)
+                if (os.path.isfile(path) and os.access(path, os.X_OK)
+                        and is_elf(path) and has_dynamic_section(path)):
+                    self._set_rpath(patchelf, path, self._origin_rpath(base))
 
     def _origin_rpath(self, object_dir):
         """计算从对象目录到 lib 目录的 $ORIGIN RPATH。

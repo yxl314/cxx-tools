@@ -110,6 +110,7 @@ class TestPreflightFlow(unittest.TestCase):
                 '[project]\nname = "demo"\nroot = "."\n'
                 'build_system = "cmake"\n[tidy]\nenabled = true\n'
                 'compile_commands = "compile_commands.json"\n'
+                'clang_tidy = ["clang-tidy-99"]\n'
                 '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
                 '[asan]\nenabled = false\n[debug]\nenabled = false\n')
             empty = root / "empty-bin"
@@ -147,8 +148,8 @@ class TestPreflightFlow(unittest.TestCase):
         self.assertIn("编码损坏", stderr.getvalue())
         self.assertIn("非 ASCII", stderr.getvalue())
 
-    def test_cli_clang_tidy_override_missing_lists_candidates(self):
-        # --clang-tidy 覆盖为单元素候选；找不到时错误列出已试候选并退出 2。
+    def test_cli_clang_tidy_candidates_missing_lists_candidates(self):
+        # 候选列表只来自配置；找不到时错误列出已试候选并退出 2。
         with temp_project() as root:
             entry = [{
                 "directory": str(root),
@@ -161,6 +162,7 @@ class TestPreflightFlow(unittest.TestCase):
                 '[project]\nname = "demo"\nroot = "."\n'
                 'build_system = "cmake"\n[tidy]\nenabled = true\n'
                 'compile_commands = "compile_commands.json"\n'
+                'clang_tidy = ["clang-tidy-99"]\n'
                 '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
                 '[asan]\nenabled = false\n[debug]\nenabled = false\n')
             bin_dir = root / "bin"
@@ -170,8 +172,7 @@ class TestPreflightFlow(unittest.TestCase):
             stderr = io.StringIO()
             with mock.patch.dict(os.environ, env, clear=clear), \
                  redirect_stderr(stderr):
-                code = main(["-c", str(path), "--clang-tidy",
-                             "clang-tidy-99", "tidy"])
+                code = main(["-c", str(path), "tidy"])
         self.assertEqual(code, 2)
         self.assertIn("clang-tidy-99", stderr.getvalue())
         self.assertIn("checked candidates", stderr.getvalue())
@@ -186,16 +187,15 @@ class TestPreflightFlow(unittest.TestCase):
             env, clear = fake_tool_env(bin_dir)
             with mock.patch.dict(os.environ, env, clear=clear), \
                  redirect_stdout(io.StringIO()):
-                code = main(["-c", str(path), "--dry-run",
-                             "build", "--kind", "debug"])
+                code = main(["-c", str(path), "--dry-run", "debug"])
         self.assertEqual(code, 0)
 
-    def test_cli_all_skipped_returns_2(self):
+    def test_cli_enabled_all_skipped_returns_2(self):
         with temp_project() as root:
             path = write_text(root / "audit.toml", CPD_ONLY)
             empty = root / "empty-bin"
             empty.mkdir()
-            code = run_cli(["-c", str(path), "all"], empty)
+            code = run_cli(["-c", str(path), "enabled"], empty)
             summary = read_summary(root)
         self.assertEqual(code, 2)
         self.assertTrue(summary["skipped_all"])
@@ -204,7 +204,7 @@ class TestPreflightFlow(unittest.TestCase):
         with temp_project() as root:
             path = write_text(root / "audit.toml", ALL_DISABLED)
             with redirect_stdout(io.StringIO()):
-                self.assertEqual(main(["-c", str(path), "all"]), 2)
+                self.assertEqual(main(["-c", str(path), "enabled"]), 2)
                 self.assertEqual(
                     main(["-c", str(path), "--check-config"]), 0)
 
@@ -223,7 +223,7 @@ class TestPreflightFlow(unittest.TestCase):
             path = write_text(root / "audit.toml", MIXED)
             empty = root / "empty-bin"
             empty.mkdir()
-            code = run_cli(["-c", str(path), "all"], empty)
+            code = run_cli(["-c", str(path), "enabled"], empty)
             summary = read_summary(root)
         self.assertEqual(code, 0)
         self.assertTrue(summary["ok"])

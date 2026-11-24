@@ -8,6 +8,7 @@ system = "qmake"
 source = "."
 build_dir = "build"
 target = "myapp"
+jobs = 4
 qmake = "/path/to/qt5/bin/qmake"
 
 [package]

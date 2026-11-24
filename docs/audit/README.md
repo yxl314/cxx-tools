@@ -33,14 +33,18 @@ target = "demo"
 
 ```bash
 cxx-audit -c audit.toml --check-config      # 只校验配置与前置条件
-cxx-audit -c audit.toml --dry-run all       # 校验并打印执行计划
-cxx-audit -c audit.toml all                 # 执行检查并构建启用的变体
+cxx-audit -c audit.toml --dry-run all       # 校验并打印全部检查计划
+cxx-audit -c audit.toml all                 # 执行全部检查并构建全部变体
+cxx-audit -c audit.toml enabled             # 只执行 enabled = true 的检查
 cxx-audit -c audit.toml tidy                # 单项检查
-cxx-audit -c audit.toml build --kind asan   # 只构建 ASan 版本
+cxx-audit -c audit.toml debug               # 只构建 Debug 版本
 ```
 
-检查报告默认写入 `reports/`；`all` 另生成 `summary.txt` 与 `summary.json`。
-构建变体只输出产物路径，不运行程序、不写运行期报告。
+检查报告默认写入 `reports/`；`all`、`enabled` 另生成 `summary.txt` 与
+`summary.json`。构建变体只输出产物路径，不运行程序、不写运行期报告。
+
+`all` 不读取各配置段的 `enabled`，注册表里的检查全部执行；需要“只跑配置启用的
+检查”时使用 `enabled`。
 
 ## 检查项
 
@@ -52,7 +56,8 @@ cxx-audit -c audit.toml build --kind asan   # 只构建 ASan 版本
 | asan / ubsan | 只构建 sanitizer 版本（Windows 不构建） | 构建环境必需 |
 | debug | 只构建 Debug 版本，供用户自行用 Valgrind 等工具运行 | 构建环境必需 |
 
-各项默认开启；不需要时在对应配置段写 `enabled = false`。
+各项默认开启；`enabled = false` 只把该检查从 `enabled` 命令中移除，
+`all` 仍会执行它。只跑启用项时请用 `enabled` 子命令。
 
 ## 退出码
 
@@ -60,14 +65,14 @@ cxx-audit -c audit.toml build --kind asan   # 只构建 ASan 版本
 | --- | --- |
 | 0 | 检查通过，且请求的构建成功（BUILT、SKIPPED 不算失败） |
 | 1 | 检查失败 |
-| 2 | 配置/用法错误、构建失败、`all` 没有任何检查被执行 |
+| 2 | 配置/用法错误、构建失败、`all`/`enabled` 没有任何检查被执行 |
 | 130 | 用户中断 |
 
 ## 依赖
 
 | 用途 | 外部工具 |
 | --- | --- |
-| 构建 / 编译数据库 | cmake 或 qmake + make + 编译器；qmake 可用 bear/compiledb，都不可用时回退内置 `make -n` 解析 |
+| 构建 / 编译数据库 | cmake 或 qmake + make + 编译器；CMake 由实际生成器调用构建工具，预检只校验 cmake；qmake 可用 bear/compiledb，都不可用时回退内置 `make -n` 解析 |
 | clang-tidy | clang-tidy（可用候选列表按序探测） |
 | cpd | pmd（需要 Java） |
 | asan / ubsan | clang++ / g++（Linux） |

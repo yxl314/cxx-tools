@@ -23,7 +23,7 @@ from cxx_tools.common.log import set_quiet
 
 
 class TestCli(unittest.TestCase):
-    """main() 的退出码、模式互斥与新增选项（--jobs/--keep-work）。"""
+    """main() 的退出码、模式互斥与保留工作目录选项。"""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-cli-")
@@ -115,16 +115,16 @@ class TestCli(unittest.TestCase):
     def test_run_returns_zero_and_creates_package(self):
         """默认 run 返回 0 并生成包文件。"""
         status, _out, _err = self._main(
-            ["--config", self.config, "--no-build", "--quiet"])
+            ["--config", self.config, "--quiet"])
         self.assertEqual(0, status)
         dist = os.path.join(self.tmp, "dist")
         self.assertTrue([name for name in os.listdir(dist)
                          if name.endswith(".tar.gz")])
 
-    def test_quiet_flag_suppresses_normal_output(self):
-        """--quiet 抑制普通输出（只保留警告/错误）。"""
+    def test_quiet_flag_suppresses_progress_output(self):
+        """--quiet 抑制进度日志，结果行规则仍由 emit 决定。"""
         status, out, _err = self._main(
-            ["--config", self.config, "--no-build", "--quiet"])
+            ["--config", self.config, "--quiet"])
         self.assertEqual(0, status)
         self.assertEqual("", out)
 
@@ -148,29 +148,32 @@ class TestCli(unittest.TestCase):
              os.path.join(blocker, "pkg.log")])
         self.assertEqual(2, status)
 
-    def test_jobs_negative_value_exits_two(self):
-        """--jobs < 0 是用法错误（argparse 退出码 2）。"""
-        with contextlib.redirect_stderr(io.StringIO()):
+    def test_removed_jobs_and_no_build_flags_are_rejected(self):
+        """并行度与预编译入口只能来自配置，命令行旧参数直接拒绝。"""
+        for flag, value in (("--jobs", "2"), ("--no-build", None)):
+            argv = ["--config", self.config, flag]
+            if value is not None:
+                argv.append(value)
             with self.assertRaises(SystemExit) as context:
-                main(["--config", self.config, "--check-config", "--jobs", "-1"])
-        self.assertEqual(2, context.exception.code)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    main(argv)
+            self.assertEqual(2, context.exception.code)
 
-    def test_jobs_zero_uses_default(self):
-        """--jobs 0 使用默认并行度，不报用法错误。"""
+    def test_config_jobs_and_no_build_are_used(self):
+        """配置中的 [build].jobs / no_build 取代旧的命令行参数。"""
+        path = write_text(
+            os.path.join(self.tmp, "config-jobs.toml"),
+            '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
+            'jobs= 2\nbinary= %s\n\n[package]\nformats= ["tar.gz"]\n'
+            % toml_quote(self.binary))
         status, _out, _err = self._main(
-            ["--config", self.config, "--check-config", "--jobs", "0"])
-        self.assertEqual(0, status)
-
-    def test_jobs_valid_value_passes(self):
-        """--jobs 合法值被接受，预检通过。"""
-        status, _out, _err = self._main(
-            ["--config", self.config, "--check-config", "--jobs", "2"])
+            ["--config", path, "--check-config"])
         self.assertEqual(0, status)
 
     def test_keep_work_flag_leaves_work_dir(self):
         """--keep-work 成功后保留工作目录供检查。"""
         status, _out, _err = self._main(
-            ["--config", self.config, "--no-build", "--quiet", "--keep-work"])
+            ["--config", self.config, "--quiet", "--keep-work"])
         self.assertEqual(0, status)
         dist = os.path.join(self.tmp, "dist")
         self.assertTrue(any(os.path.isdir(os.path.join(dist, name))

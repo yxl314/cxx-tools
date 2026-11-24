@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 from cxx_tools.common.errors import ConfigError
-from cxx_tools.audit.preflight import check_config, print_plan
+from cxx_tools.audit.preflight import _specs_for, check_config, print_plan
+from cxx_tools.audit.registry import CHECKS
 from tests.support.audit.project import load_config_text, prepare_project, write_text
 from tests.support.audit.project import temp_project
 
@@ -160,12 +161,21 @@ enabled = false
 class TestPreflight(unittest.TestCase):
     """配置预检与 dry-run 计划。"""
 
+    def test_specs_for_all_ignores_enabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prepare_project(Path(tmp))
+            cfg = load_config_text(Path(tmp), ALL_DISABLED)
+            self.assertEqual(
+                [spec.name for spec in _specs_for(cfg, "all")],
+                [spec.name for spec in CHECKS])
+            self.assertEqual(_specs_for(cfg, "enabled"), [])
+
     def test_check_config_no_enabled_checks_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             prepare_project(Path(tmp))
             cfg = load_config_text(Path(tmp), ALL_DISABLED)
             with self.assertRaises(ConfigError):
-                check_config(cfg, "all")
+                check_config(cfg, "enabled")
 
     def test_check_config_tidy_does_not_require_dot_clang_tidy(self):
         with temp_project() as root:
@@ -252,16 +262,6 @@ class TestPreflight(unittest.TestCase):
                  redirect_stdout(io.StringIO()):
                 check_config(cfg, "asan")
 
-    def test_check_config_build_asan_on_windows_raises(self):
-        with temp_project() as root:
-            cfg = load_config_text(
-                root, TIDY.replace("[tidy]\nenabled = true\n"
-                                   "compile_commands = \"compile_commands.json\"",
-                                   "[tidy]\nenabled = false"))
-            with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
-                with self.assertRaises(ConfigError):
-                    check_config(cfg, "build", "asan")
-
     def test_check_config_unsupported_ubsan_skips_build_env(self):
         with temp_project() as root:
             cfg = load_config_text(root, UBSAN_ONLY)
@@ -271,13 +271,6 @@ class TestPreflight(unittest.TestCase):
                  mock.patch("cxx_tools.audit.toolchain.require_tool"), \
                  redirect_stdout(io.StringIO()):
                 check_config(cfg, "ubsan")
-
-    def test_check_config_build_ubsan_on_windows_raises(self):
-        with temp_project() as root:
-            cfg = load_config_text(root, UBSAN_ONLY)
-            with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
-                with self.assertRaises(ConfigError):
-                    check_config(cfg, "build", "ubsan")
 
     def test_print_plan_does_not_create_build_or_reports(self):
         with temp_project() as root:
@@ -296,9 +289,31 @@ class TestPreflight(unittest.TestCase):
             '[debug]\nenabled = false\n[ubsan]\nenabled = false\n')
         with temp_project() as root:
             cfg = load_config_text(root, body)
-            check_config(cfg, "all", validate_only=True)
+            check_config(cfg, "enabled", validate_only=True)
             with self.assertRaises(ConfigError):
-                check_config(cfg, "all")
+                check_config(cfg, "enabled")
+
+    def test_check_config_optional_tool_missing_skips_path_validation(self):
+        """既然打印“will be skipped”，就不该再用 cpd.dirs 把预检拦成错误。"""
+        body = CPD_ONLY.replace('dirs = ["src"]', 'dirs = ["missing"]')
+        with temp_project() as root:
+            cfg = load_config_text(root, body)
+            with mock.patch("cxx_tools.common.host.is_windows", return_value=False), \
+                 mock.patch("cxx_tools.audit.preflight.which", return_value=None), \
+                 redirect_stdout(io.StringIO()):
+                check_config(cfg, "cpd")
+
+    def test_print_plan_tidy_uses_explicit_compile_db_directory(self):
+        """显式 compile_commands 时 dry-run 的 -p 必须与运行期一致。"""
+        with temp_project() as root:
+            write_text(root / "compile_commands.json", "[]\n")
+            cfg = load_config_text(root, TIDY)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                print_plan(cfg, "tidy")
+            text = output.getvalue()
+        self.assertIn("-p {0}".format(root), text)
+        self.assertNotIn("-p {0}".format(root / "build" / "audit"), text)
 
     def test_check_config_optional_tool_missing_is_noted(self):
         with temp_project() as root:
@@ -329,17 +344,6 @@ class TestPreflight(unittest.TestCase):
             cfg = load_config_text(root, COMPAT_ONLY_BODY)
             with redirect_stdout(io.StringIO()):
                 print_plan(cfg, "compat")
-
-    def test_print_plan_build_calls_build_env_check(self):
-        with temp_project() as root:
-            cfg = load_config_text(root, COMPAT_ONLY_BODY)
-            out = io.StringIO()
-            with mock.patch("cxx_tools.audit.preflight.require_build_env"), \
-                 redirect_stdout(out):
-                print_plan(cfg, "build", "debug")
-            self.assertIn("kind=debug", out.getvalue())
-            self.assertIn("compiler=clang++", out.getvalue())
-            self.assertIn(os.path.join("build", "debug"), out.getvalue())
 
     def test_print_plan_empty_description_is_skipped(self):
         from cxx_tools.audit.registry import CheckSpec

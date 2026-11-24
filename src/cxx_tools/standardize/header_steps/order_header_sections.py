@@ -38,8 +38,8 @@
 
 import re
 
-from ._text import (apply_preserving_newlines, mask_comments_strings,
-                    strip_line_comment)
+from ._text import (apply_preserving_newlines, in_template_parameter_list,
+                    mask_comments_strings, strip_line_comment)
 
 # ---------------------------------------------------------------------------
 # 文本工具
@@ -94,6 +94,43 @@ def has_conditional_directive(body):
 
 CLASS_RE = re.compile(r'\b(class|struct)\s+([A-Za-z_]\w*)')
 
+
+def _scope_contexts(masked, position):
+    """返回 position 之前尚未闭合的粗粒度作用域栈。
+
+    只区分 ``namespace``、``type``（class/struct 体）、``function`` 和
+    其它 ``block``；用于拒绝函数体/局部块里的伪类定义，以及嵌套类。
+
+    Args:
+        masked (str): 已屏蔽注释/字符串的文本。
+        position (int): 待判断位置。
+
+    Returns:
+        list[str]: 作用域类型栈。
+    """
+    stack = []
+    last = 0
+    for index, char in enumerate(masked[:position]):
+        if char == "{":
+            prefix = masked[last:index]
+            if re.search(r'\b(?:class|struct)\b', prefix):
+                stack.append("type")
+            elif re.search(r'\bnamespace\b', prefix):
+                stack.append("namespace")
+            elif "(" in prefix:
+                stack.append("function")
+            else:
+                stack.append("block")
+            last = index + 1
+        elif char == "}":
+            if stack:
+                stack.pop()
+            last = index + 1
+        elif char == ";":
+            last = index + 1
+    return stack
+
+
 def find_classes(text):
     """返回 [(start,end,kind)]：只处理类体外层，嵌套类不单独处理。"""
     masked = mask_comments_strings(text)
@@ -107,6 +144,8 @@ def find_classes(text):
             continue
         if prefix.rstrip().endswith("<"):
             continue
+        if in_template_parameter_list(masked, m.start()):
+            continue
         # 找类体左花括号；中间出现分号说明是前向声明
         j = m.end()
         while j < len(masked) and masked[j] in " \t\r\n\f\u000b":
@@ -115,6 +154,13 @@ def find_classes(text):
         k = masked.find("{", j)
         semi = masked.find(";", j)
         if k < 0 or (semi >= 0 and semi < k):
+            continue
+        # 类名和类体之间出现括号，说明这是函数参数里的 class 关键字，
+        # 或构造函数声明，不是类定义。
+        if re.search(r"[()]", masked[m.end():k]):
+            continue
+        scope = _scope_contexts(masked, m.start())
+        if any(item in ("function", "block", "type") for item in scope):
             continue
         depth = 0
         end = None

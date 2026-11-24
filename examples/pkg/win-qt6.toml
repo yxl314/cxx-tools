@@ -22,6 +22,7 @@ source = "."
 # 按项目实际构建目录填写（MSYS2/Ninja 常见 build-win）
 build_dir = "build-win"
 target = "myapp"
+jobs = 4
 # Windows 下通常用 Ninja 单配置生成器；按本机工具链调整
 cmake_args = "-G Ninja"
 

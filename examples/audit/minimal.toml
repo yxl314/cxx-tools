@@ -2,4 +2,5 @@
 name = "minimal-demo"
 target = "demo"
 
-# 其余配置段与检查均使用默认值（全部检查默认开启，可用 enabled = false 关闭）。
+# 其余配置段与检查均使用默认值（全部检查默认开启）。
+# all 执行全部检查；enabled 只执行 enabled = true 的检查。

@@ -2,7 +2,6 @@
 """自解压 .run：脚本头 + tar 载荷。"""
 
 import os
-import shlex
 import shutil
 import stat
 
@@ -28,9 +27,9 @@ def write_run(ctx):
         "DESTDIR=${DESTDIR:-/}\n"
         "mkdir -p \"$DESTDIR\"\n"
         "tail -n +$LINE \"$0\" | tar -xzf - -C \"$DESTDIR\"\n"
-        "echo \"installed to ${DESTDIR}\"%s\n"
+        "echo \"installed payload under ${DESTDIR}\"\n"
         "exit 0\n"
-        "__CXX_PKG_PAYLOAD__\n" % shlex.quote(ctx.install_dir)
+        "__CXX_PKG_PAYLOAD__\n"
     )
     with open(output, "wb") as stream:
         stream.write(header.encode("utf-8"))

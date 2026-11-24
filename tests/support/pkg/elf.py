@@ -29,6 +29,7 @@ def build_elf(dynamic=True):
     header[0:4] = ELF_MAGIC
     header[4] = 2                     # ELFCLASS64
     header[5] = 1                     # ELFDATA2LSB
+    struct.pack_into("<H", header, 16, 2)     # e_type = ET_EXEC
     struct.pack_into("<Q", header, 40, 64)    # e_shoff
     struct.pack_into("<H", header, 58, 64)    # e_shentsize
     struct.pack_into("<H", header, 60, 1)     # e_shnum
@@ -71,6 +72,7 @@ def build_elf32(dynamic=True, big_endian=False):
     header[0:4] = ELF_MAGIC
     header[4] = 1                     # ELFCLASS32
     header[5] = 2 if big_endian else 1
+    struct.pack_into(order + "H", header, 16, 2)  # e_type = ET_EXEC
     struct.pack_into(order + "I", header, 32, 52)    # e_shoff
     struct.pack_into(order + "H", header, 46, 40)    # e_shentsize
     struct.pack_into(order + "H", header, 48, 1)     # e_shnum
@@ -118,6 +120,7 @@ def build_elf_extended_section_count(dynamic=True):
     header[0:4] = ELF_MAGIC
     header[4] = 2
     header[5] = 1
+    struct.pack_into("<H", header, 16, 2)     # e_type = ET_EXEC
     struct.pack_into("<Q", header, 40, 64)    # e_shoff
     struct.pack_into("<H", header, 58, 64)    # e_shentsize
     struct.pack_into("<H", header, 60, 0)     # e_shnum = 0（扩展索引）
@@ -142,6 +145,7 @@ def build_elf_with_program_headers(dynamic=True):
     header[0:4] = ELF_MAGIC
     header[4] = 2
     header[5] = 1
+    struct.pack_into("<H", header, 16, 2)     # e_type = ET_EXEC
     struct.pack_into("<Q", header, 32, 64)    # e_phoff
     struct.pack_into("<H", header, 54, 56)    # e_phentsize
     struct.pack_into("<H", header, 56, 1)     # e_phnum

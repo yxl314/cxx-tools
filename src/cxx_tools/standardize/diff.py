@@ -34,8 +34,17 @@ def make_diff(relative_path, original, result):
         return ""
     # unified diff 是文本 patch 格式，行尾必须是 LF：源文件是 CRLF 时
     # splitlines(True) 会把 \r 带进内容行，写出的 diff 会一半 LF 一半
-    # CRLF，跨平台 patch 工具会按内容里的 \r 匹配而失败。
-    return "".join(line.rstrip("\r\n") + "\n" for line in lines)
+    # CRLF，跨平台 patch 工具会按内容里的 \r 匹配而失败。没有行尾换行的
+    # 内容行必须补 "\ No newline at end of file"，否则 patch 会凭空补一个
+    # 换行，与暂存结果不一致。
+    rendered = []
+    for line in lines:
+        if line.endswith(("\n", "\r")):
+            rendered.append(line.rstrip("\r\n") + "\n")
+        else:
+            rendered.append(line + "\n")
+            rendered.append("\\ No newline at end of file\n")
+    return "".join(rendered)
 
 
 def write_diff(path, entries):

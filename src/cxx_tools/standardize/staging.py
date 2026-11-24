@@ -7,7 +7,7 @@ import os
 import shutil
 import tempfile
 
-from cxx_tools.common.paths import is_within, is_within_real
+from cxx_tools.common.paths import is_within, is_within_real, same_path
 
 from ..common import host
 from .errors import StandardizeError
@@ -325,7 +325,7 @@ def apply_stage(cfg):
         raise StandardizeError(
             "previous run had failed files; refusing to apply")
     root = os.path.abspath(cfg["root"])
-    if os.path.abspath(meta["root"]) != root:
+    if not same_path(os.path.abspath(meta["root"]), root):
         raise StandardizeError(
             "stage metadata belongs to another project: {0}".format(
                 meta["root"]))

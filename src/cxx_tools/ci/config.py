@@ -3,6 +3,7 @@
 
 import os
 
+from cxx_tools.common.cli import DEFAULT_JOBS
 from cxx_tools.common.paths import is_within, resolve
 
 from .constants import BUILD_SYSTEMS, TOP_KEYS
@@ -143,6 +144,7 @@ def load_config(path):
         "configure_args": configure_args,
         "build_args": build_args,
         "build_config": build_config,
+        "jobs": root_reader.integer("jobs", DEFAULT_JOBS, minimum=1),
         "output": output_config,
         "env": root_reader.string_map("env"),
         "tools": parse_tools(data),

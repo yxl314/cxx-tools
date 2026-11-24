@@ -38,8 +38,11 @@ def _check_clean_path(path, real, root_real, source_dirs, allowed_dirs):
             raise ConfigError(
                 'refusing to clean source directory: {0}'.format(path))
         if is_within(source_real, real):
+            # 只允许“清理目标位于构建目录内部/等于构建目录”。反向的
+            # is_within(real, allowed_real) 会放行构建目录的父目录，例如
+            # source_dir="."、build_dir="src/build"、clean_paths=["src"]
+            # 时会连同源码一起删除。
             if any(is_within(allowed_real, real)
-                   or is_within(real, allowed_real)
                    for allowed_real in allowed_dirs):
                 continue
             raise ConfigError(

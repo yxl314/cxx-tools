@@ -18,6 +18,9 @@ class TestCli(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.config = self.root / "ci.toml"
+        build_script = self.root / "build.sh"
+        build_script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        build_script.chmod(0o755)
         self.config.write_text(
             '[build]\nmode = "command"\ncommand = ["./build.sh"]\n'
             '[test]\nframework = "none"\n', encoding="utf-8")
@@ -59,10 +62,21 @@ class TestCli(unittest.TestCase):
         self.assertIn("[cxx-ci] error:", err.getvalue())
         self.assertIn("project_file", err.getvalue())
 
-    def test_main_negative_jobs_is_usage_error(self):
-        with self.assertRaises(SystemExit) as caught:
-            cli.main(["-c", str(self.config), "--jobs", "-1"])
-        self.assertEqual(caught.exception.code, 2)
+    def test_main_rejects_removed_steps_and_jobs_flags(self):
+        for flag in ("--steps", "--jobs"):
+            with self.assertRaises(SystemExit) as caught:
+                cli.main(["-c", str(self.config), flag, "2"])
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_config_jobs_is_used_by_dry_run(self):
+        config = self.root / "jobs.toml"
+        config.write_text(
+            'jobs = 2\n[build]\nmode = "command"\ncommand = ["./build.sh"]\n'
+            '[test]\nframework = "none"\n', encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["-c", str(config), "--dry-run"]), 0)
+        self.assertIn("jobs: 2", out.getvalue())
 
     def test_main_check_config_and_dry_run_conflict(self):
         with self.assertRaises(SystemExit) as caught:
@@ -110,27 +124,6 @@ class TestCli(unittest.TestCase):
             'executables = ["build/missing_*"]\n'.format(tool.config_path),
             encoding="utf-8")
         self.assertEqual(cli.main(["-c", str(config)]), 1)
-
-    def test_main_skips_unselected_stages(self):
-        from tests.support.ci.fakes import FakeTool
-        tool = FakeTool(str(self.root), name="fake-build")
-        config = self.root / "steps.toml"
-        config.write_text(
-            '[build]\nmode = "command"\ncommand = ["{0}"]\n'
-            '[test]\nframework = "none"\n'.format(tool.config_path),
-            encoding="utf-8")
-        self.assertEqual(
-            cli.main(["-c", str(config), "--steps", "build"]), 0)
-
-    def test_main_jobs_zero_uses_default(self):
-        from tests.support.ci.fakes import FakeTool
-        tool = FakeTool(str(self.root), name="fake-build")
-        config = self.root / "jobs.toml"
-        config.write_text(
-            '[build]\nmode = "command"\ncommand = ["{0}"]\n'
-            '[test]\nframework = "none"\n'.format(tool.config_path),
-            encoding="utf-8")
-        self.assertEqual(cli.main(["-c", str(config), "--jobs", "0"]), 0)
 
     def test_main_delegates_and_returns_exit_code(self):
         with self.assertRaises(SystemExit) as caught:

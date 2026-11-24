@@ -56,12 +56,12 @@ def missing_tool_message(name, label):
     base = tool_base_name(name)
     if host.is_windows() and base in host.WINDOWS_MAKE_CANDIDATES:
         message += (
-            "; checked {0} in PATH; set [tools] make to an explicit path"
-            .format(", ".join(host.WINDOWS_MAKE_CANDIDATES)))
+            "; checked {0} in PATH; set make to an explicit path in the "
+            "tool configuration".format(", ".join(host.WINDOWS_MAKE_CANDIDATES)))
     if host.is_windows() and base in host.WINDOWS_QMAKE_CANDIDATES:
         message += (
-            "; checked {0} in PATH; set [tools] qmake to an explicit path"
-            .format(", ".join(host.WINDOWS_QMAKE_CANDIDATES)))
+            "; checked {0} in PATH; set qmake to an explicit path in the "
+            "tool configuration".format(", ".join(host.WINDOWS_QMAKE_CANDIDATES)))
     return message
 
 

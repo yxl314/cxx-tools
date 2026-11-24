@@ -14,27 +14,16 @@ cxx-standardize [options] [paths ...]
 | `paths` | 位置参数：要处理的文件或目录，默认项目根 |
 | `--root PATH` | 项目根目录，默认当前目录 |
 | `-c, --config PATH` | `standardize.toml` 路径 |
-| `--jobs N` | 并行数，默认 4；`0` 使用默认值 |
-| `--exclude PATTERN` | 追加忽略路径，可重复 |
-| `--build-dir PATH` | `compile_commands.json` 目录 |
-| `--diff PATH` | diff 输出路径 |
-| `--stage-dir PATH` | 暂存目录 |
-| `--clang-format PATH` | clang-format 可执行文件 |
-| `--clang-tidy PATH` | clang-tidy 可执行文件（覆盖配置候选列表） |
-| `--cmake PATH` | cmake 可执行文件 |
-| `--no-tidy` | 只做排版 |
-| `--no-format` | 只做 clang-tidy |
-| `--check` | 存在差异时返回 1 |
+| `--check` | 存在差异时返回 1；重新生成 diff 与暂存，但不写源文件 |
 | `--apply` | 应用暂存结果 |
 | `--keep-stage` | apply 后保留暂存区 |
 | `--version` | 打印版本 |
 
-`--apply` 只接受 `--root`、`--config`、`--stage-dir`、`--keep-stage`；`--apply`
-与 `--check` 互斥，`--keep-stage` 必须配合 `--apply`。应用时源文件若在暂存后
-被修改，整体拒绝并列出冲突。
-
-`--build-dir`、`--diff`、`--stage-dir`、`--clang-format`、`--clang-tidy`、
-`--cmake` 覆盖配置文件中的对应值；路径类相对 `--root` 解析。
+`--apply` 只接受 `--root`、`--config`、`--keep-stage`；`--apply` 与 `--check`
+互斥，`--keep-stage` 必须配合 `--apply`。应用时源文件若在暂存后被修改，整体
+拒绝并列出冲突。除位置参数 `paths`、`--root`/`--config` 与三个动作开关外，
+所有行为参数（并行度、排除、构建目录、diff/暂存路径、工具、tidy/format
+开关）都只来自 `standardize.toml`。
 
 ## 配置
 
@@ -47,7 +36,7 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 | --- | --- | --- |
 | `paths` | `["."]` | 处理路径，相对项目根 |
 | `exclude` | `[]` | 忽略路径：目录名、相对路径或 glob |
-| `jobs` | `4` | 并行数 |
+| `jobs` | `4` | 并行数，必须是大于等于 1 的整数 |
 | `build_dir` | `build/standardize` | 自动生成编译数据库的位置 |
 | `diff` | `standardize.diff` | diff 输出 |
 | `stage_dir` | `.standardize` | 暂存区，必须在项目根内 |
@@ -108,8 +97,8 @@ clang-tidy -> clang-format
 - clang-tidy 用 `--export-fixes` 导出 fixit，只把属于当前文件的 replacement
   应用到内存；源文件在 apply 前不写入，也不修改被 include 的头文件。
 - 两个头文件内部步骤默认关闭，需显式设置 `header_steps = true`：
-  - 只有 `header_steps = true` 且 `format = true` 时才执行；`--no-format` 或
-    `format = false` 时无论 `header_steps` 如何都整体跳过。只处理 `.h`/`.hpp`。
+  - 只有 `header_steps = true` 且 `format = true` 时才执行；`format = false`
+    时无论 `header_steps` 如何都整体跳过。只处理 `.h`/`.hpp`。
   - 它们是流水线的最后两步：`order_header_sections` 重排最外层
     class/struct 的成员区（含条件编译的类跳过），重排后再跑一次
     clang-format 归一化（该归一化属于重排的必要环节），最后
@@ -165,6 +154,9 @@ clang-tidy -> clang-format
 `tidy_apply = false` 时 tidy 修正只进 diff/报告，不进入可应用暂存；format 与
 显式开启的头文件内部步骤仍可 apply。只被 tidy 修改的文件进入 `meta.json` 的
 `report_only`，`--apply` 不写回并提示 "report-only changes not applied"。
+因此 `standardize.diff` 是**报告差异**，不是 `--apply` 的逐字预览：开启
+`tidy_apply = false` 时 diff 里的 tidy 改动不会被 apply。需要确认实际写入内容
+时看 `meta.json`/暂存区，不能只看 diff。
 `meta.json` 的 `stages` 记录 tidy/format/header_steps 各自的 `changed`、
 `before_sha256`、`after_sha256`、`applied`（只有开启 `header_steps` 时才记录
 该阶段）。apply 前校验源文件原始 hash 与暂存内容 hash，任一冲突整体拒绝；
@@ -173,9 +165,11 @@ clang-tidy -> clang-format
 ## 忽略与禁改区
 
 - `exclude`：普通名称匹配任意层级同名目录或文件；含 `/` 的相对路径匹配该
-  路径及其下内容；glob（`*`、`?`、`[…]`）匹配相对路径并覆盖其下内容；绝对路径
-  匹配自身及子树。
-- 扫描不跟随符号链接；固定排除 `build_dir`、`stage_dir`、`.git`、`.svn`、`.hg`。
+  路径及其下内容；带前导/尾随 `/` 的模式也按路径处理（`build/` 只匹配根下
+  `build`，不退化成任意层级的同名目录）；glob（`*`、`?`、`[…]`）匹配相对
+  路径并覆盖其下内容；绝对路径匹配自身及子树。
+- 扫描不跟随符号链接；固定排除 `build_dir`、`stage_dir`，以及任意层级的
+  `.git`、`.svn`、`.hg` 元数据目录。
 - clang-tidy 侧用 `.clang-tidy` 的 `HeaderFilterRegex`/`SystemHeaders` 限制报告范围。
 - 不支持按代码行范围禁改；用 `// clang-format off/on` 或 `NOLINT`。
 
@@ -199,7 +193,7 @@ clang-tidy ≥ 16 对 Qt 5.6 的 `QFlags`/`Q_DECLARE_FLAGS` 宏展开报错，�
 
 ## 限制
 
-- 不提供按阶段选择 apply 的参数；用 `tidy_apply` 与 `--no-tidy`/`--no-format`
+- 不提供按阶段选择 apply 的参数；用 `tidy_apply` 与配置中的 `tidy`/`format`
   组合。
 - `order_header_sections` 默认不执行（`header_steps = false`），且为文本启发式：
   公共库等对 ABI 敏感的头文件需要显式开启 `header_steps = true` 前评估；重排会

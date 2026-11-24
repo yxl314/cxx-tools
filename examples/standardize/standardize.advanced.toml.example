@@ -36,7 +36,7 @@ format = true
 # 头文件内部步骤（类成员区重排 + 注释对齐）默认关闭（false）。
 # 显式设为 true 且 format = true 时，才在 clang-format 之后、流水线末尾执行
 # order_header_sections -> clang-format 归一化 -> align_comments；它们只处理
-# .h/.hpp，--no-format（或 format = false）时无论本开关如何都整体跳过。
+# .h/.hpp，format = false 时无论本开关如何都整体跳过。
 # 重排会改变成员顺序，可能影响 ABI，公共库头文件启用前请人工确认。
 # header_steps = true
 # 可选：外部命令扩展列表；按声明顺序执行，check/apply 为 argv 数组，不经过

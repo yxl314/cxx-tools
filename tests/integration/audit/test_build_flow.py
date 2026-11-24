@@ -185,13 +185,14 @@ class TestBuildFlow(unittest.TestCase):
             self.assertEqual(path, root / "build/audit/compile_commands.json")
             self.assertTrue(path.is_file())
 
-    def test_cli_build_asan_with_project_root_dir_returns_2(self):
+    def test_cli_debug_with_project_root_dir_returns_2(self):
         with temp_project() as root:
-            cfg = CMAKE.replace('build_dir = "build/asan"',
-                                'build_dir = "."')
+            cfg = CMAKE.replace(
+                '[debug]\nenabled = false',
+                '[debug]\nenabled = false\nbuild_dir = "."')
             path = write_text(root / "audit.toml", cfg)
             self.assertEqual(
-                main(["-c", str(path), "build", "--kind", "asan"]), 2)
+                main(["-c", str(path), "debug"]), 2)
 
 if __name__ == "__main__":
     unittest.main()

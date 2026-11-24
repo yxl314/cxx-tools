@@ -97,10 +97,13 @@ class TestCli(unittest.TestCase):
         with mock.patch.object(cli, "_run", side_effect=KeyboardInterrupt):
             self.assertEqual(cli.main([]), 130)
 
-    def test_main_negative_jobs_is_usage_error(self):
-        with self.assertRaises(SystemExit) as caught:
-            cli.main(["--root", str(self.root), "--jobs", "-1"])
-        self.assertEqual(caught.exception.code, 2)
+    def test_main_rejects_removed_override_flags(self):
+        for flag in ("--jobs", "--no-tidy", "--no-format", "--build-dir",
+                     "--diff", "--stage-dir", "--clang-format",
+                     "--clang-tidy", "--cmake", "--exclude"):
+            with self.assertRaises(SystemExit) as caught:
+                cli.main(["--root", str(self.root), flag, "x"])
+            self.assertEqual(caught.exception.code, 2)
 
     def test_main_runs_pipeline_successfully(self):
         from tests.support.ci.fakes import FakeTool
@@ -141,8 +144,11 @@ class TestCli(unittest.TestCase):
         self._write_project()
         formatter = FakeTool.clang_format(
             str(self.root), replace=[["int main(){", "int main() {"]])
-        code = cli.main(["--root", str(self.root), "--no-tidy",
-                         "--clang-format", formatter.config_path])
+        (self.root / "standardize.toml").write_text(
+            '[standardize]\npaths = ["src"]\ntidy = false\nformat = true\n'
+            'clang_format = "{0}"\n'.format(formatter.config_path),
+            encoding="utf-8")
+        code = cli.main(["--root", str(self.root)])
         self.assertEqual(code, 0)
 
     def test_main_applies_staged_results(self):
@@ -407,11 +413,30 @@ class TestCli(unittest.TestCase):
                 mock.patch.object(
                     cli, "_run_command_extensions", return_value=0), \
                 mock.patch.object(
-                    cli, "finalize_header_steps", return_value=0) as finalize, \
+                    cli, "_format_effective", return_value=True), \
                 mock.patch.object(
-                    cli.discover, "discover_files", return_value=[]):
+                    cli, "finalize_header_steps", return_value=0) as finalize:
             self.assertEqual(cli.apply(cfg, False), 0)
         finalize.assert_called_once()
+
+    def test_apply_extension_failure_keeps_stage(self):
+        """扩展 apply 失败时不能清掉暂存，否则无法重试/排查。"""
+        import os
+        from unittest import mock
+        from cxx_tools.standardize import staging
+
+        self._write_project()
+        source = self.root / "src" / "main.cpp"
+        original = source.read_bytes()
+        cfg = self._apply_cfg(format_enabled=False)
+        entry = staging.save_result(
+            cfg, "src/main.cpp", original, staging.sha256_hex(original),
+            os.stat(str(source)).st_mode)
+        staging.write_meta(cfg, [entry], [])
+        with mock.patch.object(
+                cli, "_run_command_extensions", return_value=2):
+            self.assertEqual(cli.apply(cfg, False), 2)
+        self.assertTrue((self.root / ".standardize").is_dir())
 
     def test_apply_skips_header_steps_when_disabled(self):
         """默认关闭：即使配置了 extensions，apply 后也不补跑内部步骤。"""

@@ -8,6 +8,7 @@ system = "cmake"
 source = "."
 build_dir = "build"
 target = "myapp"
+jobs = 4
 
 [package]
 formats = ["tar.gz"]

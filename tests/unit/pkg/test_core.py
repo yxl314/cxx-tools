@@ -57,7 +57,7 @@ class TestCore(unittest.TestCase):
             return executable_name("demo")
         return "opt/demo/demo"
 
-    def _build_mode(self, extra=""):
+    def _build_mode(self, extra="", build_extra=""):
         """CMake 构建模式配置（构建产物由假命令副作用写入）。"""
         source = os.path.join(self.tmp, "project")
         if not os.path.isdir(source):
@@ -66,9 +66,9 @@ class TestCore(unittest.TestCase):
         install_dir = default_install_dir()
         return self._config(
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'system= "cmake"\ninstall= true\nsource= "project"\ntarget= "demo"\n\n'
-            '[package]\nformats= ["tar.gz"]\ninstall_dir= %s\n%s'
-            % (toml_quote(install_dir), extra))
+            'system= "cmake"\ninstall= true\nsource= "project"\ntarget= "demo"\n'
+            '%s\n[package]\nformats= ["tar.gz"]\ninstall_dir= %s\n%s'
+            % (build_extra, toml_quote(install_dir), extra))
 
     def _dist_entries(self):
         """返回 dist 下的条目名（目录不存在时为空列表）。"""
@@ -144,14 +144,14 @@ class TestCore(unittest.TestCase):
         self.assertEqual(2, len(outputs))
         self.assertTrue(zipfile.is_zipfile(outputs[1]))
 
-    def test_run_jobs_value_reaches_build_command(self):
-        """Packager(jobs=N) 决定传给 cmake 的 --parallel 值（外部 argv 契约）。"""
+    def test_run_jobs_config_reaches_build_command(self):
+        """[build].jobs 决定传给 cmake 的 --parallel 值（外部 argv 契约）。"""
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call)
                           and "--install" in call.command),
             effect=write_install_effect(default_install_dir(), "demo"))
-        Packager(self._build_mode(), formats=["tar.gz"], quiet=True,
-                 jobs=3).run()
+        Packager(self._build_mode(build_extra="jobs = 3\n"),
+                 formats=["tar.gz"], quiet=True).run()
         build = self.chain.runner.command_with("--build")
         self.assertIn("--parallel", build)
         self.assertEqual("3", build[build.index("--parallel") + 1])

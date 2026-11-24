@@ -22,7 +22,7 @@ from .steps import (Step, as_command, build_units, command_executable,
 from ..common.buildtools import jobs_args
 
 
-#: 阶段执行顺序，也是 ``--steps`` 校验与 dry-run 的展示顺序。
+#: 阶段执行顺序，也是执行循环与 dry-run 的展示顺序。
 STAGE_NAMES = ("clean", "configure", "build", "test")
 
 #: 一条命令失败后中止本阶段的阶段。test 例外：CI 想一次看到全部失败用例。
@@ -272,7 +272,7 @@ def prepare_stage(name, cfg, env, jobs):
 
     需要建目录的阶段（configure）不在这里一次性建目录，而是执行到该单元时
     才建它自己的目录（见 :func:`_execute_configure`），避免主工程 configure
-    失败时测试工程的空目录已经存在、让 ``--steps build`` 误以为 configure
+    失败时测试工程的空目录已经存在、让后续阶段误以为 configure
     成功过。
 
     Args:
@@ -342,7 +342,7 @@ def describe_stage(name, cfg, jobs):
     return lines
 
 
-def _run_steps(name, cfg, env, steps):
+def _run_steps(name, cfg, env, steps, fail_on_no_tests=False):
     """逐个执行步骤并按需汇总失败。
 
     Args:
@@ -350,6 +350,7 @@ def _run_steps(name, cfg, env, steps):
         cfg (dict): 完整配置。
         env (dict): 已准备好的环境变量。
         steps (list): :class:`Step` 列表。
+        fail_on_no_tests (bool): ctest 零测试时按失败处理。
 
     Returns:
         bool: 全部成功返回 True。
@@ -361,7 +362,8 @@ def _run_steps(name, cfg, env, steps):
         ok = run_command(
             step.command, step.cwd, env, name, cfg["root"],
             mode=step.mode, log_dir=cfg["output"]["dir"],
-            log_name=step.log_name)
+            log_name=step.log_name,
+            fail_on_no_tests=fail_on_no_tests)
         if ok:
             continue
         failed.append(step)
@@ -474,4 +476,6 @@ def run_stage(name, cfg, env, jobs, dry_run=False):
     if name == "configure":
         return _execute_configure(cfg, env, jobs)
     return _run_steps(
-        name, cfg, env, _plan(name, cfg, jobs, required=(name == "test")))
+        name, cfg, env, _plan(name, cfg, jobs, required=(name == "test")),
+        fail_on_no_tests=(name == "test"
+                          and cfg["test"]["framework"] == "ctest"))

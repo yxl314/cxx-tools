@@ -446,7 +446,7 @@ def _command_values(value, where):
 
 
 def reject_jobs_args(values, where):
-    """拒绝 build_args 中的 -jN，并行度只能来自 --jobs。
+    """拒绝 build_args 中的 -jN，并行度只能来自配置的 jobs。
 
     Args:
         values (list[str]): 待检查的构建参数。
@@ -456,6 +456,10 @@ def reject_jobs_args(values, where):
         ConfigError: 参数中出现 ``-jN``。
     """
     for item in values:
-        if item.startswith("-j") and item[2:].isdigit():
+        if (item == "-j"
+                or (item.startswith("-j") and item[2:].lstrip("=").isdigit())
+                or item == "--jobs"
+                or item.startswith("--jobs=")):
             raise ConfigError(
-                "remove -jN from {0}; use --jobs N".format(where))
+                "remove {0} from {1}; use the jobs config key".format(
+                    item, where))

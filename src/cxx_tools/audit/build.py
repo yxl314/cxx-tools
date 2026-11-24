@@ -176,8 +176,6 @@ class Builder:
         # 编译数据库的校验/回退/新鲜度提示：不是构建错误，但需要写进 tidy
         # 报告让用户看见（例如"已回退到内置 make -n 解析器"）。
         self.compile_db_notes: list[str] = []
-        # 并行度只有 [project].jobs 一个配置入口（命令行 --jobs 也覆盖它），
-        # 构建与 clang-tidy 共用 jobs。
 
     def _require_build_dir(self, build_dir: Path, label: str) -> None:
         """建目录之前校验构建目录不会写到项目根或项目根之外。
@@ -375,6 +373,7 @@ class Builder:
                                cwd=self.root),
              self._native_generator(build_dir)],
             build_dir, run_command, validate=validate_database,
+            discard_existing=True,
             on_failure=note_failure)
         if outcome.database is not None:
             self._note_generated(outcome)

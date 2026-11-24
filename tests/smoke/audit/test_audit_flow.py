@@ -39,9 +39,9 @@ report = "reports/cpd.txt"
 """
 
 class TestAuditFlow(unittest.TestCase):
-    """core happy path：all 全流程退出码 0。"""
+    """core happy path：enabled 全流程退出码 0。"""
 
-    def test_all_checks_pass_returns_zero_and_writes_reports(self):
+    def test_enabled_checks_pass_returns_zero_and_writes_reports(self):
         with temp_project() as root:
             write_text(root / "audit.toml", BODY)
             bin_dir = root / "bin"
@@ -51,7 +51,8 @@ class TestAuditFlow(unittest.TestCase):
             env = subprocess_env()
             env["PATH"] = str(bin_dir)
             proc = subprocess.Popen(
-                [sys.executable, "-m", "cxx_tools.audit", "-c", "audit.toml", "all"],
+                [sys.executable, "-m", "cxx_tools.audit", "-c", "audit.toml",
+                 "enabled"],
                 cwd=str(root), env=env, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True)
             stdout, stderr = proc.communicate(timeout=60)

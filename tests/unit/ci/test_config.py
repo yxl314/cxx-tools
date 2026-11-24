@@ -34,6 +34,13 @@ class TestConfig(unittest.TestCase):
         cfg = config.load_config(str(path))
         self.assertEqual(cfg["test"]["framework"], "ctest")
 
+    def test_load_jobs_default_and_validation(self):
+        self.assertEqual(4, self._load("")["jobs"])
+        self.assertEqual(2, self._load("jobs = 2\n")["jobs"])
+        for value in ("0", "-1", '"4"'):
+            with self.assertRaises(ConfigError):
+                self._load("jobs = {0}\n".format(value))
+
     def test_load_default_cmake_config(self):
         cfg = self._load("")
         self.assertEqual(cfg["build_system"], "cmake")

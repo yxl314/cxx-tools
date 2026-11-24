@@ -4,6 +4,7 @@
 import contextlib
 import io
 import os
+from pathlib import Path
 import shutil
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ import unittest
 from tests.support.pkg.binaries import default_install_dir, write_binary
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fake_host import fake_host
+from tests.support.pkg.elf import write_elf
 from tests.support.pkg.fs import toml_quote, write_text
 
 from cxx_tools.pkg import Config, ConfigError
@@ -54,6 +56,18 @@ class TestPreflight(unittest.TestCase):
         """no_build 但未配置 binary 是配置错误。"""
         config = self._config('[project]\nname= "demo"\n\n[build]\n'
                               'no_build= true\n')
+        with self.assertRaises(ConfigError):
+            preflight.validate_paths(config, no_build=True)
+
+    def test_validate_paths_prebuilt_shared_library_raises(self):
+        """预编译入口是共享库（ET_DYN 且无 PT_INTERP）时按配置错误拒绝。"""
+        binary = write_elf(os.path.join(self.tmp, "libdemo.so"))
+        data = bytearray(Path(binary).read_bytes())
+        data[16:18] = (3).to_bytes(2, "little")      # ET_DYN
+        Path(binary).write_bytes(bytes(data))
+        config = self._config(
+            '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
+            'binary= %s\n' % toml_quote(binary))
         with self.assertRaises(ConfigError):
             preflight.validate_paths(config, no_build=True)
 

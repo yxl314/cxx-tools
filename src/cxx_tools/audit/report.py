@@ -30,7 +30,8 @@ def write_summary(reports_dir: Path, entries: list[CheckResult]) -> Path:
     """写入 summary.json。
 
     没有任何检查真正执行（全部 SKIPPED）时 ``ok`` 为 false 并标
-    ``skipped_all``：没有执行任何检查就不算通过，与 ``all`` 的退出码 2 一致。
+    ``skipped_all``：没有执行任何检查就不算通过，与 ``all``/``enabled``
+    的退出码 2 一致。
     每项的结构化跳过原因在 ``checks[].skip_reason`` 里。
 
     Args:
@@ -50,7 +51,7 @@ def write_summary(reports_dir: Path, entries: list[CheckResult]) -> Path:
         "checks": [dict(asdict(e), report=str(e.report)) for e in entries],
     }
     if not executed:
-        data["reason"] = "all enabled checks skipped"
+        data["reason"] = "all requested checks were skipped"
     path = reports_dir / "summary.json"
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
@@ -73,7 +74,7 @@ def write_text_summary(reports_dir: Path, entries: list[CheckResult]) -> Path:
         fh.write("cxx-audit summary\n")
         fh.write("================\n")
         if not executed:
-            fh.write("WARNING: no check was executed; all enabled checks were skipped\n")
+            fh.write("WARNING: no check was executed; all requested checks were skipped\n")
         for e in entries:
             fh.write(f"[{result_label(e)}] {e.name}: {e.summary}\n")
             fh.write(f"       {e.report}\n")

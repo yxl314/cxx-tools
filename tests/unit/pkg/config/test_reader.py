@@ -73,6 +73,18 @@ class TestReader(unittest.TestCase):
         self.assertTrue(config.get_bool("build", "no_build"))
         self.assertFalse(config.get_bool("cross", "enabled"))
 
+    def test_get_int_reads_native_integers(self):
+        """get_int 只接受 TOML 整数，缺键用内置默认值。"""
+        config = self._config(
+            '[project]\nname= "demo"\n\n[build]\njobs= 2\n')
+        self.assertEqual(2, config.get_int("build", "jobs"))
+        default = self._config('[project]\nname= "demo"\n')
+        self.assertEqual(4, default.get_int("build", "jobs"))
+        with self.assertRaises(ConfigError):
+            self._config('[project]\nname= "demo"\n\n[build]\njobs= 0\n')
+        with self.assertRaises(ConfigError):
+            self._config('[project]\nname= "demo"\n\n[build]\njobs= "4"\n')
+
     def test_get_bool_uses_builtin_default(self):
         """缺键时使用该键的内置默认值。"""
         config = self._config('[project]\nname= "demo"\n')

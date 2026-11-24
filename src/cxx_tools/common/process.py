@@ -256,6 +256,15 @@ def run_script(command, cwd, timeout_sec, env=None):
         if stderr:
             stderr += "\n"
         return EXIT_TIMEOUT, host.decode_output(raw_stdout), stderr + message
+    except BaseException:
+        # Ctrl-C 等异常也必须收掉脚本进程树：脚本以独立进程组启动，不会
+        # 自动收到终端的 SIGINT，否则 CI 退出后它仍可能修改项目。
+        _terminate(process)
+        try:
+            process.communicate(timeout=5)
+        except BaseException:
+            pass
+        raise
 
     return process.returncode, host.decode_output(raw_stdout), host.decode_output(raw_stderr)
 

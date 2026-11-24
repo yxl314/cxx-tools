@@ -23,10 +23,11 @@ class TestPaths(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def _clean(self, raw, sources=None):
+    def _clean(self, raw, sources=None, allowed=None):
         return paths.resolve_clean_targets(
             raw, str(self.root),
-            [str(item) for item in (sources or [self.root / "src"])])
+            [str(item) for item in (sources or [self.root / "src"])],
+            [str(item) for item in (allowed or [])])
 
     def test_resolve_clean_targets_allows_build_dir(self):
         self.assertEqual(self._clean([str(self.root / "build")]),
@@ -55,6 +56,13 @@ class TestPaths(unittest.TestCase):
         (app / "tests").mkdir(parents=True)
         with self.assertRaises(ConfigError):
             self._clean([str(app)], sources=[app / "tests"])
+
+    def test_resolve_clean_targets_rejects_parent_of_allowed_build(self):
+        source = self.root / "src"
+        build = source / "build"
+        build.mkdir()
+        with self.assertRaises(ConfigError):
+            self._clean([str(source)], sources=[source], allowed=[build])
 
     def test_resolve_clean_targets_rejects_outside_unmatched_glob(self):
         with self.assertRaises(ConfigError):

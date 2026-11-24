@@ -98,9 +98,12 @@ def write_deb(ctx):
         stream.write(control)
     output = output_path(ctx, "deb")
     fakeroot = shutil.which("fakeroot")
-    command = [dpkg, "--build", root, output]
     if fakeroot:
-        command.insert(0, fakeroot)
+        command = [fakeroot, dpkg, "--build", root, output]
+    else:
+        # 没有 fakeroot 时显式让 dpkg-deb 把 root:root 写进包，不能保留
+        # 构建用户的 uid/gid；dpkg-deb 1.19+ 支持该选项。
+        command = [dpkg, "--build", "--root-owner-group", root, output]
     run(command)
     log("created %s" % output)
     return output

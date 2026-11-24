@@ -189,8 +189,9 @@ class TestReader(unittest.TestCase):
 
     def test_reject_jobs_args_raises(self):
         reject_jobs_args(["--", "all"], "build_args")
-        with self.assertRaises(ConfigError):
-            reject_jobs_args(["-j4"], "build_args")
+        for value in ("-j", "-j4", "-j=4", "--jobs", "--jobs=4"):
+            with self.assertRaises(ConfigError):
+                reject_jobs_args([value], "build_args")
 
 
 if __name__ == "__main__":

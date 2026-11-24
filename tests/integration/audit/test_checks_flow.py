@@ -218,14 +218,14 @@ class TestChecksFlow(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertTrue((root / "reports" / "compat.txt").is_file())
 
-    def test_cli_all_with_passing_checks_returns_0_and_writes_summary(self):
+    def test_cli_enabled_with_passing_checks_returns_0_and_writes_summary(self):
         with temp_project() as root:
             path = write_text(root / "audit.toml", ALL_PASS)
             bin_dir = root / "bin"
             bin_dir.mkdir()
             _write_pmd_tools(bin_dir,
                              'echo "No duplicates found"\nexit 0\n')
-            code = run_cli(["-c", str(path), "all"], bin_dir)
+            code = run_cli(["-c", str(path), "enabled"], bin_dir)
             summary = read_summary(root)
         self.assertEqual(code, 0)
         self.assertTrue(summary["ok"])

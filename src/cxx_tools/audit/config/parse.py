@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import fields
 from pathlib import Path
 
+from ...common import host
 from ...common.config import Reader, load_toml
 from ...common.errors import ConfigError
 from ...common.paths import resolve as resolve_path
@@ -193,7 +194,9 @@ def _project_config(root: Reader, base: Path) -> ProjectConfig:
         build_dir=_path(base, table.string(
             "build_dir", str(defaults.build_dir), empty=False)),
         target=table.string("target", defaults.target),
-        qmake=table.string("qmake", defaults.qmake, empty=False),
+        # Windows 上 qmake 的默认名并不总是 qmake（qmake6 等）；默认值
+        # 必须和 ci/standardize/pkg 一样走平台探测，否则预检会找错命令。
+        qmake=table.string("qmake", host.default_qmake(), empty=False),
         configure_args=configure_args,
         jobs=table.integer("jobs", defaults.jobs, minimum=1),
     )

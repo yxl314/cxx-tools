@@ -21,7 +21,7 @@ def header_steps_enabled(cfg):
 
     只有 ``[standardize].header_steps = true`` 与 ``format = true`` 同时
     成立时才执行；默认关闭，避免未显式开启的项目被重排类成员（可能影响
-    ABI）。``--no-format``/``format = false`` 时无论开关如何都跳过。
+    ABI）。``format = false`` 时无论开关如何都跳过。
 
     Args:
         cfg (dict): 完整配置。

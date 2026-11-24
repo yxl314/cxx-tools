@@ -11,9 +11,7 @@ TOML 子集解析器读取）。
 | --- | --- |
 | `-c, --config FILE` | 配置文件，默认 `cxx_pkg.toml` |
 | `--format FORMAT` | 覆盖 `[package].formats`，可重复 |
-| `--no-build` | 跳过构建，使用 `[build].binary` 预编译入口 |
-| `--jobs N` | 构建并行度，默认 4；`0` 表示使用默认值 |
-| `--quiet` | 只输出警告与错误 |
+| `--quiet` | 抑制进度日志；警告、错误与结果行仍输出 |
 | `--keep-work` | 成功和失败都保留 `.cxx_pkg-work-<run>` 工作目录 |
 | `--log-file FILE` | 把完整子进程输出写入指定文件 |
 | `--check-config` | 只校验配置、路径与工具，不构建（不运行 cmake configure） |
@@ -79,7 +77,8 @@ TOML 子集解析器读取）。
 | build | `make` | `""` | make 命令；空值时按平台候选查找（Windows：mingw32-make/make/jom/nmake） |
 | build | `cmake` | `"cmake"` | cmake 命令 |
 | build | `cmake_args` | `""` | 追加给 cmake configure 的参数文本，按平台引号规则拆分 |
-| build | `make_args` | `""` | 追加给 make 的额外参数文本；并行度由 `--jobs` 单独控制 |
+| build | `jobs` | `4` | 构建并行度；必须是大于等于 1 的整数 |
+| build | `make_args` | `""` | 追加给 make 的额外参数文本；并行度由 `build.jobs` 单独控制 |
 | build | `lib_dirs` | `[]` | 依赖搜索目录，TOML 数组 |
 | build | `no_build` | `false` | `true` 跳过构建 |
 | build | `install` | `"auto"` | `"auto"`/`true`/`false`，安装阶段策略 |
@@ -87,7 +86,7 @@ TOML 子集解析器读取）。
 | package | `formats` | `["tar.gz"]` | 输出格式，TOML 数组 |
 | package | `install_dir` | `""` | 目标机安装目录；POSIX 默认 `/opt/<name>` |
 | package | `out_dir` | `"dist"` | 产物目录 |
-| package | `arch` | `"auto"` | `auto` 按产物探测；显式值用于包名 |
+| package | `arch` | `"auto"` | `auto` 按产物探测；显式值同时用于包名和包元数据，常见别名会按格式归一化 |
 | package | `depends` | `[]` | 仅写入 deb 的 `Depends`，数组元素用 `, ` 连接 |
 | package | `maintainer` | `"unknown"` | deb `Maintainer`；空值按 `unknown` |
 | package | `description` | `""` | 包描述；空时用项目名；rpm `Summary` 取其首行 |
@@ -96,7 +95,7 @@ TOML 子集解析器读取）。
 | package | `dirs` | `[]` | 额外目录数组，每项 `源:目标`，目标相对包根 |
 | package | `lib_dirs` | `[]` | 额外依赖搜索目录，TOML 数组 |
 | package | `checksums` | `true` | 是否为产物写 `SHA256SUMS` |
-| package | `max_glibc` | `""` | 允许的最高 GLIBC，形如 `2.28`；超出即失败 |
+| package | `max_glibc` | `""` | 允许的最高 GLIBC，形如 `2.28`；超出即失败，设置后无法审计也失败 |
 | qt | `enabled` | `"auto"` | `false` 关闭 Qt 部署；`auto` 表示链接 Qt 时部署；`true` 非法 |
 | qt | `prefix` | `""` | Qt 安装前缀 |
 | qt | `qmldir` | `""` | 仅 Windows：传给 windeployqt `--qmldir` 的 QML 源码目录 |
@@ -127,7 +126,9 @@ TOML 子集解析器读取）。
 | `true` | 安装是硬要求：安装失败或 staging 缺少主程序时打包失败，不回退 |
 | `false` | 跳过安装，直接把构建产物收进 staging |
 
-CMake 安装前缀优先级：`[build] install_prefix` > 平台默认（Windows 默认 `/`，
+`[build] install_prefix` 只适用于 CMake；qmake 构建只使用 `INSTALL_ROOT`
+收进 staging，配置 `install_prefix` 会按配置错误拒绝。CMake 安装前缀优先级：
+`[build] install_prefix` > 平台默认（Windows 默认 `/`，
 POSIX 为 `[package].install_dir`）。Windows 默认用 `/` 并由 DESTDIR 收进
 staging；`cmake_args` 覆盖 `-DCMAKE_INSTALL_PREFIX=` 会被预检拒绝，需要改
 前缀时用 `install_prefix`。CMake ≥ 3.15 在 `cmake --install --prefix` 阶段
@@ -162,13 +163,13 @@ qmake：
 
 ```bash
 qmake [-spec <qmake_spec>] -o <build_dir>/Makefile <project_file 或唯一 .pro>
-make -C <build_dir> [<make_args>]                    # make 系工具由 --jobs 追加 -j
+make -C <build_dir> [<make_args>]                    # make 系工具由 build.jobs 追加 -j
 make -C <build_dir> INSTALL_ROOT=<staging> install   # install=auto/true
 ```
 
 `install = false` 不执行安装；`auto` 在安装失败或没有 install 规则时回退到
 构建目录中的可执行文件（Windows 自动补 `.exe`）；`true` 安装失败则打包失败。
-`--no-build` 模式直接使用 `[build].binary`。
+`[build].no_build = true` 时直接使用 `[build].binary`。
 绝对 `target.path`（例如 `/usr/bin`）装到 `install_dir` 之外的文件同样会被
 定位并打进所有格式（含 rpm 的 `%files`）。
 
@@ -190,12 +191,15 @@ cxx-pkg 不参与链接，只处理构建后的可执行文件：
 - 系统库不打包；项目自身和第三方库复制到 staging；非系统依赖无法解析时
   打包失败。Windows 不收集 MSVC 运行库。
 - GLIBC：动态 ELF 用 `readelf --version-info` 统计最高需求；配置
-  `max_glibc` 后打包时超出上限即失败，`--list` 只报告不拦截。
+  `max_glibc` 后打包时超出上限即失败。设置了 `max_glibc` 但缺 `readelf`
+  或 `readelf` 执行失败时，无法证明约束成立，打包也会失败；`--list` 只警告、
+  不拦截。
 - 工具需求按实际产物判定：架构识别需要 `readelf`，除非配置
   `[package].arch`；构建模式缺 `readelf` 且没有显式架构时在预检阶段直接报错。
-  `ldd`/`patchelf` 只在构建后发现动态产物确实需要时才报明确错误；静态产物
-  不需要它们。预编译静态入口（`--no-build`）同样不要求 `ldd`/`patchelf`，
-  但未配置架构时仍需要 `readelf`。
+  配置 `max_glibc` 时即使有显式架构也不能省掉 `readelf`，因为 GLIBC 审计
+  仍需要它。`ldd`/`patchelf` 只在构建后发现动态产物确实需要时才报明确错误；
+  静态产物不需要它们。预编译静态入口（`build.no_build = true`）同样不要求
+  `ldd`/`patchelf`，但未配置架构时仍需要 `readelf`。
 
 ## Qt 部署
 
@@ -278,24 +282,25 @@ POSIX 默认 `install_dir = /opt/<name>`：
 | tar.gz | `<name>-<version>-<arch>.tar.gz` | 全部 | 无 | staging 原样打包 |
 | zip | `<name>-<version>-<arch>.zip` | 全部 | 无 | 条目排序、固定时间戳 1980-01-01；Windows 按扩展名固定权限，POSIX 保留源文件权限；符号链接写标准链接条目 |
 | run | `<name>-<version>-<arch>.run` | POSIX | 无 | shell + gzip 自解压，默认安装到 `/opt/<name>`（写 `/opt` 需相应权限），支持 `DESTDIR` |
-| deb | `<name>_<version>_<arch>.deb` | POSIX | `dpkg-deb`（`fakeroot` 可选） | `Depends` 来自 `[package].depends` |
+| deb | `<name>_<version>_<arch>.deb` | POSIX | `dpkg-deb`（`fakeroot` 可选；缺失时用 `--root-owner-group`） | `Depends` 来自 `[package].depends` |
 | rpm | `<name>-<version>-1.<arch>.rpm` | POSIX | `rpmbuild` | `%files` 覆盖 staging 全部内容；`Summary` 取 description 首个非空行并截断 80 字符；`License` 取 `[package].license`；关闭 debuginfo 子包 |
 
 请求的格式不在当前平台支持范围内按配置错误退出（Windows 只支持 `tar.gz`、
 `zip`）。架构名由产物探测：POSIX 按 ELF 机器类型得到 `x86_64`、`aarch64`
-等，Windows 按 PE 机器类型得到 `win64` 等；配置 `[package].arch` 时原样
+等，Windows 按 PE 机器类型得到 `win64` 等；配置 `[package].arch` 时按格式
+归一化常见别名（`x86_64→amd64` deb、`armhf→armv7hl` rpm），未知值原样
 使用。`[package].checksums = true` 时为生成的安装包写出 `SHA256SUMS`。
 
 ## 工具探测
 
 | 工具 | 用途 | 何时必需 |
 | --- | --- | --- |
-| `cmake` 或 `qmake` + `make` | 构建 | 构建模式（`--no-build` 不需要） |
+| `cmake` 或 `qmake` + `make` | 构建 | 构建模式（`build.no_build = true` 不需要） |
 | `readelf` | 架构识别、动态依赖、GLIBC 审计 | POSIX 上需要探测架构或有动态 ELF；交叉模式用 `[cross].readelf` |
 | `ldd` | soname → 实际路径 | POSIX 动态产物（交叉模式不需要） |
 | `patchelf` | 重写 RPATH | POSIX 产物含动态库（静态产物不需要） |
 | `windeployqt` | Windows Qt 部署 | Windows 且应用链接 Qt |
-| `dpkg-deb` / `fakeroot` | 打 deb | 请求 `deb`；`fakeroot` 缺失只告警 |
+| `dpkg-deb` / `fakeroot` | 打 deb | 请求 `deb`；`fakeroot` 缺失时用 `dpkg-deb --root-owner-group`，要求 dpkg-deb 1.19+ |
 | `rpmbuild` | 打 rpm | 请求 `rpm` |
 
 `--check-config` / `--dry-run` 会检查工具：构建工具与格式工具缺失直接报配置

@@ -3,7 +3,8 @@
 ## 平台边界
 
 - Windows 只支持 `zip` 与 `tar.gz`；请求 `run`、`deb`、`rpm` 按配置错误退出（2）。
-- 产物架构由 PE 机器类型得到（如 `win64`）；配置 `[package].arch` 时原样使用。
+- 产物架构由 PE 机器类型得到（如 `win64`）；配置 `[package].arch` 时按格式
+  归一化常见别名，未知值原样使用。
 - 依赖解析用纯 Python 解析 PE 导入表，不需要 `readelf`、`ldd`、`patchelf`。
 - 不支持交叉编译：`[cross].enabled = true` 按配置错误退出（2）；`enabled = false` 时其余 cross 键不生效。
 - 没有 RPATH 与 `qt.conf` 生成步骤，DLL 由系统加载器按可执行文件目录搜索。

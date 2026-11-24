@@ -6,29 +6,32 @@
 ## 命令行
 
 ```text
-cxx-audit [-c CONFIG] {compat,tidy,cpd,asan,ubsan,debug,all}
+cxx-audit [-c CONFIG] {compat,tidy,cpd,asan,ubsan,debug,all,enabled}
 cxx-audit [-c CONFIG] --check-config
 cxx-audit [-c CONFIG] --dry-run <command>
-cxx-audit [-c CONFIG] build --kind {asan,ubsan,debug}
 cxx-audit --version
 ```
 
 | 参数 | 说明 |
 | --- | --- |
 | `-c, --config FILE` | 配置文件，默认 `audit.toml` |
-| `--check-config` | 只校验配置、路径与工具，不构建 |
+| `--check-config` | 只校验启用中的检查、路径与工具，不构建 |
 | `--dry-run` | 校验并打印计划，不构建 |
-| `--jobs N` | clang-tidy 与构建并行度；缺省取 `[project].jobs`（默认 4），`0` 也表示 4 |
-| `--clang-tidy NAME` | 覆盖 `[tidy].clang_tidy` |
 | `--version` | 打印版本 |
 
 `asan`、`ubsan`、`debug` 是**只构建**的子命令：构建对应产物后立即结束，
-不启动程序、不运行测试、不生成运行期报告。`build --kind` 与它们等价
-（`build --kind debug` 对应 `debug` 构建）。
+不启动程序、不运行测试、不生成运行期报告。并行度只来自 `[project].jobs`，
+clang-tidy 只来自 `[tidy].clang_tidy`（数组按候选顺序探测）。Windows 上
+`asan`/`ubsan` 按平台不支持记 SKIPPED。
 
-`all` 依次执行启用的检查项并构建启用的构建变体；构建成功显示 `BUILT`，
-不冒充检查通过。显式子命令（如 `compat`、`asan`）不受 `enabled = false`
-影响，用于显式覆盖；`--check-config` 不要求至少启用一项。
+`all` 执行注册表里的**全部**检查并构建全部变体，不读取各配置段的
+`enabled`；平台不支持或可选工具缺失的项按 SKIPPED 记录。`enabled` 只执行
+`enabled = true` 的检查和构建变体，是旧版 `all` 的行为。显式子命令（如
+`compat`、`asan`）也不受 `enabled = false` 影响，用于显式覆盖。
+`--check-config` 只校验 `enabled` 选中的检查，不要求至少启用一项。
+
+因此配置里写 `enabled = false` 只影响 `enabled` 命令，不会让 `all` 少跑一项；
+需要“只跑配置启用的检查”时请显式使用 `enabled`。
 
 ## 退出码
 
@@ -36,7 +39,7 @@ cxx-audit --version
 | --- | --- |
 | 0 | 检查通过，且所有请求的构建成功（SKIPPED、BUILT 不算失败） |
 | 1 | 检查失败 |
-| 2 | 配置/用法错误、构建失败、`all` 没有任何检查被执行 |
+| 2 | 配置/用法错误、构建失败、`all`/`enabled` 没有任何检查被执行 |
 | 130 | 用户中断 |
 
 ## 路径规则
@@ -230,8 +233,8 @@ valgrind --tool=memcheck --log-file=/abs/logs/valgrind.log ./产物
 ## 报告与产物
 
 - 检查项报告写入 `[reports].dir` 或各检查的 `report`；
-- 构建变体只输出产物路径，`all` 的 summary 用 `BUILT` 标记；
-- `all` 生成 `summary.txt` 与 `summary.json`；`summary.json` 的每项含
+- 构建变体只输出产物路径，`all` 与 `enabled` 的 summary 用 `BUILT` 标记；
+- `all` 与 `enabled` 生成 `summary.txt` 与 `summary.json`；`summary.json` 的每项含
   `built`、`ok`、`skipped`、`report`（构建项为产物路径）。
 
 ## 限制

@@ -138,7 +138,7 @@ class TestHeaderStepsFlow(unittest.TestCase):
         self.assertEqual(self.header.read_text(encoding="utf-8"), self.original)
 
     def test_header_steps_skipped_when_format_disabled(self):
-        """header_steps=true 但 format=false（配置或 --no-format）时同样跳过。"""
+        """header_steps=true 但 format=false（配置）时同样跳过。"""
         noop = FakeTool(self.root, name="noop-extension")
         extra = (
             'extensions = [\n'
@@ -148,14 +148,6 @@ class TestHeaderStepsFlow(unittest.TestCase):
         self._write_config(header_steps=True, format_enabled=False,
                            extra=extra)
         code, output = _run(["--root", str(self.root), "--check"])
-        self.assertEqual(code, 0)
-        self.assertNotIn("header step", output)
-        self.assertEqual(self.header.read_text(encoding="utf-8"), self.original)
-
-        # format 在配置里开启，但被 --no-format 覆盖关闭。
-        self._write_config(header_steps=True, extra=extra)
-        code, output = _run(
-            ["--root", str(self.root), "--no-format", "--check"])
         self.assertEqual(code, 0)
         self.assertNotIn("header step", output)
         self.assertEqual(self.header.read_text(encoding="utf-8"), self.original)

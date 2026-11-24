@@ -11,9 +11,8 @@ API 不因 CLI 需要而扩大。
 
 import argparse
 
-from ..common.cli import (DEFAULT_JOBS, add_config_argument,
-                          add_jobs_argument, add_version_argument, run_main,
-                          validate_jobs)
+from ..common.cli import (add_config_argument, add_version_argument,
+                          run_main)
 
 from . import Config, ConfigError, Packager, PackError, __version__
 from ..common.log import (close_log_file, configure as _configure_log,
@@ -36,12 +35,9 @@ def _build_parser():
                         "TOML config file (default: cxx_pkg.toml)")
     parser.add_argument("--format", action="append", default=[],
                         help="override output formats, repeatable")
-    parser.add_argument("--no-build", action="store_true",
-                        help="do not build; use [build] binary")
     parser.add_argument("--quiet", action="store_true",
-                        help="only print warnings and errors")
-    add_jobs_argument(parser, DEFAULT_JOBS,
-                      "parallel build jobs (default: %d)" % DEFAULT_JOBS)
+                        help="suppress progress logs; warnings, errors and "
+                             "result lines still print")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--check-config", action="store_true",
                         help="validate configuration and tools without building "
@@ -73,14 +69,11 @@ def _main(argv=None):
     _configure_log("[cxx-pkg]")
     parser = _build_parser()
     args = parser.parse_args(argv)
-    validate_jobs(parser, args.jobs)
-    jobs = args.jobs or DEFAULT_JOBS
     try:
         set_log_file(args.log_file)
         config = Config(args.config)
         formats = args.format or None
-        packager = Packager(config, formats=formats, no_build=args.no_build,
-                            quiet=args.quiet, jobs=jobs,
+        packager = Packager(config, formats=formats, quiet=args.quiet,
                             keep_work=args.keep_work)
         if args.check_config:
             packager.check_config()

@@ -111,6 +111,27 @@ class TestHeaderSteps(unittest.TestCase):
                       "  public:\n    void inner_run();\n  };", result)
         self.assertEqual(order_header_sections(result), result)
 
+    def test_order_header_sections_skips_template_parameter_false_positive(self):
+        function_source = (
+            "template <class T, class U>\n"
+            "void f() {\n  helper();\n  int b = 1;\n  int a = 2;\n}\n")
+        self.assertEqual(order_header_sections(function_source), function_source)
+
+        struct_source = (
+            "template <class T, class U>\n"
+            "struct S {\nprivate:\n  int a;\npublic:\n  void g();\n};\n")
+        result = order_header_sections(struct_source)
+        self.assertLess(result.index("public:\n  void g();"),
+                        result.index("private:\n  int a;"))
+        self.assertNotIn("private:\n  void g();", result)
+
+    def test_order_header_sections_skips_local_struct_in_function(self):
+        source = (
+            "inline void outer() {\n"
+            "  struct Local {\nprivate:\n    int a;\npublic:\n"
+            "    void g();\n  };\n}\n")
+        self.assertEqual(order_header_sections(source), source)
+
     def test_order_header_sections_keeps_function_pointer_as_data(self):
         source = (
             "class Widget\n{\npublic:\n  void run();\n"
@@ -335,6 +356,12 @@ class TestHeaderSteps(unittest.TestCase):
         result = order_header_sections(source)
         self.assertIn("\r\n", result)
         self.assertNotIn("\n", result.replace("\r\n", ""))
+
+    def test_align_comments_ignores_template_parameter_false_positive(self):
+        source = (
+            "template <class T, class U>\n"
+            "void f() {\n  int b = 1; // b\n  long aa = 2; // a\n}\n")
+        self.assertEqual(align_comments(source), source)
 
     def test_align_comments_accepts_custom_tab_width(self):
         source = (

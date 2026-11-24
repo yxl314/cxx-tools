@@ -316,13 +316,14 @@ class TestStager(unittest.TestCase):
         with self.assertRaises(PackError):
             stager.locate_app(["demo"])
 
-    def test_locate_app_accepts_unique_executable_with_other_name(self):
-        """staging 内唯一可执行文件名字不匹配时仍被接受。"""
+    def test_locate_app_rejects_unique_executable_with_other_name(self):
+        """target 名字不匹配时不能静默打包另一个程序。"""
         stager = self._stager("/opt/demo")
         tool = write_binary(os.path.join(
             stager.app_dir, "bin", executable_name("other")))
         os.chmod(tool, 0o755)
-        self.assertEqual(tool, stager.locate_app(["demo"]))
+        with self.assertRaises(PackError):
+            stager.locate_app(["demo"])
 
     def test_fix_rpath_treats_plugin_elf_as_bundled_library(self):
         """插件目录里的 .so 被视为自带动态库。"""

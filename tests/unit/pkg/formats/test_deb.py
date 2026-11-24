@@ -134,13 +134,15 @@ class TestDeb(FormatTestCase):
         with self.assertRaises(ConfigError):
             write_deb(self._context())
 
-    def test_write_deb_without_fakeroot_calls_dpkg_directly(self):
-        """机器没有 fakeroot 时直接调用 dpkg-deb 并产出包文件。"""
+    def test_write_deb_without_fakeroot_uses_root_owner_group(self):
+        """机器没有 fakeroot 时用 dpkg-deb --root-owner-group 固定归属。"""
         self.restrict_path_to_fake_bin()
         self.chain.runner.expect(any_tool("dpkg-deb"),
                                  effect=write_deb_effect())
         output = write_deb(self._context())
         self.assertTrue(os.path.isfile(output))
+        calls = self.chain.runner.commands()
+        self.assertTrue(any("--root-owner-group" in call for call in calls))
 
 if __name__ == "__main__":
     unittest.main()

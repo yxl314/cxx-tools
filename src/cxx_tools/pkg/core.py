@@ -12,12 +12,11 @@ import re
 import tempfile
 
 from ..common import host
-from ..common.cli import DEFAULT_JOBS
 from . import preflight, report
 from .build.builder import Builder
 from .deps.collector import make_collector
-from .deps.elf import is_elf
-from .deps.pe import is_pe
+from .deps.elf import is_elf, is_elf_executable
+from .deps.pe import is_pe_executable
 from ..common.errors import ConfigError
 from .errors import PackError
 from .formats import (FORMATS, WINDOWS_FORMATS, PackageContext,
@@ -77,14 +76,11 @@ class Packager(object):
     Args:
         config (Config): 已加载的项目配置。
         formats (list[str]): 可选的包格式覆盖列表。
-        no_build (bool): 为 True 时跳过构建，直接使用预编译二进制。
         quiet (bool): 为 True 时只输出警告和错误。
-        jobs (int): 构建并行度；默认 4。
         keep_work (bool): 成功和失败都保留工作目录。
     """
 
-    def __init__(self, config, formats=None, no_build=False, quiet=False,
-                 jobs=DEFAULT_JOBS, keep_work=False):
+    def __init__(self, config, formats=None, quiet=False, keep_work=False):
         """初始化打包门面。
 
         构造过程只做配置校验。``quiet`` 会写入进程级的日志状态，影响本进程
@@ -93,9 +89,7 @@ class Packager(object):
         Args:
             config (Config): 已加载的项目配置。
             formats (list[str]): 可选的包格式覆盖列表。
-            no_build (bool): 为 True 时跳过构建，直接使用预编译二进制。
             quiet (bool): 为 True 时只输出警告和错误。
-            jobs (int): 构建并行度；默认 4。
             keep_work (bool): 成功和失败都保留工作目录。
 
         Raises:
@@ -103,7 +97,7 @@ class Packager(object):
                 当前平台不支持。
         """
         self._config = config
-        self._jobs = max(1, int(jobs))
+        self._jobs = config.get_int("build", "jobs")
         self._name = config.name
         set_quiet(quiet)
         self._keep_work = bool(keep_work)
@@ -169,7 +163,7 @@ class Packager(object):
         max_glibc = config.get("package", "max_glibc")
         if max_glibc and not re.match(r"^\d+\.\d+$", max_glibc):
             raise ConfigError("[package] max_glibc must be like 2.28")
-        self._no_build = no_build or config.get_bool("build", "no_build")
+        self._no_build = config.get_bool("build", "no_build")
 
     def run(self):
         """执行构建、运行时依赖收集和包输出。
@@ -306,11 +300,11 @@ class Packager(object):
             PackError: 构建产物不是本平台可执行文件。
         """
         if host.is_windows():
-            valid = is_pe(stager.app_path)
-            description = "a PE executable"
+            valid = is_pe_executable(stager.app_path)
+            description = "a PE executable (EXE, not DLL)"
         else:
-            valid = is_elf(stager.app_path)
-            description = "an ELF executable"
+            valid = is_elf_executable(stager.app_path)
+            description = "an executable ELF (EXE/PIE, not a shared library)"
         if valid:
             return
         if self._no_build:
@@ -331,6 +325,16 @@ class Packager(object):
         """
         collector = make_collector(self._config, stager)
         collector.collect()
+        # 主程序之外的 ELF（package.files/dirs 带进来的工具、辅助程序、
+        # 插件库）也要做依赖闭包；只看 app_path 会打出缺少依赖的“成功”包。
+        for base, dirs, files in os.walk(stager.root):
+            dirs.sort()
+            for name in sorted(files):
+                path = os.path.join(base, name)
+                if path == stager.app_path or not os.path.isfile(path):
+                    continue
+                if is_elf(path):
+                    collector.collect_path(path)
         QtDeployer(self._config, collector.needed, stager.app_dir,
                    stager.plugin_dir, collector, stager.app_path).deploy()
         stager.fix_rpath()

@@ -113,7 +113,7 @@ def _write_log(log_dir, log_name, command, cwd, output, returncode):
 
 
 def run_command(command, cwd, env, stage, root, mode="all",
-                log_dir=None, log_name=None):
+                log_dir=None, log_name=None, fail_on_no_tests=False):
     """执行一个命令并按配置过滤输出。
 
     完整输出总会写入日志，失败时总会显示完整输出，避免静默模式隐藏错误。
@@ -127,6 +127,8 @@ def run_command(command, cwd, env, stage, root, mode="all",
         mode (str): 输出过滤模式。
         log_dir (str | None): 完整日志目录。
         log_name (str | None): 日志文件名。
+        fail_on_no_tests (bool): ctest 成功退出但明确报告没有测试时是否
+            记为失败。ctest 在零测试时返回 0，不能据此宣称测试通过。
 
     Returns:
         bool: 命令返回 0 时返回 True。
@@ -144,6 +146,12 @@ def run_command(command, cwd, env, stage, root, mode="all",
     log_path = _write_log(
         log_dir, log_name, command, cwd, output, returncode)
     failed = returncode != 0
+    no_tests = (fail_on_no_tests and not failed
+                and "No tests were found" in output)
+    if no_tests:
+        print('[{0}] ctest reported no tests; treating the test stage as '
+              'failed'.format(stage))
+        failed = True
     if stage == "test":
         visible = output if failed else _filter_test_output(output, mode)
     else:

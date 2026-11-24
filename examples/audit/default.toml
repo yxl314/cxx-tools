@@ -1,3 +1,4 @@
+# all 执行全部检查；enabled 只执行 enabled = true 的检查。
 [project]
 name = "example"
 root = "."

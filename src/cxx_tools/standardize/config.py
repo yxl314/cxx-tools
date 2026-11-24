@@ -357,7 +357,7 @@ def load_config(path, root=None, require_paths=True):
         "root": root,
         "paths": table.string_list("paths", _DEFAULTS["paths"]),
         "exclude": table.string_list("exclude", _DEFAULTS["exclude"]),
-        "jobs": table.integer("jobs", _DEFAULTS["jobs"], minimum=0),
+        "jobs": table.integer("jobs", _DEFAULTS["jobs"], minimum=1),
         "build_dir": resolve(
             root, table.string("build_dir", _DEFAULTS["build_dir"])),
         "diff": resolve(

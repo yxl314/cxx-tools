@@ -122,8 +122,15 @@ def run_cpd(cfg: Config) -> CheckResult:
     report.write_text("# CPD\n\n" + text + "\n", encoding="utf-8")
     has_dup = "Found a" in text
     no_input = "No files to analyze" in text
+    if not result.ok:
+        # 命令没跑完时不能写“重复=否”：那会把“没有分析”说成“没有重复”。
+        duplicate = "未判定（命令失败）"
+    elif no_input:
+        duplicate = "未判定（无可用输入文件）"
+    else:
+        duplicate = "是" if has_dup else "否"
     return CheckResult(
         "cpd", report, result.ok and not has_dup and not no_input,
         "退出码={0}，重复={1}{2}".format(
-            result.returncode, "是" if has_dup else "否",
+            result.returncode, duplicate,
             "，无可用输入文件" if no_input else ""))

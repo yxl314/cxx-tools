@@ -120,13 +120,18 @@ class ExcludeMatcher:
             pattern = text.strip("/")
             if not pattern:
                 continue
+            # 保留“这是路径而不是裸名称”的意图：generated/ 只匹配项目根下
+            # 的 generated，不能退化成任意层级同名目录。
+            path_like = (text.startswith("/") or text.endswith("/")
+                         or "/" in pattern)
             if not inside:
                 continue
-            if self._match(relative, pattern):
+            if self._match(relative, pattern, path_like):
                 return True
         return False
 
-    def _match(self, relative: str, pattern: str) -> bool:
+    def _match(self, relative: str, pattern: str,
+               path_like: bool = False) -> bool:
         """判断相对路径是否匹配单个模式。"""
         folded = _fold(relative)
         folded_pattern = _fold(pattern)
@@ -139,7 +144,7 @@ class ExcludeMatcher:
                                        folded_pattern):
                     return True
             return False
-        if "/" in pattern:
+        if path_like or "/" in pattern:
             return (folded == folded_pattern
                     or folded.startswith(folded_pattern + "/"))
         if self.component_names:

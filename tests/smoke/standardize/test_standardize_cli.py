@@ -47,7 +47,7 @@ class TestStandardizeCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             code, _stdout, _stderr = _run(["--keep-stage"], tmp)
             self.assertEqual(code, 2)
-            code, _stdout, _stderr = _run(["--apply", "--diff", "x.diff"], tmp)
+            code, _stdout, _stderr = _run(["--apply", "--no-tidy"], tmp)
             self.assertEqual(code, 2)
 
     def test_minimal_project_check_reports_change(self):

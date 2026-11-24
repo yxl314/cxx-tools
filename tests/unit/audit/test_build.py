@@ -388,6 +388,31 @@ class TestBuild(unittest.TestCase):
                             for note in notes))
         self.assertTrue(any("重新生成" in note for note in notes))
 
+    def test_ensure_compile_commands_cmake_success_without_new_db_does_not_reuse_stale(self):
+        # 旧数据库在“重新生成”路径上必须先删除；cmake 退出 0 但没有写新库时
+        # 不能把旧库当成这次生成的结果继续使用。
+        with temp_project() as root:
+            cfg = load_config_text(root, CMAKE_GENERATE_DB)
+            build_dir = root / "build" / "audit"
+            build_dir.mkdir(parents=True)
+            database = build_dir / "compile_commands.json"
+            database.write_text("[]\n", encoding="utf-8")
+            old = database.stat().st_mtime - 1000
+            os.utime(database, (old, old))
+
+            def fake_run(command, **kwargs):
+                """cmake 成功退出但不写数据库；make 回退也没有输出。"""
+                if "-S" in command:
+                    return OK
+                return CommandResult(list(command), 0, "", "", 0.0)
+
+            builder = Builder(cfg)
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=fake_run):
+                with self.assertRaises(BuildError):
+                    builder.ensure_compile_commands()
+            self.assertFalse(database.exists())
+
     def test_ensure_compile_commands_regenerate_policy_ignores_fresh_db(self):
         with temp_project() as root:
             cfg = load_config_text(root, CMAKE_GENERATE_DB)
@@ -594,7 +619,7 @@ class TestBuild(unittest.TestCase):
             cfg = load_config_text(root, QMAKE_TIDY)
 
             def fake_run(command, **kwargs):
-                if command[0] == "qmake":
+                if os.path.basename(command[0]).lower().startswith("qmake"):
                     return OK
                 return CommandResult(list(command), 1, "", "e", 0.0)
 
@@ -721,7 +746,9 @@ class TestBuild(unittest.TestCase):
                  mock.patch("cxx_tools.audit.build.run_command",
                             side_effect=fake_run):
                 Builder(cfg).ensure_compile_commands()
-        configure = next(cmd for cmd in commands if cmd[0] == "qmake")
+        configure = next(
+            cmd for cmd in commands
+            if os.path.basename(cmd[0]).lower().startswith("qmake"))
         self.assertIn("-after", configure)
         self.assertIn("CONFIG-=precompile_header", configure)
 

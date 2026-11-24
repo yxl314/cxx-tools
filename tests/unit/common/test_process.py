@@ -163,6 +163,21 @@ class TestScriptTermination(unittest.TestCase):
         self.assertIn("script timed out after 5s", stderr)
         terminate.assert_called_once_with(fake)
 
+    def test_keyboard_interrupt_terminates_script(self):
+        class InterruptProcess(object):
+            pid = 789
+
+            def communicate(self, timeout=None):
+                raise KeyboardInterrupt()
+
+        fake = InterruptProcess()
+        with mock.patch.object(process.subprocess, "Popen",
+                               return_value=fake), \
+                mock.patch.object(process, "_terminate") as terminate:
+            with self.assertRaises(KeyboardInterrupt):
+                run_script(["x"], tempfile.gettempdir(), 5)
+        terminate.assert_called_once_with(fake)
+
 
 if __name__ == "__main__":
     unittest.main()

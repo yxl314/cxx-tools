@@ -320,6 +320,13 @@ def tidy_file(cfg, path, compile_dir):
             command.append("--config-file=" + tidy_config)
         if compile_dir:
             command.extend(["-p", compile_dir])
+        else:
+            # 没有可用数据库时给一个空目录：否则 clang-tidy 会从源码目录
+            # 自行发现一份被 standardize 拒绝的 compile_commands.json，
+            # “continuing without it”就成了假话。
+            empty_db = os.path.join(temp_dir, "no-compile-db")
+            os.makedirs(empty_db, exist_ok=True)
+            command.extend(["-p", empty_db])
         # Windows + MinGW 编译数据库：补 --target，让 pip 版 clang-tidy 不再按
         # MSVC 目标解析标准库。编译器从数据库首条命令读取；只有确认是
         # MinGW/GCC 家族才追加（audit 与 standardize 共用同一实现）。这里先按

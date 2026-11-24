@@ -70,6 +70,16 @@ class TestCommand(unittest.TestCase):
                 self.assertTrue(command.run_command(
                     ["fake"], tmp, {}, "test", tmp, mode="skipped"))
 
+    def test_run_command_ctest_no_tests_is_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            process = FakeProcess(returncode=0,
+                                  stdout=b"No tests were found!!!\n")
+            with mock.patch("subprocess.Popen", return_value=process):
+                ok = command.run_command(
+                    ["ctest"], tmp, {}, "test", tmp,
+                    fail_on_no_tests=True)
+        self.assertFalse(ok)
+
     def test_run_command_failure_writes_log_and_returns_false(self):
         with tempfile.TemporaryDirectory() as tmp:
             process = FakeProcess(returncode=1, stdout=b"boom\n")

@@ -172,3 +172,33 @@ def strip_line_comment(line):
     if parts is None:
         return line
     return parts[0]
+
+
+def in_template_parameter_list(text, position):
+    """判断 position 是否位于未结束的模板参数列表 ``<...>`` 内。
+
+    只做保守的字符扫描：从 position 向前跳过配对的 ``>``/``<``，遇到
+    ``;``、``{``、``}`` 说明已经离开声明范围。用于排除
+    ``template <class T, class U>`` 中的 ``class U`` 被误认成类定义。
+
+    Args:
+        text (str): 已屏蔽注释/字符串的文本。
+        position (int): 待判断位置（通常是 ``class``/``struct`` 关键字起点）。
+
+    Returns:
+        bool: 位于模板参数列表内时返回 True。
+    """
+    depth = 0
+    index = position - 1
+    while index >= 0:
+        char = text[index]
+        if char == ">":
+            depth += 1
+        elif char == "<":
+            if depth == 0:
+                return True
+            depth -= 1
+        elif char in ";{}":
+            return False
+        index -= 1
+    return False

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """ci/preflight 的单元测试。"""
 
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -32,36 +33,55 @@ class TestPreflight(unittest.TestCase):
         cfg = self._config("")
         with mock.patch("cxx_tools.common.preflight.which", return_value=None):
             with self.assertRaises(ConfigError):
-                preflight.check_config(cfg, {"configure"})
+                preflight.check_config(cfg)
 
     def test_check_config_skipped_stage_does_not_require_tools(self):
+        script = self.root / "build.sh"
+        script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        script.chmod(0o755)
         cfg = self._config('[build]\nmode = "command"\ncommand = ["./build.sh"]\n')
         with mock.patch("cxx_tools.common.preflight.which", return_value=None):
-            preflight.check_config(cfg, {"build"})
+            preflight.check_config(cfg)
 
     def test_check_config_no_tests_does_not_require_ctest(self):
-        cfg = self._config('[test]\nframework = "none"\n')
+        script = self.root / "build.sh"
+        script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        script.chmod(0o755)
+        cfg = self._config(
+            '[build]\nmode = "command"\ncommand = ["./build.sh"]\n'
+            '[test]\nframework = "none"\n')
         with mock.patch("cxx_tools.common.preflight.which", return_value=None):
-            preflight.check_config(cfg, {"test"})
+            preflight.check_config(cfg)
 
     def test_check_config_output_dir_existing_file_raises(self):
         (self.root / "logs").write_text("not a directory", encoding="utf-8")
         cfg = self._config('[output]\ndir = "logs"\n')
         with self.assertRaises(ConfigError):
-            preflight.check_config(cfg, set())
+            preflight.check_config(cfg)
 
     def test_check_config_explicit_test_cwd_missing_raises(self):
         cfg = self._config(
             '[test]\nframework = "custom"\ncommands = [["sh", "-c", "true"]]\n'
             'cwd = "missing"\n')
         with self.assertRaises(ConfigError):
-            preflight.check_config(cfg, {"test"})
+            preflight.check_config(cfg)
+
+    def test_check_config_path_build_command_missing_raises(self):
+        cfg = self._config(
+            '[build]\nmode = "command"\ncommand = ["/no/such/build"]\n')
+        with self.assertRaises(ConfigError):
+            preflight.check_config(cfg)
+
+    def test_check_config_path_hook_command_missing_raises(self):
+        cfg = self._config('[hooks]\npost = ["/no/such/hook"]\n')
+        with self.assertRaises(ConfigError):
+            preflight.check_config(cfg)
 
     def test_check_config_hook_command_missing_raises(self):
         cfg = self._config('[hooks]\npost = ["definitely-missing-ci-hook"]\n')
         with mock.patch("cxx_tools.common.preflight.which", return_value=None):
             with self.assertRaises(ConfigError):
-                preflight.check_config(cfg, set())
+                preflight.check_config(cfg)
 
     def test_print_header_includes_test_project(self):
         import contextlib
@@ -70,15 +90,18 @@ class TestPreflight(unittest.TestCase):
         cfg["test_project"] = {"build_system": "cmake",
                                "build": str(self.root / "build-tests")}
         with contextlib.redirect_stdout(io.StringIO()):
-            preflight.print_header(cfg, 2)
+            preflight.print_header(cfg)
 
-    def test_print_plan_skips_unselected_stages(self):
+    def test_print_plan_covers_all_stages(self):
         import contextlib
         import io
         cfg = self._config('[build]\nmode = "command"\ncommand = ["./x"]\n'
                            '[test]\nframework = "none"\n')
-        with contextlib.redirect_stdout(io.StringIO()):
-            preflight.print_plan(cfg, {"build"}, 1)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            preflight.print_plan(cfg)
+        self.assertIn("build", out.getvalue())
+        self.assertIn("test: skipped", out.getvalue())
 
 
 if __name__ == "__main__":

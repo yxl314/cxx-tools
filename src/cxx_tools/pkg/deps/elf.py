@@ -283,3 +283,52 @@ def machine_arch(path, readelf="readelf"):
             machine = line.split("Machine:", 1)[1].strip()
             break
     return _ARCH_MAP.get(machine, ("unknown", "unknown", "unknown"))
+
+
+def is_elf_executable(path):
+    """判断 ELF 是否是可直接执行的程序，而不是共享库。
+
+    可执行文件有两种合法形态：``ET_EXEC``，或带 ``PT_INTERP`` 的
+    ``ET_DYN``（PIE）。普通共享库是 ``ET_DYN`` 且没有解释器，不能作为包
+    的主程序。同时要求宿主上可执行位，避免把随便一个 ELF 数据文件当程序。
+
+    Args:
+        path (str): ELF 文件路径。
+
+    Returns:
+        bool: 是可执行 ELF 时返回 True。
+    """
+    try:
+        with open(path, "rb") as stream:
+            header = stream.read(64)
+            if len(header) < 52 or header[:4] != ELF_MAGIC:
+                return False
+            is_64 = header[4] == 2
+            order = "big" if header[5] == 2 else "little"
+            e_type = int.from_bytes(header[16:18], order)
+            if e_type == 2:                     # ET_EXEC
+                return True
+            if e_type != 3:                     # ET_DYN（PIE/共享库）
+                return False
+            if is_64:
+                if len(header) < 64:
+                    return False
+                phoff = int.from_bytes(header[32:40], order)
+                phentsize = int.from_bytes(header[54:56], order)
+                phnum = int.from_bytes(header[56:58], order)
+            else:
+                phoff = int.from_bytes(header[28:32], order)
+                phentsize = int.from_bytes(header[42:44], order)
+                phnum = int.from_bytes(header[44:46], order)
+            if not phoff or not phentsize or phnum <= 0:
+                return False
+            available = max(0, os.fstat(stream.fileno()).st_size - phoff)
+            stream.seek(phoff)
+            table = stream.read(min(phnum, available // phentsize) * phentsize)
+            for index in range(len(table) // phentsize):
+                entry = table[index * phentsize:(index + 1) * phentsize]
+                if len(entry) >= 4 and int.from_bytes(entry[0:4], order) == 3:
+                    return True                    # PT_INTERP
+            return False
+    except (OSError, ValueError):
+        return False

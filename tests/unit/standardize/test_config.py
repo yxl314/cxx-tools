@@ -210,6 +210,8 @@ class TestConfig(unittest.TestCase):
         cases = [
             "[standardize]\njobs = true\n",
             "[standardize]\njobs = -1\n",
+            "[standardize]\njobs = 0\n",
+            "[standardize]\njobs = \"4\"\n",
             "[standardize]\ntidy = \"yes\"\n",
             "[standardize]\ncmake = 1\n",
             "[standardize]\ncmake = \"\"\n",

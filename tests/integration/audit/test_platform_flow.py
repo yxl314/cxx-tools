@@ -40,32 +40,32 @@ build_dir = "build/debug"
 class TestPlatformFlow(unittest.TestCase):
     """平台不支持的检查在 CLI 层的降级行为。"""
 
-    def test_windows_all_with_only_unsupported_checks_returns_2(self):
+    def test_windows_enabled_with_only_unsupported_checks_returns_2(self):
         with temp_project() as root:
             path = write_text(root / "audit.toml", BODY)
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
-                code = main(["-c", str(path), "all"])
+                code = main(["-c", str(path), "enabled"])
             summary = read_summary(root)
             self.assertFalse((root / "build").exists())
         self.assertEqual(code, 2)
         self.assertTrue(summary["skipped_all"])
 
-    def test_windows_build_asan_returns_config_error(self):
+    def test_windows_explicit_asan_is_skipped(self):
         with temp_project() as root:
             path = write_text(root / "audit.toml", BODY)
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(
-                    main(["-c", str(path), "build", "--kind", "asan"]), 2)
+                    main(["-c", str(path), "asan"]), 0)
 
-    def test_windows_build_ubsan_returns_config_error(self):
+    def test_windows_explicit_ubsan_is_skipped(self):
         with temp_project() as root:
             path = write_text(root / "audit.toml", BODY)
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(
-                    main(["-c", str(path), "build", "--kind", "ubsan"]), 2)
+                    main(["-c", str(path), "ubsan"]), 0)
 
     def test_windows_dry_run_returns_0(self):
         with temp_project() as root:
@@ -73,7 +73,7 @@ class TestPlatformFlow(unittest.TestCase):
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(
-                    main(["-c", str(path), "--dry-run", "all"]), 0)
+                    main(["-c", str(path), "--dry-run", "enabled"]), 0)
 
 if __name__ == "__main__":
     unittest.main()

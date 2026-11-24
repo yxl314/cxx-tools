@@ -82,7 +82,7 @@ class TestCiPipeline(unittest.TestCase):
         self.assertFalse((self.root / "ci-logs").exists())
 
     def test_dry_run_does_not_create_artifacts(self):
-        code, _output = _run(self._config(), ["--dry-run", "--jobs", "2"])
+        code, _output = _run(self._config(), ["--dry-run"])
         self.assertEqual(code, 0)
         self.assertFalse((self.root / "built.txt").exists())
         self.assertFalse((self.root / "ci-logs").exists())
@@ -101,7 +101,12 @@ class TestCiPipeline(unittest.TestCase):
         self.assertTrue((self.root / "script-ran.txt").is_file())
 
     def test_jobs_are_passed_to_stage_environment(self):
-        code, _output = _run(self._config(), ["--jobs", "2"])
+        config = self._write(
+            "ci.toml",
+            'jobs = 2\n[build]\nmode = "command"\ncommand = ["{0}"]\n'
+            '[test]\nframework = "none"\n'.format(
+                self.build_tool.config_path))
+        code, _output = _run(config)
         self.assertEqual(code, 0)
         env_file = Path(self.build_tool.calls_path + ".env")
         self.assertTrue(env_file.is_file())

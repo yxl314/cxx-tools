@@ -481,3 +481,28 @@ def import_basename(name):
         str: 去掉可能存在的路径部分后的文件名。
     """
     return os.path.basename(str(name).replace("\\", "/"))
+
+
+def is_pe_executable(path):
+    """判断 PE 是否是 EXE 而不是 DLL。
+
+    Args:
+        path (str): PE 文件路径。
+
+    Returns:
+        bool: COFF 头未设置 ``IMAGE_FILE_DLL`` 时返回 True。
+    """
+    try:
+        with open(path, "rb") as stream:
+            header = stream.read(0x40)
+            if not _has_pe_signature(stream, header):
+                return False
+            pe_offset = struct.unpack_from("<I", header, 0x3C)[0]
+            stream.seek(pe_offset + 4)
+            coff = stream.read(20)
+    except (OSError, struct.error):
+        return False
+    if len(coff) < 20:
+        return False
+    characteristics = struct.unpack_from("<H", coff, 18)[0]
+    return not (characteristics & 0x2000)      # IMAGE_FILE_DLL

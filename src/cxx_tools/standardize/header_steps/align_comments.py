@@ -11,7 +11,8 @@
    - 只处理类/结构体作用域内的成员变量；
    - 整个头文件统一一列；
    - 以最长成员声明为基准，按 tab_width 留出固定列宽；
-   - use_tabs=False 时用空格填充，True 时用 Tab 填充。
+   - use_tabs=False 时用空格填充，True 时用 Tab 填充；
+   - 预处理指令（#define 等）的行尾注释只归一化为一个空格，不参与列对齐。
 2. Doxygen 注释:
    - 支持 /// 行注释和 /** ... */ 块注释；
    - 支持 \\ 和 @ 两种命令形式；
@@ -27,8 +28,8 @@ import re
 from ._doxygen import (CODE_END_RE, CODE_START_RE, _clean_description,
                        _next_code_line, collect_block_doxygen,
                        parse_doxygen_line)
-from ._text import (apply_preserving_newlines, mask_comments_strings,
-                    split_line_comment)
+from ._text import (apply_preserving_newlines, in_template_parameter_list,
+                    mask_comments_strings, split_line_comment)
 
 DEFAULT_TAB_WIDTH = 4
 MIN_TABS = 3
@@ -176,9 +177,12 @@ class ClassScopeTracker:
             line (str): 单行文本。
         """
         code = self._code_for_braces(line)
-        # 识别 class/struct 定义；取最后一个关键字，避开 template<class T>
-        class_match = re.findall(r'\b(?:class|struct)\s+([A-Za-z_]\w*)', code)
-        if class_match and not re.search(r'\benum\s+(?:class|struct)\b', code):
+        # 识别 class/struct 定义；模板参数里的 class T 不能当作类定义。
+        class_matches = list(re.finditer(
+            r'\b(?:class|struct)\s+([A-Za-z_]\w*)', code))
+        class_matches = [match for match in class_matches
+                         if not in_template_parameter_list(code, match.start())]
+        if class_matches and not re.search(r'\benum\s+(?:class|struct)\b', code):
             if not re.search(r'\bfriend\s+(?:class|struct)\b', code):
                 self.pending_class = True
         if self.pending_class and ";" in code and "{" not in code:
