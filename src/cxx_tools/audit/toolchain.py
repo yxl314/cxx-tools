@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from ..common.compile_db import make_tool_name
 from .config.model import Config
-from .config.model import LifecycleConfig
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
 
@@ -31,41 +30,33 @@ def make_executable(cfg: Config) -> str:
     return make_tool_name(cfg.tools.make or "make")
 
 
-def require_target(cfg: Config, label: str, spec: LifecycleConfig) -> None:
-    """要求运行型检查有可运行目标。
+def require_target(cfg: Config, label: str) -> None:
+    """要求构建配置有明确的产物名。
 
     Args:
         cfg (Config): 完整配置对象。
         label (str): 错误信息里的配置段名，例如 ``asan``。
-        spec (LifecycleConfig): ASan 或 Valgrind 的配置段。
 
     Raises:
-        ConfigError: 既没配 targets 也没有 project.target。
+        ConfigError: 没有配置 ``project.target``。
     """
-    if spec.targets:
-        return
     if not cfg.project.target:
-        raise ConfigError(
-            "{0} requires project.target or targets".format(label))
+        raise ConfigError("{0} requires project.target".format(label))
 
 
-def require_run_env(cfg: Config, section: str,
-                    spec: LifecycleConfig) -> None:
-    """要求运行型检查所需的构建环境：target、编译器与构建工具。
-
-    ASan/UBSan 与 Valgrind 都是"先构建可执行文件再运行"，构建环境的前置
-    条件相同；``build`` 子命令也复用这一套判断，因此"预检能不能跑"与
-    "构建能不能跑"不会给出相反结论。
+def require_build_env(cfg: Config, section: str) -> None:
+    """要求构建所需的编译器与构建工具。
 
     Args:
         cfg (Config): 完整配置对象。
-        section (str): 配置段名，用于错误信息，例如 ``asan``、``valgrind``。
-        spec (LifecycleConfig): 对应的 ASan 或 Valgrind 配置段。
+        section (str): 配置段名，用于错误信息，例如 ``asan``。
 
     Raises:
         ConfigError: target 未配置，或编译器/构建工具不可用。
     """
-    require_target(cfg, section, spec)
+    require_target(cfg, section)
+    spec = {"asan": cfg.asan, "ubsan": cfg.ubsan,
+            "valgrind": cfg.valgrind}[section]
     require_tool(spec.compiler, section + ".compiler")
     require_build_tools(cfg, need_make=True)
 

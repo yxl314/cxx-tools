@@ -10,7 +10,7 @@ from pathlib import Path
 
 from cxx_tools.audit.report import (error_result, merge_sections, skipped_result,
                               write_summary, write_text_summary)
-from cxx_tools.audit.types import CheckResult
+from cxx_tools.audit.types import CheckResult, result_label
 
 
 def _entry(name, ok=True, skipped=False):
@@ -49,6 +49,26 @@ class TestReport(unittest.TestCase):
         self.assertFalse(data["ok"])
         self.assertTrue(data["skipped_all"])
         self.assertIn("reason", data)
+
+    def test_built_entry_is_labeled_and_not_failure(self):
+        entry = CheckResult("asan", Path("/tmp/asan"), True, "built",
+                            built=True)
+        self.assertEqual(result_label(entry), "BUILT")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_text_summary(Path(tmp), [entry])
+            text = path.read_text(encoding="utf-8")
+        self.assertIn("[BUILT] asan", text)
+
+    def test_write_summary_marks_built_entry_executed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_summary(
+                Path(tmp),
+                [CheckResult("asan", Path("/tmp/asan"), True, "built",
+                             built=True)])
+            data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertTrue(data["ok"])
+        self.assertFalse(data["skipped_all"])
+        self.assertTrue(data["checks"][0]["built"])
 
     def test_write_text_summary_lists_check_names(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -169,6 +169,21 @@ class TestCli(unittest.TestCase):
         self.assertEqual("x.toml", after.config)
         self.assertEqual(2, after.jobs)
 
+    def test_cmd_check_build_variant_returns_built(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, BUILD_OK)
+            target = root / "build" / "asan" / "demo"
+            with mock.patch("cxx_tools.common.host.is_windows",
+                            return_value=False), \
+                 mock.patch("cxx_tools.audit.checks.builds.build_variant",
+                            return_value=target), \
+                 redirect_stdout(io.StringIO()) as out:
+                code = cmd_check(cfg, "asan")
+            text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("[BUILT] asan", text)
+        self.assertFalse((root / "reports" / "asan.txt").exists())
+
     def test_cmd_build_asan_success_returns_0(self):
         with temp_project() as root:
             cfg = load_config_text(root, BUILD_OK)

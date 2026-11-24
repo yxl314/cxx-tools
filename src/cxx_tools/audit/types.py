@@ -20,6 +20,7 @@ class CheckResult:
         summary (str): 一行摘要。
         details (str): 额外详情。
         skipped (bool): 机器上缺这个检查要用的工具，这次运行没跑成。
+        built (bool): 只构建、未运行；此时 ok=True 但不算“检查通过”。
         skip_reason (str): 被跳过时的完整原因（供 summary 与"全跳过"汇总使用）；
             未跳过时为空串。
 
@@ -34,6 +35,7 @@ class CheckResult:
     summary: str
     details: str = ""
     skipped: bool = False
+    built: bool = False
     skip_reason: str = ""
 
 
@@ -47,10 +49,12 @@ def result_label(entry: CheckResult) -> str:
         entry (CheckResult): 检查结果。
 
     Returns:
-        str: ``OK``、``SKIPPED`` 或 ``FAIL``。
+        str: ``OK``、``BUILT``、``SKIPPED`` 或 ``FAIL``。
     """
     if entry.skipped:
         return "SKIPPED"
+    if entry.built:
+        return "BUILT"
     return "OK" if entry.ok else "FAIL"
 
 

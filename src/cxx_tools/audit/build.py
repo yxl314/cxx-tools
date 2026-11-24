@@ -9,7 +9,6 @@ import shutil
 from shutil import which
 
 from .config.model import Config
-from .config.model import LifecycleConfig
 from .config.validate import check_build_dir
 from .errors import BuildError
 from ..common.compile_db import (DatabaseGenerator, GenerationOutcome,
@@ -62,27 +61,6 @@ def _ubsan_sanitizer_flags(checks: list[str]) -> list[str]:
     if not checks:
         return []
     return ["-fsanitize=" + ",".join(checks)]
-
-
-def target_names(cfg: Config, spec: LifecycleConfig) -> list[str]:
-    """返回要构建（运行）的 target 列表；targets 优先于 project.target。
-
-    Args:
-        cfg (Config): 完整配置对象。
-        spec (LifecycleConfig): ASan 或 Valgrind 的配置段。
-
-    Returns:
-        list[str]: 要构建并运行的 target 名列表。
-
-    Raises:
-        BuildError: 既没有配置 targets，也没有 project.target。
-    """
-    targets = list(spec.targets)
-    if not targets and cfg.project.target:
-        targets = [cfg.project.target]
-    if not targets:
-        raise BuildError("没有配置 target；请设置 project.target 或 targets")
-    return targets
 
 
 def _absolute(root: Path, path: Path) -> Path:
@@ -197,7 +175,7 @@ class Builder:
         # 报告让用户看见（例如"已回退到内置 make -n 解析器"）。
         self.compile_db_notes: list[str] = []
         # 并行度只有 [tidy].jobs 一个配置入口（命令行 --jobs 也覆盖它），
-        # 构建与 clang-tidy 共用：再加一个 [run].jobs 会让"到底谁生效"变模糊。
+        # 构建与 clang-tidy 共用 jobs；不再单独引入运行期 jobs。
 
     def _require_build_dir(self, build_dir: Path, label: str) -> None:
         """建目录之前校验构建目录不会写到项目根或项目根之外。

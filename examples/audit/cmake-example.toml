@@ -33,8 +33,5 @@ enabled = true
 enabled = true
 dirs = ["src"]
 
-[run]
-timeout_sec = 60
-
 [reports]
 dir = "reports"

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cxx_tools.audit.build import Builder, project_input_files, target_names
+from cxx_tools.audit.build import Builder, project_input_files
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.process import CommandResult
 from cxx_tools.audit.toolchain import make_executable
@@ -183,19 +183,6 @@ class TestBuild(unittest.TestCase):
                             side_effect=AssertionError("不应执行构建命令")):
                 with self.assertRaises(BuildError):
                     Builder(cfg).build_asan()
-
-    def test_target_names_uses_project_target_when_targets_empty(self):
-        with temp_project() as root:
-            cfg = load_config_text(root, CMAKE)
-            self.assertEqual(target_names(cfg, cfg.asan), ["demo"])
-
-    def test_target_names_missing_target_raises(self):
-        with temp_project() as root:
-            cfg = load_config_text(root, CMAKE)
-            empty = dataclasses.replace(
-                cfg, project=dataclasses.replace(cfg.project, target=""))
-            with self.assertRaises(BuildError):
-                target_names(empty, empty.asan)
 
     def test_builder_ensure_compile_commands_explicit_missing_raises(self):
         with temp_project() as root:

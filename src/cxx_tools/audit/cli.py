@@ -11,7 +11,7 @@ import sys
 from ..common.cli import (add_config_argument, add_jobs_argument,
                           add_mode_arguments, add_version_argument,
                           run_main, validate_jobs)
-from .build import Builder, target_names
+from .checks.builds import build_variant
 from .errors import BuildError
 from ..common.errors import ConfigError
 from .types import is_failure, result_label
@@ -55,33 +55,23 @@ def cmd_check(cfg, name: str) -> int:
 
 
 def cmd_build(cfg, kind: str) -> int:
-    """执行只构建子命令。
+    """构建一种检查变体的产物，不运行程序。
 
     Args:
         cfg: 完整配置对象。
         kind (str): ``asan``、``ubsan`` 或 ``debug``。
 
     Returns:
-        int: 0 成功；2 目标缺失或构建失败（与文档的构建错误退出码一致）。
+        int: 0 成功；2 目标缺失或构建失败。
     """
-    builder = Builder(cfg)
-    specs = {"asan": cfg.asan, "ubsan": cfg.ubsan, "debug": cfg.valgrind}
-    build = {"asan": builder.build_asan, "ubsan": builder.build_ubsan,
-             "debug": builder.build_debug}
-    spec = specs[kind]
+    config_kind = "valgrind" if kind == "debug" else kind
     try:
-        targets = target_names(cfg, spec)
-    except BuildError as exc:
-        print(f"[cxx-audit] build error: {exc}", file=sys.stderr)
-        return 2
-    try:
-        for target_name in targets:
-            target = build[kind](target_name)
-            print(f"[OK] 构建 {kind}: {target_name} -> {target}")
-        return 0
+        artifact = build_variant(cfg, config_kind)
     except BuildError as exc:
         print(f"[FAIL] 构建 {kind}: {exc}", file=sys.stderr)
         return 2
+    print(f"[BUILT] {kind}: {artifact}")
+    return 0
 
 
 def _skip_tag(spec, cfg, entry) -> str:
@@ -122,7 +112,7 @@ def _print_skipped_all(cfg, runs) -> None:
 
 
 def cmd_all(cfg) -> int:
-    """执行所有启用检查并写 summary。
+    """执行所有启用检查、构建启用的变体并写 summary。
 
     没有任何检查真正执行（全部 SKIPPED）时不能报通过：返回 2 并逐条打印
     "哪个检查被跳过、为什么"，summary 里 ``ok`` 为 false、``skipped_all``
@@ -197,10 +187,18 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common])
     add_version_argument(parser, "cxx-audit", __version__)
     sub = parser.add_subparsers(dest="command", required=False)
+    help_text = {
+        "asan": "build ASan version",
+        "ubsan": "build UBSan version",
+        "valgrind": "build Debug version",
+    }
     for spec in CHECKS:
-        sub.add_parser(spec.name, parents=[sub_options],
-                       help=f"{spec.name} checks")
-    sub.add_parser("all", parents=[sub_options], help="run all enabled checks")
+        sub.add_parser(
+            spec.name, parents=[sub_options],
+            help=help_text.get(spec.name, f"{spec.name} checks"))
+    sub.add_parser(
+        "all", parents=[sub_options],
+        help="run checks and build enabled variants")
     p = sub.add_parser("build", parents=[sub_options], help="build only")
     p.add_argument("--kind", choices=["asan", "ubsan", "debug"],
                    required=True)

@@ -20,11 +20,10 @@ from pathlib import Path
 
 from ...common.config import Reader, load_toml
 from ...common.errors import ConfigError
-from ..rules import (ASAN_CHECKS, COMPAT_RULES, DB_STALE_POLICIES,
-                     TIDY_GROUPS, UBSAN_CHECKS, VALGRIND_CHECKS)
+from ..rules import COMPAT_RULES, DB_STALE_POLICIES, TIDY_GROUPS, UBSAN_CHECKS
 from .model import (AsanConfig, CompatConfig, Config, CpdConfig,
-                    LifecycleConfig, ProjectConfig, ReportConfig, RunConfig,
-                    TidyConfig, ToolsConfig, UbsanConfig, ValgrindConfig)
+                    ProjectConfig, ReportConfig, TidyConfig, ToolsConfig,
+                    UbsanConfig, ValgrindConfig)
 
 
 def _keys(model: type) -> frozenset[str]:
@@ -54,8 +53,6 @@ _UBSAN_KEYS = _keys(UbsanConfig)
 _VALGRIND_KEYS = _keys(ValgrindConfig)
 
 _CPD_KEYS = _keys(CpdConfig)
-
-_RUN_KEYS = _keys(RunConfig)
 
 _TOOLS_KEYS = _keys(ToolsConfig)
 
@@ -319,82 +316,43 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
     )
 
 
-def _lifecycle_fields(table: Reader,
-                      defaults: LifecycleConfig) -> dict:
-    """读取 ASan/UBSan 与 Valgrind 共有的生命周期字段。
-
-    Args:
-        table (Reader): 对应配置段。
-        defaults (LifecycleConfig): 该配置段的默认值。
-
-    Returns:
-        dict: 可直接展开给 dataclass 的字段字典。
-    """
-    return {
-        "timeout_sec": table.integer_or_none("timeout_sec", minimum=1),
-        "warmup_sec": table.integer_or_none("warmup_sec", minimum=0),
-        "stop": table.string_list("stop", defaults.stop),
-        "pre": table.string_list("pre", defaults.pre),
-        "post": table.string_list("post", defaults.post),
-        "command": table.string_or_list("command", defaults.command),
-        "env": table.string_map("env"),
-    }
-
-
-def _asan_config(root: Reader, base: Path, report_dir: Path) -> AsanConfig:
+def _asan_config(root: Reader, base: Path) -> AsanConfig:
     """解析 ``[asan]`` 段。
 
     Args:
         root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
-        report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
-        AsanConfig: ASan 配置。
+        AsanConfig: ASan 构建配置。
     """
     table = root.table("asan")
     table.check_keys(_ASAN_KEYS)
     defaults = AsanConfig()
     output = table.string("output", "")
-    checks = table.string_list("checks", defaults.checks)
-    # 枚举值即使检查被禁用也校验：asan 的执行路径不会忽略未知检查项，提前
-    # 拒绝才能避免"强制运行时静默少查"。路径/工具可用性则按本次要运行的
-    # 检查在预检阶段裁剪（见 config.validate 与 registry 的 validate）。
-    unknown = sorted(set(checks) - ASAN_CHECKS)
-    if unknown:
-        raise ConfigError(
-            "unknown asan check(s): {0}; choose from {1}".format(
-                ", ".join(unknown), ", ".join(sorted(ASAN_CHECKS))))
     return AsanConfig(
         enabled=table.boolean("enabled", defaults.enabled),
         build_dir=_path(base, table.string(
             "build_dir", str(defaults.build_dir), empty=False)),
         output=_path(base, output) if output else None,
-        targets=table.string_list("targets", defaults.targets),
-        target_args=table.string_list_map("target_args"),
         compiler=table.string("compiler", defaults.compiler, empty=False),
         cxxflags=table.string_list("cxxflags", defaults.cxxflags),
         ldflags=table.string_list("ldflags", defaults.ldflags),
-        checks=checks,
-        options=table.string_map("options"),
-        report=_report_path(base, table, report_dir, defaults.report.name),
-        **_lifecycle_fields(table, defaults),
     )
 
 
-def _ubsan_config(root: Reader, base: Path, report_dir: Path) -> UbsanConfig:
+def _ubsan_config(root: Reader, base: Path) -> UbsanConfig:
     """解析 ``[ubsan]`` 段。
 
     Args:
         root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
-        report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
-        UbsanConfig: UBSan 配置。
+        UbsanConfig: UBSan 构建配置。
 
     Raises:
-        ConfigError: sanitizer 组未知或为空，或字段类型非法。
+        ConfigError: sanitizer 组未知或为空。
     """
     table = root.table("ubsan")
     table.check_keys(_UBSAN_KEYS)
@@ -407,80 +365,39 @@ def _ubsan_config(root: Reader, base: Path, report_dir: Path) -> UbsanConfig:
         raise ConfigError(
             "unknown ubsan check(s): {0}; choose from {1}".format(
                 ", ".join(unknown), ", ".join(sorted(UBSAN_CHECKS))))
-    options = table.string_map("options")
-    if "log_path" in options:
-        # 工具从运行期 stderr 收诊断；允许覆盖 log_path 会让恢复模式的
-        # 日志写到别处，检查读到空日志后误判通过。
-        raise ConfigError(
-            "ubsan.options.log_path is controlled by cxx-audit")
     return UbsanConfig(
         enabled=table.boolean("enabled", defaults.enabled),
         build_dir=_path(base, table.string(
             "build_dir", str(defaults.build_dir), empty=False)),
         output=_path(base, output) if output else None,
-        targets=table.string_list("targets", defaults.targets),
-        target_args=table.string_list_map("target_args"),
         compiler=table.string("compiler", defaults.compiler, empty=False),
         cxxflags=table.string_list("cxxflags", defaults.cxxflags),
         ldflags=table.string_list("ldflags", defaults.ldflags),
         checks=checks,
-        options=options,
-        report=_report_path(base, table, report_dir, defaults.report.name),
-        **_lifecycle_fields(table, defaults),
     )
 
 
-def _valgrind_config(root: Reader, base: Path,
-                     report_dir: Path) -> ValgrindConfig:
+def _valgrind_config(root: Reader, base: Path) -> ValgrindConfig:
     """解析 ``[valgrind]`` 段。
 
     Args:
         root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
-        report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
-        ValgrindConfig: Valgrind 配置。
-
-    Raises:
-        ConfigError: 工具名不在允许范围内，或字段类型非法。
+        ValgrindConfig: Debug 构建配置。
     """
     table = root.table("valgrind")
     table.check_keys(_VALGRIND_KEYS)
     defaults = ValgrindConfig()
     output = table.string("output", "")
-    tool = table.string("tool", defaults.tool, empty=False)
-    if tool not in ("memcheck", "helgrind", "drd"):
-        raise ConfigError(
-            "valgrind.tool must be one of: memcheck, helgrind, drd")
-    checks = table.string_list("checks", defaults.checks)
-    # 与 asan 同理：未知检查项在加载期拒绝，不留给执行期静默忽略。
-    unknown = sorted(set(checks) - VALGRIND_CHECKS)
-    if unknown:
-        raise ConfigError(
-            "unknown valgrind check(s): {0}; choose from {1}".format(
-                ", ".join(unknown), ", ".join(sorted(VALGRIND_CHECKS))))
-    extra_args = table.string_list("extra_args", defaults.extra_args)
-    for item in extra_args:
-        if item.startswith("--tool") or item.startswith("--log-file"):
-            # 这两项由工具控制；允许覆盖会让报告/判定读到别处。
-            raise ConfigError(
-                "valgrind.extra_args must not override --tool or --log-file: "
-                "{0}".format(item))
     return ValgrindConfig(
         enabled=table.boolean("enabled", defaults.enabled),
         build_dir=_path(base, table.string(
             "build_dir", str(defaults.build_dir), empty=False)),
         output=_path(base, output) if output else None,
-        targets=table.string_list("targets", defaults.targets),
-        target_args=table.string_list_map("target_args"),
         compiler=table.string("compiler", defaults.compiler, empty=False),
         cxxflags=table.string_list("cxxflags", defaults.cxxflags),
-        tool=tool,
-        checks=checks,
-        extra_args=extra_args,
-        report=_report_path(base, table, report_dir, defaults.report.name),
-        **_lifecycle_fields(table, defaults),
     )
 
 
@@ -513,37 +430,6 @@ def _cpd_config(root: Reader, base: Path, report_dir: Path) -> CpdConfig:
             "ignore_literals", defaults.ignore_literals),
         language=table.string("language", defaults.language, empty=False),
         report=_report_path(base, table, report_dir, defaults.report.name),
-    )
-
-
-def _run_config(root: Reader) -> RunConfig:
-    """解析 ``[run]`` 段。
-
-    Args:
-        root (Reader): 根配置表。
-
-    Returns:
-        RunConfig: 运行生命周期配置。
-
-    Raises:
-        ConfigError: 超时值小于允许的最小值。
-    """
-    table = root.table("run")
-    table.check_keys(_RUN_KEYS)
-    defaults = RunConfig()
-    return RunConfig(
-        command=table.string_or_list("command", defaults.command),
-        args=table.string_list("args", defaults.args),
-        env=table.string_map("env"),
-        timeout_sec=table.integer(
-            "timeout_sec", defaults.timeout_sec, minimum=1),
-        warmup_sec=table.integer(
-            "warmup_sec", defaults.warmup_sec, minimum=0),
-        pre=table.string_list("pre", defaults.pre),
-        post=table.string_list("post", defaults.post),
-        stop=table.string_list("stop", defaults.stop),
-        stop_timeout_sec=table.integer(
-            "stop_timeout_sec", defaults.stop_timeout_sec, minimum=1),
     )
 
 
@@ -584,44 +470,6 @@ def _reports_config(root: Reader, base: Path) -> ReportConfig:
             "dir", str(defaults.dir), empty=False)))
 
 
-def _check_target_combinations(project: ProjectConfig, asan: AsanConfig,
-                               ubsan: UbsanConfig,
-                               valgrind: ValgrindConfig) -> None:
-    """校验多 target 配置的跨字段约束。
-
-    Args:
-        project (ProjectConfig): 项目配置。
-        asan (AsanConfig): ASan 配置。
-        ubsan (UbsanConfig): UBSan 配置。
-        valgrind (ValgrindConfig): Valgrind 配置。
-
-    Raises:
-        ConfigError: target 重复、target_args 引用了未声明的 target，或在
-            qmake 下配置了多个 target，或多 target 同时配置了 output。
-    """
-    for label, spec in (("asan", asan), ("ubsan", ubsan),
-                        ("valgrind", valgrind)):
-        if len(set(spec.targets)) != len(spec.targets):
-            raise ConfigError(
-                "{0}.targets contains duplicate target names".format(label))
-        if spec.target_args:
-            declared = set(spec.targets)
-            if not declared and project.target:
-                declared = {project.target}
-            unknown = sorted(set(spec.target_args) - declared)
-            if unknown:
-                raise ConfigError(
-                    "{0}.target_args contains unknown target(s): {1}".format(
-                        label, ", ".join(unknown)))
-        if len(spec.targets) > 1 and project.build_system == "qmake":
-            raise ConfigError(
-                "{0}.targets supports multiple targets only for CMake".format(
-                    label))
-        if len(spec.targets) > 1 and spec.output is not None:
-            raise ConfigError(
-                "{0}.output is only valid for a single target".format(label))
-
-
 def load_config(path: str | Path) -> Config:
     """加载并校验 TOML 配置。
 
@@ -643,10 +491,9 @@ def load_config(path: str | Path) -> Config:
     root.check_keys(_TOP_KEYS)
     reports = _reports_config(root, base)
     project = _project_config(root, base)
-    asan = _asan_config(root, base, reports.dir)
-    ubsan = _ubsan_config(root, base, reports.dir)
-    valgrind = _valgrind_config(root, base, reports.dir)
-    _check_target_combinations(project, asan, ubsan, valgrind)
+    asan = _asan_config(root, base)
+    ubsan = _ubsan_config(root, base)
+    valgrind = _valgrind_config(root, base)
     return Config(
         path=cfg_path,
         project=project,
@@ -656,7 +503,6 @@ def load_config(path: str | Path) -> Config:
         ubsan=ubsan,
         valgrind=valgrind,
         cpd=_cpd_config(root, base, reports.dir),
-        run=_run_config(root),
         tools=_tools_config(root),
         reports=reports,
     )

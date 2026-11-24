@@ -18,20 +18,18 @@ from shutil import which
 from typing import Callable
 
 from .types import CheckResult
-from .checks.asan import ASAN_CHECK
+from .checks.builds import run_build_check, unsupported_reason
 from .checks.compat import run_compat
 from .checks.cpd import missing_tool as cpd_missing_tool, run_cpd
 from .checks.tidy import (resolve_clang_tidy, run_tidy, tidy_checks,
                           tidy_header_filter)
-from .checks.ubsan import UBSAN_CHECK
-from .checks.valgrind import VALGRIND_CHECK
 from ..common.compile_db import describe_db_problems, validate_database
 from .config.model import Config
 from .config.validate import (check_build_dir, require_paths,
                               require_project_file)
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
-from .toolchain import (make_executable, require_run_env, require_target)
+from .toolchain import make_executable, require_build_env
 
 # 一种外部工具的声明。
 #
@@ -134,56 +132,37 @@ def _validate_cpd(cfg: Config) -> None:
     require_paths(cfg.project.root, cfg.cpd.dirs, "cpd directory")
 
 
-def _validate_asan(cfg: Config) -> None:
-    """校验 ASan 的前置条件。
+def _validate_build(cfg: Config, section: str) -> None:
+    """校验构建变体的前置条件。
 
     Args:
         cfg (Config): 完整配置对象。
+        section (str): ``asan``、``ubsan`` 或 ``valgrind``。
 
     Raises:
-        ConfigError: 目标、编译器、构建工具或构建目录不满足。
+        ConfigError: 入口文件、构建目录、target、编译器或构建工具不满足。
     """
     require_project_file(cfg)
-    check_build_dir(cfg.project.root, cfg.asan.build_dir, "asan.build_dir")
-    require_run_env(cfg, "asan", cfg.asan)
+    spec = {"asan": cfg.asan, "ubsan": cfg.ubsan,
+            "valgrind": cfg.valgrind}[section]
+    check_build_dir(cfg.project.root, spec.build_dir,
+                    section + ".build_dir")
+    require_build_env(cfg, section)
+
+
+def _validate_asan(cfg: Config) -> None:
+    """校验 ASan 构建的前置条件。"""
+    _validate_build(cfg, "asan")
 
 
 def _validate_ubsan(cfg: Config) -> None:
-    """校验 UBSan 的前置条件。
-
-    Args:
-        cfg (Config): 完整配置对象。
-
-    Raises:
-        ConfigError: 目标、编译器、构建工具或构建目录不满足。
-    """
-    require_project_file(cfg)
-    check_build_dir(cfg.project.root, cfg.ubsan.build_dir, "ubsan.build_dir")
-    require_run_env(cfg, "ubsan", cfg.ubsan)
+    """校验 UBSan 构建的前置条件。"""
+    _validate_build(cfg, "ubsan")
 
 
 def _validate_valgrind(cfg: Config) -> None:
-    """校验 Valgrind 的前置条件。
-
-    Args:
-        cfg (Config): 完整配置对象。
-
-    Raises:
-        ConfigError: 目标未配置、构建目录不满足；或 valgrind 可用但编译器/
-            构建工具不满足。
-
-    这里**不**要求机器上装了 valgrind：它在本注册表里是可选工具，缺了运行时
-    会标成 SKIPPED。同理，valgrind 缺失时也不再要求编译器与构建工具——它们只有
-    真正运行这一项时才用得到，否则预检会先提示"这一项将被跳过"，再以缺编译器
-    退出 2，同一份配置得到相反结论。
-    """
-    require_project_file(cfg)
-    check_build_dir(cfg.project.root, cfg.valgrind.build_dir,
-                    "valgrind.build_dir")
-    if which("valgrind") is None:
-        require_target(cfg, "valgrind", cfg.valgrind)
-        return
-    require_run_env(cfg, "valgrind", cfg.valgrind)
+    """校验 Debug 构建的前置条件。"""
+    _validate_build(cfg, "valgrind")
 
 
 def _describe_tidy(cfg: Config) -> str:
@@ -226,27 +205,22 @@ def _cpd_tools(cfg: Config) -> list[Tool]:
 
 
 def _describe_asan(cfg: Config) -> str:
-    """返回 ASan 的计划摘要。"""
-    return "build_dir={0} compiler={1} targets={2} report={3}".format(
-        cfg.asan.build_dir, cfg.asan.compiler,
-        ",".join(cfg.asan.targets or [cfg.project.target]), cfg.asan.report)
+    """返回 ASan 构建的计划摘要。"""
+    return "build_dir={0} compiler={1}".format(
+        cfg.asan.build_dir, cfg.asan.compiler)
 
 
 def _describe_ubsan(cfg: Config) -> str:
-    """返回 UBSan 的计划摘要。"""
-    return ("build_dir={0} compiler={1} targets={2} checks={3} report={4}"
-            .format(
-                cfg.ubsan.build_dir, cfg.ubsan.compiler,
-                ",".join(cfg.ubsan.targets or [cfg.project.target]),
-                ",".join(cfg.ubsan.checks), cfg.ubsan.report))
+    """返回 UBSan 构建的计划摘要。"""
+    return "build_dir={0} compiler={1} checks={2}".format(
+        cfg.ubsan.build_dir, cfg.ubsan.compiler,
+        ",".join(cfg.ubsan.checks))
 
 
 def _describe_valgrind(cfg: Config) -> str:
-    """返回 Valgrind 的计划摘要。"""
-    return "build_dir={0} compiler={1} targets={2} report={3}".format(
-        cfg.valgrind.build_dir, cfg.valgrind.compiler,
-        ",".join(cfg.valgrind.targets or [cfg.project.target]),
-        cfg.valgrind.report)
+    """返回 Debug 构建的计划摘要。"""
+    return "build_dir={0} compiler={1}".format(
+        cfg.valgrind.build_dir, cfg.valgrind.compiler)
 
 
 def _describe_compat(cfg: Config) -> str:
@@ -283,27 +257,26 @@ CHECKS = (
     CheckSpec(
         name="asan",
         enabled=lambda cfg: cfg.asan.enabled,
-        run=ASAN_CHECK.run,
+        run=lambda cfg: run_build_check(cfg, "asan"),
         tools=lambda cfg: [],
         describe=_describe_asan,
         validate=_validate_asan,
-        unsupported=ASAN_CHECK.unavailable_reason),
+        unsupported=lambda cfg: unsupported_reason(cfg, "asan")),
     CheckSpec(
         name="ubsan",
         enabled=lambda cfg: cfg.ubsan.enabled,
-        run=UBSAN_CHECK.run,
+        run=lambda cfg: run_build_check(cfg, "ubsan"),
         tools=lambda cfg: [],
         describe=_describe_ubsan,
         validate=_validate_ubsan,
-        unsupported=UBSAN_CHECK.unavailable_reason),
+        unsupported=lambda cfg: unsupported_reason(cfg, "ubsan")),
     CheckSpec(
         name="valgrind",
         enabled=lambda cfg: cfg.valgrind.enabled,
-        run=VALGRIND_CHECK.run,
-        tools=lambda cfg: [Tool("valgrind", False)],
+        run=lambda cfg: run_build_check(cfg, "valgrind"),
+        tools=lambda cfg: [],
         describe=_describe_valgrind,
-        validate=_validate_valgrind,
-        unsupported=VALGRIND_CHECK.unavailable_reason),
+        validate=_validate_valgrind),
 )
 
 

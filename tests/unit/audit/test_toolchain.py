@@ -12,7 +12,7 @@ from unittest import mock
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.preflight import require_tool
 from cxx_tools.audit.toolchain import (make_executable, require_build_tools,
-                                 require_run_env, require_target)
+                                 require_build_env, require_target)
 from tests.support.audit.project import (load_config_text, prepare_project,
                                     write_text)
 
@@ -125,20 +125,13 @@ class TestToolchain(unittest.TestCase):
             empty = dataclasses.replace(
                 cfg, project=dataclasses.replace(cfg.project, target=""))
             with self.assertRaises(ConfigError):
-                require_target(empty, "asan", empty.asan)
+                require_target(empty, "asan")
 
-    def test_require_run_env_with_available_tools_passes(self):
+    def test_require_build_env_with_available_tools_passes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.preflight.which", return_value="/fake/tool"):
             cfg = _config(Path(tmp))
-            require_run_env(cfg, "asan", cfg.asan)
-
-
-    def test_require_target_with_targets_passes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cfg = _config(Path(tmp))
-            spec = dataclasses.replace(cfg.asan, targets=["a"])
-            require_target(cfg, "asan", spec)
+            require_build_env(cfg, "asan")
 
     def test_require_build_tools_qmake_with_make_passes(self):
         with tempfile.TemporaryDirectory() as tmp:

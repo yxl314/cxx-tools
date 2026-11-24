@@ -75,9 +75,6 @@ DEFAULT_TIDY_GROUPS = ("common_bugs",)
 DB_STALE_POLICIES = ("warn", "regenerate", "ignore")
 
 
-# ASan 内置检查项。
-ASAN_CHECKS = frozenset(("detect_leaks", "detect_stack_use_after_return"))
-
 # UBSan 的编译期 sanitizer 组。``undefined`` 覆盖大部分语言级 UB；
 # 其余组是 Clang 的扩展检查，按需追加，最终拼成 ``-fsanitize=a,b``。
 UBSAN_CHECKS = frozenset((
@@ -87,6 +84,3 @@ UBSAN_CHECKS = frozenset((
     "unsigned-integer-overflow",
     "local-bounds",
 ))
-
-# Valgrind Memcheck 内置检查项。
-VALGRIND_CHECKS = frozenset(("leaks", "uninitialized"))

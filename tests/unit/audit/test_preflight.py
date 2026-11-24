@@ -321,7 +321,7 @@ class TestPreflight(unittest.TestCase):
     def test_print_plan_build_calls_build_env_check(self):
         with temp_project() as root:
             cfg = load_config_text(root, COMPAT_ONLY_BODY)
-            with mock.patch("cxx_tools.audit.preflight.require_run_env"), \
+            with mock.patch("cxx_tools.audit.preflight.require_build_env"), \
                  redirect_stdout(io.StringIO()):
                 print_plan(cfg, "build", "debug")
 

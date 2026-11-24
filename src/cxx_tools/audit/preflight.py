@@ -17,7 +17,7 @@ from .config.validate import (check_build_dir, check_project_root,
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
 from .registry import CHECKS, enabled_checks, find
-from .toolchain import require_run_env
+from .toolchain import require_build_env
 
 
 def _check_build_env(cfg: Config, kind: str | None) -> None:
@@ -54,7 +54,7 @@ def _check_build_env(cfg: Config, kind: str | None) -> None:
                 "本平台无法构建 {0} 版本：{1}".format(label, reason))
     require_project_file(cfg)
     check_build_dir(cfg.project.root, spec.build_dir, section + ".build_dir")
-    require_run_env(cfg, section, spec)
+    require_build_env(cfg, section)
 
 
 def _specs_for(cfg: Config, command: str) -> list:

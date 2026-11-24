@@ -8,17 +8,6 @@ project_file = "CMakeLists.txt"
 build_dir = "build/audit"
 target = "example"
 
-[run]
-command = []
-args = []
-env = {}
-timeout_sec = 300
-warmup_sec = 0
-pre = []
-post = []
-stop = []
-stop_timeout_sec = 20
-
 [tidy]
 enabled = true
 # clang-tidy 可执行文件可按需指定版本化命令，例如 clang-tidy-18。

@@ -97,132 +97,72 @@ class TidyConfig:
 
 
 @dataclass(frozen=True)
-class LifecycleConfig:
-    """程序运行生命周期的公共字段。
-
-    ASan、UBSan 与 Valgrind 都要"构建 → 起进程 → 跑钩子 → 收报告"，这段
-    配置完全相同。抽成基类后，生命周期字段只维护一份。
-
-    ``timeout_sec`` 与 ``warmup_sec`` 为 None 表示继承 ``[run]`` 的同名字段。
+class AsanConfig:
+    """ASan 构建配置。
 
     Attributes:
-        timeout_sec (int | None): 等待退出的超时；None 表示继承 ``[run]``。
-        warmup_sec (int | None): 启动后等待时间；None 表示继承 ``[run]``。
-        stop (list[str]): 触发正常退出的 hook。
-        pre (list[str]): 启动前 hook。
-        post (list[str]): 退出后 hook。
-        command (list[str]): 覆盖 ``[run].command`` 的运行命令。
-        env (dict[str, str]): 追加到进程环境的变量。
-    """
-
-    timeout_sec: int | None = None
-    warmup_sec: int | None = None
-    stop: list[str] = field(default_factory=list)
-    pre: list[str] = field(default_factory=list)
-    post: list[str] = field(default_factory=list)
-    command: list[str] = field(default_factory=list)
-    env: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class AsanConfig(LifecycleConfig):
-    """ASan 构建、运行和报告配置。
-
-    Attributes:
-        enabled (bool): 是否启用。
+        enabled (bool): 是否构建 ASan 版本。
         build_dir (Path): ASan 构建目录。
         output (Path | None): 复制后的可执行文件路径。
-        targets (list[str]): 覆盖 ``project.target`` 的 target 列表。
-        target_args (dict[str, list[str]]): 按 target 追加的运行参数。
         compiler (str): C++ 编译器。
         cxxflags (list[str]): 编译参数。
         ldflags (list[str]): 链接参数。
-        checks (list[str]): 内置 ASan 检查项。
-        options (dict[str, str]): 透传给 ASAN_OPTIONS 的选项。
-        report (Path): 汇总报告路径。
     """
 
     enabled: bool = True
     build_dir: Path = Path("build/asan")
     output: Path | None = None
-    targets: list[str] = field(default_factory=list)
-    target_args: dict[str, list[str]] = field(default_factory=dict)
     compiler: str = "clang++"
     cxxflags: list[str] = field(default_factory=lambda: [
         "-fsanitize=address", "-fsanitize-address-use-after-return=always",
         "-fno-omit-frame-pointer", "-g",
     ])
     ldflags: list[str] = field(default_factory=lambda: ["-fsanitize=address"])
-    checks: list[str] = field(default_factory=lambda: [
-        "detect_leaks", "detect_stack_use_after_return"
-    ])
-    options: dict[str, str] = field(default_factory=dict)
-    report: Path = Path("reports/asan.txt")
 
 
 @dataclass(frozen=True)
-class UbsanConfig(LifecycleConfig):
-    """UBSan 构建、运行和报告配置。
+class UbsanConfig:
+    """UBSan 构建配置。
 
     Attributes:
-        enabled (bool): 是否启用；默认开启，与 ASan 同等地位。
+        enabled (bool): 是否构建 UBSan 版本。
         build_dir (Path): UBSan 构建目录。
         output (Path | None): 复制后的可执行文件路径。
-        targets (list[str]): 覆盖 ``project.target`` 的 target 列表。
-        target_args (dict[str, list[str]]): 按 target 追加的运行参数。
         compiler (str): C++ 编译器。
         cxxflags (list[str]): 编译参数；``checks`` 会另外追加 sanitizer 开关。
         ldflags (list[str]): 额外的链接参数；sanitizer 链接开关由 ``checks``
             推导，避免编译/链接两处配置漂移。
         checks (list[str]): UBSan sanitizer 组，默认 ``undefined``。
-        options (dict[str, str]): 透传给 ``UBSAN_OPTIONS`` 的选项。
-        report (Path): 汇总报告路径。
     """
 
     enabled: bool = True
     build_dir: Path = Path("build/ubsan")
     output: Path | None = None
-    targets: list[str] = field(default_factory=list)
-    target_args: dict[str, list[str]] = field(default_factory=dict)
     compiler: str = "clang++"
     cxxflags: list[str] = field(default_factory=lambda: [
         "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-g",
     ])
     ldflags: list[str] = field(default_factory=list)
     checks: list[str] = field(default_factory=lambda: ["undefined"])
-    options: dict[str, str] = field(default_factory=dict)
-    report: Path = Path("reports/ubsan.txt")
 
 
 @dataclass(frozen=True)
-class ValgrindConfig(LifecycleConfig):
-    """Valgrind 构建、运行和报告配置。
+class ValgrindConfig:
+    """Valgrind 使用的 Debug 构建配置。
 
     Attributes:
-        enabled (bool): 是否启用。
+        enabled (bool): 是否构建 Debug 版本。
         build_dir (Path): Debug 构建目录。
         output (Path | None): 复制后的可执行文件路径。
-        targets (list[str]): 覆盖 ``project.target`` 的 target 列表。
-        target_args (dict[str, list[str]]): 按 target 追加的运行参数。
         compiler (str): C++ 编译器。
         cxxflags (list[str]): 编译参数。
-        tool (str): ``memcheck``、``helgrind`` 或 ``drd``。
-        checks (list[str]): Memcheck 检查项。
-        extra_args (list[str]): 透传给 Valgrind 的参数。
-        report (Path): 汇总报告路径。
     """
 
     enabled: bool = True
     build_dir: Path = Path("build/debug")
     output: Path | None = None
-    targets: list[str] = field(default_factory=list)
-    target_args: dict[str, list[str]] = field(default_factory=dict)
     compiler: str = "clang++"
     cxxflags: list[str] = field(default_factory=lambda: ["-g"])
-    tool: str = "memcheck"
-    checks: list[str] = field(default_factory=lambda: ["leaks", "uninitialized"])
-    extra_args: list[str] = field(default_factory=list)
-    report: Path = Path("reports/valgrind.txt")
 
 
 @dataclass(frozen=True)
@@ -248,35 +188,6 @@ class CpdConfig:
     ignore_literals: bool = False
     language: str = "cpp"
     report: Path = Path("reports/cpd.txt")
-
-
-@dataclass(frozen=True)
-class RunConfig:
-    """程序运行生命周期配置。
-
-    ``pre``、``stop``、``post`` 均为 shell 命令列表。
-
-    Attributes:
-        command (list[str]): 运行命令；空表示运行构建产物。
-        args (list[str]): 追加到运行命令后的参数。
-        env (dict[str, str]): 追加到进程环境的变量。
-        timeout_sec (int): 等待退出的超时。
-        warmup_sec (int): 启动后等待时间。
-        pre (list[str]): 启动前 hook。
-        post (list[str]): 退出后 hook。
-        stop (list[str]): 触发正常退出的 hook。
-        stop_timeout_sec (int): terminate 后等待退出、以及 stop hook 的超时。
-    """
-
-    command: list[str] = field(default_factory=list)
-    args: list[str] = field(default_factory=list)
-    env: dict[str, str] = field(default_factory=dict)
-    timeout_sec: int = 60
-    warmup_sec: int = 0
-    pre: list[str] = field(default_factory=list)
-    post: list[str] = field(default_factory=list)
-    stop: list[str] = field(default_factory=list)
-    stop_timeout_sec: int = 20
 
 
 @dataclass(frozen=True)
@@ -316,7 +227,6 @@ class Config:
         ubsan (UbsanConfig): UBSan 配置。
         valgrind (ValgrindConfig): Valgrind 配置。
         cpd (CpdConfig): CPD 配置。
-        run (RunConfig): 运行生命周期配置。
         tools (ToolsConfig): 外部工具覆盖配置。
         reports (ReportConfig): 报告目录配置。
     """
@@ -329,6 +239,5 @@ class Config:
     ubsan: UbsanConfig
     valgrind: ValgrindConfig
     cpd: CpdConfig
-    run: RunConfig
     tools: ToolsConfig
     reports: ReportConfig

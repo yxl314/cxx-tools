@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 from cxx_tools.audit.config.model import (AsanConfig, CompatConfig, CpdConfig,
-                                    ProjectConfig, ReportConfig, RunConfig,
+                                    ProjectConfig, ReportConfig,
                                     TidyConfig, ToolsConfig, UbsanConfig,
                                     ValgrindConfig)
 
@@ -24,9 +24,6 @@ class TestModel(unittest.TestCase):
         self.assertEqual(cfg.qmake, "qmake")
         self.assertEqual(cfg.configure_args, [])
 
-    def test_run_config_default_timeout_is_60(self):
-        self.assertEqual(RunConfig().timeout_sec, 60)
-
     def test_tools_config_default_make_is_make(self):
         self.assertEqual(ToolsConfig().make, "make")
 
@@ -41,10 +38,12 @@ class TestModel(unittest.TestCase):
         self.assertEqual(cfg.db_stale_policy, "warn")
         self.assertEqual(cfg.groups, {"common_bugs": True})
 
-    def test_asan_config_enables_leak_detection_by_default(self):
+    def test_asan_config_has_build_only_defaults(self):
         cfg = AsanConfig()
-        self.assertIn("detect_leaks", cfg.checks)
+        self.assertTrue(cfg.enabled)
+        self.assertEqual(cfg.build_dir, Path("build/asan"))
         self.assertEqual(cfg.compiler, "clang++")
+        self.assertIn("-fsanitize=address", cfg.cxxflags)
 
     def test_ubsan_config_is_enabled_by_default_and_defaults_to_undefined(self):
         cfg = UbsanConfig()
@@ -54,8 +53,10 @@ class TestModel(unittest.TestCase):
         self.assertEqual(cfg.compiler, "clang++")
         self.assertIn("-fno-sanitize-recover=all", cfg.cxxflags)
 
-    def test_valgrind_config_default_tool_is_memcheck(self):
-        self.assertEqual(ValgrindConfig().tool, "memcheck")
+    def test_valgrind_config_defaults_to_debug_build(self):
+        cfg = ValgrindConfig()
+        self.assertEqual(cfg.build_dir, Path("build/debug"))
+        self.assertEqual(cfg.cxxflags, ["-g"])
 
     def test_compat_config_default_rules_are_documented(self):
         self.assertIn("nested_class", CompatConfig().rules)
@@ -66,11 +67,6 @@ class TestModel(unittest.TestCase):
     def test_project_config_is_frozen(self):
         with self.assertRaises(dataclasses.FrozenInstanceError):
             ProjectConfig().name = "other"
-
-    def test_asan_config_inherits_lifecycle_fields(self):
-        cfg = AsanConfig(timeout_sec=5, stop=["true"])
-        self.assertEqual(cfg.timeout_sec, 5)
-        self.assertEqual(cfg.stop, ["true"])
 
 
 if __name__ == "__main__":

@@ -6,8 +6,8 @@ from pathlib import Path
 import unittest
 
 
-from cxx_tools.audit.rules import (ASAN_CHECKS, COMPAT_RULES, DEFAULT_TIDY_GROUPS,
-                             TIDY_GROUPS, UBSAN_CHECKS, VALGRIND_CHECKS)
+from cxx_tools.audit.rules import (COMPAT_RULES, DEFAULT_TIDY_GROUPS,
+                             TIDY_GROUPS, UBSAN_CHECKS)
 
 
 class TestRules(unittest.TestCase):
@@ -22,10 +22,6 @@ class TestRules(unittest.TestCase):
         for name, text in COMPAT_RULES.items():
             self.assertTrue(text.strip(), name)
 
-    def test_asan_checks_expose_supported_names(self):
-        self.assertEqual(ASAN_CHECKS,
-                         frozenset({"detect_leaks",
-                                    "detect_stack_use_after_return"}))
 
     def test_tidy_groups_expose_supported_names_and_checks(self):
         expected = {
@@ -44,9 +40,6 @@ class TestRules(unittest.TestCase):
         self.assertIn("integer", UBSAN_CHECKS)
         self.assertEqual(len(UBSAN_CHECKS), 5)
 
-    def test_valgrind_checks_expose_supported_names(self):
-        self.assertEqual(VALGRIND_CHECKS,
-                         frozenset({"leaks", "uninitialized"}))
 
 
 if __name__ == "__main__":

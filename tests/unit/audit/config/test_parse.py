@@ -116,21 +116,6 @@ class TestParse(unittest.TestCase):
         self.assertEqual(cfg.ubsan.build_dir,
                          Path(tmp).resolve() / "build" / "ubsan")
 
-    def test_load_config_ubsan_parses_and_defaults(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cfg = load_config_text(
-                Path(tmp),
-                BASE + "[ubsan]\nenabled = true\n"
-                "checks = ['undefined', 'integer']\n"
-                "targets = ['a', 'b']\n"
-                "target_args = { b = ['probe'] }\n"
-                "timeout_sec = 5\n")
-        self.assertTrue(cfg.ubsan.enabled)
-        self.assertEqual(cfg.ubsan.checks, ["undefined", "integer"])
-        self.assertEqual(cfg.ubsan.targets, ["a", "b"])
-        self.assertEqual(cfg.ubsan.target_args, {"b": ["probe"]})
-        self.assertEqual(cfg.ubsan.timeout_sec, 5)
-        self.assertEqual(cfg.ubsan.report.name, "ubsan.txt")
 
     def test_load_config_unknown_ubsan_check_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -144,22 +129,7 @@ class TestParse(unittest.TestCase):
                 load_config_text(
                     Path(tmp), BASE + "[ubsan]\nchecks = []\n")
 
-    def test_load_config_ubsan_rejects_log_path_override(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(ConfigError):
-                load_config_text(
-                    Path(tmp),
-                    BASE + "[ubsan]\noptions = { log_path = 'elsewhere' }\n")
 
-    def test_load_config_ubsan_multi_target_qmake_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_text(root / "demo.pro", "TEMPLATE = app\n")
-            with self.assertRaises(ConfigError):
-                load_config_text(
-                    root,
-                    '[project]\nname = "demo"\nbuild_system = "qmake"\n'
-                    "[ubsan]\ntargets = ['a', 'b']\n")
 
     def test_load_config_detects_cmake_entry(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -183,51 +153,11 @@ class TestParse(unittest.TestCase):
             cfg = load_config_text(root, '[project]\nname = "demo"\n')
         self.assertEqual(cfg.project.build_system, "cmake")
 
-    def test_load_config_multi_target_parses(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cfg = load_config_text(
-                Path(tmp), BASE + "[asan]\ntargets = ['a', 'b']\n")
-        self.assertEqual(cfg.asan.targets, ["a", "b"])
 
-    def test_load_config_target_args_parses(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cfg = load_config_text(
-                Path(tmp),
-                BASE + "[asan]\ntargets = ['a', 'b']\n"
-                "target_args = { b = ['probe'] }\n")
-        self.assertEqual(cfg.asan.target_args, {"b": ["probe"]})
 
-    def test_load_config_target_args_unknown_target_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(ConfigError):
-                load_config_text(
-                    Path(tmp),
-                    BASE + "[asan]\ntargets = ['a']\n"
-                    "target_args = { b = ['probe'] }\n")
 
-    def test_load_config_duplicate_targets_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(ConfigError):
-                load_config_text(
-                    Path(tmp), BASE + "[asan]\ntargets = ['a', 'a']\n")
 
-    def test_load_config_multi_target_with_output_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(ConfigError):
-                load_config_text(
-                    Path(tmp),
-                    BASE + "[asan]\ntargets = ['a', 'b']\n"
-                    "output = 'build/a'\n")
 
-    def test_load_config_qmake_multi_target_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write_text(root / "demo.pro", "TEMPLATE = app\n")
-            with self.assertRaises(ConfigError):
-                load_config_text(
-                    root,
-                    '[project]\nname = "demo"\nbuild_system = "qmake"\n'
-                    "[asan]\ntargets = ['a', 'b']\n")
 
     def test_load_config_reports_dir_sets_default_report_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -237,7 +167,6 @@ class TestParse(unittest.TestCase):
         self.assertEqual(cfg.compat.report, cfg.reports.dir / "compat.txt")
         self.assertEqual(cfg.tidy.report, cfg.reports.dir / "clang-tidy.txt")
         self.assertEqual(cfg.cpd.report, cfg.reports.dir / "cpd.txt")
-        self.assertEqual(cfg.ubsan.report, cfg.reports.dir / "ubsan.txt")
 
     def test_load_config_explicit_report_overrides_reports_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -341,6 +270,20 @@ class TestParse(unittest.TestCase):
                               "not valid toml = [\n")
             with self.assertRaises(ConfigError):
                 load_config(path)
+    def test_load_config_rejects_run_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ConfigError):
+                load_config_text(Path(tmp), BASE + "[run]\ntimeout_sec = 1\n")
+
+    def test_load_config_rejects_runtime_keys_in_build_sections(self):
+        for body in ("[asan]\ntargets = ['a']\n",
+                     "[asan]\nchecks = ['detect_leaks']\n",
+                     "[ubsan]\noptions = { log_path = 'x' }\n",
+                     "[valgrind]\ntool = 'memcheck'\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ConfigError):
+                    load_config_text(Path(tmp), BASE + body)
+
 
 if __name__ == "__main__":
     unittest.main()
