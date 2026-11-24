@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 """工具输出与日志：前缀、``--quiet``、``--log-file`` 与结果行。
 
-合并前只有 cxx-pkg 有这层实现（前缀硬编码为 ``[cxx-pkg]``）；现在提到公共
-层，前缀与错误类型由各工具在启动时配置一次。audit / ci / standardize 仍直接
-用 ``print`` 输出各自前缀，后续可逐步迁移到本模块。
+前缀与错误类型由使用方在启动时配置一次；需要统一前缀、``--quiet`` 或
+``--log-file`` 的调用方通过 :func:`configure` 接入。
 """
 
 import os

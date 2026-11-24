@@ -1,75 +1,11 @@
 # -*- coding: utf-8 -*-
-"""测试替身：Popen 桩、假外部可执行文件。
+"""测试替身：假外部可执行文件与规则容器桩。
 
 测试约定替身集中在 tests/support/ 并命名 Fake<接口>/Stub<接口>，
 测试文件里不再内联定义替身。
 """
 
 import os
-
-
-class FakeProc:
-    """``subprocess.Popen`` 的桩：记录 wait/terminate/kill 调用。"""
-
-    def __init__(self, pid=4242):
-        self.pid = pid
-        self.waits = []
-        self.terminated = False
-        self.killed = False
-
-    def wait(self, timeout=None):
-        self.waits.append(timeout)
-        return 0
-
-    def poll(self):
-        return 0
-
-    def terminate(self):
-        self.terminated = True
-
-    def kill(self):
-        self.killed = True
-
-
-class StubbornProc(FakeProc):
-    """第一次 wait 抛超时、之后退出的进程桩。"""
-
-    def __init__(self):
-        super().__init__()
-        self.wait_calls = 0
-
-    def wait(self, timeout=None):
-        import subprocess
-        self.waits.append(timeout)
-        self.wait_calls += 1
-        if self.wait_calls == 1:
-            raise subprocess.TimeoutExpired("demo", timeout)
-        return 0
-
-
-class FakePopen:
-    """可控的 Popen 桩：测试用 ``mock.patch`` 替换真实 Popen。"""
-
-    def __init__(self, returncode=0, pid=1234, poll_value=0):
-        self.returncode = returncode
-        self.pid = pid
-        self.poll_value = poll_value
-        self.wait_calls = 0
-        self.terminated = False
-        self.killed = False
-
-    def poll(self):
-        return self.poll_value
-
-    def wait(self, timeout=None):
-        self.wait_calls += 1
-        return self.returncode
-
-    def terminate(self):
-        self.terminated = True
-
-    def kill(self):
-        self.killed = True
 
 
 def write_fake_tool(directory, name, body, batch_body=None):
@@ -132,25 +68,6 @@ def fake_tool_env(directory):
         env["PATH"] = str(directory)
         return env, False
     return {"PATH": str(directory)}, True
-
-
-class FakeTimeoutPopen(FakePopen):
-    """首次 wait 抛超时、之后正常退出的 Popen 桩（模拟运行超时）。"""
-
-    def __init__(self, returncode=0):
-        super().__init__(returncode=returncode, poll_value=None)
-        self._timed_out = False
-
-    def poll(self):
-        return None
-
-    def wait(self, timeout=None):
-        import subprocess
-        self.wait_calls += 1
-        if not self._timed_out:
-            self._timed_out = True
-            raise subprocess.TimeoutExpired("demo", timeout)
-        return self.returncode
 
 
 class FakeGuardedRuleList(list):

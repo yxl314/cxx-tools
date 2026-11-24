@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from cxx_tools.common.exit_codes import EXIT_COMMAND_MISSING
-from cxx_tools.common.paths import same_path
+from cxx_tools.common.paths import display_path, same_path
 from cxx_tools.common.process import run_capture
 
 from ..common import host
@@ -19,22 +19,6 @@ ERROR_RE = re.compile(r"\b(error|fatal|failed|failure)\b", re.IGNORECASE)
 SKIP_RE = re.compile(r"\bskip(?:ped|ping)?\b", re.IGNORECASE)
 WARNING_OR_ERROR_RE = re.compile(
     WARNING_RE.pattern + "|" + ERROR_RE.pattern, re.IGNORECASE)
-
-
-def display_path(path, root):
-    """把路径转换为相对项目根目录的显示路径。
-
-    Args:
-        path (str): 待显示的路径。
-        root (str): 项目根目录。
-
-    Returns:
-        str: 相对路径；跨盘符无法求相对路径时原样返回。
-    """
-    try:
-        return os.path.relpath(path, root)
-    except ValueError:
-        return path
 
 
 def display_command(command):

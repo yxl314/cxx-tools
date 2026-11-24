@@ -13,7 +13,6 @@ import os
 from cxx_tools.common import host
 from cxx_tools.pkg.errors import PackError
 from tests.support.pkg.binaries import executable_name, write_binary
-from tests.support.pkg.elf import write_elf
 from tests.support.pkg.fake_bin import FakeBin
 from tests.support.pkg.fs import write_text
 
@@ -64,20 +63,9 @@ class FakeCall(object):
         return "FakeCall(%r)" % (self.command,)
 
 
-def contains(token):
-    """返回"命令参数包含 token"的匹配器。"""
-    return lambda call: token in call.command
-
-
 def executable(name):
     """返回"命令的 basename 等于 name"的匹配器。"""
     return lambda call: os.path.basename(call.command[0]) == name
-
-
-def executable_contains(name, token):
-    """返回"命令属于 name 且参数含 token"的匹配器。"""
-    return lambda call: (os.path.basename(call.command[0]) == name and
-                         token in call.command)
 
 
 def tool(name):

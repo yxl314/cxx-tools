@@ -80,7 +80,6 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
   `project_file`、`configure_args`、`build_args`；这些键显式出现即配置错误，
   构建入口与参数完全由 `script`/`command` 负责。
 - 自定义模式下 `build_system` 显示为 `custom`，不要求存在 CMakeLists.txt/`.pro`。
-- `configure_args`、`build_args` 在自定义模式下属配置错误（脚本/命令拥有全部构建入口与参数）。
 - 所有阶段环境变量 `JOBS` 为所选并行度；`build_args` 中出现 `-jN` 直接报错。
 - 自定义脚本/命令产生 `build_dir` 之外的目录时，需自行加入 `clean_paths`。
 

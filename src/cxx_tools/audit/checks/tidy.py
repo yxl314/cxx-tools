@@ -383,7 +383,7 @@ def _prepare_tidy_compile_db(
         return compile_db, [], notes
 
     prepared, changed, compilers = clean_database_entries(
-        entries, compile_db, cfg.project.target, command_style="arguments")
+        entries, compile_db, cfg.project.target)
 
     mingw = None
     if host.is_windows():

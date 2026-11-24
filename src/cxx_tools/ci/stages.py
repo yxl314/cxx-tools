@@ -14,7 +14,8 @@ import shutil
 
 from ..common import host
 
-from .command import display_command, display_path, run_command
+from .command import display_command, run_command
+from cxx_tools.common.paths import display_path
 from .errors import StageError
 from .steps import (Step, as_command, build_units, command_executable,
                     expand_executables, unit_tool_names)

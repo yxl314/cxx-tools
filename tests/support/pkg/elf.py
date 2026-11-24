@@ -8,7 +8,6 @@
 import os
 import struct
 
-from tests.support.pkg.fs import write_bytes
 
 ELF_MAGIC = b"\x7fELF"
 SHT_DYNAMIC = 6

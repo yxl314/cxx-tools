@@ -6,10 +6,7 @@ fixture 模拟 Windows 逻辑，真机才能验证 MSYS2/MinGW 产物、``windep
 与 Windows 加载器的实际行为。缺少工具链时跳过并说明原因（不记为通过）。
 """
 
-import contextlib
-import io
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -26,8 +23,7 @@ from tests.support.pkg.pe import write_pe
 from tests.support.pkg.platform import windows_only
 from tests.support.requirements import require_tool
 
-from cxx_tools.pkg import Config, Packager
-from cxx_tools.common import host
+from cxx_tools.pkg import Config, ConfigError, Packager
 from cxx_tools.pkg.errors import PackError
 from cxx_tools.pkg.deps.pe import (import_basename, is_pe, is_system_dll,
                               read_imports)
@@ -457,28 +453,17 @@ install_dir = "/opt/nativeprebuilt"
         self.assertIn(name + ".exe", message)
         self.assertIn("lib_dirs", message)
 
-    def test_cross_section_is_ignored_on_windows(self):
-        """Windows 上 [cross] 被忽略：预检通过，构建命令里没有 toolchain。"""
+    def test_cross_section_is_rejected_on_windows(self):
+        """Windows 上 [cross].enabled=true 是配置错误，不再静默忽略。"""
         name = "nativecross"
-        marker = "windows-native-cross-ok"
-        _write_cmake_project(self.tmp, name, marker=marker)
+        _write_cmake_project(self.tmp, name)
         config = Config(_write_config(
             self.tmp, name, cmake_args=_cmake_args(),
             lib_dirs=self._lib_dirs(),
             extra='\n[cross]\nenabled= true\n'
                   'toolchain= "C:/definitely/missing/toolchain.cmake"\n'))
-        Packager(config, formats=["zip"]).check_config()
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            outputs = Packager(config, formats=["zip"]).run()
-        text = output.getvalue()
-        self.assertNotIn("-DCMAKE_TOOLCHAIN_FILE", text)
-        self.assertTrue(os.path.isfile(outputs[0]))
-        root = _extract(outputs[0])
-        code, run_output = _run_executable(
-            os.path.join(root, name + ".exe"))
-        self.assertEqual(0, code, run_output)
-        self.assertIn(marker, run_output)
+        with self.assertRaises(ConfigError):
+            Packager(config, formats=["zip"]).check_config()
 
 
 @windows_only("Windows 真机工具链（PE/windeployqt）")

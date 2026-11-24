@@ -114,17 +114,20 @@ class TestPreflight(unittest.TestCase):
         with self.assertRaises(ConfigError):
             preflight.validate_paths(config, no_build=True)
 
-    def test_validate_paths_cross_toolchain_missing_raises(self):
-        """交叉模式配置的 toolchain 不存在是配置错误。"""
-        config = self._prebuilt(
-            '\n[cross]\nenabled= true\n'
-            'toolchain= "/definitely/missing.cmake"\n')
-        if host.is_windows():
-            # Windows 忽略 [cross]，只要求路径合法。
-            preflight.validate_paths(config, no_build=True)
-        else:
+    def test_validate_paths_rejects_cross_enabled_on_windows(self):
+        """Windows 不支持交叉编译，启用 [cross] 必须报配置错误。"""
+        config = self._prebuilt('\n[cross]\nenabled= true\n')
+        with fake_host(True):
             with self.assertRaises(ConfigError):
                 preflight.validate_paths(config, no_build=True)
+
+    def test_validate_paths_cross_toolchain_missing_raises(self):
+        """交叉模式配置的 toolchain 不存在是配置错误。"""
+        with self.assertRaises(ConfigError):
+            config = self._prebuilt(
+                '\n[cross]\nenabled= true\n'
+                'toolchain= "/definitely/missing.cmake"\n')
+            preflight.validate_paths(config, no_build=True)
 
     def test_validate_paths_qt_disabled_skips_qt_paths(self):
         """[qt].enabled=false 时不再校验 Qt 路径。"""

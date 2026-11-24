@@ -139,7 +139,8 @@ class TestCompileCommands(unittest.TestCase):
             result = compile_commands.prepare_tidy_compile_commands(
                 str(self.root))
         entry = self._read_tidy_entry(result)
-        self.assertEqual(entry["command"], "g++ -c -o main.o main.cpp")
+        self.assertEqual(entry["arguments"],
+                         ["g++", "-c", "-o", "main.o", "main.cpp"])
 
     def test_prepare_tidy_compile_commands_windows_strips_gcc_only_args(self):
         directory = self._write_database([{
@@ -321,7 +322,7 @@ class TestCompileCommands(unittest.TestCase):
                   encoding="utf-8") as stream:
             entries = json_module.load(stream)
         self.assertEqual(entries[1]["arguments"], ["g++", "-c", "a.cpp"])
-        self.assertEqual(entries[2]["command"], "g++ -c a.cpp")
+        self.assertEqual(entries[2]["arguments"], ["g++", "-c", "a.cpp"])
 
     def test_prepare_tidy_compile_commands_reports_write_failure(self):
         from unittest import mock

@@ -165,12 +165,11 @@ PLAIN_ACCESS_RE = re.compile(
 )
 SIGNALS_RE = re.compile(r'^\s*(signals|Q_SIGNALS)\s*:\s*(?://.*)?$')
 
-def section_category(line, default_access):
+def section_category(line):
     """判断访问区标签属于哪一类。
 
     Args:
         line (str): 单行文本。
-        default_access (str): 没有标签时的默认访问区。
 
     Returns:
         str | None: ``public``/``protected``/``private``/``signals`` 等；
@@ -203,7 +202,7 @@ def split_sections(body, default_access):
     depth = 0
     for i, line in enumerate(lines):
         if depth == 0:
-            cat = section_category(line, default_access)
+            cat = section_category(line)
             if cat is not None:
                 if cur_lines:
                     sections.append((cur_cat, cur_lines))
@@ -363,12 +362,11 @@ def has_function_pointer(code):
     """
     return re.search(r"\(\s*[*&]\s*[A-Za-z_]\w*\s*\)", code) is not None
 
-def classify_unit(unit_lines, section_cat):
+def classify_unit(unit_lines):
     """把声明单元分类为宏、函数、数据或普通代码。
 
     Args:
         unit_lines (list[str]): 声明单元包含的行。
-        section_cat (str): 所属访问区。
 
     Returns:
         str: ``macro``/``function``/``data``/``comment``/``other``。
@@ -442,7 +440,7 @@ def process_class_body(body, is_struct):
     }
     for cat, content in sections:
         for unit in split_units(content):
-            kind = classify_unit(unit[0], cat)
+            kind = classify_unit(unit[0])
             if kind == "macro":
                 buckets["macros"].append(unit[0])
                 continue

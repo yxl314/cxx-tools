@@ -24,10 +24,6 @@ class TestCommand(unittest.TestCase):
         else:
             self.assertIn("'a b'", text)
 
-    def test_display_path_uses_relative_form(self):
-        self.assertEqual(command.display_path("/root/a/b", "/root"),
-                         os.path.join("a", "b"))
-
     def test_run_command_success_returns_true_and_writes_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             process = FakeProcess(returncode=0,

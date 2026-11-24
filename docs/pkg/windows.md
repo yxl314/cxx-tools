@@ -5,7 +5,7 @@
 - Windows 只支持 `zip` 与 `tar.gz`；请求 `run`、`deb`、`rpm` 按配置错误退出（2）。
 - 产物架构由 PE 机器类型得到（如 `win64`）；配置 `[package].arch` 时原样使用。
 - 依赖解析用纯 Python 解析 PE 导入表，不需要 `readelf`、`ldd`、`patchelf`。
-- `[cross]` 段被忽略，构建始终是 native；该段也不参与预检。
+- 不支持交叉编译：`[cross].enabled = true` 按配置错误退出（2）；`enabled = false` 时其余 cross 键不生效。
 - 没有 RPATH 与 `qt.conf` 生成步骤，DLL 由系统加载器按可执行文件目录搜索。
 
 ## 环境要求
@@ -68,7 +68,7 @@ windeployqt --release [--no-translations] --dir <可执行文件目录> <exe>
 ## 限制
 
 - 只支持 `zip`、`tar.gz` 两种输出格式。
-- `[cross]` 交叉编译配置被忽略。
+- 不支持 `[cross].enabled = true`。
 - MSVC 运行库不随包收集。
 - 自定义安装前缀与 `install = auto` 的行为取决于项目是否真的提供 install
   规则。

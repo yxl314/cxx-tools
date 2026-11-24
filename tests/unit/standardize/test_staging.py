@@ -204,13 +204,13 @@ class TestStaging(unittest.TestCase):
         self.assertEqual(staging.apply_stage(self.cfg), 0)
         self.assertEqual(self.source.read_bytes(), b"int a;\n")
 
-    def test_apply_stage_accepts_old_meta_without_new_fields(self):
+    def test_apply_stage_rejects_old_meta_without_new_fields(self):
         self._stage()
-        # 只含必需字段的 meta.json：人工编辑或旧运行都可能留下这种文件。
+        # 旧格式没有 report_only：内部暂存格式不做向后兼容，必须拒绝。
         path = os.path.join(self.cfg["stage_dir"], "meta.json")
         with open(path, "w", encoding="utf-8") as stream:
             json.dump({
-                "version": 1,
+                "version": staging.META_VERSION,
                 "root": str(self.root),
                 "files": [{
                     "path": "a.cpp",
@@ -220,17 +220,29 @@ class TestStaging(unittest.TestCase):
                 }],
                 "failed": [],
             }, stream)
-        self.assertEqual(staging.apply_stage(self.cfg), 1)
-        self.assertEqual(self.source.read_text(encoding="utf-8"),
-                         "int  a;\n")
+        with self.assertRaises(StandardizeError):
+            staging.apply_stage(self.cfg)
+        self.assertEqual(self.source.read_text(encoding="utf-8"), "int a;\n")
+
+    def test_apply_stage_rejects_meta_from_another_project(self):
+        self._stage()
+        path = os.path.join(self.cfg["stage_dir"], "meta.json")
+        with open(path, "r", encoding="utf-8") as stream:
+            data = json.load(stream)
+        data["root"] = str(self.root.parent)
+        with open(path, "w", encoding="utf-8") as stream:
+            json.dump(data, stream)
+        with self.assertRaises(StandardizeError):
+            staging.apply_stage(self.cfg)
 
     def _write_raw_meta(self, files):
         """直接写任意结构的 meta.json（模拟损坏/被篡改的暂存区）。"""
         os.makedirs(self.cfg["stage_dir"], exist_ok=True)
         path = os.path.join(self.cfg["stage_dir"], "meta.json")
         with open(path, "w", encoding="utf-8") as stream:
-            json.dump({"version": 1, "root": str(self.root),
-                       "files": files, "failed": []}, stream)
+            json.dump({"version": staging.META_VERSION,
+                       "root": str(self.root), "files": files,
+                       "report_only": [], "failed": []}, stream)
 
     def test_apply_stage_rejects_path_escaping_project_root(self):
         outside = self.root.parent / "standardize-evil-escape.cpp"

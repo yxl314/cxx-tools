@@ -105,7 +105,7 @@ TOML 子集解析器读取）。
 | qt | `extra_plugins` | `[]` | POSIX 追加插件类别数组；Windows 不生效 |
 | qt | `platform_plugins` | `["libqxcb.so", "libqoffscreen.so", "libqminimal.so"]` | POSIX 平台插件名数组；Windows 补充部署其中的 `.dll` |
 | qt | `windeployqt` | `""` | Windows：windeployqt 路径或命令名 |
-| cross | `enabled` | `false` | 启用交叉编译；Windows 忽略整段 |
+| cross | `enabled` | `false` | 启用交叉编译；Windows 上为 `true` 是配置错误 |
 | cross | `toolchain` | `""` | CMake toolchain 文件 |
 | cross | `sysroot` | `""` | 目标 sysroot |
 | cross | `readelf` | `"readelf"` | 目标 readelf |

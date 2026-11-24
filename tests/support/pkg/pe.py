@@ -7,7 +7,7 @@ Windows 逻辑的测试不提交二进制大文件，也不要求测试机有 Wi
 
 import struct
 
-from tests.support.pkg.fs import ensure_parent, write_bytes
+from tests.support.pkg.fs import ensure_parent
 
 
 def build_pe(imports, machine=0x8664, pe32_plus=True, optional_magic=None,

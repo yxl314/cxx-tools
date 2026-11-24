@@ -312,18 +312,10 @@ class Builder(object):
     def _cross_enabled(self):
         """当前构建是否使用 ``[cross]`` 段。
 
-        Windows 上不支持交叉编译：该段被忽略（预检也不校验它），避免残留
-        配置把 native 构建变成交叉构建。
-
         Returns:
             bool: 使用 ``[cross]`` 时返回 True。
         """
-        if not self.config.get_bool("cross", "enabled"):
-            return False
-        if host.is_windows():
-            warn("[cross] section is ignored on Windows; building natively")
-            return False
-        return True
+        return self.config.get_bool("cross", "enabled")
 
     def _staging_file_count(self):
         """统计 staging 中的文件数（不含目录）。
@@ -594,8 +586,8 @@ class Builder(object):
         project = qmake_project_file(self.config, source)
         qmake = self._require_tool(find_qmake(self.config), "qmake")
         command = [qmake, "-o", os.path.join(build_dir, "Makefile"), project]
-        # [cross] 段只在交叉模式生效，避免遗留配置改变 native 构建；
-        # Windows 上该段被忽略。
+        # [cross] 段只在 cross.enabled=true 时生效；Windows 上启用交叉
+        # 编译会在预检阶段被拒绝。
         if self._cross_enabled():
             spec = self.config.get("cross", "qmake_spec", "")
             if spec:

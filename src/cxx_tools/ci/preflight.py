@@ -10,7 +10,7 @@ import os
 
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
-from .command import display_path
+from cxx_tools.common.paths import display_path
 from .stages import (STAGE_NAMES, run_stage, skip_reason,
                      tools_for_stage)
 from .steps import command_executable

@@ -2,10 +2,6 @@
 """pkg 模块的外部工具最小探针（表驱动，一行一个用例）。"""
 
 import os
-from pathlib import Path
-import sys
-
-
 from tests.support.probe_factory import register
 
 

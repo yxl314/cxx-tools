@@ -58,8 +58,9 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
   `extends`）：字符串写法和数组写法都合法，具体含义见各工具文档（例如
   `clang_tidy` 数组是按序探测的候选，`command` 数组是 argv）。
   `commands`（ci 测试命令）的单项可以是 shell 字符串或 argv 数组。
-- 三态开关（pkg 的 `[build].install`、`[qt].enabled`）接受 TOML 布尔或
-  字符串 `"auto"`，其余字符串（如 `"off"`）报错。
+- `[build].install` 是三态开关，接受 TOML 布尔或字符串 `"auto"`；
+  `[qt].enabled` 只接受 `false`/`"auto"`（`true` 与 `auto` 同义，已移除）。
+  其余字符串（如 `"off"`）报错。
 
 ### 未知键与空值
 
@@ -82,7 +83,7 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
 ### 错误与退出码
 
 - 配置错误统一抛 `cxx_tools.common.errors.ConfigError`，信息形如
-  `配置位置.键 说明`（例如 `config.tidy.jobs must be >= 1`）。
+  `配置位置.键 说明`（例如 `config.project.jobs must be >= 1`）。
 - 各工具 CLI 捕获配置错误后按既有前缀写到 stderr（`[cxx-audit] config
   error:`、`[cxx-ci] error:`、`[cxx-standardize] error:`、`[cxx-pkg]
   ERROR:`）并返回 2；用户中断返回 130。检查/阶段/打包失败等其余退出码见

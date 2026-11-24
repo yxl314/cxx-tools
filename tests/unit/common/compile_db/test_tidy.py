@@ -111,10 +111,11 @@ class TestGccArgumentCleaning(unittest.TestCase):
             }]
             database.write_text(json.dumps(entries), encoding="utf-8")
             prepared, changed, compilers = clean_database_entries(
-                entries, database, command_style="string")
+                entries, database)
         self.assertTrue(changed)
         self.assertEqual(compilers, ["g++"])
-        self.assertEqual(prepared[0]["command"], "g++ -c a.cpp")
+        self.assertEqual(prepared[0]["arguments"], ["g++", "-c", "a.cpp"])
+        self.assertNotIn("command", prepared[0])
 
     def test_clean_database_entries_keeps_unchanged_entries_same(self):
         with tempfile.TemporaryDirectory() as tmp:

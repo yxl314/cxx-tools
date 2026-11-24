@@ -26,18 +26,3 @@ def fake_host(windows=False):
         yield
     finally:
         host.is_windows = original
-
-
-def install_fake_host(case, windows=False):
-    """为用例安装平台替身，并在清理阶段恢复。
-
-    Args:
-        case (unittest.TestCase): 用例对象，用 addCleanup 登记恢复动作。
-        windows (bool): True 模拟 Windows，False 模拟 POSIX。
-
-    Returns:
-        None
-    """
-    manager = fake_host(windows)
-    manager.__enter__()
-    case.addCleanup(manager.__exit__, None, None, None)

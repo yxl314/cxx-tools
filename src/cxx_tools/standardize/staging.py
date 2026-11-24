@@ -14,6 +14,7 @@ from .errors import StandardizeError
 
 
 META_NAME = "meta.json"
+META_VERSION = 1
 STAGE_NAME = "stage"
 
 
@@ -141,7 +142,7 @@ def write_meta(cfg, entries, failed=None, report_only=None):
         os.makedirs(stage)
     path = os.path.join(stage, META_NAME)
     data = {
-        "version": 1,
+        "version": META_VERSION,
         "root": os.path.abspath(cfg["root"]),
         "files": entries,
         "report_only": report_only or [],
@@ -173,8 +174,18 @@ def read_meta(cfg):
             data = json.load(stream)
     except (OSError, ValueError) as exc:
         raise StandardizeError("cannot read stage metadata: {0}".format(exc))
-    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+    if not isinstance(data, dict):
         raise StandardizeError("invalid stage metadata")
+    if data.get("version") != META_VERSION:
+        raise StandardizeError(
+            "unsupported stage metadata version: {0!r}".format(
+                data.get("version")))
+    for key in ("files", "report_only", "failed"):
+        if not isinstance(data.get(key), list):
+            raise StandardizeError(
+                "invalid stage metadata field: {0}".format(key))
+    if not isinstance(data.get("root"), str) or not data["root"]:
+        raise StandardizeError("invalid stage metadata root")
     return data
 
 
@@ -247,9 +258,9 @@ def materialize_check_view(cfg, entries):
 def _validated_entry(entry, root):
     """校验 meta.json 的单条记录并返回应用所需字段。
 
-    暂存区 meta.json 可能被人工编辑或来自更早的运行：字段缺失、类型不对、
-    路径越出项目根时都必须转成统一的 StandardizeError，不能让 KeyError
-    traceback 冒到用户面前，也不能把文件写到项目根之外。
+    暂存区 meta.json 可能被人工编辑或损坏：字段缺失、类型不对、路径越出
+    项目根时都必须转成统一的 StandardizeError，不能让 KeyError traceback
+    冒到用户面前，也不能把文件写到项目根之外。
 
     Args:
         entry (object): meta.json 中的一条文件记录。
@@ -314,6 +325,10 @@ def apply_stage(cfg):
         raise StandardizeError(
             "previous run had failed files; refusing to apply")
     root = os.path.abspath(cfg["root"])
+    if os.path.abspath(meta["root"]) != root:
+        raise StandardizeError(
+            "stage metadata belongs to another project: {0}".format(
+                meta["root"]))
     entries = meta["files"]
     conflicts = []
     payload = []

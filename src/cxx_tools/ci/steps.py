@@ -7,7 +7,7 @@ from collections import namedtuple
 from cxx_tools.common.paths import resolve
 
 from ..common import host
-from .command import display_path
+from cxx_tools.common.paths import display_path
 from .errors import StageError
 
 

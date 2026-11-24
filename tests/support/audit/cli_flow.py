@@ -8,7 +8,7 @@
 import io
 import json
 import os
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -33,26 +33,6 @@ def run_cli(arguments, bin_dir=None):
     with mock.patch.dict(os.environ, env, clear=clear), \
             redirect_stdout(io.StringIO()):
         return main(list(arguments))
-
-
-def run_cli_stderr(arguments, bin_dir=None):
-    """静默运行 audit CLI 并返回 ``(退出码, stderr 文本)``。
-
-    Args:
-        arguments (list): 命令行参数。
-        bin_dir (Path | None): 假工具目录；给出时把 PATH 换成该目录。
-
-    Returns:
-        tuple[int, str]: 退出码与标准错误输出。
-    """
-    stderr = io.StringIO()
-    if bin_dir is None:
-        with redirect_stderr(stderr):
-            return main(list(arguments)), stderr.getvalue()
-    env, clear = fake_tool_env(bin_dir)
-    with mock.patch.dict(os.environ, env, clear=clear), \
-            redirect_stderr(stderr):
-        return main(list(arguments)), stderr.getvalue()
 
 
 def read_summary(root):

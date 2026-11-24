@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ...common.cli import DEFAULT_JOBS
 from ..rules import DEFAULT_TIDY_GROUPS
 
 
@@ -43,7 +44,7 @@ class ProjectConfig:
     target: str = ""
     qmake: str = "qmake"
     configure_args: list[str] = field(default_factory=list)
-    jobs: int = 4
+    jobs: int = DEFAULT_JOBS
 
 
 @dataclass(frozen=True)

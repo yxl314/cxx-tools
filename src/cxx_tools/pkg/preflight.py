@@ -69,6 +69,10 @@ def validate_paths(config, no_build):
     # dist 和工作目录之前就报出，与真实运行共用同一批规则函数。
     install_mode(config)
     validate_install_prefix(config)
+    if host.is_windows() and config.get_bool("cross", "enabled"):
+        raise ConfigError(
+            "[cross].enabled is not supported on Windows; "
+            "Windows packages are always native")
     if no_build:
         _prebuilt_binary(config)
     else:
@@ -160,7 +164,8 @@ def _validate_common_paths(config):
 
     qt_enabled = config.get_choice("qt", "enabled") != "false"
     if host.is_windows():
-        # Windows 不支持 cxx_tools.pkg 的交叉编译配置；只校验 Qt 安装前缀。
+        # Windows 的交叉启用已在 validate_paths 开头拒绝；这里只校验
+        # Qt 平台路径。
         if qt_enabled:
             prefix = config.path_value("qt", "prefix", "")
             if prefix and not os.path.isdir(prefix):

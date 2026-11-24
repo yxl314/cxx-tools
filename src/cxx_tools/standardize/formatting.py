@@ -14,7 +14,7 @@ def _style_argument(cfg):
 
     配置了 ``clang_format_config`` 时用 ``-style=file:<path>`` 强制读取该
     文件（不再按源文件路径向上查找 .clang-format）；未配置时返回空列表，
-    保持原来读项目根/就近 .clang-format 的行为。
+    由 clang-format 按项目根/源文件位置查找 .clang-format。
 
     Args:
         cfg (dict): 完整配置。

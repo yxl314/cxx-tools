@@ -67,7 +67,7 @@ def prepare_tidy_compile_commands(compile_dir):
     if entries is None:
         return compile_dir
     prepared, changed, _compilers = clean_database_entries(
-        entries, source, command_style="string")
+        entries, source)
     if not changed:
         return compile_dir
 

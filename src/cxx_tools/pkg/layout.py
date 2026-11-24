@@ -385,9 +385,8 @@ def configured_arch(config):
     """返回显式配置的架构覆盖值。
 
     优先级：``[package] arch`` > ``[cross] arch``；取值为空或 ``auto`` 时返回
-    None，表示按可执行文件的实际架构探测。``[cross] arch`` 属于交叉段配置，
-    只在非 Windows 且 ``cross.enabled = true`` 时生效，避免遗留配置给 native
-    产物贴错架构。
+    None，表示按可执行文件的实际架构探测。``[cross] arch`` 只在
+    ``cross.enabled = true`` 时生效；Windows 上启用交叉编译本身是配置错误。
     ``detect_arch()`` 与 ``plan()`` 共用这一份优先级规则，避免计划里报告的
     架构与真实产物不一致。
 
@@ -400,7 +399,7 @@ def configured_arch(config):
     override = config.get("package", "arch", "auto")
     if override and override != "auto":
         return override
-    if not host.is_windows() and config.get_bool("cross", "enabled"):
+    if config.get_bool("cross", "enabled"):
         return config.get("cross", "arch", "") or None
     return None
 

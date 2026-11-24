@@ -31,6 +31,7 @@ __all__ = ["Config"]
 #   bool    TOML 布尔
 #   list    字符串数组
 #   switch  TOML 布尔或字符串 "auto"（三态开关）
+#   auto_false 只接受 false 或 "auto"（用于无需 true 的开关）
 _SCHEMA = {
     "project": {
         "name": ("string", ""),
@@ -361,7 +362,7 @@ class Config(object):
         return list(self._data[section][key])
 
     def get_choice(self, section, key):
-        """读取三态开关，归一化为 ``true``/``false``/``auto``。
+        """读取开关，归一化为 ``true``/``false``/``auto``。
 
         Args:
             section (str): 配置段名。
@@ -371,7 +372,7 @@ class Config(object):
             str: 归一化后的开关文本。
 
         Raises:
-            ValueError: 该键不是三态开关。
+            ValueError: 该键不是开关字段。
         """
         if self._require(section, key, ("switch", "auto_false")) is None:
             raise ValueError(

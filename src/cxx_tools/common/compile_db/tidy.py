@@ -156,17 +156,13 @@ def clean_arguments(arguments, target: str = "",
     return cleaned
 
 
-def clean_database_entries(entries: list, database, target: str = "",
-                           command_style: str = "arguments"):
+def clean_database_entries(entries: list, database, target: str = ""):
     """清洗数据库条目里的 GCC 私有参数与 qmake PCH 引用。
 
     Args:
         entries (list): compile_commands 条目列表。
         database (str | Path): 数据库路径；条目缺 ``directory`` 时按它所在目录。
         target (str): 工程目标名（qmake TARGET）。
-        command_style (str): ``command`` 形态条目清洗后写成 ``arguments``
-            列表（``arguments``，audit 用）还是拼回 ``command`` 字符串
-            （``string``，standardize 沿用旧行为）。
 
     Returns:
         tuple[list, bool, list[str]]: 清洗后的条目、是否有变化、每个条目编译
@@ -195,15 +191,11 @@ def clean_database_entries(entries: list, database, target: str = "",
             cleaned = clean_arguments(original, target, directory)
             if cleaned != original:
                 changed = True
-                if command_style == "string":
-                    copied["command"] = " ".join(
-                        item for item in cleaned if isinstance(item, str))
-                else:
-                    # command 字符串里的引号无法可靠重建（路径含空格时
-                    # " ".join 会把参数拆坏）；统一改写为 arguments 列表，
-                    # clang-tidy 同样接受，且参数边界不会丢失。
-                    copied.pop("command", None)
-                    copied["arguments"] = cleaned
+                # command 字符串里的引号无法可靠重建（路径含空格时
+                # " ".join 会把参数拆坏）；统一改写为 arguments 列表，
+                # clang-tidy 同样接受，且参数边界不会丢失。
+                copied.pop("command", None)
+                copied["arguments"] = cleaned
         prepared.append(copied)
     return prepared, changed, compilers
 

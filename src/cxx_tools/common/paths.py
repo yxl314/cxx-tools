@@ -150,7 +150,7 @@ def find_executable(build_dir: Path, target: str) -> Path | None:
 
     Windows 的构建产物是 ``<target>.exe``；候选名因此按 :func:`host.exe_suffix`
     补一次后缀（target 已带 ``.exe`` 时不重复补）。POSIX 上后缀为空串，
-    候选与查找行为与原来完全一致。
+    候选只有原始目标名。
 
     Args:
         build_dir (Path): 构建目录。

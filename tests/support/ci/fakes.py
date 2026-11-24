@@ -12,7 +12,6 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 
 from unittest import mock
 
@@ -115,16 +114,6 @@ class FakeTool(object):
         return self.path.replace("\\", "/")
 
     @classmethod
-    def build_command(cls, directory, exit_code=0, stdout="", stderr="",
-                      sleep=0.0, env_name=None, create_dir=None,
-                      create_file=None, create_text=""):
-        """构造"构建命令"假工具。"""
-        return cls(directory, "fake-build", exit_code=exit_code,
-                   stdout=stdout, stderr=stderr, sleep=sleep, env_name=env_name,
-                   create_dir=create_dir, create_file=create_file,
-                   create_text=create_text)
-
-    @classmethod
     def clang_format(cls, directory, replace=None, echo_stdin=True,
                      exit_code=0, stderr=""):
         """构造假 clang-format：把 stdin 按 replace 列表改写后回写。"""
@@ -223,17 +212,3 @@ if SPEC.get("stderr"):
     sys.stderr.write(SPEC["stderr"])
 sys.exit(SPEC.get("exit_code", 0))
 """
-
-
-class FakeTempDir(object):
-    """带自动清理的临时目录替身（避免用例里重复手工清理）。"""
-
-    def __init__(self):
-        self._tmp = tempfile.TemporaryDirectory()
-
-    @property
-    def path(self):
-        return self._tmp.name
-
-    def cleanup(self):
-        self._tmp.cleanup()
