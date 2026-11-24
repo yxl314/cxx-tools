@@ -105,8 +105,9 @@ clang-tidy -> clang-format
     `align_comments` 对齐注释；`align_comments` 之后不再运行 formatter。
   - `order_header_sections` 输出 `classes`/`skipped` 统计，会改变成员顺序，
     可能影响 ABI；公共库等对 ABI 敏感的头文件启用前应人工确认。
-  - `align_comments` 对齐成员行尾注释、预处理行尾注释与 Doxygen 注释；固定
-    `tab_width = 4, use_tabs = false`，不读取配置。
+  - `align_comments` 对齐成员行尾注释与 Doxygen 注释；预处理指令的行尾注释
+    只归一化为一个空格，不参与列对齐。固定 `tab_width = 4, use_tabs = false`，
+    不读取配置。
   - 执行统计打印为 `header step <name>: ...`，阶段归因记录在
     `stages.header_steps`（未开启时没有该阶段）。
 - 外部命令扩展项：`{ name, check, apply, timeout_sec = 300 }`；`check`/`apply`

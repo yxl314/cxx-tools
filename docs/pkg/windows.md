@@ -73,7 +73,7 @@ windeployqt --release --dir <staging> [--no-translations] [--qmldir <dir>] <exe>
 - MSVC 运行库不随包收集。
 - 自定义安装前缀与 `install = auto` 的行为取决于项目是否真的提供 install
   规则。
-- qmake 的 `[build].install_prefix` 仍不参与安装决策；安装路径由 `.pro` 的
-  `target.path` / `INSTALLS` 决定。
+- qmake 不支持 `[build].install_prefix`：配置会在预检阶段按配置错误拒绝；
+  安装路径由 `.pro` 的 `target.path` / `INSTALLS` 决定。
 
 配置示例见 [examples/win-qt6.toml](../../examples/pkg/win-qt6.toml)。

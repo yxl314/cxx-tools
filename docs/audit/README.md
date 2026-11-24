@@ -32,7 +32,7 @@ target = "demo"
 ```
 
 ```bash
-cxx-audit -c audit.toml --check-config      # 只校验配置与前置条件
+cxx-audit -c audit.toml --check-config      # 只校验启用中的检查、路径与工具
 cxx-audit -c audit.toml --dry-run all       # 校验并打印全部检查计划
 cxx-audit -c audit.toml all                 # 执行全部检查并构建全部变体
 cxx-audit -c audit.toml enabled             # 只执行 enabled = true 的检查

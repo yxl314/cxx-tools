@@ -82,7 +82,7 @@ TOML 子集解析器读取）。
 | build | `lib_dirs` | `[]` | 依赖搜索目录，TOML 数组 |
 | build | `no_build` | `false` | `true` 跳过构建 |
 | build | `install` | `"auto"` | `"auto"`/`true`/`false`，安装阶段策略 |
-| build | `install_prefix` | `""` | 显式安装前缀：绝对、已规范化、不含 `..` |
+| build | `install_prefix` | `""` | 仅 CMake：显式安装前缀，绝对、已规范化、不含 `..`；qmake 配置会拒绝 |
 | package | `formats` | `["tar.gz"]` | 输出格式，TOML 数组 |
 | package | `install_dir` | `""` | 目标机安装目录；POSIX 默认 `/opt/<name>` |
 | package | `out_dir` | `"dist"` | 产物目录 |
@@ -188,6 +188,8 @@ cxx-pkg 不参与链接，只处理构建后的可执行文件：
   规则、`[package].files` 或 `[package].dirs` 一并打包。
 - 依赖搜索目录：`[build].lib_dirs`、`[package].lib_dirs`、`[cross].lib_dirs`、
   `[qt].prefix` 下的 `lib`/`lib64` 以及构建目录。
+- `[package].files` / `[package].dirs` 带入的额外 ELF 也会参与依赖闭包和
+  RPATH 重写；不能只保证主程序能加载依赖。
 - 系统库不打包；项目自身和第三方库复制到 staging；非系统依赖无法解析时
   打包失败。Windows 不收集 MSVC 运行库。
 - GLIBC：动态 ELF 用 `readelf --version-info` 统计最高需求；配置
