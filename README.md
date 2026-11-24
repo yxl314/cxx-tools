@@ -5,7 +5,7 @@ C++ / Qt 项目工具集：一个仓库、一个发行包 `cxx-tools`，包含�
 
 | 命令 | 模块 | 用途 |
 | --- | --- | --- |
-| `cxx-audit` | `cxx_tools.audit` | 兼容性规则、clang-tidy、PMD CPD、ASan/UBSan、Valgrind |
+| `cxx-audit` | `cxx_tools.audit` | 兼容性规则、clang-tidy、PMD CPD，以及 ASan/UBSan/Debug 构建产物（只构建） |
 | `cxx-ci` | `cxx_tools.ci` | `clean -> configure -> build -> test` 流水线 |
 | `cxx-standardize` | `cxx_tools.standardize` | clang-format / clang-tidy 批量排版与风格处理 |
 | `cxx-pkg` | `cxx_tools.pkg` | 构建、依赖收集、Qt 部署、打包 |

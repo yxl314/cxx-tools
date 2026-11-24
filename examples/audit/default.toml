@@ -34,13 +34,15 @@ common_bugs = true
 # style = true
 
 [asan]
+# 只构建 ASan 版本，不运行程序。
 enabled = true
 
 [ubsan]
-# 默认开启，与 ASan 同等地位；不需要时改为 false。
+# 只构建 UBSan 版本，不运行程序。
 enabled = true
 
 [valgrind]
+# 只构建 Debug 版本，供用户自行运行。
 enabled = true
 
 [compat]
