@@ -36,8 +36,7 @@ from __future__ import annotations
 
 from .constants import (CMAKE_EXPORT_ARGUMENT, DB_FILENAME,
                         MINGW_I686_TARGET, MINGW_X86_64_TARGET, PROBLEM_LIMIT,
-                        SOURCE_SUFFIXES, TIDY_TARGET_ARGUMENT,
-                        TRANSLATION_UNIT_SUFFIXES)
+                        SOURCE_SUFFIXES, TRANSLATION_UNIT_SUFFIXES)
 from .database import (DatabaseReport, database_path, database_source_files,
                        describe_db_problems, find_database, inspect_database,
                        load_database, load_entries, validate_database,
@@ -65,7 +64,6 @@ __all__ = [
     "MINGW_X86_64_TARGET",
     "PROBLEM_LIMIT",
     "SOURCE_SUFFIXES",
-    "TIDY_TARGET_ARGUMENT",
     "TRANSLATION_UNIT_SUFFIXES",
     # 条目
     "entry_arguments",
@@ -86,6 +84,7 @@ __all__ = [
     "write_database",
     # make -n 解析与生成编排
     "NativeDatabase",
+    "compiledb_dry_run_command",
     "generate_native_database",
     "make_tool_name",
     "parse_make_compile_commands",
@@ -97,7 +96,6 @@ __all__ = [
     "StepOutcome",
     "bear_command",
     "cmake_configure_command",
-    "compiledb_dry_run_command",
     "qmake_configure_command",
     "run_database_generators",
     # clang-tidy 清洗与目标参数

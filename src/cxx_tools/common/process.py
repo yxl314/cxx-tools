@@ -83,7 +83,6 @@ def _execute(
     cwd: Path | None,
     env: dict[str, str] | None,
     timeout: int | None,
-    log_path: Path | None,
 ) -> CommandResult:
     """执行一条命令并收集输出（:func:`run_command` 的公共实现）。
 
@@ -92,7 +91,6 @@ def _execute(
         cwd (Path | None): 工作目录。
         env (dict[str, str] | None): 额外环境变量。
         timeout (int | None): 超时秒数。
-        log_path (Path | None): 可选命令日志路径。
 
     Returns:
         CommandResult: 执行结果；超时返回码为 124。
@@ -139,12 +137,6 @@ def _execute(
             recorded, EXIT_CANNOT_EXECUTE, "",
             "[cannot execute] {0}".format(exc),
             (datetime.now() - started).total_seconds())
-    if log_path is not None:
-        os.makedirs(str(log_path.parent), exist_ok=True)
-        with log_path.open("a", encoding="utf-8") as fh:
-            fh.write("$ " + display + "\n")
-            fh.write(result.output + "\n")
-            fh.write("[exit={0}]\n\n".format(result.returncode))
     return result
 
 
@@ -153,7 +145,6 @@ def run_command(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
     timeout: int | None = None,
-    log_path: Path | None = None,
 ) -> CommandResult:
     """执行子进程并收集 stdout/stderr。
 
@@ -162,12 +153,11 @@ def run_command(
         cwd (Path | None): 工作目录。
         env (dict[str, str] | None): 额外环境变量。
         timeout (int | None): 超时秒数。
-        log_path (Path | None): 可选命令日志路径。
 
     Returns:
         CommandResult: 执行结果；超时返回码为 124。
     """
-    return _execute(command, cwd, env, timeout, log_path)
+    return _execute(command, cwd, env, timeout)
 
 
 def _kill_tree_windows(pid):

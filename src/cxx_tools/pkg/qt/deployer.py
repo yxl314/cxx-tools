@@ -198,7 +198,7 @@ class QtDeployer(object):
                 "windeployqt not found; set [qt] windeployqt or "
                 "[qt] prefix")
         deploy_dir = os.path.dirname(self.app_path) or self.app_dir
-        translations = self.config.get("qt", "translations", "")
+        translations = self.config.get("qt", "translations")
         qml_source = self.config.path_value("qt", "qmldir", "")
         command = windeployqt_command(
             executable, deploy_dir, self.app_path, translations, qml_source)
@@ -266,7 +266,7 @@ class QtDeployer(object):
         Raises:
             ConfigError: 显式配置的 ``qt.plugins`` 不是目录。
         """
-        explicit = self.config.get("qt", "plugins", "")
+        explicit = self.config.get("qt", "plugins")
         if explicit:
             path = self.config.path_value("qt", "plugins", "")
             if not os.path.isdir(path):
@@ -316,7 +316,7 @@ class QtDeployer(object):
         Raises:
             ConfigError: 显式配置的 ``qt.plugins`` 不是目录。
         """
-        explicit = self.config.get("qt", "plugins", "")
+        explicit = self.config.get("qt", "plugins")
         if explicit:
             path = self.config.path_value("qt", "plugins", "")
             if not os.path.isdir(path):
@@ -381,7 +381,7 @@ class QtDeployer(object):
         Raises:
             ConfigError: 显式配置的翻译目录不存在。
         """
-        explicit = self.config.get("qt", "translations", "")
+        explicit = self.config.get("qt", "translations")
         source = (self.config.path_value("qt", "translations", "")
                   if explicit else self._query("QT_INSTALL_TRANSLATIONS"))
         if explicit and not os.path.isdir(source):

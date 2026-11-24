@@ -163,7 +163,7 @@ class TestBuildFlow(unittest.TestCase):
 
     @unittest.skipIf(__import__("os").name == "nt",
                      "平台不适用: 假工具用 POSIX sh 脚本实现，Windows 用 probes 覆盖")
-    def test_compile_commands_qmake_falls_back_to_compiledb_log(self):
+    def test_compile_commands_qmake_uses_compiledb_dry_run(self):
         with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             bin_dir = root / "bin"
@@ -175,7 +175,6 @@ class TestBuildFlow(unittest.TestCase):
                 'exit 0\n')
             write_fake_tool(
                 bin_dir, "compiledb",
-                'if [ "$1" = "-n" ]; then exit 2; fi\n'
                 'printf "[]" > compile_commands.json\nexit 0\n')
             cfg = load_config_text(root, QMAKE)
             env, clear = fake_tool_env(bin_dir)

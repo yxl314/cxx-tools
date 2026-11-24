@@ -158,16 +158,17 @@ class TestCommandConstruction(unittest.TestCase):
             ["qmake", "-after", "CONFIG-=precompile_header",
              "/root/demo.pro"])
 
+    def test_compiledb_dry_run_command_uses_latest_make_subcommand(self):
+        self.assertEqual(
+            compiledb_dry_run_command("compiledb", "make"),
+            ["compiledb", "-n", "-f", "make", "-c", "make"])
+
     def test_bear_command_passes_make_arguments_after_double_dash(self):
         self.assertEqual(
             bear_command("bear", "make", make_arguments=["-B", "-j8"]),
             ["bear", "--", "make", "-B", "-j8"])
         self.assertEqual(bear_command("bear", "make"),
                          ["bear", "--", "make"])
-
-    def test_compiledb_dry_run_command(self):
-        self.assertEqual(compiledb_dry_run_command("compiledb", "make"),
-                         ["compiledb", "-n", "make"])
 
 
 class TestGeneratorSequence(unittest.TestCase):

@@ -57,10 +57,10 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 | `clang_tidy_config` | 不设置 | 显式 `.clang-tidy` 路径，相对项目根且必须存在 |
 | `tidy_extra_args` | `[]` | 追加给 clang-tidy 的参数 |
 | `cmake` | `cmake` | 自动生成编译数据库用 |
-| `qmake` | `qmake` | 自动生成编译数据库用 |
+| `qmake` | 平台探测 | 自动生成编译数据库用 |
+| `compiledb` | `compiledb` | 自动生成编译数据库用 |
 | `cmake_args` | `[]` | 追加给 cmake 的参数 |
 | `qmake_args` | `[]` | 追加给 qmake 的参数，插在工程文件前面 |
-| `compiledb` | `compiledb` | 自动生成编译数据库用 |
 | `bear` | `bear` | 自动生成编译数据库用 |
 | `make` | `make` | 自动生成编译数据库用 |
 | `project_file` | 自动查找 | qmake `.pro` 文件 |
@@ -136,7 +136,7 @@ clang-tidy -> clang-format
 - CMake：执行 `cmake -S <root> -B <build_dir>
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON [cmake_args]`（需要 CMake 3.13+）。
 - qmake：先执行 `qmake [qmake_args] <project_file>`，再依次尝试：
-  1. `compiledb -n make`；
+  1. `compiledb -n -f make -c <make>`（最新 CLI，不实际构建，覆盖旧库）；
   2. 内置原生解析：`make -n -B` 输出按 UTF-8 解析生成数据库；
   3. `bear -- make`（会真实构建一次）。
 - 都不适用：告警后继续，clang-tidy 使用默认编译参数。

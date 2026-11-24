@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 
+from cxx_tools.common.compile_db import make_tool_name
 from cxx_tools.standardize import compile_commands
 from tests.support.ci.fakes import FakeTool, FakeWindowsHost
 
@@ -51,15 +52,6 @@ class TestCompileCommands(unittest.TestCase):
         """
         path = Path(result) / "compile_commands.json"
         return json.loads(path.read_text(encoding="utf-8"))[0]
-
-    def _qmake_compiledb_cfg(self):
-        """准备 qmake + compiledb 假工具工程，返回 (build 目录, 配置)。"""
-        build, cfg = self._qmake_compiledb_cfg()
-
-    def _makefile_project(self):
-        """准备带 Makefile 的已有构建目录与 make 假工具，返回 (build, make)。"""
-        build, make = self._makefile_project()
-        return build, make
 
     def test_prepare_tidy_compile_commands_strips_gcc_only_args_on_posix(self):
         # 清洗平台无关：POSIX 上也要剔除 clang 不认的 GCC 专有参数。
@@ -175,7 +167,7 @@ class TestCompileCommands(unittest.TestCase):
     def _cfg(self, **overrides):
         cfg = {"root": str(self.root), "build_dir": str(self.root / "build"),
                "cmake": "cmake", "qmake": "qmake",
-               "compiledb": "compiledb", "bear": "bear", "make": "make",
+               "compiledb": "no-such-compiledb", "bear": "bear", "make": "make",
                "project_file": None, "auto_compile_commands": False}
         cfg.update(overrides)
         return cfg
@@ -218,6 +210,20 @@ class TestCompileCommands(unittest.TestCase):
                         compiledb=compiledb.config_path)
         self.assertEqual(compile_commands.generate_compile_commands(cfg),
                          str(build))
+        calls = self._tool_calls("compiledb")
+        self.assertEqual(calls[0][:5],
+                         ["-n", "-f", "make", "-c", make_tool_name("make")])
+
+    def test_generate_compile_commands_with_qmake_and_native_parser(self):
+        (self.root / "app.pro").write_text("SOURCES += a.cpp\n",
+                                           encoding="utf-8")
+        build = self.root / "build"
+        qmake = FakeTool(str(self.root), name="qmake")
+        make = FakeTool(str(self.root), name="make",
+                        stdout="g++ -c -I. -o a.o a.cpp\n")
+        cfg = self._cfg(qmake=qmake.config_path, make=make.config_path)
+        self.assertEqual(compile_commands.generate_compile_commands(cfg),
+                         str(build))
 
     def _tool_calls(self, name):
         """读取 FakeTool 记录的 argv 列表。"""
@@ -239,12 +245,9 @@ class TestCompileCommands(unittest.TestCase):
         project.write_text("SOURCES += a.cpp\n", encoding="utf-8")
         build = self.root / "build"
         qmake = FakeTool(str(self.root), name="qmake")
-        compiledb = FakeTool(str(self.root), name="compiledb",
-                             create_dir=str(build),
-                             create_file=str(build / "compile_commands.json"),
-                             create_text="[]")
-        cfg = self._cfg(qmake=qmake.config_path,
-                        compiledb=compiledb.config_path,
+        make = FakeTool(str(self.root), name="make",
+                        stdout="g++ -c -I. -o a.o a.cpp\n")
+        cfg = self._cfg(qmake=qmake.config_path, make=make.config_path,
                         qmake_args=["-after", "CONFIG-=precompile_header"])
         self.assertEqual(compile_commands.generate_compile_commands(cfg),
                          str(build))
@@ -542,7 +545,7 @@ class TestCompileCommands(unittest.TestCase):
         self.assertIn("does not exist", output)
         self.assertIn("missing -I/-isystem", output)
 
-    def test_qmake_generation_uses_native_parser_not_compiledb_log(self):
+    def test_qmake_generation_uses_native_parser(self):
         project = self.root / "app.pro"
         project.write_text("SOURCES += main.cpp\n", encoding="utf-8")
         build = self.root / "build"
@@ -550,12 +553,9 @@ class TestCompileCommands(unittest.TestCase):
                          create_dir=str(build),
                          create_file=str(build / "Makefile"),
                          create_text="all:\n")
-        compiledb = FakeTool(str(self.root), name="compiledb", exit_code=1)
         make = FakeTool(str(self.root), name="make",
                         stdout="g++ -c -I. -o main.o main.cpp\n")
-        cfg = self._cfg(qmake=qmake.config_path,
-                        compiledb=compiledb.config_path,
-                        make=make.config_path,
+        cfg = self._cfg(qmake=qmake.config_path, make=make.config_path,
                         bear="no-such-bear-xyz",
                         auto_compile_commands=True)
         if not build.is_dir():
@@ -565,12 +565,6 @@ class TestCompileCommands(unittest.TestCase):
         result, output = self._capture(
             lambda: compile_commands.generate_compile_commands(cfg))
         self.assertEqual(result, str(build))
-        # 新版 compiledb 的日志解析路径已移除：只尝试旧版 -n 直接生成，
-        # 不再把 make 日志交给 compiledb -p 解析。
-        compiledb_calls = self._tool_calls("compiledb")
-        self.assertEqual(len(compiledb_calls), 1)
-        self.assertEqual(compiledb_calls[0][0], "-n")
-        self.assertFalse((build / "compiledb-build.log").exists())
         self.assertTrue((build / "compile_commands.json").is_file())
 
     def test_prepare_compile_commands_native_database_keeps_utf8_paths(self):

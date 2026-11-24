@@ -84,7 +84,7 @@ def prepare_tidy_compile_commands(compile_dir):
 def _generate_native(cfg):
     """用内置解析器把 ``make -n -B`` 输出转成 compile_commands.json。
 
-    不经过 compiledb：compiledb 按非 UTF-8 解码 make 输出，工作区路径含
+    不经过外部工具：外部工具可能按非 UTF-8 解码 make 输出，工作区路径含
     中文时会生成 mojibake 数据库。这里由 run_tool 按 UTF-8 优先解码，再
     自行解析生成数据库。需要构建目录里已有 Makefile；没有时先用 qmake
     配置一次。
@@ -362,7 +362,7 @@ def _report_qmake_generation_failure(failure: GeneratorFailure):
     内置原生解析器自己的提示在 :func:`_generate_native` 里打印。
     """
     if failure.generator == "compiledb":
-        print("[cxx-standardize] compiledb dry-run did not generate "
+        print("[cxx-standardize] compiledb did not generate "
               "compile_commands.json; using the built-in native parser")
     elif failure.generator == "bear" and failure.error != "unavailable":
         print("[cxx-standardize] bear could not generate compile_commands.json")
@@ -390,10 +390,9 @@ def _bear_generator(cfg, bear, make):
 def _generate_qmake(cfg):
     """用 qmake 生成 compile_commands.json。
 
-    先执行 qmake 配置，然后依次尝试：compiledb 旧版直接生成（不实际编译）
-    → 内置原生解析器（``make -n -B``，不实际编译）→ bear + make（会真实
-    构建一次）。原生解析器不依赖 compiledb，并按 UTF-8 处理输出，可避免
-    中文路径被外部工具解码成乱码。
+    先执行 qmake 配置，然后依次尝试：compiledb
+    （``-n -f make -c <make>``，不实际编译）→ 内置原生解析器（``make -n -B``，不实际编译）→ bear + make（会真实
+    构建一次）。原生解析器按 UTF-8 处理输出，是中文路径的可靠回退。
 
     Args:
         cfg (dict): 完整配置。
@@ -437,11 +436,6 @@ def _generate_qmake(cfg):
 
     generators = []
     if compiledb is not None:
-        # 只有旧版 compiledb（0.9 及更早）接受"临时替换 make"的
-        # ``compiledb -n make``。0.10.7 起改成解析构建日志（``-p 日志``），
-        # 不再接受任意命令；日志解析已改为内置原生解析器，不再把 make 输出
-        # 交给 compiledb——新版 compiledb 按非 UTF-8 解码日志，中文路径会变成
-        # mojibake。
         generators.append(DatabaseGenerator(
             name="compiledb",
             command=tuple(compiledb_dry_run_command(
@@ -523,8 +517,8 @@ def _print_database_damage_hint(compile_dir):
 def _recover_compile_commands(cfg):
     """数据库不可用时用内置原生解析器重新生成。
 
-    原生解析器优先（qmake 路径可绕开 compiledb 的非 UTF-8 解码缺陷）；
-    没有 Makefile 时对 CMake 项目退回重新 configure。
+    原生解析器优先（避免外部工具的非 UTF-8 解码缺陷）；没有 Makefile
+    时对 CMake 项目退回重新 configure。
 
     Args:
         cfg (dict): 完整配置。

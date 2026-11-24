@@ -13,7 +13,6 @@ import os
 import sys
 
 
-
 class FakeWindowsHost(object):
     """把某个包的 ``host.is_windows`` 临时替换为指定值的上下文管理器。"""
 
@@ -30,18 +29,6 @@ class FakeWindowsHost(object):
     def __exit__(self, exc_type, exc, traceback):
         self.host_module.is_windows = self._original
         return False
-
-
-class FakeWhich(object):
-    """``shutil.which`` 的替身：只让指定名字/路径存在。"""
-
-    def __init__(self, *names):
-        self.names = set(names)
-
-    def __call__(self, candidate, *args, **kwargs):
-        if candidate in self.names:
-            return os.path.join("/fake/bin", candidate)
-        return None
 
 
 class FakeProcess(object):

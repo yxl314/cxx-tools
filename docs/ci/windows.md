@@ -12,8 +12,9 @@
 | qmake | `qmake6` → `qmake` → `qmake-qt5` → `qmake5` |
 | make | `mingw32-make` → `make` → `jom` → `nmake` |
 
-显式配置优先；Windows 上显式写 `qmake5`/`qmake6` 且目标不存在时映射到
-`qmake-qt5`/`qmake`。预检失败时错误信息列出已试候选，可用 `[tools]` 指定路径。
+显式配置优先且原样使用，不做跨名称替换（避免把 Qt6 的 `qmake6` 静默换成
+Qt5 的 `qmake`/`qmake-qt5`）。预检失败时错误信息列出已试候选，可用
+`[tools]` 指定实际命令名或路径。
 
 ## 行为差异
 

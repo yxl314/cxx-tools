@@ -275,12 +275,10 @@ class Builder:
 
     def _generate_with_compiledb(self, build_dir: Path,
                                  compiledb: str) -> bool:
-        """用 compiledb 生成 compile_commands.json（新旧 CLI + 日志回退）。
+        """用 compiledb 当前 CLI 的 ``--no-build make`` 生成数据库。
 
-        compiledb 0.9 及更早支持 ``compiledb -n <make>`` 干跑；0.10.7 起改成
-        只解析构建日志（``compiledb -p <日志>``）。先按旧形式试，失败（或没
-        产出文件）时回退到 ``make -n -B`` 落盘日志再让 compiledb 解析，保证
-        Windows 上的新版 compiledb 也能生成。
+        ``compiledb -n -f make -c <make>`` 不实际构建并覆盖旧数据库；失败后
+        由外层回退到内置原生解析器。
 
         Args:
             build_dir (Path): 构建目录。
@@ -293,21 +291,6 @@ class Builder:
         path = build_dir / "compile_commands.json"
         result = run_command(
             compiledb_dry_run_command(compiledb, make), cwd=build_dir)
-        if result.ok and path.is_file():
-            return True
-        make_path = which(make) or make
-        dry = run_command([make_path, "-n", "-B"], cwd=build_dir)
-        if not dry.ok:
-            return False
-        log_path = build_dir / "compiledb-build.log"
-        try:
-            log_path.write_text(dry.stdout, encoding="utf-8")
-        except OSError:
-            return False
-        result = run_command(
-            [compiledb, "-p", str(log_path), "-o", "compile_commands.json",
-             "-f"],
-            cwd=build_dir)
         return result.ok and path.is_file()
 
     def _native_generator(self, build_dir: Path) -> DatabaseGenerator:
@@ -418,7 +401,7 @@ class Builder:
             raise BuildError("qmake 配置失败：\n" + result.output)
         bear = which("bear")
         compiledb = which("compiledb")
-        # 有 bear 时优先真实构建记录（与原行为一致）；失败再尝试 compiledb
+        # 有 bear 时优先真实构建记录；失败再尝试 compiledb
         # （它可以用 make -n 干跑，不产生构建产物）。两者产出的数据库都要过
         # 健全性校验，坏数据库不能交给 clang-tidy。
         generators = []

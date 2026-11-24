@@ -12,9 +12,9 @@
 - 两个三态键（``[build].install``、``[qt].enabled``）接受 TOML 布尔或
   字符串 ``"auto"``，通过 :meth:`Config.get_choice` 读取。
 
-加载后仍是惰性字符串视图：调用方按需用 ``get``/``get_bool``/``get_list``/
-``get_choice``/``path_value`` 取值。显式空字符串按"未设置"处理（回退默认），
-显式空数组表示真正的空列表。
+加载后保存原生值：调用方按需用 ``get``/``get_bool``/``get_list``/
+``get_choice``/``path_value`` 取值。显式空字符串按原值保留，由调用方按
+字段语义回退默认值；显式空数组表示真正的空列表。
 """
 
 import os
@@ -45,10 +45,10 @@ _SCHEMA = {
         "project_file": ("string", ""),
         "binary": ("string", ""),
         "qmake": ("string", ""),
-        "make": ("string", "make"),
+        "make": ("string", ""),
         "cmake": ("string", "cmake"),
         "cmake_args": ("string", ""),
-        "make_args": ("string", "-j4"),
+        "make_args": ("string", ""),
         "lib_dirs": ("list", []),
         "no_build": ("bool", False),
         # 安装阶段开关：auto（默认，探测 install 目标）/true（安装必须成功）/
@@ -291,7 +291,7 @@ class Config(object):
                     section, key, actual))
         return spec
 
-    def get(self, section, key, default=None):
+    def get(self, section, key):
         """读取字符串字段（去除首尾空白）。
 
         布尔/列表字段请用 :meth:`get_bool`/:meth:`get_list`，三态字段请用
@@ -301,46 +301,45 @@ class Config(object):
         Args:
             section (str): 配置段名。
             key (str): 配置项名。
-            default (str): 可选的显式默认值；省略时使用内置默认值。
 
         Returns:
-            str: 配置值、显式默认值或内置默认值。
+            str: 配置值（已声明键总有内置默认值）。
 
         Raises:
-            ValueError: 该键不是字符串/三态字段。
+            ValueError: 该键未声明，或不是字符串/三态字段。
         """
         spec = _spec(section, key)
-        if spec is not None:
-            kind = spec[0]
-            if kind == "string":
-                return self._data[section][key].strip()
-            # 三态键也允许按文本读取（调用方需要 "true"/"false"/"auto"）。
-            if kind == "switch":
-                return self.get_choice(section, key)
+        if spec is None:
             raise ValueError(
-                "config {0}.{1} is {2}; use get_bool/get_list".format(
-                    section, key, kind))
-        if default is not None:
-            return default
-        return ""
+                "config {0}.{1} is not a declared key".format(section, key))
+        kind = spec[0]
+        if kind == "string":
+            return self._data[section][key].strip()
+        # 三态键也允许按文本读取（调用方需要 "true"/"false"/"auto"）。
+        if kind == "switch":
+            return self.get_choice(section, key)
+        raise ValueError(
+            "config {0}.{1} is {2}; use get_bool/get_list".format(
+                section, key, kind))
 
-    def get_bool(self, section, key, default=False):
+    def get_bool(self, section, key):
         """读取布尔字段。
 
         Args:
             section (str): 配置段名。
             key (str): 配置项名。
-            default (bool): 配置项缺失且没有内置默认值时的布尔值。
 
         Returns:
-            bool: 配置值或内置默认值。
+            bool: 配置值（已声明键总有内置默认值）。
 
         Raises:
-            ValueError: 该键不是布尔字段。
+            ValueError: 该键未声明或不是布尔字段。
         """
         spec = self._require(section, key, "bool")
         if spec is None:
-            return bool(default)
+            raise ValueError(
+                "config {0}.{1} is not a declared bool key".format(
+                    section, key))
         return self._data[section][key]
 
     def get_list(self, section, key):
@@ -358,7 +357,9 @@ class Config(object):
         """
         spec = self._require(section, key, "list")
         if spec is None:
-            return []
+            raise ValueError(
+                "config {0}.{1} is not a declared list key".format(
+                    section, key))
         return list(self._data[section][key])
 
     def get_choice(self, section, key):
@@ -388,12 +389,15 @@ class Config(object):
         Args:
             section (str): 配置段名。
             key (str): 配置项名。
-            default (str): 配置项缺失或显式空值时使用的默认路径。
+            default (str): 配置项显式空值时使用的默认路径。
 
         Returns:
             str: 绝对路径；配置项和默认值都为空时返回空字符串。
+
+        Raises:
+            ValueError: 该键未声明。
         """
-        value = self.get(section, key, default)
+        value = self.get(section, key)
         if not value:
             value = default
         if not value:

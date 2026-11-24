@@ -123,7 +123,7 @@ class Packager(object):
         self._work_dir = None
         self._stage_root = None
         self._install_dir = os.path.normpath(
-            config.get("package", "install_dir", "") or "")
+            config.get("package", "install_dir") or "")
         if host.is_windows():
             # Windows 包是自包含目录：包内布局就是 staging 根目录，
             # install_dir 只允许为空或 "."（不沿用 Linux 的 /opt/<name>）。
@@ -134,7 +134,7 @@ class Packager(object):
             self._install_dir = ""
         else:
             self._install_dir = (
-                config.get("package", "install_dir", "") or
+                config.get("package", "install_dir") or
                 ("/opt/" + self._name))
             if not self._install_dir.startswith("/"):
                 raise ConfigError("[package] install_dir must be absolute")
@@ -166,7 +166,7 @@ class Packager(object):
                     "use %s" % (item, " or ".join(WINDOWS_FORMATS)))
         # 包名/版本等格式相关的元数据在创建 dist/工作目录之前校验。
         validate_metadata(self._config, self._formats)
-        max_glibc = config.get("package", "max_glibc", "")
+        max_glibc = config.get("package", "max_glibc")
         if max_glibc and not re.match(r"^\d+\.\d+$", max_glibc):
             raise ConfigError("[package] max_glibc must be like 2.28")
         self._no_build = no_build or config.get_bool("build", "no_build")
@@ -246,13 +246,11 @@ class Packager(object):
             out_dir=self._out_dir, install_dir=self._install_dir,
             arch=arch,
             depends=", ".join(self._config.get_list("package", "depends")),
-            description=self._config.get(
-                "package", "description", self._name),
-            maintainer=(
-                self._config.get(
-                    "package", "maintainer", "unknown").strip()
-                or "unknown"),
-            license=self._config.get("package", "license", "Proprietary"),
+            description=(self._config.get("package", "description")
+                         or self._name),
+            maintainer=(self._config.get("package", "maintainer").strip()
+                        or "unknown"),
+            license=self._config.get("package", "license"),
             extra_paths=stager.extra_paths)
         created = write_packages(ctx, self._formats)
         report.write_checksums(self._config, self._out_dir, created)

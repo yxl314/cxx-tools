@@ -22,8 +22,8 @@ qmake = "qmake"
 # 自动生成 compile DB 时追加的参数；qmake_args 插在工程文件前面。
 # qmake_args = ["-after", "CONFIG-=precompile_header"]
 qmake_args = []
-cmake_args = []
 compiledb = "compiledb"
+cmake_args = []
 bear = "bear"
 make = "make"
 project_file = ""

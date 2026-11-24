@@ -89,13 +89,11 @@ class TestProject(unittest.TestCase):
         with self.assertRaises(ConfigError):
             project.parse_tools({"tools": {"cmake": ""}})
 
-    def test_parse_tools_maps_windows_qmake_alias(self):
-        from unittest import mock
-        from tests.support.ci.fakes import FakeWhich, FakeWindowsHost
-        with FakeWindowsHost(project.host, True), mock.patch(
-                "shutil.which", side_effect=FakeWhich("qmake-qt5")):
+    def test_parse_tools_keeps_explicit_windows_qmake_name(self):
+        from tests.support.ci.fakes import FakeWindowsHost
+        with FakeWindowsHost(project.host, True):
             tools = project.parse_tools({"tools": {"qmake": "qmake5"}})
-        self.assertEqual(tools["qmake"], "qmake-qt5")
+        self.assertEqual(tools["qmake"], "qmake5")
 
     def test_parse_build_rejects_invalid_configurations(self):
         cases = [

@@ -251,20 +251,12 @@ class TestConfig(unittest.TestCase):
                                  require_paths=False)
         self.assertEqual(cfg["paths"], [str(self.root / "missing")])
 
-    def test_load_config_resolves_windows_qmake_alias(self):
-        from unittest import mock
-        from tests.support.ci.fakes import FakeWhich, FakeWindowsHost
+    def test_load_config_keeps_explicit_windows_qmake_name(self):
         path = self.root / "standardize.toml"
         path.write_text('[standardize]\nqmake = "qmake5"\n',
                         encoding="utf-8")
-        with FakeWindowsHost(config.host, True), mock.patch(
-                "shutil.which", side_effect=FakeWhich("qmake-qt5")):
-            cfg = config.load_config(str(path), str(self.root))
-        self.assertEqual(cfg["qmake"], "qmake-qt5")
-        path.write_text('[standardize]\nqmake = "qmake5"\n',
-                        encoding="utf-8")
-        with FakeWindowsHost(config.host, True), mock.patch(
-                "shutil.which", return_value=None):
+        from tests.support.ci.fakes import FakeWindowsHost
+        with FakeWindowsHost(config.host, True):
             cfg = config.load_config(str(path), str(self.root))
         self.assertEqual(cfg["qmake"], "qmake5")
 

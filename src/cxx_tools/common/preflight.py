@@ -62,11 +62,6 @@ def missing_tool_message(name, label):
         message += (
             "; checked {0} in PATH; set [tools] qmake to an explicit path"
             .format(", ".join(host.WINDOWS_QMAKE_CANDIDATES)))
-    aliases = host.WINDOWS_QMAKE_ALIASES.get(base, ()) if host.is_windows() else ()
-    if aliases:
-        message += (
-            "; Windows alias {0} also not found"
-            .format(", ".join(aliases)))
     return message
 
 

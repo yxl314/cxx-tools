@@ -64,7 +64,7 @@ def detect_system(config):
     Raises:
         ConfigError: 两种入口同时存在，或无法识别。
     """
-    configured = config.get("build", "system", "auto").lower()
+    configured = config.get("build", "system").lower()
     if configured and configured != "auto":
         if configured not in ("cmake", "qmake"):
             raise ConfigError(
@@ -89,7 +89,8 @@ def detect_system(config):
 def find_qmake(config):
     """解析 qmake 命令。
 
-    查找顺序：``[build] qmake`` > ``[qt] prefix`` 下的 qmake > PATH。
+    查找顺序：``[build] qmake`` > ``[qt] prefix`` 下的 qmake > PATH 上
+    的平台默认候选（Windows 依次探测 qmake6/qmake/qmake-qt5/qmake5）。
     构建、预检与 Qt 部署共用一份实现，避免三处对"qmake 在哪"给出不同答案。
 
     Args:
@@ -100,16 +101,17 @@ def find_qmake(config):
             （调用方仍需用 :func:`shutil.which` 确认可
             执行），完全没有候选时返回空字符串。
     """
-    explicit = config.get("build", "qmake", "")
+    explicit = config.get("build", "qmake")
     if explicit:
         return shutil.which(explicit) or explicit
     prefix = config.path_value("qt", "prefix", "")
     if prefix:
         candidate = _first_file(
-            os.path.join(prefix, "bin"), ("qmake.exe", "qmake"))
+            os.path.join(prefix, "bin"),
+            ("qmake.exe", "qmake6.exe", "qmake6", "qmake"))
         if candidate:
             return candidate
-    return shutil.which("qmake") or ""
+    return shutil.which(host.default_qmake()) or ""
 
 
 def find_make(config):
@@ -119,9 +121,9 @@ def find_make(config):
         config (Config): 项目配置。
 
     Returns:
-        str: ``[build] make`` 或默认 ``make``；空配置回退到 ``make``。
+        str: ``[build] make``；空配置回退到平台默认 make。
     """
-    return config.get("build", "make", "make") or "make"
+    return config.get("build", "make") or host.default_make()
 
 
 def find_cmake(config):
@@ -134,7 +136,7 @@ def find_cmake(config):
         str: 找到的可执行文件路径；显式空值按"未设置"处理，回退到 ``cmake``；
             找不到时返回命令名。
     """
-    value = config.get("build", "cmake", "cmake") or "cmake"
+    value = config.get("build", "cmake") or "cmake"
     return shutil.which(value) or value
 
 
@@ -171,7 +173,7 @@ def find_windeployqt(config):
         str: 可用的 windeployqt 路径；找不到时返回空字符串。
     """
     names = ("windeployqt.exe", "windeployqt6.exe", "windeployqt")
-    explicit = config.get("qt", "windeployqt", "")
+    explicit = config.get("qt", "windeployqt")
     if explicit:
         found = shutil.which(explicit)
         if found:
@@ -230,7 +232,7 @@ def cmake_install_prefix_override(config):
     Returns:
         str: 形如 ``-DCMAKE_INSTALL_PREFIX=...`` 的参数；未设置时返回空字符串。
     """
-    args = split_args(config.get("build", "cmake_args", ""))
+    args = split_args(config.get("build", "cmake_args"))
     for index, item in enumerate(args):
         if item.startswith("-DCMAKE_INSTALL_PREFIX="):
             return item
@@ -278,7 +280,7 @@ def configured_install_prefix(config):
     Returns:
         str: 配置值；未配置或显式空值时返回空字符串。
     """
-    return config.get("build", "install_prefix", "")
+    return config.get("build", "install_prefix")
 
 
 def resolve_install_prefix(config, install_dir=""):
@@ -286,7 +288,7 @@ def resolve_install_prefix(config, install_dir=""):
 
     优先级：显式 ``[build] install_prefix`` > 平台默认。Windows 默认 ``/``
     （DESTDIR 把绝对安装目的地收进 staging）；POSIX 回退 ``install_dir``，
-    两者都没有时返回空字符串，表示不传 ``-DCMAKE_INSTALL_PREFIX``。
+    两者都没有时返回空字符串，表示使用 CMake 的默认安装前缀。
 
     Args:
         config (Config): 项目配置。
@@ -344,7 +346,7 @@ def readelf_command(config):
         str: readelf 命令名或路径。
     """
     if config.get_bool("cross", "enabled"):
-        return config.get("cross", "readelf", "readelf") or "readelf"
+        return config.get("cross", "readelf") or "readelf"
     return "readelf"
 
 
@@ -364,7 +366,7 @@ def qmake_project_file(config, source):
     Raises:
         ConfigError: 配置的文件不存在，或自动查找失败/有歧义。
     """
-    configured = config.get("build", "project_file", "")
+    configured = config.get("build", "project_file")
     if configured:
         project = resolve(source, configured)
         if not os.path.isfile(project):
@@ -396,11 +398,11 @@ def configured_arch(config):
     Returns:
         str: 显式架构名；未配置时返回 None。
     """
-    override = config.get("package", "arch", "auto")
+    override = config.get("package", "arch")
     if override and override != "auto":
         return override
     if config.get_bool("cross", "enabled"):
-        return config.get("cross", "arch", "") or None
+        return config.get("cross", "arch") or None
     return None
 
 

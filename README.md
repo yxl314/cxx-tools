@@ -59,7 +59,7 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
   `clang_tidy` 数组是按序探测的候选，`command` 数组是 argv）。
   `commands`（ci 测试命令）的单项可以是 shell 字符串或 argv 数组。
 - `[build].install` 是三态开关，接受 TOML 布尔或字符串 `"auto"`；
-  `[qt].enabled` 只接受 `false`/`"auto"`（`true` 与 `auto` 同义，已移除）。
+  `[qt].enabled` 只接受 `false`/`"auto"`；`true` 非法（不再按 `auto` 处理）。
   其余字符串（如 `"off"`）报错。
 
 ### 未知键与空值

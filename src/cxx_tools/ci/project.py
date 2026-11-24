@@ -3,7 +3,6 @@
 
 import glob
 import os
-import shutil
 
 from cxx_tools.common.paths import is_within, resolve, same_path
 
@@ -152,35 +151,6 @@ def checked_build_dir(raw_value, root, root_real, label, protected):
     return build
 
 
-def _windows_qmake_alias(command):
-    """把 Linux 名字的 qmake 映射到 Windows 上实际可用的名字。
-
-    Windows 上 Qt5 的 qmake 叫 ``qmake-qt5``、Qt6 的叫 ``qmake``；配置里写
-    Linux 常见的 ``qmake5``/``qmake6`` 时，只在名字不存在时按确定性表替换，
-    命中打印一行提示。只映射裸命令名，显式绝对路径原样使用；POSIX 不启用。
-
-    Args:
-        command (str): ``[tools] qmake`` 的值。
-
-    Returns:
-        str: 实际使用的命令名。
-    """
-    if not host.is_windows() or os.path.basename(command) != command:
-        return command
-    base = command.lower()
-    if base.endswith(".exe"):
-        base = base[:-len(".exe")]
-    aliases = host.WINDOWS_QMAKE_ALIASES.get(base, ())
-    if not aliases or shutil.which(command) is not None:
-        return command
-    for candidate in aliases:
-        if shutil.which(candidate) is not None:
-            print("[cxx-ci] {0} not found; using {1} (Windows alias)".format(
-                command, candidate))
-            return candidate
-    return command
-
-
 def parse_tools(data):
     """解析 [tools] 工具路径。
 
@@ -206,8 +176,6 @@ def parse_tools(data):
             command = value.string(key, "")
             if not command:
                 raise ConfigError('tools.{0} must not be empty'.format(key))
-            if key == "qmake":
-                command = _windows_qmake_alias(command)
             result[key] = command
     return result
 

@@ -49,7 +49,7 @@ TOML 子集解析器读取）。
     `extra_plugins`、`platform_plugins`）只接受 TOML 数组，不接受逗号分隔
     字符串；
   - `[build].install` 接受 TOML 布尔或字符串 `"auto"`；`[qt].enabled` 只
-    接受 `false` 或 `"auto"`（`true` 与 `auto` 同义，已移除）。
+    接受 `false` 或 `"auto"`，`true` 非法（不再按 `auto` 处理）。
 - `cmake_args`、`make_args` 是"命令参数文本"（单个字符串，按宿主平台引号
   规则拆分），不是列表键。
 - 显式空数组表示真正的空列表；显式空字符串按原值保留，少数键在读取处
@@ -75,11 +75,11 @@ TOML 子集解析器读取）。
 | build | `target` | `""` | 可执行文件名；空时用项目名 |
 | build | `project_file` | `""` | qmake 多 `.pro` 时的入口，相对 `source` |
 | build | `binary` | `""` | `no_build = true` 时的预编译可执行文件 |
-| build | `qmake` | `""` | qmake 命令；空值时按 prefix/PATH 查找 |
-| build | `make` | `"make"` | make 命令 |
+| build | `qmake` | `""` | qmake 命令；空值时按 prefix/PATH 平台候选查找（Windows：qmake6/qmake/qmake-qt5/qmake5） |
+| build | `make` | `""` | make 命令；空值时按平台候选查找（Windows：mingw32-make/make/jom/nmake） |
 | build | `cmake` | `"cmake"` | cmake 命令 |
 | build | `cmake_args` | `""` | 追加给 cmake configure 的参数文本，按平台引号规则拆分 |
-| build | `make_args` | `"-j4"` | 追加给 make 的参数文本；`-jN` 被 `--jobs` 覆盖 |
+| build | `make_args` | `""` | 追加给 make 的额外参数文本；并行度由 `--jobs` 单独控制 |
 | build | `lib_dirs` | `[]` | 依赖搜索目录，TOML 数组 |
 | build | `no_build` | `false` | `true` 跳过构建 |
 | build | `install` | `"auto"` | `"auto"`/`true`/`false`，安装阶段策略 |
@@ -123,15 +123,16 @@ TOML 子集解析器读取）。
 
 | 取值 | 行为 |
 | --- | --- |
-| `"auto"`（默认） | 探测构建系统是否提供 install 目标；有则执行安装，没有则直接收构建产物；安装失败或 staging 缺少主程序时告警并回退构建产物 |
+| `"auto"`（默认） | 探测构建系统是否提供 install 目标；有则安装（CMake < 3.15 无法覆盖前缀时跳过安装），没有则直接收构建产物；安装失败或 staging 缺少主程序时告警并回退构建产物 |
 | `true` | 安装是硬要求：安装失败或 staging 缺少主程序时打包失败，不回退 |
 | `false` | 跳过安装，直接把构建产物收进 staging |
 
 CMake 安装前缀优先级：`[build] install_prefix` > 平台默认（Windows 为 `/`，
 POSIX 为 `[package].install_dir`）。Windows 上安装前缀固定 `/` 并由 DESTDIR 收进
 staging；`cmake_args` 覆盖 `-DCMAKE_INSTALL_PREFIX=` 会被预检拒绝，需要改
-前缀时用 `install_prefix`。`auto` 在 CMake ≥ 3.15 上用
-`cmake --install --prefix`；更老的 CMake 无法覆盖前缀时跳过安装并回退。
+前缀时用 `install_prefix`。CMake ≥ 3.15 在 `cmake --install --prefix` 阶段
+应用前缀，configure 阶段不传安装前缀；更老的 CMake 才在 configure 阶段
+固定前缀，`auto` 无法覆盖前缀时跳过安装并回退。
 
 qmake 的安装规则由生成的 Makefile 探测：`install` 或 `install_*` 目标必须
 包含实际 recipe；只有空的 `install:` 目标不算安装规则。`true` 始终执行
@@ -143,17 +144,18 @@ qmake 的安装规则由生成的 Makefile 探测：`install` 或 `install_*` �
 CMake：
 
 ```bash
-cmake -S <source> -B <build_dir> -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX=<prefix> [<cmake_args>]
+cmake -S <source> -B <build_dir> -DCMAKE_BUILD_TYPE=Release [<cmake_args>]
 cmake --build <build_dir> --parallel <jobs>
-DESTDIR=<staging> cmake --build <build_dir> --target install
+DESTDIR=<staging> cmake --install <build_dir> --prefix <prefix>
 ```
 
 - 配置 `[qt].prefix` 时自动追加 `-DCMAKE_PREFIX_PATH`（用户参数已包含则不重复）。
 - 交叉编译追加 `-DCMAKE_TOOLCHAIN_FILE` / `-DCMAKE_SYSROOT`。
 - 多配置生成器（Visual Studio、Ninja Multi-Config）追加 `--config Release`。
-- CMake < 3.13 回退到无 `-S/-B` 的写法；CMake < 3.12 用 `-- -jN` 代替
-  `--parallel`。
+- `install = true` 且 CMake < 3.15 时，回退到 configure 阶段设置前缀并用
+  `cmake --build --target install`；`auto` 在旧版 CMake 上遇到 install
+  目标会告警、跳过安装并回退构建产物。CMake < 3.13 回退到无 `-S/-B` 的
+  写法；CMake < 3.12 不支持 `--parallel`，此时不自动追加 `-jN`。
 
 qmake：
 

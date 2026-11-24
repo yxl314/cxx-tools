@@ -35,10 +35,9 @@ _DEFAULTS = {
     "clang_tidy_config": None,
     "tidy_extra_args": [],
     "cmake": "cmake",
-    "qmake": "qmake",
+    "compiledb": "compiledb",
     "cmake_args": [],
     "qmake_args": [],
-    "compiledb": "compiledb",
     "bear": "bear",
     "make": "make",
     "project_file": "",
@@ -50,7 +49,7 @@ _DEFAULTS = {
     "extensions": [],
 }
 
-_KEYS = frozenset(_DEFAULTS)
+_KEYS = frozenset(_DEFAULTS) | frozenset(("qmake",))
 _EXTENSION_KEYS = frozenset(("name", "check", "apply", "timeout_sec"))
 
 
@@ -166,25 +165,15 @@ def _optional_config_file(table, key, root):
 
 
 def _resolved_qmake(table):
-    """解析 qmake 配置（缺省值走平台探测，显式名字走 Windows 别名）。
+    """解析 qmake 配置；缺省值走平台探测，显式值原样使用。
 
     Args:
         table (Reader): ``[standardize]`` 表。
 
     Returns:
-        str: 实际使用的 qmake 命令名。
+        str: qmake 命令名。
     """
-    qmake = table.string("qmake", host.default_qmake(), empty=False)
-    if not host.is_windows() or os.path.basename(qmake) != qmake:
-        return qmake
-    if shutil.which(qmake) is not None:
-        return qmake
-    for alias in host.WINDOWS_QMAKE_ALIASES.get(qmake.lower(), ()):
-        if shutil.which(alias) is not None:
-            print("[cxx-standardize] {0} not found; using {1} (Windows alias)"
-                  .format(qmake, alias))
-            return alias
-    return qmake
+    return table.string("qmake", host.default_qmake(), empty=False)
 
 
 def _extensions(table):
@@ -385,13 +374,13 @@ def load_config(path, root=None, require_paths=True):
         "tidy_extra_args": table.string_list(
             "tidy_extra_args", _DEFAULTS["tidy_extra_args"]),
         "cmake": table.string("cmake", _DEFAULTS["cmake"], empty=False),
+        "compiledb": table.string(
+            "compiledb", _DEFAULTS["compiledb"], empty=False),
         "qmake": _resolved_qmake(table),
         "cmake_args": table.string_list(
             "cmake_args", _DEFAULTS["cmake_args"]),
         "qmake_args": table.string_list(
             "qmake_args", _DEFAULTS["qmake_args"]),
-        "compiledb": table.string(
-            "compiledb", _DEFAULTS["compiledb"], empty=False),
         "bear": table.string("bear", _DEFAULTS["bear"], empty=False),
         "make": table.string("make", _DEFAULTS["make"], empty=False),
         "project_file": table.string(

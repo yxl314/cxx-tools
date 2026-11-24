@@ -50,10 +50,11 @@ class TestReader(unittest.TestCase):
         self.assertEqual("demo app", config.get("package", "description"))
         self.assertEqual("MIT", config.get("package", "license"))
 
-    def test_get_returns_explicit_default(self):
-        """get() 对未声明键返回调用方给出的默认值。"""
+    def test_get_rejects_undeclared_keys(self):
+        """get() 只接受 schema 中声明的键。"""
         config = self._config('[project]\nname= "demo"\n')
-        self.assertEqual("fallback", config.get("build", "missing", "fallback"))
+        with self.assertRaises(ValueError):
+            config.get("build", "missing")
 
     def test_get_rejects_typed_accessors(self):
         """get() 不负责把布尔/列表字段伪装成字符串。"""
@@ -78,11 +79,11 @@ class TestReader(unittest.TestCase):
         self.assertTrue(config.get_bool("package", "checksums"))
         self.assertFalse(config.get_bool("build", "no_build"))
 
-    def test_get_bool_missing_key_returns_caller_default(self):
-        """未声明的键返回调用方给的默认值。"""
+    def test_get_bool_rejects_undeclared_keys(self):
+        """get_bool() 只接受 schema 中声明的布尔键。"""
         config = self._config('[project]\nname= "demo"\n')
-        self.assertTrue(config.get_bool("missing", "flag", True))
-        self.assertFalse(config.get_bool("missing", "flag"))
+        with self.assertRaises(ValueError):
+            config.get_bool("missing", "flag")
 
     def test_get_list_reads_arrays(self):
         """get_list 只接受 TOML 数组。"""
@@ -111,8 +112,8 @@ class TestReader(unittest.TestCase):
             '[project]\nname= "demo"\n\n[build]\nsource= "src"\n')
         self.assertEqual(os.path.join(self.tmp, "src"),
                          config.path_value("build", "source"))
-        self.assertEqual(os.path.join(self.tmp, "fallback"),
-                         config.path_value("build", "missing", "fallback"))
+        with self.assertRaises(ValueError):
+            config.path_value("build", "missing", "fallback")
 
     def test_path_value_returns_empty_when_unset(self):
         """path_value 在配置与默认值都为空时返回空字符串。"""

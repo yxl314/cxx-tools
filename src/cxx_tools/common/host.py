@@ -23,14 +23,6 @@ WINDOWS_MAKE_CANDIDATES = ("mingw32-make", "make", "jom", "nmake")
 # qmake-qt5（没有 qmake5）。按这个顺序探测 PATH，取第一个存在的名字。
 WINDOWS_QMAKE_CANDIDATES = ("qmake6", "qmake", "qmake-qt5", "qmake5")
 
-# 配置里显式写出的 Linux qmake 名字在 Windows 上找不到时，按这张表做确定性
-# 映射（不猜 Qt 版本、不改探测顺序）：qmake5 -> qmake-qt5（MSYS2 的 Qt5 包），
-# qmake6 -> qmake（MSYS2 的 qmake.exe 就是 Qt6 的）。
-WINDOWS_QMAKE_ALIASES = {
-    "qmake5": ("qmake-qt5",),
-    "qmake6": ("qmake",),
-}
-
 def is_windows() -> bool:
     """判断当前解释器是否运行在 Windows 上。
 

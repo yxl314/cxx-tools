@@ -319,7 +319,7 @@ def _validate_windows_tools(config, formats, no_build):
     enabled = config.get_choice("qt", "enabled")
     if enabled == "false":
         return
-    hint = (config.get("qt", "windeployqt", "") or
+    hint = (config.get("qt", "windeployqt") or
             config.path_value("qt", "prefix", ""))
     if hint and not find_windeployqt(config):
         raise ConfigError(
@@ -402,7 +402,7 @@ def print_plan(config, formats, no_build, jobs, install_dir):
     log("plan build=%s source=%s build_dir=%s target=%s jobs=%s" % (
         system, source,
         config.path_value("build", "build_dir", "build"),
-        config.get("build", "target", "") or config.name,
+        config.get("build", "target") or config.name,
         jobs))
     if no_build:
         log("plan binary=%s" % config.path_value("build", "binary", ""))
@@ -422,7 +422,7 @@ def print_plan(config, formats, no_build, jobs, install_dir):
                         else "readelf+ldd")
         log("plan dependencies=%s qt=%s max_glibc=%s" % (
             dependencies, config.get_choice("qt", "enabled"),
-            config.get("package", "max_glibc", "") or "none"))
+            config.get("package", "max_glibc") or "none"))
     # 工作目录每次运行独占（带随机后缀），dry-run 不创建它，只能报出形状而
     # 不是确定路径；写死旧路径会是假话。
     log("plan staging=%s" % os.path.join(

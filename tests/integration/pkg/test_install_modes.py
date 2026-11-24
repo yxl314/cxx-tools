@@ -74,7 +74,7 @@ class TestInstallModes(unittest.TestCase):
         self.assertEqual(1, len(outputs))
         self.assertIn(self._app_member(), self._members(outputs[0]))
         self.assertFalse([call for call in self.chain.calls()
-                          if "install" in call.command])
+                          if "--install" in call.command])
 
     def test_auto_without_install_target_packages_build_output(self):
         """install = auto 且没有 install 目标：跳过安装，直接收构建产物。"""
@@ -131,7 +131,7 @@ class TestInstallModes(unittest.TestCase):
             write_text(relative, "data\n")
 
         self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "install" in call.command),
+            lambda call: (tool("cmake")(call) and "--install" in call.command),
             effect=install_effect)
         with self.assertRaises(PackError):
             Packager(self._config("install= true\n"), quiet=True).run()

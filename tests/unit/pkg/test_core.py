@@ -148,7 +148,7 @@ class TestCore(unittest.TestCase):
         """Packager(jobs=N) 决定传给 cmake 的 --parallel 值（外部 argv 契约）。"""
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call)
-                          and "install" in call.command),
+                          and "--install" in call.command),
             effect=write_install_effect(default_install_dir(), "demo"))
         Packager(self._build_mode(), formats=["tar.gz"], quiet=True,
                  jobs=3).run()
@@ -160,7 +160,7 @@ class TestCore(unittest.TestCase):
         """构建模式：安装进 staging 的可执行文件被打进包。"""
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call)
-                          and "install" in call.command),
+                          and "--install" in call.command),
             effect=write_install_effect(default_install_dir(), "demo"))
         outputs = Packager(self._build_mode(), formats=["tar.gz"],
                            quiet=True).run()

@@ -114,11 +114,12 @@ common_bugs = true
 
 编译数据库来源：`tidy.compile_commands` → 自动生成（CMake 用
 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`；qmake 依次尝试 bear、compiledb，
-都不可用时回退内置 `make -n` 解析器）。过期策略由 `db_stale_policy` 控制：
+都不可用时回退内置 `make -n` 解析器）。显式数据库只校验并提示过期，绝不
+自动重写；`db_stale_policy` 只作用于自动生成路径：
 
 | 取值 | 行为 |
 | --- | --- |
-| `warn`（默认） | 输出显著 WARNING 并重新生成 |
+| `warn`（默认） | 自动路径输出显著 WARNING 并重新生成；显式数据库只警告 |
 | `regenerate` | 自动生成路径下不复用，总是重新生成 |
 | `ignore` | 不检查新鲜度，直接复用（仍做健全性校验） |
 
@@ -148,7 +149,7 @@ rules = ["enum_class", "nested_class", "lambda", "rvalue_ref",
 report = "reports/compat.txt"
 ```
 
-启用时 `rules` 不能为空且必须是内置规则；禁用时允许留空。
+无论 `enabled` 取值如何，`rules` 都不能为空且必须是内置规则。
 
 ## ASan / UBSan / Debug 构建
 

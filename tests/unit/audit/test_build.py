@@ -657,8 +657,6 @@ class TestBuild(unittest.TestCase):
             def fake_run(command, **kwargs):
                 if command[0] == "qmake":
                     return OK
-                if command[:2] == ["/fake/compiledb", "-p"]:
-                    return CommandResult(command, 1, "", "e", 0.0)
                 return CommandResult(command, 1, "", "e", 0.0)
 
             with mock.patch("cxx_tools.audit.build.which",

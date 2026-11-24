@@ -43,7 +43,7 @@ class TestBuildPackage(unittest.TestCase):
     def _expect_install(self, dynamic=True):
         """登记安装副作用；dynamic=False 写出静态链接产物。"""
         self.chain.runner.expect(
-            lambda call: ("install" in call.command and
+            lambda call: ("--install" in call.command and
                           os.path.basename(call.command[0]).lower().startswith(
                               "cmake")),
             effect=write_install_effect(default_install_dir(), "demo",
@@ -86,15 +86,16 @@ class TestBuildPackage(unittest.TestCase):
         self.assertEqual([], dynamic_tools)
 
     def test_build_flow_passes_install_prefix_to_cmake(self):
-        """安装前缀按 install_dir 传给 cmake（外部 argv 契约）。"""
+        """安装前缀通过 cmake --install --prefix 传入（外部 argv 契约）。"""
         self._expect_install()
         Packager(self._config(), formats=["tar.gz"], quiet=True).run()
+        install = self.chain.runner.command_with("--install")
+        expected_prefix = "/" if host.is_windows() else "/opt/demo"
+        self.assertEqual(expected_prefix,
+                         install[install.index("--prefix") + 1])
         configure = [command for command in self.chain.runner.commands()
                      if "-S" in command][0]
-        expected_prefix = ("-DCMAKE_INSTALL_PREFIX=/"
-                           if host.is_windows()
-                           else "-DCMAKE_INSTALL_PREFIX=/opt/demo")
-        self.assertIn(expected_prefix, configure)
+        self.assertNotIn("-DCMAKE_INSTALL_PREFIX=", " ".join(configure))
         self.assertIn("-DCMAKE_BUILD_TYPE=Release", configure)
 
 

@@ -131,7 +131,7 @@ def check_glibc(config, stage_root, enforce=True):
     """
     required, count = glibc_requirement(
         stage_root, readelf_command(config))
-    limit_text = config.get("package", "max_glibc", "")
+    limit_text = config.get("package", "max_glibc")
     if required is None:
         log("glibc: required max unknown (%d files), limit %s" % (
             count, limit_text or "none"))
@@ -158,7 +158,7 @@ def write_checksums(config, out_dir, created):
     Returns:
         str or None: 校验和文件路径；关闭校验和或没有产物时返回 None。
     """
-    if not created or not config.get_bool("package", "checksums", True):
+    if not created or not config.get_bool("package", "checksums"):
         return None
     path = os.path.join(out_dir, "SHA256SUMS")
     lines = []

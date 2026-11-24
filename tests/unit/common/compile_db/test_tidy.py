@@ -9,7 +9,7 @@ from pathlib import Path
 from cxx_tools.common import host
 from cxx_tools.common.compile_db import (MINGW_I686_TARGET,
                                          MINGW_X86_64_TARGET,
-                                         TIDY_TARGET_ARGUMENT, clean_arguments,
+                                         clean_arguments,
                                          clean_database_entries,
                                          database_compiler, is_gcc_only,
                                          is_mingw_compiler, is_pch_include,
@@ -145,9 +145,9 @@ class TestTidyTargetArguments(unittest.TestCase):
     def test_minGW_compiler_gets_gnu_target(self):
         with FakeWindowsHost(host, True):
             self.assertEqual(tidy_target_arguments("g++", []),
-                             [TIDY_TARGET_ARGUMENT])
+                             ["--extra-arg=--target=" + MINGW_X86_64_TARGET])
             self.assertEqual(tidy_target_arguments("mingw32-make-g++.exe", []),
-                             [TIDY_TARGET_ARGUMENT])
+                             ["--extra-arg=--target=" + MINGW_X86_64_TARGET])
 
     def test_i686_compiler_gets_i686_target(self):
         with FakeWindowsHost(host, True):
@@ -180,7 +180,7 @@ class TestTidyTargetArguments(unittest.TestCase):
             self.assertEqual(
                 tidy_target_arguments(
                     "g++", ["--extra-arg=--gcc-toolchain=/opt/mingw"]),
-                [TIDY_TARGET_ARGUMENT])
+                ["--extra-arg=--target=" + MINGW_X86_64_TARGET])
 
     def test_msvc_and_clang_compilers_are_not_forced_to_gnu(self):
         # cl / clang-cl 是 MSVC ABI，clang++ 自带目标：强加 GNU target 会让

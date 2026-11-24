@@ -25,7 +25,6 @@ TRANSLATION_UNIT_SUFFIXES = frozenset((".c", ".cc", ".cpp", ".cxx"))
 # （见 :func:`cxx_tools.common.compile_db.tidy_target_arguments`）。
 MINGW_X86_64_TARGET = "x86_64-w64-windows-gnu"
 MINGW_I686_TARGET = "i686-w64-windows-gnu"
-TIDY_TARGET_ARGUMENT = "--extra-arg=--target=" + MINGW_X86_64_TARGET
 
 # CMake 导出编译数据库所需的参数。
 CMAKE_EXPORT_ARGUMENT = "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"

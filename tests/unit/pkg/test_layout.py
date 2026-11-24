@@ -108,6 +108,16 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(self.chain.bin.tool_path("qmake"),
                          layout.find_qmake(config))
 
+    def test_find_qmake_uses_platform_default_candidate(self):
+        """PATH 缺省按平台候选探测，而不是硬编码 qmake。"""
+        config = self._config("")
+        with mock.patch.object(layout.host, "default_qmake",
+                               return_value="qmake6"), \
+             mock.patch.object(layout.shutil, "which",
+                               return_value="/qt/bin/qmake6") as which:
+            self.assertEqual("/qt/bin/qmake6", layout.find_qmake(config))
+        which.assert_called_once_with("qmake6")
+
     def test_find_qmake_missing_returns_empty(self):
         """完全找不到 qmake 时返回空字符串，由调用方报错。"""
         empty = os.path.join(self.tmp, "empty-bin")
@@ -119,8 +129,13 @@ class TestLayout(unittest.TestCase):
         self.assertEqual("", layout.find_qmake(config))
 
     def test_find_make_default_and_explicit(self):
-        """make 缺省为 make，配置值优先。"""
-        self.assertEqual("make", layout.find_make(self._config("")))
+        """make 缺省走平台候选，显式配置优先。"""
+        self.assertEqual(host.default_make(),
+                         layout.find_make(self._config("")))
+        config = self._config("")
+        with mock.patch.object(layout.host, "default_make",
+                               return_value="mingw32-make"):
+            self.assertEqual("mingw32-make", layout.find_make(config))
         self.assertEqual("gmake",
                          layout.find_make(self._config(
                              '[build]\nmake= "gmake"\n')))

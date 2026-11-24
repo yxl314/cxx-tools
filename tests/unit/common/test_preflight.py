@@ -52,7 +52,7 @@ class TestRequireTool(unittest.TestCase):
         self.assertIn("checked", message)
         self.assertIn("mingw32-make", message)
 
-    def test_windows_qmake_missing_mentions_alias(self):
+    def test_windows_qmake_missing_lists_candidates(self):
         with mock.patch("cxx_tools.common.preflight.which",
                         return_value=None), \
                 mock.patch("cxx_tools.common.preflight.host.is_windows",
@@ -60,7 +60,7 @@ class TestRequireTool(unittest.TestCase):
             with self.assertRaises(ConfigError) as raised:
                 preflight.require_tool("qmake5", "qmake tool")
         message = str(raised.exception)
-        self.assertIn("Windows alias", message)
+        self.assertIn("qmake6", message)
         self.assertIn("qmake-qt5", message)
 
     @unittest.skipIf(os.name == "nt",

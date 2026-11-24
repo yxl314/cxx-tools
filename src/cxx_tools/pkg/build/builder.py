@@ -15,7 +15,7 @@ from ...common.fs import copy_file, find_executables
 from ...common.paths import ensure_dir
 from ...common.errors import ConfigError
 from ..errors import PackError
-from ..layout import (configured_install_prefix, detect_system, find_cmake,
+from ..layout import (detect_system, find_cmake,
                       find_make, find_qmake, install_mode, qmake_project_file,
                       resolve_install_prefix)
 
@@ -161,7 +161,7 @@ class Builder(object):
         Returns:
             str: 配置中的 target；未配置时使用项目名。
         """
-        return self.config.get("build", "target", "") or self.name
+        return self.config.get("build", "target") or self.name
 
     def _require_tool(self, name, label):
         """要求外部工具可用。
@@ -233,7 +233,7 @@ class Builder(object):
         Returns:
             list[str]: 传给 make 的参数列表，``-jN`` 已替换为本次 jobs。
         """
-        args = split_args(self.config.get("build", "make_args", "-j4"))
+        args = split_args(self.config.get("build", "make_args"))
         args = [item for item in args
                 if not (item.startswith("-j") and item[2:].isdigit())]
         return jobs_args(args, self.jobs, make)
@@ -247,7 +247,7 @@ class Builder(object):
         Returns:
             list[str]: 透传参数列表（可能为空）。
         """
-        args = split_args(self.config.get("build", "make_args", ""))
+        args = split_args(self.config.get("build", "make_args"))
         return [item for item in args
                 if not (item.startswith("-j") and item[2:].isdigit())]
 
@@ -279,9 +279,9 @@ class Builder(object):
 
         并行度统一用 ``--parallel``：Makefile/Ninja 生成器会转成 ``-jN``，
         MSBuild 转成 ``/m:N``，因此 POSIX 与 Windows 的所有生成器通用。
-        旧版 CMake（< 3.12）没有该参数，退回把 ``-jN`` 透传给原生工具的老
-        写法。多配置生成器需要 ``--config Release``，否则构建/安装的是
-        Debug 配置。
+        旧版 CMake（< 3.12）没有该参数；此时不再替原生生成器猜 ``-jN``，
+        避免 nmake/MSBuild 直接失败。多配置生成器需要 ``--config Release``，
+        否则构建/安装的是 Debug 配置。
 
         Args:
             cmake (str): cmake 命令路径。
@@ -295,8 +295,9 @@ class Builder(object):
         command = [cmake, "--build", build_dir]
         if multi_config:
             command.extend(["--config", CMAKE_BUILD_CONFIG])
-        legacy = version is not None and version < CMAKE_PARALLEL_VERSION
-        if legacy:
+        old_cmake = (version is not None
+                     and version < CMAKE_PARALLEL_VERSION)
+        if old_cmake:
             # 老 CMake 不支持 --parallel；不再替原生生成器猜 -j，避免把
             # -j 透传给 nmake/MSBuild。需要并行时由用户 make_args 显式提供。
             extra = self._cmake_make_args()
@@ -343,8 +344,9 @@ class Builder(object):
         - ``auto``（默认）：构建后探测构建系统是否真的有 install 目标；
           有则用 ``cmake --install --prefix`` 覆盖前缀，没有则跳过安装直接
           收构建产物。
-        - ``true``：配置时传入安装前缀，安装走
-          ``cmake --build --target install``；安装失败或 staging 缺少主程序
+        - ``true``：现代 CMake（>= 3.15）用 ``cmake --install --prefix``
+          安装；旧版 CMake 在 configure 阶段固定前缀并走
+          ``cmake --build --target install``。安装失败或 staging 缺少主程序
           时报错，不回退。
         - ``false``：不传默认前缀、不执行安装，直接把构建产物收进 staging；
           适合没有安装规则、或不想把子工程 ``install()`` 产物带进包的项目。
@@ -360,11 +362,19 @@ class Builder(object):
         version = self._cmake_version(cmake)
         mode = install_mode(self.config)
         prefix = resolve_install_prefix(self.config, self.stager.install_dir)
+        # 版本无法解析时按现代 CMake 处理：此时 `_cmake_build_command` 也会
+        # 使用 --parallel，保持同一判断，避免 version=None 触发旧版安装分支。
+        modern_install = (version is None
+                          or version >= CMAKE_INSTALL_PREFIX_VERSION)
         common = ["-DCMAKE_BUILD_TYPE=Release"]
-        configure_prefix = self._configure_install_prefix(mode, prefix)
+        # 现代 CMake 在 --install 阶段用 --prefix 覆盖前缀，configure 阶段
+        # 不传安装前缀，避免 configure_package_config_file() 对根前缀报错。
+        # 旧 CMake 只能在 configure 阶段固定前缀，因此仅对旧版 true 模式传。
+        configure_prefix = ("" if modern_install
+                            else self._old_cmake_configure_prefix(mode, prefix))
         if configure_prefix:
             common.append("-DCMAKE_INSTALL_PREFIX=" + configure_prefix)
-        user_args = split_args(self.config.get("build", "cmake_args", ""))
+        user_args = split_args(self.config.get("build", "cmake_args"))
         qt_prefix = self.config.path_value("qt", "prefix", "")
         if qt_prefix and not any(
                 item.startswith("-DCMAKE_PREFIX_PATH=") for item in user_args):
@@ -381,10 +391,10 @@ class Builder(object):
         else:
             configure_command = ([cmake, "-S", source, "-B", build_dir] +
                                  common + user_args)
-        rc, output = run(configure_command, check=False)
+        rc, _ = run(configure_command, check=False)
         if rc != 0:
             raise PackError(self._configure_failure_message(
-                rc, output, configure_prefix))
+                rc, configure_prefix))
         multi_config = self._multi_config(build_dir)
         run(self._cmake_build_command(
             cmake, build_dir, multi_config, version))
@@ -397,12 +407,13 @@ class Builder(object):
             if available is not True:
                 self._skip_auto_install(available, build_dir)
                 return
-            if version is not None and version < CMAKE_INSTALL_PREFIX_VERSION:
+            if not modern_install:
                 warn("cmake %s cannot override the install prefix; skipping "
                      "install ([build] install = true requires installation)"
                      % ".".join(str(part) for part in version))
                 self._fallback_binary(build_dir)
                 return
+        if modern_install:
             install_command = [cmake, "--install", build_dir]
             if prefix:
                 install_command.extend(["--prefix", prefix])
@@ -440,12 +451,12 @@ class Builder(object):
         warn("%s；回退构建产物" % message)
         self._fallback_binary(build_dir)
 
-    def _configure_install_prefix(self, mode, prefix):
-        """返回配置阶段要传给 CMake 的安装前缀。
+    def _old_cmake_configure_prefix(self, mode, prefix):
+        """旧版 CMake 在 configure 阶段使用的安装前缀。
 
-        ``true`` 沿用既有行为；``auto``/``false`` 不传默认根前缀——根前缀
-        与 ``configure_package_config_file`` 在 CMake 4.5+ 上不兼容，而这两种
-        模式并不需要 configure 阶段就知道安装前缀。
+        旧版没有 ``cmake --install --prefix``，只有 ``install = true`` 需要
+        在 configure 阶段固定前缀；``auto`` 在旧版上会跳过安装，``false``
+        根本不安装。
 
         Args:
             mode (str): ``[build] install`` 归一化后的值。
@@ -454,34 +465,26 @@ class Builder(object):
         Returns:
             str: 要传给 ``-DCMAKE_INSTALL_PREFIX`` 的值；空字符串表示不传。
         """
-        if mode == "true":
-            return prefix
-        return configured_install_prefix(self.config)
+        return prefix if mode == "true" else ""
 
-    def _configure_failure_message(self, returncode, output, prefix):
+    def _configure_failure_message(self, returncode, prefix):
         """为 configure 失败补充可操作提示。
 
-        根前缀 ``/`` 与 ``configure_package_config_file()`` 的冲突在 CMake
-        4.5+ 上表现为一句 ``file RELATIVE_PATH ...``，不指向本工具的固定前缀；
-        这里把它翻译成用户能直接照做的两条改法。
+        只有旧版 CMake 的 ``install = true`` 会在 configure 阶段传前缀；
+        现代 CMake 使用 ``--install --prefix``，此时 ``prefix`` 为空。根前缀
+        ``/`` 仍可能让旧版工程的 install 规则在 configure 阶段出错，因此保留
+        一条针对根前缀的提示。
 
         Args:
             returncode (int): configure 的返回码。
-            output (str): configure 的合并输出。
-            prefix (str): 本次配置使用的安装前缀。
+            prefix (str): 本次 configure 阶段使用的安装前缀；空字符串表示
+                现代 CMake 未在 configure 阶段传前缀。
 
         Returns:
             str: 面向用户的错误信息。
         """
         hint = ""
-        if prefix == "/" and ("configure_package_config_file" in output
-                              or "RELATIVE_PATH" in output):
-            hint = (" (hint: install prefix '/' conflicts with "
-                    "configure_package_config_file() on recent CMake; set "
-                    "[build] install = false, set [build] install_prefix to "
-                    "a real directory, or guard the package config "
-                    "generation in the project)")
-        elif prefix == "/":
+        if prefix == "/":
             hint = (" (hint: [build] install_prefix is '/'; if the project "
                     "generates CMake package configs, set [build] install = "
                     "false or a real [build] install_prefix)")
@@ -589,7 +592,7 @@ class Builder(object):
         # [cross] 段只在 cross.enabled=true 时生效；Windows 上启用交叉
         # 编译会在预检阶段被拒绝。
         if self._cross_enabled():
-            spec = self.config.get("cross", "qmake_spec", "")
+            spec = self.config.get("cross", "qmake_spec")
             if spec:
                 command[1:1] = ["-spec", spec]
         run(command)

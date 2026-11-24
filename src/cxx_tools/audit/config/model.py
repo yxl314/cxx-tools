@@ -78,10 +78,11 @@ class TidyConfig:
         extra_args (list[str]): 额外 clang-tidy 参数。
         report (Path): clang-tidy 报告路径。
         fail_on_warnings (bool): warning 诊断是否导致检查失败。
-        db_stale_policy (str): 既有编译数据库过期时的策略：
+        db_stale_policy (str): 自动生成路径下既有编译数据库过期时的策略：
             ``warn``（默认，输出显著 WARNING 并重新生成）、
-            ``regenerate``（自动生成路径下不复用、总是重新生成）、
-            ``ignore``（不检查新鲜度，直接复用）。
+            ``regenerate``（不复用、总是重新生成）、
+            ``ignore``（不检查新鲜度，直接复用）。显式
+            ``compile_commands`` 只做校验与过期提示，不会被重写。
         groups (dict[str, bool]): 启用的检查组；组内检查项由 cxx_tools.audit
             维护，不读取项目的 .clang-tidy。
     """

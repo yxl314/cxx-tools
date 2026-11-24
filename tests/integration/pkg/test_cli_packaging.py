@@ -43,7 +43,7 @@ class TestCliPackaging(unittest.TestCase):
     def _expect_install(self):
         """假 cmake install 把可执行文件装进 staging。"""
         self.chain.runner.expect(
-            lambda call: ("install" in call.command and
+            lambda call: ("--install" in call.command and
                           os.path.basename(call.command[0]).lower().startswith(
                               "cmake")),
             effect=write_install_effect(default_install_dir(), "demo"))

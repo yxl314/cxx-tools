@@ -70,7 +70,7 @@ class TestInstallLayout(unittest.TestCase):
     def test_bin_lib_layout_reaches_tar_and_run(self):
         """tar.gz 保留 bin/lib/etc 布局，.run 可执行。"""
         self.chain.runner.expect(
-            lambda call: ("install" in call.command and
+            lambda call: ("--install" in call.command and
                           os.path.basename(call.command[0]).lower().startswith(
                               "cmake")),
             effect=self._layout_effect())
@@ -86,7 +86,7 @@ class TestInstallLayout(unittest.TestCase):
     def test_tar_gz_keeps_extra_files(self):
         """tar.gz 流程保留额外文件（两种平台都可打包）。"""
         self.chain.runner.expect(
-            lambda call: ("install" in call.command and
+            lambda call: ("--install" in call.command and
                           os.path.basename(call.command[0]).lower().startswith(
                               "cmake")),
             effect=self._layout_effect())
@@ -103,7 +103,7 @@ class TestInstallLayout(unittest.TestCase):
     def test_deb_format_flow_produces_package(self):
         """请求 deb 时调用假 dpkg-deb 并产出 deb 文件。"""
         self.chain.runner.expect(
-            lambda call: ("install" in call.command and
+            lambda call: ("--install" in call.command and
                           os.path.basename(call.command[0]).lower().startswith(
                               "cmake")),
             effect=self._layout_effect())

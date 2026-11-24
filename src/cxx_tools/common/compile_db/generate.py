@@ -69,8 +69,13 @@ def bear_command(bear: str, make: str, *, make_arguments=()) -> list[str]:
 
 
 def compiledb_dry_run_command(compiledb: str, make: str) -> list[str]:
-    """构造 compiledb 旧版 CLI 的干跑命令 ``compiledb -n <make>``。"""
-    return [compiledb, "-n", make]
+    """构造 compiledb 当前 CLI 的 ``--no-build`` make 命令。
+
+    ``compiledb -n -f make -c <make>`` 使用 compiledb 的 ``make`` 子命令并
+    显式指定 make 可执行文件；``-n`` 表示只生成数据库、不实际构建，
+    ``-f`` 覆盖旧数据库，避免重新生成时合并已失效的条目。
+    """
+    return [compiledb, "-n", "-f", "make", "-c", make]
 
 
 # ---- 生成器序列 ----

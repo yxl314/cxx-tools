@@ -36,11 +36,11 @@ WINDOWS_FORMATS = ("tar.gz", "zip")
 _METADATA_VALIDATORS = {
     "deb": lambda config: validate_deb_metadata(
         config.name, config.version,
-        config.get("package", "maintainer", "unknown"),
+        config.get("package", "maintainer"),
         ", ".join(config.get_list("package", "depends"))),
     "rpm": lambda config: validate_rpm_metadata(
         config.name, config.version,
-        config.get("package", "license", "Proprietary")),
+        config.get("package", "license")),
 }
 
 
