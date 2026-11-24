@@ -33,8 +33,6 @@ def _build_parser():
         description="cxx-pkg: build and package CMake/qmake C++ projects")
     add_config_argument(parser, "cxx_pkg.toml",
                         "TOML config file (default: cxx_pkg.toml)")
-    parser.add_argument("--format", action="append", default=[],
-                        help="override output formats, repeatable")
     parser.add_argument("--quiet", action="store_true",
                         help="suppress progress logs; warnings, errors and "
                              "result lines still print")
@@ -72,8 +70,7 @@ def _main(argv=None):
     try:
         set_log_file(args.log_file)
         config = Config(args.config)
-        formats = args.format or None
-        packager = Packager(config, formats=formats, quiet=args.quiet,
+        packager = Packager(config, quiet=args.quiet,
                             keep_work=args.keep_work)
         if args.check_config:
             packager.check_config()

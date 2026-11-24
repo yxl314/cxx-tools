@@ -75,12 +75,11 @@ class Packager(object):
 
     Args:
         config (Config): 已加载的项目配置。
-        formats (list[str]): 可选的包格式覆盖列表。
         quiet (bool): 为 True 时只输出警告和错误。
         keep_work (bool): 成功和失败都保留工作目录。
     """
 
-    def __init__(self, config, formats=None, quiet=False, keep_work=False):
+    def __init__(self, config, quiet=False, keep_work=False):
         """初始化打包门面。
 
         构造过程只做配置校验。``quiet`` 会写入进程级的日志状态，影响本进程
@@ -88,7 +87,6 @@ class Packager(object):
 
         Args:
             config (Config): 已加载的项目配置。
-            formats (list[str]): 可选的包格式覆盖列表。
             quiet (bool): 为 True 时只输出警告和错误。
             keep_work (bool): 成功和失败都保留工作目录。
 
@@ -144,8 +142,7 @@ class Packager(object):
                     "[package] install_dir must be a normalized absolute "
                     "path without '..': %s" % self._install_dir)
             self._install_dir = normalized
-        configured = formats if formats is not None else config.get_list(
-            "package", "formats")
+        configured = config.get_list("package", "formats")
         if not configured:
             raise ConfigError(
                 "[package] formats must contain at least one package format")

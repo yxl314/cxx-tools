@@ -59,7 +59,7 @@ class TestFailureModes(unittest.TestCase):
             lambda call: "patchelf" in os.path.basename(call.command[0]),
             returncode=7)
         with self.assertRaises(PackError):
-            Packager(self._build_config(), formats=["tar.gz"],
+            Packager(self._build_config(),
                      quiet=True).run()
         dist = os.path.join(self.tmp, "dist")
         self.assertEqual([], [name for name in os.listdir(dist)

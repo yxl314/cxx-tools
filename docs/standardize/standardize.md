@@ -56,7 +56,7 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 | `auto_compile_commands` | `true` | 是否允许自动生成编译数据库 |
 | `tidy` | `true` | 是否运行 clang-tidy |
 | `format` | `true` | 是否运行 clang-format |
-| `header_steps` | `false` | 是否在流水线末尾执行头文件内部步骤（需同时 `format = true`） |
+| `header_steps` | `false` | 是否执行头文件内部步骤；为 `true` 时必须同时 `format = true`，否则配置错误 |
 | `tidy_apply` | `true` | tidy 修正是否进入可应用暂存 |
 | `extensions` | `[]` | 外部命令扩展列表（按声明顺序执行） |
 
@@ -97,8 +97,10 @@ clang-tidy -> clang-format
 - clang-tidy 用 `--export-fixes` 导出 fixit，只把属于当前文件的 replacement
   应用到内存；源文件在 apply 前不写入，也不修改被 include 的头文件。
 - 两个头文件内部步骤默认关闭，需显式设置 `header_steps = true`：
-  - 只有 `header_steps = true` 且 `format = true` 时才执行；`format = false`
-    时无论 `header_steps` 如何都整体跳过。只处理 `.h`/`.hpp`。
+  - 只有 `header_steps = true` 且 `format = true` 时才执行；静态配置里
+    `header_steps = true` 与 `format = false` 并存会按配置错误拒绝。运行时
+    因缺少 `.clang-format` 禁用 format 时，内部步骤仍整体跳过并给出警告。
+    只处理 `.h`/`.hpp`。
   - 它们是流水线的最后两步：`order_header_sections` 重排最外层
     class/struct 的成员区（含条件编译的类跳过），重排后再跑一次
     clang-format 归一化（该归一化属于重排的必要环节），最后

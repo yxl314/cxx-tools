@@ -10,7 +10,6 @@ TOML 子集解析器读取）。
 | 选项 | 说明 |
 | --- | --- |
 | `-c, --config FILE` | 配置文件，默认 `cxx_pkg.toml` |
-| `--format FORMAT` | 覆盖 `[package].formats`，可重复 |
 | `--quiet` | 抑制进度日志；警告、错误与结果行仍输出 |
 | `--keep-work` | 成功和失败都保留 `.cxx_pkg-work-<run>` 工作目录 |
 | `--log-file FILE` | 把完整子进程输出写入指定文件 |
@@ -18,6 +17,9 @@ TOML 子集解析器读取）。
 | `--dry-run` | 校验后打印打包计划，不创建文件 |
 | `--list` | 执行完整构建与依赖部署，打印 staging manifest，不写安装包 |
 | `--version` | 打印版本号 |
+
+输出格式只由 `[package].formats` 决定，不提供命令行覆盖。需要一次性改用其它
+格式时，使用另一份配置文件（`cxx-pkg -c ...`）。
 
 `--check-config`、`--dry-run`、`--list` 互斥。`--list` 与正式运行做同样的
 构建、依赖收集与 Qt 部署，只是最后不写包；需要只读校验时用

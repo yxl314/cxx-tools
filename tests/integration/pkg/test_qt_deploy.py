@@ -64,7 +64,7 @@ class TestQtDeploy(unittest.TestCase):
     def test_qt_runtime_is_deployed_into_package(self):
         """包内含 Qt 库、平台插件、翻译与 qt.conf。"""
         self._fake_qt_links()
-        outputs = Packager(self._config(), formats=["tar.gz"],
+        outputs = Packager(self._config(),
                            quiet=True).run()
         with tarfile.open(outputs[0], "r:gz") as archive:
             names = archive.getnames()

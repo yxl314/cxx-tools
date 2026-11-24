@@ -82,6 +82,19 @@ class TestConfig(unittest.TestCase):
                 self._load(
                     "[standardize]\nheader_steps = {0}\n".format(value))
 
+    def test_load_rejects_header_steps_without_format(self):
+        with self.assertRaises(ConfigError) as ctx:
+            self._load(
+                "[standardize]\nformat = false\nheader_steps = true\n")
+        self.assertIn("header_steps requires format = true",
+                      str(ctx.exception))
+
+    def test_load_allows_header_steps_off_without_format(self):
+        cfg = self._load(
+            "[standardize]\nformat = false\nheader_steps = false\n")
+        self.assertFalse(cfg["format"])
+        self.assertFalse(cfg["header_steps"])
+
     def test_load_explicit_tool_config_files(self):
         tools = self.root / "tools"
         tools.mkdir()

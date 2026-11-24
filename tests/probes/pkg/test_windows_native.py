@@ -326,7 +326,7 @@ class WindowsNativeBuildTests(unittest.TestCase):
         config = Config(_write_config(
             self.tmp, name, cmake_args=_cmake_args(),
             lib_dirs=self._lib_dirs()))
-        outputs = Packager(config, formats=["zip"], quiet=True).run()
+        outputs = Packager(config, quiet=True).run()
         self.assertEqual(1, len(outputs), outputs)
         self.assertTrue(os.path.isfile(outputs[0]))
         with zipfile.ZipFile(outputs[0]) as archive:
@@ -351,7 +351,7 @@ class WindowsNativeBuildTests(unittest.TestCase):
         config = Config(_write_config(
             self.tmp, name, cmake_args=_cmake_args(),
             lib_dirs=self._lib_dirs()))
-        outputs = Packager(config, formats=["zip"], quiet=True).run()
+        outputs = Packager(config, quiet=True).run()
         with zipfile.ZipFile(outputs[0]) as archive:
             names = sorted(archive.namelist())
         self.assertIn("bin/" + name + ".exe", names)
@@ -375,7 +375,7 @@ class WindowsNativeBuildTests(unittest.TestCase):
         config = Config(_write_config(
             work, name, cmake_args=_cmake_args(),
             lib_dirs=self._lib_dirs()))
-        outputs = Packager(config, formats=["zip"], quiet=True).run()
+        outputs = Packager(config, quiet=True).run()
         self.assertEqual(1, len(outputs), outputs)
         self.assertTrue(outputs[0].endswith("-win64.zip"), outputs[0])
         self.assertTrue(os.path.isfile(
@@ -432,7 +432,7 @@ install_dir = "/opt/nativeprebuilt"
         probe_config = Config(_write_config(
             self.tmp, name, cmake_args=_cmake_args(),
             lib_dirs=self._lib_dirs()))
-        probe_output = Packager(probe_config, formats=["zip"],
+        probe_output = Packager(probe_config,
                                 quiet=True).run()
         probe_root = _extract(probe_output[0])
         executable = [entry for entry in os.listdir(probe_root)
@@ -447,7 +447,7 @@ install_dir = "/opt/nativeprebuilt"
         config = Config(_write_config(self.tmp, name,
                                       cmake_args=_cmake_args()))
         with self.assertRaises(PackError) as context:
-            Packager(config, formats=["zip"], quiet=True).run()
+            Packager(config, quiet=True).run()
         message = str(context.exception)
         self.assertIn("unresolved Windows DLL dependencies", message)
         self.assertIn(name + ".exe", message)
@@ -463,7 +463,7 @@ install_dir = "/opt/nativeprebuilt"
             extra='\n[cross]\nenabled= true\n'
                   'toolchain= "C:/definitely/missing/toolchain.cmake"\n'))
         with self.assertRaises(ConfigError):
-            Packager(config, formats=["zip"]).check_config()
+            Packager(config).check_config()
 
 
 @windows_only("Windows 真机工具链（PE/windeployqt）")
@@ -495,7 +495,7 @@ class WindowsNativeQtTests(unittest.TestCase):
         name = "nativeqtconsole"
         marker = "windows-native-qt-console-ok"
         _write_qt_cmake_project(self.tmp, name, widgets=False, marker=marker)
-        outputs = Packager(self._config(name), formats=["zip"],
+        outputs = Packager(self._config(name),
                            quiet=True).run()
         with zipfile.ZipFile(outputs[0]) as archive:
             names = sorted(archive.namelist())
@@ -513,7 +513,7 @@ class WindowsNativeQtTests(unittest.TestCase):
         name = "nativeqtgui"
         marker = "windows-native-qt-gui-ok"
         _write_qt_cmake_project(self.tmp, name, widgets=True, marker=marker)
-        outputs = Packager(self._config(name), formats=["zip"],
+        outputs = Packager(self._config(name),
                            quiet=True).run()
         with zipfile.ZipFile(outputs[0]) as archive:
             names = sorted(archive.namelist())

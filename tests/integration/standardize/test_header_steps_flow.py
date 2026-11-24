@@ -137,19 +137,14 @@ class TestHeaderStepsFlow(unittest.TestCase):
         self.assertNotIn("header step", output)
         self.assertEqual(self.header.read_text(encoding="utf-8"), self.original)
 
-    def test_header_steps_skipped_when_format_disabled(self):
-        """header_steps=true 但 format=false（配置）时同样跳过。"""
-        noop = FakeTool(self.root, name="noop-extension")
-        extra = (
-            'extensions = [\n'
-            '  { name = "noop", check = ["%s", "--check"], '
-            'apply = ["%s", "--apply"] },\n'
-            ']\n' % (noop.config_path, noop.config_path))
-        self._write_config(header_steps=True, format_enabled=False,
-                           extra=extra)
-        code, output = _run(["--root", str(self.root), "--check"])
-        self.assertEqual(code, 0)
-        self.assertNotIn("header step", output)
+    def test_header_steps_with_format_disabled_is_config_error(self):
+        """header_steps=true 但 format=false 是矛盾配置，不再静默跳过。"""
+        self._write_config(header_steps=True, format_enabled=False)
+        stderr = io_module.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = main(["--root", str(self.root), "--check"])
+        self.assertEqual(code, 2)
+        self.assertIn("header_steps requires format = true", stderr.getvalue())
         self.assertEqual(self.header.read_text(encoding="utf-8"), self.original)
 
     def test_external_apply_is_not_realigned_when_header_steps_disabled(self):

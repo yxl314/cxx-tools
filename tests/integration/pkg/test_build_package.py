@@ -58,7 +58,7 @@ class TestBuildPackage(unittest.TestCase):
     def test_build_flow_packages_installed_payload(self):
         """安装到 staging 的产物进入归档，工作目录被清理。"""
         self._expect_install()
-        outputs = Packager(self._config(), formats=["tar.gz"],
+        outputs = Packager(self._config(),
                            quiet=True).run()
         self.assertEqual(1, len(outputs))
         member = (executable_name("demo") if host.is_windows()
@@ -76,7 +76,7 @@ class TestBuildPackage(unittest.TestCase):
         self._restrict_path_to_fake_bin()
         for name in ("ldd", "patchelf"):
             self.chain.bin.remove(name)
-        outputs = Packager(self._config(), formats=["tar.gz"],
+        outputs = Packager(self._config(),
                            quiet=True).run()
         self.assertEqual(1, len(outputs))
         self.assertTrue(os.path.isfile(outputs[0]))
@@ -88,7 +88,7 @@ class TestBuildPackage(unittest.TestCase):
     def test_build_flow_passes_install_prefix_to_cmake(self):
         """安装前缀通过 cmake --install --prefix 传入（外部 argv 契约）。"""
         self._expect_install()
-        Packager(self._config(), formats=["tar.gz"], quiet=True).run()
+        Packager(self._config(), quiet=True).run()
         install = self.chain.runner.command_with("--install")
         expected_prefix = "/" if host.is_windows() else "/opt/demo"
         self.assertEqual(expected_prefix,

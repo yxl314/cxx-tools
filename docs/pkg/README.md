@@ -57,12 +57,13 @@ formats = ["tar.gz"]   # POSIX 另支持 zip/run/deb/rpm，Windows 另支持 zip
 ```bash
 cxx-pkg                            # 构建并打包到 dist/
 cxx-pkg -c path/to/cxx_pkg.toml    # 指定配置文件
-cxx-pkg --format zip               # 覆盖输出格式，可重复
 cxx-pkg --quiet                    # 抑制进度日志（结果仍输出）
 cxx-pkg --check-config             # 只校验配置、路径与工具
 cxx-pkg --dry-run                  # 校验后打印打包计划，不构建
 cxx-pkg --list                     # 构建 staging 并打印 manifest，不写包
 ```
+
+输出格式只由 `[package].formats` 决定，没有命令行覆盖。
 
 `--list` 会执行与正式运行相同的构建、依赖收集与 Qt 部署，只是不写安装包；
 只做只读校验请用 `--check-config`。

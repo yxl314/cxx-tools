@@ -395,6 +395,9 @@ def load_config(path, root=None, require_paths=True):
             "header_steps", _DEFAULTS["header_steps"]),
         "extensions": _extensions(table),
     }
+    if result["header_steps"] and not result["format"]:
+        raise ConfigError(
+            "standardize.header_steps requires format = true")
     if result["project_file"]:
         result["project_file"] = resolve(root, result["project_file"])
         if not os.path.isfile(result["project_file"]):

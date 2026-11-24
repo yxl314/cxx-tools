@@ -44,7 +44,7 @@ class TestRpmPackage(unittest.TestCase):
         self.chain.runner.expect(
             lambda call: os.path.basename(call.command[0]) == "rpmbuild",
             effect=write_rpm_effect("x86_64"))
-        outputs = Packager(self._config(), formats=["rpm"],
+        outputs = Packager(self._config(),
                            quiet=True).run()
         self.assertEqual(1, len(outputs))
         self.assertTrue(os.path.isfile(outputs[0]))
@@ -65,7 +65,7 @@ class TestRpmPackage(unittest.TestCase):
             'no_build= true\nbinary= %s\n\n[package]\nformats= ["rpm"]\n'
             'install_dir= "/opt/demo"\nlicense= "MIT"\n'
             'description= "demo app"\n' % toml_quote(self.binary))
-        Packager(Config(path), formats=["rpm"], quiet=True,
+        Packager(Config(path), quiet=True,
                  keep_work=True).run()
         specs = glob.glob(os.path.join(
             self.tmp, "dist", ".cxx_pkg-work-*", "rpmbuild", "SPECS",
