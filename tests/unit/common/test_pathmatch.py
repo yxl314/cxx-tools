@@ -80,14 +80,15 @@ class TestExcludeMatcher(unittest.TestCase):
 
     def test_expand_returns_literal_and_glob_matches(self):
         matcher = ExcludeMatcher(self.root, ["src/gen", "build/*"])
-        expanded = {os.path.relpath(path, str(self.root))
+        expanded = {os.path.relpath(path, str(self.root)).replace(
+                        os.sep, "/")
                     for path in matcher.expand()}
         self.assertEqual(expanded, {"src/gen", "build/a.cpp"})
 
     def test_expand_keeps_missing_literal_but_skips_empty_glob(self):
         matcher = ExcludeMatcher(self.root, ["src/missing", "src/*.nope"])
-        expanded = [os.path.relpath(path, str(self.root))
-                    for path in matcher.expand()]
+        expanded = [os.path.relpath(path, str(self.root)).replace(
+                        os.sep, "/") for path in matcher.expand()]
         self.assertEqual(expanded, ["src/missing"])
 
     def test_case_folding_simulates_windows(self):
