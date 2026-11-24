@@ -22,8 +22,9 @@ Windows 包是自包含目录：`[package].install_dir` 留空（或 `.`），st
 - CMake 构建：`[build] install` 默认 `auto`，安装前缀为 `/`，由 DESTDIR 把
   安装结果收进 staging（可执行文件可能落在 `bin/` 等子目录），不写系统目录；
   `install = false` 跳过安装，`install = true` 要求安装成功。
-- qmake 构建：`install` 同样生效；`auto` 探测 Makefile 的 install 目标，
-  `true` 要求 `make install` 成功，`false` 跳过安装并收构建产物。
+- qmake 构建：`install` 同样生效；`auto` 探测 Makefile 的 install 目标是否
+  含实际 recipe，空目标不算安装规则；`true` 要求 `make install` 成功，
+  `false` 跳过安装并收构建产物。
 - `cmake_args` 不允许覆盖 `-DCMAKE_INSTALL_PREFIX=`（预检按配置错误拒绝）；
   需要改 CMake 安装前缀时用 `[build].install_prefix`。
 - `[package].files` / `[package].dirs` 的目标相对包根目录。

@@ -409,6 +409,44 @@ class TestBuilder(unittest.TestCase):
         self.assertFalse([call for call in self.chain.calls()
                           if "install" in call.command])
 
+    def test_build_qmake_auto_empty_install_target_skips_install(self):
+        """qmake 的空 install: 目标不算安装规则，直接收构建产物。"""
+        build_dir = os.path.join(self.tmp, "build")
+        os.makedirs(build_dir)
+        write_text(os.path.join(build_dir, "Makefile"), "install: FORCE\n")
+        self.chain.runner.expect(
+            lambda call: (tool("make")(call) and "install" not in call.command),
+            effect=write_build_effect(build_dir, "demo"))
+        config = self._config(
+            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\n'
+            'install= "auto"\nsource= "project"\nproject_file= "app.pro"\n'
+            'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
+        path = self._builder(config).build()
+        self.assertTrue(os.path.isfile(path))
+        self.assertFalse([call for call in self.chain.calls()
+                          if "install" in call.command])
+
+    def test_build_qmake_auto_install_recipe_runs_install(self):
+        """qmake install: 目标含 recipe 时按 auto 执行安装。"""
+        build_dir = os.path.join(self.tmp, "build")
+        os.makedirs(build_dir)
+        write_text(os.path.join(build_dir, "Makefile"),
+                   "install: FORCE\n\t@echo install\n")
+        self.chain.runner.expect(
+            lambda call: (tool("make")(call) and "install" not in call.command),
+            effect=write_build_effect(build_dir, "demo"))
+        self.chain.runner.expect(
+            lambda call: (tool("make")(call) and "install" in call.command),
+            effect=write_install_effect(default_install_dir(), "demo"))
+        config = self._config(
+            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\n'
+            'install= "auto"\nsource= "project"\nproject_file= "app.pro"\n'
+            'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
+        path = self._builder(config).build()
+        self.assertTrue(os.path.isfile(path))
+        self.assertTrue([call for call in self.chain.calls()
+                         if "install" in call.command])
+
     def test_build_qmake_install_true_failure_raises(self):
         """qmake install=true 时安装命令失败必须报错。"""
         self.chain.runner.expect(

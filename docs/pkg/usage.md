@@ -130,8 +130,9 @@ staging；`cmake_args` 覆盖 `-DCMAKE_INSTALL_PREFIX=` 会被预检拒绝，需
 前缀时用 `install_prefix`。`auto` 在 CMake ≥ 3.15 上用
 `cmake --install --prefix`；更老的 CMake 无法覆盖前缀时跳过安装并回退。
 
-qmake 的安装目标由生成的 Makefile 探测；`true` 始终执行 `make install`，
-失败即打包失败；`auto` 在无 install 目标或安装结果缺少主程序时回退构建产物。
+qmake 的安装规则由生成的 Makefile 探测：install 目标必须包含实际 recipe；
+空 install 目标不算安装规则。`true` 始终执行 `make install`，失败即打包失败；
+`auto` 在无有效 install 规则或安装结果缺少主程序时回退构建产物。
 
 ## 构建
 

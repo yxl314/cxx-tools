@@ -510,6 +510,42 @@ class Builder(object):
             return True
         return None
 
+    def _qmake_install_rules(self, build_dir):
+        """检查 qmake Makefile 的 install 目标是否含实际安装命令。
+
+        qmake 总会生成 ``install:`` 目标，即使项目没有声明任何 ``INSTALLS``；
+        只看目标是否存在会把空目标误判成"有安装规则"。这里要求 install 目标
+        下至少有一条 recipe 行。
+
+        Args:
+            build_dir (str): 构建目录。
+
+        Returns:
+            bool: install 目标含 recipe 时返回 True；目标不存在或为空返回 False。
+        """
+        makefile = os.path.join(build_dir, "Makefile")
+        if not os.path.isfile(makefile):
+            return False
+        in_install = False
+        try:
+            with open(makefile, "r", encoding="utf-8", errors="replace") as stream:
+                for line in stream:
+                    if line.startswith("install:"):
+                        in_install = True
+                        continue
+                    if not in_install:
+                        continue
+                    if line.startswith((" ", "\t")):
+                        stripped = line.strip()
+                        if stripped and not stripped.startswith("#"):
+                            return True
+                        continue
+                    if line.strip():
+                        return False
+        except OSError:
+            return False
+        return False
+
     def _skip_auto_install(self, available, build_dir):
         """``auto`` 模式下跳过安装并收构建产物。
 
@@ -532,7 +568,8 @@ class Builder(object):
 
         ``[build] install`` 同样生效：
 
-        - ``auto``：检测 Makefile 是否有 install 目标；没有则收构建产物。
+        - ``auto``：检测 Makefile 的 install 目标是否含实际安装命令；
+          没有则收构建产物。
         - ``true``：必须执行安装，失败或 staging 缺少主程序时报错。
         - ``false``：跳过安装，直接收构建产物。
 
@@ -562,9 +599,10 @@ class Builder(object):
             self._fallback_binary(build_dir)
             return
         if mode == "auto":
-            available = self._install_target_available(build_dir)
-            if available is not True:
-                self._skip_auto_install(available, build_dir)
+            if not self._qmake_install_rules(build_dir):
+                log("no qmake install rules; copying the build output instead "
+                    "([build] install = auto)")
+                self._fallback_binary(build_dir)
                 return
         rc, _ = run([make, "-C", build_dir, "install"],
                     env={"INSTALL_ROOT": self.stager.root}, check=False)
