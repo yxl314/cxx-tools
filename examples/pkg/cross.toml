@@ -22,5 +22,5 @@ lib_dirs = ["/path/to/sysroot/usr/lib", "/path/to/target/qt/lib"]
 arch = "armhf"
 
 [qt]
-enabled = true
+enabled = "auto"
 prefix = "/path/to/target/qt"

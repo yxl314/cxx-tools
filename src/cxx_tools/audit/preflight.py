@@ -23,10 +23,9 @@ from .toolchain import require_build_env
 def _check_build_env(cfg: Config, kind: str | None) -> None:
     """校验 ``build`` 子命令的构建环境。
 
-    ``debug`` 构建与 Valgrind 共用编译器与构建目录配置，因此按 Valgrind 的
-    构建环境校验；``ubsan`` 与 ASan 一样使用自己的编译参数和构建目录。
-    ``build`` 本身不运行被检查的程序，所以不要求机器上装了 valgrind；显式
-    构建必须校验完整的构建环境。
+    ``debug`` 构建使用 ``[debug]`` 段；``ubsan`` 与 ASan 一样使用自己的编译
+    参数和构建目录。``build`` 本身不运行被检查的程序，所以不要求机器上装了
+    valgrind；显式构建必须校验完整的构建环境。
 
     Args:
         cfg (Config): 已加载配置。
@@ -40,7 +39,7 @@ def _check_build_env(cfg: Config, kind: str | None) -> None:
     elif kind == "ubsan":
         section, spec = "ubsan", cfg.ubsan
     elif kind == "debug":
-        section, spec = "valgrind", cfg.valgrind
+        section, spec = "debug", cfg.debug
     else:
         raise ConfigError("unknown build kind: {0}".format(kind))
     if kind in ("asan", "ubsan"):
@@ -145,7 +144,7 @@ def print_plan(cfg: Config, command: str, kind: str | None = None) -> None:
         if detail:
             _print_check(spec.name, detail)
     if command == "build":
-        config_kind = "valgrind" if kind == "debug" else kind
+        config_kind = kind
         section = getattr(cfg, config_kind, None)
         if section is not None:
             _print_check("build", (

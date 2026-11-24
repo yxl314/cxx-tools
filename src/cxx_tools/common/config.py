@@ -317,29 +317,6 @@ class Reader(object):
             raise ConfigError("{0} must be >= {1}".format(label, minimum))
         return value
 
-    def integer_or_none(self, key, minimum=None):
-        """读取可缺省的整数字段；None 表示"没配"。
-
-        Args:
-            key (str): 字段名。
-            minimum (int | None): 允许的最小值；None 表示不校验。
-
-        Returns:
-            int | None: 字段值；未配置时为 None。
-
-        Raises:
-            ConfigError: 值不是整数或小于最小值。
-        """
-        if key not in self.data:
-            return None
-        value = self.data[key]
-        label = self._label(key)
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise ConfigError("{0} must be an integer".format(label))
-        if minimum is not None and value < minimum:
-            raise ConfigError("{0} must be >= {1}".format(label, minimum))
-        return value
-
     def string_map(self, key):
         """读取字符串到字符串的表。
 
@@ -365,39 +342,6 @@ class Reader(object):
                 raise ConfigError(
                     "{0} must map strings to strings".format(label))
             result[name] = item
-        return result
-
-    def string_list_map(self, key):
-        """读取字符串到字符串列表的表。
-
-        Args:
-            key (str): 字段名。
-
-        Returns:
-            dict[str, list[str]]: 映射内容；未配置时为空表。
-
-        Raises:
-            ConfigError: 不是表，或值不是字符串数组。
-        """
-        if key not in self.data:
-            return {}
-        label = self._label(key)
-        value = self.data[key]
-        if not isinstance(value, dict):
-            raise ConfigError("{0} must be a table".format(label))
-        result = {}
-        for name, items in value.items():
-            if not isinstance(name, str) or not isinstance(items, list):
-                raise ConfigError(
-                    "{0} must map names to argument lists".format(label))
-            args = []
-            for index, item in enumerate(items):
-                if not isinstance(item, str):
-                    raise ConfigError(
-                        "{0}.{1}[{2}] must be a string".format(
-                            label, name, index))
-                args.append(item)
-            result[name] = args
         return result
 
     def command(self, key, default=None):

@@ -8,9 +8,9 @@ import dataclasses
 from pathlib import Path
 from shutil import which
 import sys
-from ..common.cli import (add_config_argument, add_jobs_argument,
-                          add_mode_arguments, add_version_argument,
-                          run_main, validate_jobs)
+from ..common.cli import (DEFAULT_JOBS, add_config_argument,
+                          add_jobs_argument, add_mode_arguments,
+                          add_version_argument, run_main, validate_jobs)
 from .checks.builds import build_variant
 from .errors import BuildError
 from ..common.errors import ConfigError
@@ -66,7 +66,7 @@ def cmd_build(cfg, kind: str) -> int:
     Returns:
         int: 0 成功；2 目标缺失或构建失败。
     """
-    config_kind = "valgrind" if kind == "debug" else kind
+    config_kind = kind
     try:
         artifact = build_variant(cfg, config_kind)
     except BuildError as exc:
@@ -159,7 +159,7 @@ def _global_parser() -> argparse.ArgumentParser:
                         "TOML config (default: audit.toml)")
     add_jobs_argument(parser, None,
                       "parallel clang-tidy/build jobs "
-                      "(default: config value; 0 uses config value)")
+                      "(default: config value; 0 uses %d)" % DEFAULT_JOBS)
     parser.add_argument("--clang-tidy", default=None,
                         help="clang-tidy executable (overrides "
                              "[tidy].clang_tidy; use the TOML list form for "
@@ -195,7 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
     help_text = {
         "asan": "build ASan version",
         "ubsan": "build UBSan version",
-        "valgrind": "build Debug version",
+        "debug": "build Debug version",
     }
     for spec in CHECKS:
         sub.add_parser(
@@ -251,14 +251,19 @@ def _run(argv: list[str] | None = None) -> int:
         return 2
     # 命令行覆盖用 dataclasses.replace 生成新配置，而不是就地改写：
     # 配置是"读进来就不再变"的值对象，任何模块都不该在半路改它。
-    overrides = {}
-    if args.jobs:
-        overrides["jobs"] = args.jobs
+    tidy_overrides = {}
+    if args.jobs is not None:
+        # 0 与 ci/pkg/standardize 一致，表示本次使用默认并行度，而不是
+        # 保留配置值。
+        cfg = dataclasses.replace(
+            cfg, project=dataclasses.replace(
+                cfg.project, jobs=args.jobs or DEFAULT_JOBS))
     if args.clang_tidy:
         # 命令行只给一个命令名：等价于单元素候选列表（与配置字符串语义一致）。
-        overrides["clang_tidy"] = [args.clang_tidy]
-    if overrides:
-        cfg = dataclasses.replace(cfg, tidy=dataclasses.replace(cfg.tidy, **overrides))
+        tidy_overrides["clang_tidy"] = [args.clang_tidy]
+    if tidy_overrides:
+        cfg = dataclasses.replace(
+            cfg, tidy=dataclasses.replace(cfg.tidy, **tidy_overrides))
     try:
         if args.check_config:
             check_config(cfg, "all", validate_only=True)

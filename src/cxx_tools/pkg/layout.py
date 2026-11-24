@@ -13,6 +13,7 @@ from .deps.elf import machine_arch
 from .deps.pe import machine_arch as pe_machine_arch
 from ..common.errors import ConfigError
 from .errors import PackError
+from ..common.paths import is_absolute_path, resolve
 from ..common.process import split_args
 from .support.run import run
 
@@ -137,22 +138,6 @@ def find_cmake(config):
     return shutil.which(value) or value
 
 
-def _is_absolute_path(value):
-    """判断配置路径是否为绝对路径（兼容 Python 3.13+ 的 Windows 语义）。
-
-    CPython 3.13 起 ``ntpath.isabs("/opt/x")`` 返回 False（单斜杠是当前驱动器
-    的相对根）。配置里的 ``/opt/x`` 是 UNIX 风格绝对路径，跨 Python 版本都应按
-    绝对路径处理，否则同一份配置在 3.12 与 3.14 上会解析成不同目录。
-
-    Args:
-        value (str): 配置中的路径字符串。
-
-    Returns:
-        bool: 绝对路径返回 True。
-    """
-    return os.path.isabs(value) or value.startswith("/")
-
-
 def config_lib_dirs(config, section):
     """读取 ``[<section>] lib_dirs`` 并解析为绝对路径。
 
@@ -168,11 +153,7 @@ def config_lib_dirs(config, section):
     """
     result = []
     for item in config.get_list(section, "lib_dirs"):
-        if _is_absolute_path(item):
-            result.append(item)
-        else:
-            result.append(os.path.normpath(
-                os.path.join(config.base_dir, item)))
+        result.append(resolve(config.base_dir, item))
     return result
 
 
@@ -269,7 +250,7 @@ def install_mode(config):
     """返回 ``[build] install`` 归一化后的值。
 
     配置加载期已严格校验：``[build] install`` 只接受 TOML 布尔或字符串
-    ``"auto"``，这里把布尔归一化为 ``true``/``false``。缺省值为 ``true``。
+    ``"auto"``，这里把布尔归一化为 ``true``/``false``。缺省值为 ``auto``。
 
     Args:
         config (Config): 项目配置。
@@ -337,7 +318,7 @@ def validate_install_prefix(config):
     value = configured_install_prefix(config)
     if not value or value == "/":
         return
-    if not _is_absolute_path(value):
+    if not is_absolute_path(value):
         raise ConfigError(
             "[build] install_prefix must be absolute: %s" % value)
     if ".." in value.replace("\\", "/").split("/"):
@@ -385,10 +366,7 @@ def qmake_project_file(config, source):
     """
     configured = config.get("build", "project_file", "")
     if configured:
-        project = configured
-        if not os.path.isabs(project):
-            project = os.path.join(source, project)
-        project = os.path.normpath(project)
+        project = resolve(source, configured)
         if not os.path.isfile(project):
             raise ConfigError("qmake project_file not found: %s" % project)
         return project

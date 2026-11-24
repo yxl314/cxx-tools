@@ -338,6 +338,23 @@ class TestCli(unittest.TestCase):
         cfg["build_dir"] = str(build)
         self.assertEqual(cli.run(cfg), 0)
 
+    def test_apply_uses_stage_when_format_and_tidy_disabled(self):
+        """--apply 不应因当前 format/tidy 开关而丢弃已有暂存结果。"""
+        import os
+        from cxx_tools.standardize import staging
+
+        self._write_project()
+        source = self.root / "src" / "main.cpp"
+        original = source.read_bytes()
+        modified = b"int main() { return 1; }\n"
+        cfg = self._apply_cfg(format_enabled=False)
+        entry = staging.save_result(
+            cfg, "src/main.cpp", modified, staging.sha256_hex(original),
+            os.stat(str(source)).st_mode)
+        staging.write_meta(cfg, [entry], [])
+        self.assertEqual(cli.apply(cfg, True), 0)
+        self.assertEqual(source.read_bytes(), modified)
+
     def test_apply_clears_or_keeps_stage(self):
         import os
         from cxx_tools.standardize import config, staging
@@ -413,8 +430,9 @@ class TestCli(unittest.TestCase):
         """format=false 时无论 header_steps 如何都不补跑。"""
         from unittest import mock
         cfg = self._apply_cfg(format_enabled=False, header_steps=True)
-        with mock.patch.object(
-                cli, "_run_command_extensions", return_value=0), \
+        with mock.patch.object(cli.staging, "apply_stage", return_value=0), \
+                mock.patch.object(
+                    cli, "_run_command_extensions", return_value=0), \
                 mock.patch.object(
                     cli, "finalize_header_steps") as finalize:
             self.assertEqual(cli.apply(cfg, False), 0)

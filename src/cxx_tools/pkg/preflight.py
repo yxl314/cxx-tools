@@ -158,18 +158,21 @@ def _validate_common_paths(config):
     if os.path.lexists(out_dir) and not os.path.isdir(out_dir):
         raise ConfigError("[package] out_dir is not a directory: %s" % out_dir)
 
+    qt_enabled = config.get_choice("qt", "enabled") != "false"
     if host.is_windows():
         # Windows 不支持 cxx_tools.pkg 的交叉编译配置；只校验 Qt 安装前缀。
-        prefix = config.path_value("qt", "prefix", "")
-        if prefix and not os.path.isdir(prefix):
-            raise ConfigError("qt.prefix is not a directory: %s" % prefix)
-        # qmldir 只在 Windows 上作为 windeployqt --qmldir 的输入生效；配错
-        # 与其等 windeployqt 在构建之后才失败，不如在写 dist/工作目录之前
-        # 就按路径错误报出。POSIX 上该键不生效，因此不做存在性校验，跨平台
-        # 复用的配置不会在另一个宿主上被误拒。
-        qml_source = config.path_value("qt", "qmldir", "")
-        if qml_source and not os.path.isdir(qml_source):
-            raise ConfigError("qt.qmldir is not a directory: %s" % qml_source)
+        if qt_enabled:
+            prefix = config.path_value("qt", "prefix", "")
+            if prefix and not os.path.isdir(prefix):
+                raise ConfigError("qt.prefix is not a directory: %s" % prefix)
+            # qmldir 只在 Windows 上作为 windeployqt --qmldir 的输入生效；
+            # 配错与其等 windeployqt 在构建之后才失败，不如在写 dist/工作
+            # 目录之前就按路径错误报出。POSIX 上该键不生效，因此不做存在性
+            # 校验，跨平台复用的配置不会在另一个宿主上被误拒。
+            qml_source = config.path_value("qt", "qmldir", "")
+            if qml_source and not os.path.isdir(qml_source):
+                raise ConfigError(
+                    "qt.qmldir is not a directory: %s" % qml_source)
         # Windows 包是自包含 staging：安装前缀由工具决定并靠 DESTDIR 收编，
         # 用户从 cmake_args 覆盖只会把包内布局改成嵌套目录。需要改前缀时用
         # [build] install_prefix，本检查与运行期使用同一份结论。
@@ -189,11 +192,12 @@ def _validate_common_paths(config):
             if sysroot and not os.path.isdir(sysroot):
                 raise ConfigError(
                     "cross.sysroot is not a directory: %s" % sysroot)
-        for key in ("prefix", "plugins", "translations"):
-            value = config.path_value("qt", key, "")
-            if value and not os.path.isdir(value):
-                raise ConfigError(
-                    "qt.%s is not a directory: %s" % (key, value))
+        if qt_enabled:
+            for key in ("prefix", "plugins", "translations"):
+                value = config.path_value("qt", key, "")
+                if value and not os.path.isdir(value):
+                    raise ConfigError(
+                        "qt.%s is not a directory: %s" % (key, value))
 
     validate_extra(config)
 

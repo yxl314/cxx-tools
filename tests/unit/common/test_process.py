@@ -16,7 +16,7 @@ from unittest import mock
 from cxx_tools.common import process
 from cxx_tools.common.process import (EXIT_COMMAND_MISSING, EXIT_TIMEOUT,
                                       CommandResult, run_command,
-                                      run_shell_command, run_script, split_args)
+                                      run_script, split_args)
 from tests.support.ci.fakes import FakeProcess
 from tests.support.pkg.fake_host import fake_host
 
@@ -41,20 +41,6 @@ class TestRunCommand(unittest.TestCase):
             [sys.executable, "-c", "print('hello')"])
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.strip(), "hello")
-
-    def test_run_shell_command_quoted_script_executes(self):
-        result = run_shell_command('echo "a b"')
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("a b", result.output)
-
-    def test_run_shell_command_quoted_executable_path_executes(self):
-        script = '"{0}" -c "print(\'quoted-ok\')"'.format(sys.executable)
-        result = run_shell_command(script)
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("quoted-ok", result.output)
-
-    def test_run_shell_command_nonzero_exit_is_reported(self):
-        self.assertEqual(run_shell_command("exit 7").returncode, 7)
 
     def test_run_command_crlf_stdout_is_normalized(self):
         script = "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\r\\n')"

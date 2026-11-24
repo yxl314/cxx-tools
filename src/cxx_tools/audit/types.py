@@ -25,7 +25,7 @@ class CheckResult:
         skip_reason (str): 被跳过时的完整原因（供 summary 与"全跳过"汇总使用）；
             未跳过时为空串。
 
-    skipped 与 ok=False 是两件事：前者是环境缺件（没装 pmd、没有 valgrind），
+    skipped 与 ok=False 是两件事：前者是环境缺件（没装 pmd 等可选工具），
     后者是代码真有问题。把缺件判成失败，会让"机器上少装一个可选工具"变成
     "这个项目不合格"——门禁从此在那种机器上永远红，而问题并不在代码里。
     """

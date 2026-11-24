@@ -10,7 +10,7 @@ from ...common.log import log, warn
 from ..support.run import run
 from ...common.fs import (copy_file, copy_tree, find_executables,
                           remove_tree)
-from ...common.paths import ensure_dir
+from ...common.paths import ensure_dir, resolve
 from ...common.errors import ConfigError
 from ..errors import PackError
 
@@ -27,9 +27,7 @@ def _extra_source_path(config, source):
     Returns:
         str: 绝对源路径。
     """
-    if os.path.isabs(source):
-        return source
-    return os.path.join(config.base_dir, source)
+    return resolve(config.base_dir, source)
 
 
 def _split_extra_item(item, source_exists):

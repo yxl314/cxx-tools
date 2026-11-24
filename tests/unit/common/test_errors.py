@@ -44,11 +44,9 @@ class TestErrorModel(unittest.TestCase):
             with self.subTest(cls=cls.__name__):
                 self.assertEqual("failure", str(cls("failure")))
 
-    def test_tools_export_config_error_from_common(self):
+    def test_pkg_exports_config_error_from_common(self):
         from cxx_tools.pkg import ConfigError as pkg_config_error
-        from cxx_tools.ci import ConfigError as ci_config_error
         self.assertIs(common_errors.ConfigError, pkg_config_error)
-        self.assertIs(common_errors.ConfigError, ci_config_error)
 
 
 if __name__ == "__main__":

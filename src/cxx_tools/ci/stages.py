@@ -17,7 +17,8 @@ from ..common import host
 from .command import display_command, display_path, run_command
 from .errors import StageError
 from .steps import (Step, as_command, build_units, command_executable,
-                    expand_executables, jobs_args, unit_tool_names)
+                    expand_executables, unit_tool_names)
+from ..common.buildtools import jobs_args
 
 
 #: 阶段执行顺序，也是 ``--steps`` 校验与 dry-run 的展示顺序。

@@ -399,12 +399,17 @@ def apply(cfg, keep_stage):
     Raises:
         StandardizeError: 暂存区缺失、冲突或写回失败。
     """
-    applied = 0
-    report_only = 0
-    if _has_processing(cfg):
+    # --apply 的契约是“应用暂存区”，与本次运行的 format/tidy 开关无关：
+    # 暂存区可能是上一次运行留下的，关闭处理开关不代表丢弃它。只有纯外部
+    # 命令扩展、且从未产生暂存区的场景才允许 without-stage apply。
+    meta = staging.read_meta(cfg)
+    if meta is None and not _has_processing(cfg):
+        applied = 0
+        meta = {}
+    else:
         applied = staging.apply_stage(cfg)
-        meta = staging.read_meta(cfg) or {}
-        report_only = len(meta.get("report_only") or [])
+        meta = meta or {}
+    report_only = len(meta.get("report_only") or [])
     print("[cxx-standardize] applied: {0}".format(applied))
     if report_only:
         print("[cxx-standardize] report-only changes not applied: {0} "

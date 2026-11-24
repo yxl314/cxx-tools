@@ -69,7 +69,8 @@ def load_config(path):
                 "the build script/command owns all builds")
         # 自定义模式的构建入口完全由 script/command 决定；显式写这两个键说明
         # 配置意图互相矛盾，明确报错而不是静默忽略。
-        for key in ("project_file", "build_system"):
+        for key in ("project_file", "build_system", "configure_args",
+                    "build_args"):
             if root_reader.has(key):
                 raise ConfigError(
                     "custom build mode cannot be combined with {0}; "

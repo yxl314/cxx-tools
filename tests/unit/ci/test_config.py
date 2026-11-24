@@ -101,6 +101,26 @@ class TestConfig(unittest.TestCase):
         self.assertIn("custom build mode", message)
         self.assertIn("build_system", message)
 
+    def test_load_rejects_custom_build_with_configure_args(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load(
+                'configure_args = ["-DCMAKE_BUILD_TYPE=Release"]\n'
+                '[build]\nmode = "command"\ncommand = ["sh"]\n')
+        self.assertIn("configure_args", str(caught.exception))
+
+    def test_load_rejects_cmake_with_pro_project_file(self):
+        (self.root / "app.pro").write_text("SOURCES += main.cpp\n",
+                                           encoding="utf-8")
+        with self.assertRaises(ConfigError) as caught:
+            self._load('build_system = "cmake"\nproject_file = "app.pro"\n')
+        self.assertIn("CMakeLists.txt", str(caught.exception))
+
+    def test_load_rejects_qmake_with_cmake_project_file(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('build_system = "qmake"\n'
+                       'project_file = "CMakeLists.txt"\n')
+        self.assertIn(".pro", str(caught.exception))
+
     def test_load_invalid_toml_raises(self):
         with self.assertRaises(ConfigError):
             self._load('key = [\n')

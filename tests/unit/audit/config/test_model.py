@@ -10,7 +10,7 @@ from pathlib import Path
 from cxx_tools.audit.config.model import (AsanConfig, CompatConfig, CpdConfig,
                                     ProjectConfig, ReportConfig,
                                     TidyConfig, ToolsConfig, UbsanConfig,
-                                    ValgrindConfig)
+                                    DebugConfig)
 
 
 class TestModel(unittest.TestCase):
@@ -27,13 +27,15 @@ class TestModel(unittest.TestCase):
     def test_tools_config_default_make_is_make(self):
         self.assertEqual(ToolsConfig().make, "make")
 
+    def test_project_config_default_jobs(self):
+        self.assertEqual(ProjectConfig().jobs, 4)
+
     def test_report_config_default_dir_is_reports(self):
         self.assertEqual(ReportConfig().dir, Path("reports"))
 
     def test_tidy_config_defaults(self):
         cfg = TidyConfig()
         self.assertEqual(cfg.clang_tidy, ["clang-tidy"])
-        self.assertEqual(cfg.jobs, 4)
         self.assertTrue(cfg.fail_on_warnings)
         self.assertEqual(cfg.db_stale_policy, "warn")
         self.assertEqual(cfg.groups, {"common_bugs": True})
@@ -53,8 +55,8 @@ class TestModel(unittest.TestCase):
         self.assertEqual(cfg.compiler, "clang++")
         self.assertIn("-fno-sanitize-recover=all", cfg.cxxflags)
 
-    def test_valgrind_config_defaults_to_debug_build(self):
-        cfg = ValgrindConfig()
+    def test_debug_config_defaults_to_debug_build(self):
+        cfg = DebugConfig()
         self.assertEqual(cfg.build_dir, Path("build/debug"))
         self.assertEqual(cfg.cxxflags, ["-g"])
 

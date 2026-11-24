@@ -19,7 +19,7 @@ from ..types import CheckResult
 _BUILDERS = {
     "asan": ("ASan", "build_asan"),
     "ubsan": ("UBSan", "build_ubsan"),
-    "valgrind": ("Debug", "build_debug"),
+    "debug": ("Debug", "build_debug"),
 }
 
 
@@ -29,8 +29,8 @@ def _spec(cfg: Config, kind: str):
         return cfg.asan
     if kind == "ubsan":
         return cfg.ubsan
-    if kind == "valgrind":
-        return cfg.valgrind
+    if kind == "debug":
+        return cfg.debug
     raise KeyError(kind)
 
 
@@ -39,7 +39,7 @@ def build_variant(cfg: Config, kind: str) -> Path:
 
     Args:
         cfg (Config): 完整配置对象。
-        kind (str): ``asan``、``ubsan`` 或 ``valgrind``（Debug 构建）。
+        kind (str): ``asan``、``ubsan`` 或 ``debug``（Debug 构建）。
 
     Returns:
         Path: 构建产物路径。

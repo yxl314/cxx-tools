@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from collections import namedtuple
 from dataclasses import dataclass, field
-from shutil import which
 from typing import Callable
 
 from .types import CheckResult
@@ -137,14 +136,14 @@ def _validate_build(cfg: Config, section: str) -> None:
 
     Args:
         cfg (Config): 完整配置对象。
-        section (str): ``asan``、``ubsan`` 或 ``valgrind``。
+        section (str): ``asan``、``ubsan`` 或 ``debug``。
 
     Raises:
         ConfigError: 入口文件、构建目录、target、编译器或构建工具不满足。
     """
     require_project_file(cfg)
     spec = {"asan": cfg.asan, "ubsan": cfg.ubsan,
-            "valgrind": cfg.valgrind}[section]
+            "debug": cfg.debug}[section]
     check_build_dir(cfg.project.root, spec.build_dir,
                     section + ".build_dir")
     require_build_env(cfg, section)
@@ -160,9 +159,9 @@ def _validate_ubsan(cfg: Config) -> None:
     _validate_build(cfg, "ubsan")
 
 
-def _validate_valgrind(cfg: Config) -> None:
+def _validate_debug(cfg: Config) -> None:
     """校验 Debug 构建的前置条件。"""
-    _validate_build(cfg, "valgrind")
+    _validate_build(cfg, "debug")
 
 
 def _describe_tidy(cfg: Config) -> str:
@@ -217,10 +216,10 @@ def _describe_ubsan(cfg: Config) -> str:
         ",".join(cfg.ubsan.checks))
 
 
-def _describe_valgrind(cfg: Config) -> str:
+def _describe_debug(cfg: Config) -> str:
     """返回 Debug 构建的计划摘要。"""
     return "build_dir={0} compiler={1}".format(
-        cfg.valgrind.build_dir, cfg.valgrind.compiler)
+        cfg.debug.build_dir, cfg.debug.compiler)
 
 
 def _describe_compat(cfg: Config) -> str:
@@ -271,12 +270,12 @@ CHECKS = (
         validate=_validate_ubsan,
         unsupported=lambda cfg: unsupported_reason(cfg, "ubsan")),
     CheckSpec(
-        name="valgrind",
-        enabled=lambda cfg: cfg.valgrind.enabled,
-        run=lambda cfg: run_build_check(cfg, "valgrind"),
+        name="debug",
+        enabled=lambda cfg: cfg.debug.enabled,
+        run=lambda cfg: run_build_check(cfg, "debug"),
         tools=lambda cfg: [],
-        describe=_describe_valgrind,
-        validate=_validate_valgrind),
+        describe=_describe_debug,
+        validate=_validate_debug),
 )
 
 

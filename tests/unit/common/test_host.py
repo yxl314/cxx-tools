@@ -3,22 +3,17 @@
 
 合并前 ci / standardize / audit / pkg 各有一份 host 模块与各自的测试；现在
 平台层只有这一份实现，本文件是它唯一的测试入口：平台门面、输出解码、
-进程组原语、环境合并与文件权限。
+taskkill、环境合并与文件权限。
 """
 
 import os
-import signal
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 
 from cxx_tools.common import host
-from tests.support.audit.fakes import FakeProc, StubbornProc
 
 HOST = "cxx_tools.common.host"
 
@@ -158,83 +153,11 @@ class TestDecodeOutput(unittest.TestCase):
 
 
 class TestProcessPrimitives(unittest.TestCase):
-    """Shell 包装、进程组标记与进程树收尾。"""
-
-    def test_shell_invocation_posix_returns_sh_list(self):
-        with _posix_only():
-            self.assertEqual(host.shell_invocation("echo hi"),
-                             (["/bin/sh", "-c", "echo hi"], False))
-
-    def test_shell_invocation_windows_returns_string_shell(self):
-        with _windows_only():
-            self.assertEqual(host.shell_invocation('echo "a b"'),
-                             ('echo "a b"', True))
-
-    def test_new_process_group_kwargs_posix_uses_start_new_session(self):
-        with _posix_only():
-            self.assertEqual(host.new_process_group_kwargs(),
-                             {"start_new_session": True})
-
-    def test_new_process_group_kwargs_windows_uses_creationflags(self):
-        with _windows_only():
-            kwargs = host.new_process_group_kwargs()
-        self.assertEqual(set(kwargs), {"creationflags"})
-        self.assertIsInstance(kwargs["creationflags"], int)
+    """进程树收尾命令。"""
 
     def test_taskkill_command_formats_pid(self):
         self.assertEqual(host.taskkill_command(4321),
                          ["taskkill", "/T", "/F", "/PID", "4321"])
-
-    def test_terminate_process_tree_windows_uses_taskkill(self):
-        proc = FakeProc()
-        calls = []
-
-        def fake_run(command, **kwargs):
-            """记录 taskkill 调用。"""
-            calls.append(command)
-            return SimpleNamespace(returncode=0)
-
-        with _windows_only(), mock.patch(HOST + ".subprocess.run",
-                                         side_effect=fake_run):
-            host.terminate_process_tree(proc, 2)
-        self.assertEqual(calls, [["taskkill", "/T", "/F", "/PID", "4242"]])
-        self.assertEqual(proc.waits, [2])
-
-    def test_terminate_process_tree_windows_missing_taskkill_falls_back(self):
-        proc = FakeProc()
-        with _windows_only(), mock.patch(
-                HOST + ".subprocess.run",
-                side_effect=FileNotFoundError("taskkill")):
-            host.terminate_process_tree(proc, 2)
-        self.assertTrue(proc.terminated)
-        self.assertFalse(proc.killed)
-
-    def test_terminate_process_tree_windows_stubborn_process_is_killed(self):
-        proc = StubbornProc()
-        with _windows_only(), mock.patch(
-                HOST + ".subprocess.run",
-                return_value=SimpleNamespace(returncode=0)):
-            host.terminate_process_tree(proc, 2)
-        self.assertTrue(proc.killed)
-        self.assertEqual(len(proc.waits), 2)
-
-    @unittest.skipIf(os.name == "nt",
-                     "os.killpg 只在 POSIX 上存在，POSIX 分支在 Windows 上无法执行")
-    def test_terminate_process_tree_posix_signals_process_group(self):
-        proc = FakeProc()
-        signals = []
-
-        def fake_killpg(pgid, sig):
-            """记录发给进程组的信号。"""
-            signals.append((pgid, sig))
-
-        with _posix_only(), \
-                mock.patch(HOST + ".os.getpgid", return_value=99), \
-                mock.patch(HOST + ".os.killpg", side_effect=fake_killpg):
-            host.terminate_process_tree(proc, 2)
-        self.assertEqual([(99, signal.SIGTERM)], signals)
-        self.assertFalse(proc.terminated)
-        self.assertFalse(proc.killed)
 
 
 class TestMergeEnv(unittest.TestCase):

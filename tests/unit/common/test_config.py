@@ -120,12 +120,6 @@ class TestReader(unittest.TestCase):
             self._reader({"k": 0}).integer("k", 0, minimum=1)
         self.assertIn("config.k must be >= 1", str(caught.exception))
 
-    def test_integer_or_none_defaults_to_none(self):
-        self.assertIsNone(self._reader({}).integer_or_none("k"))
-        self.assertEqual(2, self._reader({"k": 2}).integer_or_none("k"))
-        with self.assertRaises(ConfigError):
-            self._reader({"k": -1}).integer_or_none("k", minimum=0)
-
     def test_string_map(self):
         self.assertEqual({"A": "b"},
                          self._reader({"k": {"A": "b"}}).string_map("k"))
@@ -134,15 +128,6 @@ class TestReader(unittest.TestCase):
             self._reader({"k": {"A": 1}}).string_map("k")
         with self.assertRaises(ConfigError):
             self._reader({"k": ["A"]}).string_map("k")
-
-    def test_string_list_map(self):
-        self.assertEqual({"t": ["a"]},
-                         self._reader({"k": {"t": ["a"]}}).string_list_map("k"))
-        self.assertEqual({}, self._reader({}).string_list_map("k"))
-        with self.assertRaises(ConfigError):
-            self._reader({"k": {"t": "a"}}).string_list_map("k")
-        with self.assertRaises(ConfigError):
-            self._reader({"k": {"t": [1]}}).string_list_map("k")
 
     def test_table_returns_context_reader(self):
         reader = self._reader({"sub": {"k": 1}})

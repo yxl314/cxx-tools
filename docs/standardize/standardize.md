@@ -202,6 +202,6 @@ clang-tidy ≥ 16 对 Qt 5.6 的 `QFlags`/`Q_DECLARE_FLAGS` 宏展开报错，�
   公共库等对 ABI 敏感的头文件需要显式开启 `header_steps = true` 前评估；重排会
   改变成员顺序，可能影响 ABI，无法接受时保持默认关闭即可。
 - `align_comments` 的结果可能不满足单独的 `clang-format --dry-run`。
-- `--apply` 只使用暂存区，不要求源码路径仍存在。
+- `--apply` 使用已有暂存区，不要求源码路径仍存在；纯外部命令扩展且没有暂存区时仍会执行 apply 命令。
 - 开启 `header_steps` 时，头文件内部步骤处理混合行尾（同一文件 CRLF 与 LF
   并存）会把全文统一为 CRLF；纯 LF 或纯 CRLF 文件保持原行尾。

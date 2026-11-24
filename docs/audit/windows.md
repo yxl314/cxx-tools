@@ -6,7 +6,7 @@
 | --- | --- |
 | compat / clang-tidy / CPD | 支持 |
 | ASan / UBSan 构建 | 未实现，检查子命令记 SKIPPED |
-| Debug 构建（供 Valgrind 使用） | 支持；Windows 无原生 Valgrind |
+| Debug 构建 | 支持；Windows 无原生 Valgrind |
 
 CPD 需要 `pmd` 在 PATH；PMD 的 `.bat`/`.cmd` 启动器还要求 `java` 在 PATH。
 qmake 编译数据库需要 bear 或 compiledb，都不可用时回退内置 `make -n` 解析器。

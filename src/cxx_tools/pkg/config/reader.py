@@ -20,6 +20,7 @@
 import os
 
 from ...common.config import Reader, load_toml
+from ...common.paths import resolve
 from ...common.errors import ConfigError
 
 __all__ = ["Config"]
@@ -73,7 +74,7 @@ _SCHEMA = {
         "max_glibc": ("string", ""),
     },
     "qt": {
-        "enabled": ("switch", "auto"),
+        "enabled": ("auto_false", "auto"),
         "prefix": ("string", ""),
         # QML 源码目录：传给 windeployqt --qmldir，决定 QtQuick/Controls
         # 等 QML 模块是否随包部署。
@@ -124,6 +125,32 @@ def _read_switch(table, key, default):
         "{0}.{1} must be a boolean or \"auto\"".format(table.where, key))
 
 
+def _read_auto_false(table, key, default):
+    """读取 ``auto``/``false`` 二态开关（不带 true）。
+
+    ``[qt].enabled`` 的 ``auto`` 已表示“检测到 Qt 就部署”，``true`` 没有额外
+    语义；允许它只会让 true 与 auto 行为相同，因此这里直接拒绝。
+
+    Args:
+        table (Reader): 当前配置段。
+        key (str): 字段名。
+        default: 字段缺失时的默认值。
+
+    Returns:
+        bool | str: ``False`` 或 ``"auto"``。
+
+    Raises:
+        ConfigError: 取值不是 ``false`` 或 ``"auto"``。
+    """
+    if not table.has(key):
+        return default
+    value = table.data[key]
+    if value is False or value == "auto":
+        return value
+    raise ConfigError(
+        "{0}.{1} must be false or \"auto\"".format(table.where, key))
+
+
 def _read_field(table, key, kind, default):
     """按类型严格读取一个已知键。
 
@@ -145,6 +172,8 @@ def _read_field(table, key, kind, default):
         return table.string_list(key, default)
     if kind == "switch":
         return _read_switch(table, key, default)
+    if kind == "auto_false":
+        return _read_auto_false(table, key, default)
     return table.string(key, default)
 
 
@@ -254,7 +283,8 @@ class Config(object):
         if spec is None:
             return None
         actual = spec[0]
-        if actual != kind:
+        accepted = kind if isinstance(kind, tuple) else (kind,)
+        if actual not in accepted:
             raise ValueError(
                 "config {0}.{1} is {2}; use the matching accessor".format(
                     section, key, actual))
@@ -343,7 +373,7 @@ class Config(object):
         Raises:
             ValueError: 该键不是三态开关。
         """
-        if self._require(section, key, "switch") is None:
+        if self._require(section, key, ("switch", "auto_false")) is None:
             raise ValueError(
                 "config {0}.{1} is not a known switch".format(section, key))
         value = self._data[section][key]
@@ -367,6 +397,4 @@ class Config(object):
             value = default
         if not value:
             return ""
-        if os.path.isabs(value):
-            return value
-        return os.path.normpath(os.path.join(self.base_dir, value))
+        return resolve(self.base_dir, value)

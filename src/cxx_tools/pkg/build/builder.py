@@ -7,6 +7,7 @@ import re
 import shutil
 
 from ...common import host
+from ...common.buildtools import jobs_args
 from ...common.log import log, warn
 from ...common.process import split_args
 from ..support.run import run
@@ -23,8 +24,8 @@ from ..layout import (configured_install_prefix, detect_system, find_cmake,
 CMAKE_S_B_VERSION = (3, 13)
 
 # CMake 从 3.12 起支持 --parallel：Makefile/Ninja 生成器转成 -jN，MSBuild
-# 转成 /m:N，对所有生成器通用。更老的 CMake 没有该参数，只能把 -jN 透传给
-# 原生构建工具（那个写法在 MSBuild/NMake 上会直接失败）。
+# 转成 /m:N，对所有生成器通用。更老的 CMake 没有该参数；此时不再替原生
+# 生成器猜 -j，避免把 -j 透传给 MSBuild/NMake 导致构建失败。
 CMAKE_PARALLEL_VERSION = (3, 12)
 
 # CMake 从 3.15 起支持 `cmake --install <dir> --prefix <p>`：安装前缀在安装
@@ -219,10 +220,15 @@ class Builder(object):
             return None
         return (int(match.group(1)), int(match.group(2)))
 
-    def _make_args(self):
+    def _make_args(self, make):
         """按本次 jobs 覆盖配置中的 -jN，保留其他 make 参数。
 
         只用于 qmake 的 make 调用；CMake 构建的并行度由 --parallel 负责。
+        nmake/MSBuild 不接受 ``-jN``，因此由 ``jobs_args`` 按工具白名单决定
+        是否追加。
+
+        Args:
+            make (str): 实际使用的 make 命令或路径。
 
         Returns:
             list[str]: 传给 make 的参数列表，``-jN`` 已替换为本次 jobs。
@@ -230,8 +236,7 @@ class Builder(object):
         args = split_args(self.config.get("build", "make_args", "-j4"))
         args = [item for item in args
                 if not (item.startswith("-j") and item[2:].isdigit())]
-        args.append("-j%d" % self.jobs)
-        return args
+        return jobs_args(args, self.jobs, make)
 
     def _cmake_make_args(self):
         """返回需要透传给 CMake 原生构建工具的额外参数。
@@ -292,7 +297,11 @@ class Builder(object):
             command.extend(["--config", CMAKE_BUILD_CONFIG])
         legacy = version is not None and version < CMAKE_PARALLEL_VERSION
         if legacy:
-            command.extend(["--"] + self._make_args())
+            # 老 CMake 不支持 --parallel；不再替原生生成器猜 -j，避免把
+            # -j 透传给 nmake/MSBuild。需要并行时由用户 make_args 显式提供。
+            extra = self._cmake_make_args()
+            if extra:
+                command.extend(["--"] + extra)
         else:
             command.extend(["--parallel", str(self.jobs)])
             extra = self._cmake_make_args()
@@ -398,7 +407,7 @@ class Builder(object):
                 return
             if version is not None and version < CMAKE_INSTALL_PREFIX_VERSION:
                 warn("cmake %s cannot override the install prefix; skipping "
-                     "install ([build] install = true keeps the legacy path)"
+                     "install ([build] install = true requires installation)"
                      % ".".join(str(part) for part in version))
                 self._fallback_binary(build_dir)
                 return
@@ -561,7 +570,7 @@ class Builder(object):
         else:
             warn("cannot detect an install target for this generator; "
                  "skipping install and copying the build output "
-                 "(set [build] install = true to force the legacy path)")
+                 "(set [build] install = true to require installation)")
         self._fallback_binary(build_dir)
 
 
@@ -593,7 +602,7 @@ class Builder(object):
                 command[1:1] = ["-spec", spec]
         run(command)
         make = self._require_tool(find_make(self.config), "make")
-        make_args = self._make_args()
+        make_args = self._make_args(make)
         run([make, "-C", build_dir] + make_args)
         mode = install_mode(self.config)
         if mode == "false":

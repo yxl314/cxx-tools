@@ -36,7 +36,7 @@ build_dir = "build/asan"
 enabled = true
 build_dir = "build/ubsan"
 
-[valgrind]
+[debug]
 enabled = false
 build_dir = "build/debug"
 """

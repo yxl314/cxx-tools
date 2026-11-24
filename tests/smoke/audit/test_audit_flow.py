@@ -27,7 +27,7 @@ target = "demo"
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 [ubsan]
 enabled = false

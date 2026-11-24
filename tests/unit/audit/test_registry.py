@@ -27,7 +27,7 @@ enabled = true
 enabled = true
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 """
 

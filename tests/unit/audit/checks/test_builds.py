@@ -26,7 +26,7 @@ enabled = false
 enabled = true
 [ubsan]
 enabled = true
-[valgrind]
+[debug]
 enabled = true
 """
 
@@ -75,9 +75,9 @@ class TestBuilds(unittest.TestCase):
         self.assertTrue(result.skipped)
         self.assertFalse(result.ok)
 
-    def test_windows_valgrind_debug_build_is_not_skipped(self):
+    def test_windows_debug_build_is_not_skipped(self):
         with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
-            self.assertIsNone(unsupported_reason(None, "valgrind"))
+            self.assertIsNone(unsupported_reason(None, "debug"))
 
     def test_build_variant_uses_project_target(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -88,7 +88,7 @@ class TestBuilds(unittest.TestCase):
             with mock.patch(
                     "cxx_tools.audit.checks.builds.Builder.build_debug",
                     return_value=artifact) as build:
-                self.assertEqual(build_variant(cfg, "valgrind"), artifact)
+                self.assertEqual(build_variant(cfg, "debug"), artifact)
             build.assert_called_once_with("demo")
 
 

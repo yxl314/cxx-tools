@@ -6,8 +6,8 @@ ASan、UBSan、Debug 三种构建产物。
 ## 环境要求
 
 - Python 3.8+，运行时只依赖标准库（内置 TOML 解析器）。
-- 检查与构建都需要项目自身的 CMake/qmake、编译器；不要求安装 ASan/UBSan/
-  Valgrind 运行期工具。
+- 检查与构建都需要项目自身的 CMake/qmake、编译器；ASan/UBSan 由编译器
+  提供，不要求安装 Valgrind 等运行期工具。
 
 ## 安装
 
@@ -50,7 +50,7 @@ cxx-audit -c audit.toml build --kind asan   # 只构建 ASan 版本
 | tidy | clang-tidy，检查组由 `[tidy.groups]` 生成，不读项目 `.clang-tidy` | clang-tidy 为必需工具，缺失退出 2 |
 | cpd | PMD CPD 重复代码 | pmd 缺失记 SKIPPED |
 | asan / ubsan | 只构建 sanitizer 版本（Windows 不构建） | 构建环境必需 |
-| valgrind | 只构建 Debug 版本，供用户自行用 Valgrind 运行 | 构建环境必需 |
+| debug | 只构建 Debug 版本，供用户自行用 Valgrind 等工具运行 | 构建环境必需 |
 
 各项默认开启；不需要时在对应配置段写 `enabled = false`。
 
@@ -71,7 +71,7 @@ cxx-audit -c audit.toml build --kind asan   # 只构建 ASan 版本
 | clang-tidy | clang-tidy（可用候选列表按序探测） |
 | cpd | pmd（需要 Java） |
 | asan / ubsan | clang++ / g++（Linux） |
-| valgrind | 不要求：audit 只构建 Debug 版本 |
+| debug | 不要求：audit 只构建 Debug 版本 |
 
 ## 文档
 

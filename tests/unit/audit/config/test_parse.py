@@ -15,7 +15,7 @@ BASE = '[project]\nname = "demo"\nroot = "."\nbuild_system = "cmake"\n'
 def _disable_checks():
     """返回把可选检查都关掉的配置片段。"""
     return ("[tidy]\nenabled = false\n[cpd]\nenabled = false\n"
-            "[asan]\nenabled = false\n[valgrind]\nenabled = false\n")
+            "[asan]\nenabled = false\n[debug]\nenabled = false\n")
 
 class TestParse(unittest.TestCase):
     """TOML 配置解析与格式/范围校验。"""
@@ -46,7 +46,7 @@ class TestParse(unittest.TestCase):
     def test_load_config_jobs_zero_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ConfigError):
-                load_config_text(Path(tmp), BASE + "[tidy]\njobs = 0\n")
+                load_config_text(Path(tmp), BASE + "[project]\njobs = 0\n")
 
     def test_load_config_min_tokens_zero_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,6 +94,14 @@ class TestParse(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 load_config_text(
                     Path(tmp), BASE + "[tidy.groups]\ncommon_bugs = false\n")
+
+    def test_load_config_tidy_rejects_no_groups_even_when_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ConfigError):
+                load_config_text(
+                    Path(tmp),
+                    BASE + "[tidy]\nenabled = false\n"
+                    "[tidy.groups]\ncommon_bugs = false\n")
 
     def test_load_config_tidy_rejects_check_override_extra_args(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -279,7 +287,7 @@ class TestParse(unittest.TestCase):
         for body in ("[asan]\ntargets = ['a']\n",
                      "[asan]\nchecks = ['detect_leaks']\n",
                      "[ubsan]\noptions = { log_path = 'x' }\n",
-                     "[valgrind]\ntool = 'memcheck'\n"):
+                     "[debug]\ntool = 'memcheck'\n"):
             with tempfile.TemporaryDirectory() as tmp:
                 with self.assertRaises(ConfigError):
                     load_config_text(Path(tmp), BASE + body)

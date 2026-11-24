@@ -259,6 +259,13 @@ class TestReader(unittest.TestCase):
         self.assertEqual("false", config.get_choice("build", "install"))
         self.assertEqual("auto", config.get_choice("qt", "enabled"))
 
+    def test_qt_enabled_rejects_true_and_other_strings(self):
+        """[qt].enabled 只接受 false/auto；true 与 auto 同义，不接受。"""
+        for value in ("true", "no", '"off"'):
+            text = '[qt]\nenabled= %s\n' % value
+            with self.assertRaises(ConfigError, msg=text):
+                self._config('[project]\nname= "demo"\n\n' + text)
+
     def test_choice_keys_reject_other_strings(self):
         """三态开关不再接受 "off"/"no" 这类自由字符串。"""
         for text in ('[build]\ninstall= "off"\n',

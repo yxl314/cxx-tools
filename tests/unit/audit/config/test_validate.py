@@ -14,7 +14,7 @@ from tests.support.audit.project import load_config_text, prepare_project
 
 BASE = ('[project]\nname = "demo"\nroot = "."\nbuild_system = "cmake"\n'
         "[tidy]\nenabled = false\n[cpd]\nenabled = false\n"
-        "[asan]\nenabled = false\n[valgrind]\nenabled = false\n")
+        "[asan]\nenabled = false\n[debug]\nenabled = false\n")
 
 
 class TestValidate(unittest.TestCase):

@@ -56,7 +56,7 @@ def require_build_env(cfg: Config, section: str) -> None:
     """
     require_target(cfg, section)
     spec = {"asan": cfg.asan, "ubsan": cfg.ubsan,
-            "valgrind": cfg.valgrind}[section]
+            "debug": cfg.debug}[section]
     require_tool(spec.compiler, section + ".compiler")
     require_build_tools(cfg, need_make=True)
 

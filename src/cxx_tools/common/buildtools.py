@@ -1,0 +1,36 @@
+# -*- coding: utf-8 -*-
+"""构建工具参数：不同 make 对并行参数的支持并不一致。"""
+
+import os
+
+from . import host
+
+
+# 接受 -jN 的构建工具。nmake 与 MSBuild 不认这个参数：Windows 上把 -j4
+# 追加上去会让构建直接失败（cmake --build . -- -j4 在 VS 生成器下同样把
+# -j4 透传给 MSBuild）。
+JOBS_FLAG_TOOLS = frozenset(("make", "gmake", "mingw32-make", "jom"))
+
+
+def jobs_args(args, jobs, tool):
+    """按并行度追加 make 风格的 -jN 参数。
+
+    Args:
+        args (list): 构建工具已有的参数列表。
+        jobs (int): 并行度；0 或负数表示不限。
+        tool (str): 构建工具名或路径。
+
+    Returns:
+        list: 追加了并行参数的新列表；工具不接受该参数时原样返回。
+    """
+    result = list(args)
+    if not jobs or jobs <= 0:
+        return result
+    name = os.path.basename(tool or "").lower()
+    suffix = host.exe_suffix()
+    if suffix and name.endswith(suffix):
+        name = name[:-len(suffix)]
+    if name and name not in JOBS_FLAG_TOOLS:
+        return result
+    result.append("-j{0}".format(jobs))
+    return result

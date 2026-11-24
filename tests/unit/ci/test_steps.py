@@ -7,6 +7,8 @@ import sys
 import unittest
 
 
+from cxx_tools.common import buildtools
+from cxx_tools.common.buildtools import jobs_args
 from cxx_tools.ci import steps
 from cxx_tools.ci.errors import StageError
 
@@ -15,9 +17,9 @@ class TestSteps(unittest.TestCase):
     """命令构造与产物展开的公开行为。"""
 
     def test_jobs_args_appends_for_make_and_skips_nmake(self):
-        self.assertEqual(steps.jobs_args(["--"], 2, "make"), ["--", "-j2"])
-        self.assertEqual(steps.jobs_args([], 0, "make"), [])
-        self.assertEqual(steps.jobs_args(["--"], 4, "nmake"), ["--"])
+        self.assertEqual(jobs_args(["--"], 2, "make"), ["--", "-j2"])
+        self.assertEqual(jobs_args([], 0, "make"), [])
+        self.assertEqual(jobs_args(["--"], 4, "nmake"), ["--"])
 
     def test_command_executable_only_checks_bare_path_names(self):
         self.assertEqual(steps.command_executable(["sh", "-c", "true"]), "sh")
@@ -39,8 +41,8 @@ class TestSteps(unittest.TestCase):
 
     def test_jobs_args_strips_exe_suffix_on_windows(self):
         from tests.support.ci.fakes import FakeWindowsHost
-        with FakeWindowsHost(steps.host, True):
-            self.assertEqual(steps.jobs_args([], 4, "mingw32-make.exe"),
+        with FakeWindowsHost(buildtools.host, True):
+            self.assertEqual(jobs_args([], 4, "mingw32-make.exe"),
                              ["-j4"])
 
     def test_build_units_includes_test_project(self):

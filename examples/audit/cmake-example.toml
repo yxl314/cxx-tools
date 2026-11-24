@@ -27,7 +27,7 @@ enabled = true
 # 只构建 UBSan 版本，不运行程序。
 enabled = true
 
-[valgrind]
+[debug]
 # 只构建 Debug 版本，供用户自行运行。
 enabled = true
 

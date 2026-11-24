@@ -18,7 +18,7 @@ from tests.support.audit.project import load_config_text, prepare_project, write
 from tests.support.audit.project import temp_project
 
 DISABLED = ("[tidy]\nenabled = false\n[cpd]\nenabled = false\n"
-            "[asan]\nenabled = false\n[valgrind]\nenabled = false\n")
+            "[asan]\nenabled = false\n[debug]\nenabled = false\n")
 
 TIDY = """
 [project]
@@ -38,7 +38,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 """
 
@@ -54,7 +54,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 
 [cpd]
@@ -81,7 +81,7 @@ dirs = ["src"]
 report = "reports/cpd.txt"
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 [ubsan]
 enabled = false
@@ -103,7 +103,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 """
 
@@ -172,7 +172,7 @@ class TestChecksFlow(unittest.TestCase):
                 'fail_on_warnings = false\n'
                 '[tidy.groups]\nnull_pointer = true\n'
                 '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
-                '[asan]\nenabled = false\n[valgrind]\nenabled = false\n')
+                '[asan]\nenabled = false\n[debug]\nenabled = false\n')
             calls, bin_dir = write_tidy_tool(root)
             code = run_cli(["-c", str(path), "tidy"], bin_dir)
             invoked = calls.read_text(encoding="utf-8")

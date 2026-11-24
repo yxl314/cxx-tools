@@ -31,7 +31,7 @@ build_dir = "build/audit"
 build_dir = "build/asan"
 output = "artifacts/asan-demo"
 
-[valgrind]
+[debug]
 build_dir = "build/debug"
 
 [tidy]
@@ -63,7 +63,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 
 [ubsan]
@@ -91,7 +91,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 """
 
@@ -104,7 +104,7 @@ project_file = "demo.pro"
 build_dir = "build/audit"
 target = "demo_app"
 
-[valgrind]
+[debug]
 build_dir = "build/debug"
 
 [tidy]

@@ -29,7 +29,8 @@ class ProjectConfig:
         configure_args (list[str]): 自动生成 compile_commands.json 时追加到
             cmake/qmake configure 命令的参数；例如 qmake 上用
             ``["-after", "CONFIG-=precompile_header"]`` 关闭 PCH。只影响编译
-            数据库生成，不影响 ASan/UBSan/Valgrind 的构建配置。
+            数据库生成，不影响 ASan/UBSan/Debug 的构建配置。
+        jobs (int): 构建与 clang-tidy 共用的并行度；必须大于 0。
     """
 
     name: str = "project"
@@ -42,6 +43,7 @@ class ProjectConfig:
     target: str = ""
     qmake: str = "qmake"
     configure_args: list[str] = field(default_factory=list)
+    jobs: int = 4
 
 
 @dataclass(frozen=True)
@@ -73,7 +75,6 @@ class TidyConfig:
             字符串数组；字符串等价于单元素列表。
         compile_commands (Path | None): 显式 compile_commands 路径。
         extra_args (list[str]): 额外 clang-tidy 参数。
-        jobs (int): 并行任务数；必须大于 0。
         report (Path): clang-tidy 报告路径。
         fail_on_warnings (bool): warning 诊断是否导致检查失败。
         db_stale_policy (str): 既有编译数据库过期时的策略：
@@ -88,7 +89,6 @@ class TidyConfig:
     clang_tidy: list[str] = field(default_factory=lambda: ["clang-tidy"])
     compile_commands: Path | None = None
     extra_args: list[str] = field(default_factory=list)
-    jobs: int = 4
     report: Path = Path("reports/clang-tidy.txt")
     fail_on_warnings: bool = True
     db_stale_policy: str = "warn"
@@ -147,8 +147,8 @@ class UbsanConfig:
 
 
 @dataclass(frozen=True)
-class ValgrindConfig:
-    """Valgrind 使用的 Debug 构建配置。
+class DebugConfig:
+    """Debug 构建配置。
 
     Attributes:
         enabled (bool): 是否构建 Debug 版本。
@@ -225,7 +225,7 @@ class Config:
         tidy (TidyConfig): clang-tidy 配置。
         asan (AsanConfig): ASan 配置。
         ubsan (UbsanConfig): UBSan 配置。
-        valgrind (ValgrindConfig): Valgrind 配置。
+        debug (DebugConfig): Debug 构建配置。
         cpd (CpdConfig): CPD 配置。
         tools (ToolsConfig): 外部工具覆盖配置。
         reports (ReportConfig): 报告目录配置。
@@ -237,7 +237,7 @@ class Config:
     tidy: TidyConfig
     asan: AsanConfig
     ubsan: UbsanConfig
-    valgrind: ValgrindConfig
+    debug: DebugConfig
     cpd: CpdConfig
     tools: ToolsConfig
     reports: ReportConfig

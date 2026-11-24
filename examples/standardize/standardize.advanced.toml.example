@@ -13,6 +13,7 @@ clang_format = "clang-format"
 # 字符串=单个命令；数组=按序探测 PATH，第一个存在的生效。
 clang_tidy = "clang-tidy"
 # clang_tidy = ["clang-tidy-17", "clang-tidy"]
+tidy_extra_args = []
 # 配置集中放在工具目录时显式指定（相对项目根解析，配置了就必须存在）。
 # clang_format_config = "config/clang-format.yaml"
 # clang_tidy_config = "config/clang-tidy.yaml"

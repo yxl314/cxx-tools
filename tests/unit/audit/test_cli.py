@@ -18,7 +18,7 @@ from tests.support.audit.project import load_config_text, prepare_project, write
 from tests.support.audit.project import temp_project
 
 DISABLED = ("[tidy]\nenabled = false\n[cpd]\nenabled = false\n"
-            "[asan]\nenabled = false\n[valgrind]\nenabled = false\n"
+            "[asan]\nenabled = false\n[debug]\nenabled = false\n"
             "[ubsan]\nenabled = false\n[compat]\nenabled = false\n")
 
 COMPAT_ONLY = ("""
@@ -33,7 +33,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 [ubsan]
 enabled = false
@@ -57,7 +57,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = true
-[valgrind]
+[debug]
 enabled = true
 """
 
@@ -73,7 +73,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 [ubsan]
 enabled = false

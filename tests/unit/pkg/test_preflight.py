@@ -126,6 +126,13 @@ class TestPreflight(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 preflight.validate_paths(config, no_build=True)
 
+    def test_validate_paths_qt_disabled_skips_qt_paths(self):
+        """[qt].enabled=false 时不再校验 Qt 路径。"""
+        config = self._prebuilt(
+            '\n[qt]\nenabled= false\nprefix= "missing-prefix"\n'
+            'plugins= "missing-plugins"\n')
+        preflight.validate_paths(config, no_build=True)
+
     def test_validate_paths_qt_prefix_missing_raises(self):
         """配置的 Qt 前缀不存在是配置错误。"""
         config = self._prebuilt('\n[qt]\nprefix= "/definitely/missing-qt"\n')

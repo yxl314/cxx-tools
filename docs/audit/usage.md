@@ -6,7 +6,7 @@
 ## 命令行
 
 ```text
-cxx-audit [-c CONFIG] {compat,tidy,cpd,asan,ubsan,valgrind,all}
+cxx-audit [-c CONFIG] {compat,tidy,cpd,asan,ubsan,debug,all}
 cxx-audit [-c CONFIG] --check-config
 cxx-audit [-c CONFIG] --dry-run <command>
 cxx-audit [-c CONFIG] build --kind {asan,ubsan,debug}
@@ -18,13 +18,13 @@ cxx-audit --version
 | `-c, --config FILE` | 配置文件，默认 `audit.toml` |
 | `--check-config` | 只校验配置、路径与工具，不构建 |
 | `--dry-run` | 校验并打印计划，不构建 |
-| `--jobs N` | clang-tidy 与构建并行度；`0` 表示使用配置值 |
+| `--jobs N` | clang-tidy 与构建并行度；`0` 表示使用默认值 4 |
 | `--clang-tidy NAME` | 覆盖 `[tidy].clang_tidy` |
 | `--version` | 打印版本 |
 
-`asan`、`ubsan`、`valgrind` 是**只构建**的子命令：构建对应产物后立即结束，
+`asan`、`ubsan`、`debug` 是**只构建**的子命令：构建对应产物后立即结束，
 不启动程序、不运行测试、不生成运行期报告。`build --kind` 与它们等价
-（`--kind debug` 对应 `valgrind` 的 Debug 构建）。
+（`build --kind debug` 对应 `debug` 构建）。
 
 `all` 依次执行启用的检查项并构建启用的构建变体；构建成功显示 `BUILT`，
 不冒充检查通过。显式子命令（如 `compat`、`asan`）不受 `enabled = false`
@@ -43,7 +43,7 @@ cxx-audit --version
 
 | 相对配置文件目录 | 相对项目根 |
 | --- | --- |
-| `project.root`、`project.build_dir`、`[asan/ubsan/valgrind].build_dir`、`output`、`tidy.compile_commands`、检查报告路径、`[reports].dir` | `project.sources`、`project.excludes`、`project.project_file`、`cpd.dirs`、`cpd.excludes` |
+| `project.root`、`project.build_dir`、`[asan/ubsan/debug].build_dir`、`output`、`tidy.compile_commands`、检查报告路径、`[reports].dir` | `project.sources`、`project.excludes`、`project.project_file`、`cpd.dirs`、`cpd.excludes` |
 
 构建目录必须位于项目根内且不能等于项目根。
 
@@ -57,7 +57,7 @@ cxx-audit --version
 | `[compat]` | 兼容性规则与报告 |
 | `[asan]` | ASan 构建参数 |
 | `[ubsan]` | UBSan 构建参数 |
-| `[valgrind]` | Valgrind 使用的 Debug 构建参数 |
+| `[debug]` | Debug 构建参数 |
 | `[tools]` | 外部工具覆盖 |
 | `[reports]` | 检查报告目录（不含构建产物） |
 
@@ -75,6 +75,7 @@ build_dir = "build/audit"
 target = "demo"
 qmake = "qmake"
 configure_args = []           # 自动生成编译数据库时追加给 cmake/qmake
+jobs = 4                      # 构建与 clang-tidy 共用
 ```
 
 `build_system` 缺省：`CMakeLists.txt` → cmake，`*.pro` → qmake，两者同时存在取
@@ -92,7 +93,6 @@ enabled = true
 clang_tidy = "clang-tidy"                           # 命令名/路径，或候选数组
 compile_commands = "path/to/compile_commands.json"  # 可选，显式数据库
 extra_args = []
-jobs = 4
 report = "reports/clang-tidy.txt"
 fail_on_warnings = true
 db_stale_policy = "warn"                            # warn | regenerate | ignore
@@ -175,14 +175,14 @@ ldflags = []
 checks = ["undefined"]            # undefined / integer / implicit-conversion
                                   # unsigned-integer-overflow / local-bounds
 
-[valgrind]
+[debug]
 enabled = true
-build_dir = "build/debug"         # Valgrind 使用的 Debug 构建
+build_dir = "build/debug"         # Debug 构建
 compiler = "clang++"
 cxxflags = ["-g"]
 ```
 
-- `[asan]`、`[ubsan]`、`[valgrind]` 支持 `enabled`、`build_dir`、`output`、
+- `[asan]`、`[ubsan]`、`[debug]` 支持 `enabled`、`build_dir`、`output`、
   `compiler`、`cxxflags`；ASan/UBSan 另支持 `ldflags`，UBSan 还支持 `checks`。
 - 构建目标固定为 `project.target`；不配置 `target` 时配置错误。
 - `output` 只用于复制产物到指定路径，不改变运行方式。

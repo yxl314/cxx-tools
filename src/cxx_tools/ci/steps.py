@@ -11,38 +11,6 @@ from .command import display_path
 from .errors import StageError
 
 
-# 接受 -jN 的构建工具。nmake 与 MSBuild 不认这个参数：Windows 上把 -j4 追加上去
-# 会让构建直接失败（cmake --build . -- -j4 在 VS 生成器下同样把 -j4 透传给
-# MSBuild）。缺省的并行度不该成为"换一个平台就跑不起来"的原因。
-_JOBS_FLAG_TOOLS = frozenset(("make", "gmake", "mingw32-make", "jom"))
-
-
-def jobs_args(args, jobs, tool):
-    """按并行度追加并行参数。
-
-    Args:
-        args (list): 构建工具已有的参数列表。
-        jobs (int): 并行度；0 或负数表示不限。
-        tool (str): 构建工具名（取可执行文件的基本名）。
-
-    Returns:
-        list: 追加了并行参数的新列表；工具不接受该参数时原样返回。
-    """
-    result = list(args)
-    if not jobs or jobs <= 0:
-        return result
-    name = os.path.basename(tool or "").lower()
-    # Windows 上 tools.make 常被写成完整路径（.../mingw32-make.exe），
-    # 去掉后缀才能和工具名的白名单对上；POSIX 后缀为空，行为不变。
-    suffix = host.exe_suffix()
-    if suffix and name.endswith(suffix):
-        name = name[:-len(suffix)]
-    if name and name not in _JOBS_FLAG_TOOLS:
-        return result
-    result.append("-j{0}".format(jobs))
-    return result
-
-
 def command_executable(command):
     """返回命令中需要从 PATH 查找的可执行文件。
 

@@ -503,7 +503,7 @@ def run_tidy(cfg: Config) -> CheckResult:
         return path, run_command(cmd, cwd=cfg.project.root)
 
     outputs: list[tuple[Path, CommandResult]] = []
-    with ThreadPoolExecutor(max_workers=cfg.tidy.jobs) as pool:
+    with ThreadPoolExecutor(max_workers=cfg.project.jobs) as pool:
         futures = [pool.submit(_one, p) for p in files]
         for fut in as_completed(futures):
             outputs.append(fut.result())

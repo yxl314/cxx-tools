@@ -24,7 +24,7 @@ from ...common.paths import resolve as resolve_path
 from ..rules import COMPAT_RULES, DB_STALE_POLICIES, TIDY_GROUPS, UBSAN_CHECKS
 from .model import (AsanConfig, CompatConfig, Config, CpdConfig,
                     ProjectConfig, ReportConfig, TidyConfig, ToolsConfig,
-                    UbsanConfig, ValgrindConfig)
+                    UbsanConfig, DebugConfig)
 
 
 def _keys(model: type) -> frozenset[str]:
@@ -51,7 +51,7 @@ _ASAN_KEYS = _keys(AsanConfig)
 
 _UBSAN_KEYS = _keys(UbsanConfig)
 
-_VALGRIND_KEYS = _keys(ValgrindConfig)
+_DEBUG_KEYS = _keys(DebugConfig)
 
 _CPD_KEYS = _keys(CpdConfig)
 
@@ -195,6 +195,7 @@ def _project_config(root: Reader, base: Path) -> ProjectConfig:
         target=table.string("target", defaults.target),
         qmake=table.string("qmake", defaults.qmake, empty=False),
         configure_args=configure_args,
+        jobs=table.integer("jobs", defaults.jobs, minimum=1),
     )
 
 
@@ -215,16 +216,16 @@ def _compat_config(root: Reader, base: Path,
     defaults = CompatConfig()
     enabled = table.boolean("enabled", defaults.enabled)
     rules = table.string_list("rules", defaults.rules)
-    # 只校验启用中的检查：禁用的检查不该拦住其他检查（与路径校验同一策略）。
-    # 被强制运行时（cxx-audit compat），空规则/未知规则由 run_compat 判失败。
-    if enabled:
-        if not rules:
-            raise ConfigError("compat.rules must not be empty")
-        unknown = sorted(set(rules) - set(COMPAT_RULES))
-        if unknown:
-            raise ConfigError(
-                "unknown compat rule(s): {0}; choose from {1}".format(
-                    ", ".join(unknown), ", ".join(sorted(COMPAT_RULES))))
+    # 规则集合是配置本身的一部分：无论检查当前是否启用都必须合法。显式子
+    # 命令会覆盖 enabled，若禁用时允许空/未知规则，同一份配置会在显式运行
+    # 时变成“检查失败”（退出 1），而不是配置错误（退出 2）。
+    if not rules:
+        raise ConfigError("compat.rules must not be empty")
+    unknown = sorted(set(rules) - set(COMPAT_RULES))
+    if unknown:
+        raise ConfigError(
+            "unknown compat rule(s): {0}; choose from {1}".format(
+                ", ".join(unknown), ", ".join(sorted(COMPAT_RULES))))
     return CompatConfig(
         enabled=enabled,
         rules=rules,
@@ -274,7 +275,7 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
         TidyConfig: clang-tidy 配置。
 
     Raises:
-        ConfigError: ``jobs`` 小于 1 或字段类型非法。
+        ConfigError: 字段类型或取值范围非法。
     """
     table = root.table("tidy")
     table.check_keys(_TIDY_KEYS)
@@ -282,7 +283,7 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
     compile_commands = table.string("compile_commands", "")
     enabled = table.boolean("enabled", defaults.enabled)
     groups = _tidy_groups(table, defaults)
-    if enabled and not any(groups.values()):
+    if not any(groups.values()):
         raise ConfigError("tidy.groups must enable at least one group")
     extra_args = table.string_list("extra_args", defaults.extra_args)
     for item in extra_args:
@@ -307,7 +308,6 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
         compile_commands=(
             _path(base, compile_commands) if compile_commands else None),
         extra_args=extra_args,
-        jobs=table.integer("jobs", defaults.jobs, minimum=1),
         report=_report_path(base, table, report_dir, defaults.report.name),
         fail_on_warnings=table.boolean(
             "fail_on_warnings", defaults.fail_on_warnings),
@@ -377,21 +377,21 @@ def _ubsan_config(root: Reader, base: Path) -> UbsanConfig:
     )
 
 
-def _valgrind_config(root: Reader, base: Path) -> ValgrindConfig:
-    """解析 ``[valgrind]`` 段。
+def _debug_config(root: Reader, base: Path) -> DebugConfig:
+    """解析 ``[debug]`` 段。
 
     Args:
         root (Reader): 根配置表。
         base (Path): 配置文件所在目录。
 
     Returns:
-        ValgrindConfig: Debug 构建配置。
+        DebugConfig: Debug 构建配置。
     """
-    table = root.table("valgrind")
-    table.check_keys(_VALGRIND_KEYS)
-    defaults = ValgrindConfig()
+    table = root.table("debug")
+    table.check_keys(_DEBUG_KEYS)
+    defaults = DebugConfig()
     output = table.string("output", "")
-    return ValgrindConfig(
+    return DebugConfig(
         enabled=table.boolean("enabled", defaults.enabled),
         build_dir=_path(base, table.string(
             "build_dir", str(defaults.build_dir), empty=False)),
@@ -493,7 +493,7 @@ def load_config(path: str | Path) -> Config:
     project = _project_config(root, base)
     asan = _asan_config(root, base)
     ubsan = _ubsan_config(root, base)
-    valgrind = _valgrind_config(root, base)
+    debug = _debug_config(root, base)
     return Config(
         path=cfg_path,
         project=project,
@@ -501,7 +501,7 @@ def load_config(path: str | Path) -> Config:
         tidy=_tidy_config(root, base, reports.dir),
         asan=asan,
         ubsan=ubsan,
-        valgrind=valgrind,
+        debug=debug,
         cpd=_cpd_config(root, base, reports.dir),
         tools=_tools_config(root),
         reports=reports,

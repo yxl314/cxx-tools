@@ -30,7 +30,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 [ubsan]
 enabled = false
@@ -48,7 +48,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 [ubsan]
 enabled = false
@@ -69,7 +69,7 @@ build_system = "cmake"
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 [ubsan]
 enabled = false
@@ -99,7 +99,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = true
 """
 
@@ -114,7 +114,7 @@ class TestPreflightFlow(unittest.TestCase):
                 'build_system = "cmake"\n[tidy]\nenabled = true\n'
                 'compile_commands = "compile_commands.json"\n'
                 '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
-                '[asan]\nenabled = false\n[valgrind]\nenabled = false\n')
+                '[asan]\nenabled = false\n[debug]\nenabled = false\n')
             empty = root / "empty-bin"
             empty.mkdir()
             env, clear = fake_tool_env(empty)
@@ -137,7 +137,7 @@ class TestPreflightFlow(unittest.TestCase):
                 'build_system = "cmake"\n[tidy]\nenabled = true\n'
                 'compile_commands = "compile_commands.json"\n'
                 '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
-                '[asan]\nenabled = false\n[valgrind]\nenabled = false\n')
+                '[asan]\nenabled = false\n[debug]\nenabled = false\n')
             bin_dir = root / "bin"
             bin_dir.mkdir()
             write_fake_tool(bin_dir, "clang-tidy", "exit 0\n")
@@ -165,7 +165,7 @@ class TestPreflightFlow(unittest.TestCase):
                 'build_system = "cmake"\n[tidy]\nenabled = true\n'
                 'compile_commands = "compile_commands.json"\n'
                 '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
-                '[asan]\nenabled = false\n[valgrind]\nenabled = false\n')
+                '[asan]\nenabled = false\n[debug]\nenabled = false\n')
             bin_dir = root / "bin"
             bin_dir.mkdir()
             write_fake_tool(bin_dir, "clang-tidy", "exit 0\n")

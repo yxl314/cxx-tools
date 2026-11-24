@@ -31,7 +31,7 @@ enabled = false
 [asan]
 enabled = false
 
-[valgrind]
+[debug]
 build_dir = "build/debug"
 """
 
@@ -54,7 +54,7 @@ enabled = false
 enabled = false
 [cpd]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 """
 
@@ -79,7 +79,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 """
 

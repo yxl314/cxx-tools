@@ -144,8 +144,10 @@ class TestLayout(unittest.TestCase):
         """lib_dirs 的相对项按配置文件目录解析，绝对项原样保留。"""
         config = self._config(
             '[build]\nlib_dirs= ["libs", "/opt/system-libs"]\n')
-        self.assertEqual([os.path.join(self.tmp, "libs"), "/opt/system-libs"],
-                         layout.config_lib_dirs(config, "build"))
+        self.assertEqual(
+            [os.path.join(self.tmp, "libs"),
+             os.path.abspath("/opt/system-libs")],
+            layout.config_lib_dirs(config, "build"))
 
     def test_find_windeployqt_uses_qt_prefix_bin_for_windows_exe(self):
         """prefix/bin 里的 windeployqt.exe 候选被优先识别。"""

@@ -307,8 +307,19 @@ class TestBuilder(unittest.TestCase):
                  if "--build" in command and "install" not in command][0]
         self.assertEqual("5", build[build.index("--parallel") + 1])
 
-    def test_build_cmake_legacy_passes_jobs_to_native_tool(self):
-        """旧版 CMake（<3.12）把 -jN 透传给原生构建工具。"""
+    def test_qmake_jobs_skip_nmake(self):
+        """make_args 里的 -j 只对接受它的 make 系工具追加。"""
+        config = self._config(
+            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\n'
+            'make_args= "-j9 VERBOSE=1"\nsource= "project"\n'
+            'project_file= "app.pro"\ntarget= "demo"\n\n'
+            '[package]\nformats= ["tar.gz"]\n')
+        builder = self._builder(config, jobs=2)
+        self.assertEqual(["VERBOSE=1"], builder._make_args("nmake"))
+        self.assertEqual(["VERBOSE=1", "-j2"], builder._make_args("make"))
+
+    def test_build_cmake_legacy_does_not_guess_native_jobs(self):
+        """旧版 CMake（<3.12）不替原生生成器猜 -j，避免 nmake/MSBuild 失败。"""
         self.chain.runner.cmake_version = "3.10.0"
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call) and "install" in call.command),
@@ -320,7 +331,7 @@ class TestBuilder(unittest.TestCase):
         self._builder(config, jobs=2).build()
         build = [command for command in self.chain.runner.commands()
                  if "--build" in command and "install" not in command][0]
-        self.assertEqual(["--", "-j2"], build[-2:])
+        self.assertNotIn("-j2", build)
 
     def test_build_cmake_multi_config_uses_release_config(self):
         """多配置生成器的构建与安装都带 --config Release。"""

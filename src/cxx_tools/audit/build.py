@@ -19,6 +19,7 @@ from ..common.compile_db import (DatabaseGenerator, GenerationOutcome,
                                  generate_native_database,
                                  qmake_configure_command,
                                  run_database_generators, validate_database)
+from ..common.buildtools import jobs_args
 from ..common.errors import ConfigError
 from ..common.pathmatch import ExcludeMatcher
 from ..common.paths import (EXECUTABLE_BITS, ensure_dir, find_executable,
@@ -103,7 +104,7 @@ def _skipped_dirs(cfg: Config) -> tuple[Path, ...]:
     root = cfg.project.root
     dirs = [_absolute(root, path) for path in (
         cfg.project.build_dir, cfg.asan.build_dir, cfg.ubsan.build_dir,
-        cfg.valgrind.build_dir)]
+        cfg.debug.build_dir)]
     return tuple(dirs)
 
 
@@ -175,8 +176,8 @@ class Builder:
         # 编译数据库的校验/回退/新鲜度提示：不是构建错误，但需要写进 tidy
         # 报告让用户看见（例如"已回退到内置 make -n 解析器"）。
         self.compile_db_notes: list[str] = []
-        # 并行度只有 [tidy].jobs 一个配置入口（命令行 --jobs 也覆盖它），
-        # 构建与 clang-tidy 共用 jobs；不再单独引入运行期 jobs。
+        # 并行度只有 [project].jobs 一个配置入口（命令行 --jobs 也覆盖它），
+        # 构建与 clang-tidy 共用 jobs。
 
     def _require_build_dir(self, build_dir: Path, label: str) -> None:
         """建目录之前校验构建目录不会写到项目根或项目根之外。
@@ -219,7 +220,7 @@ class Builder:
 
     def _cmake_build(self, build_dir: Path, target: str = "") -> CommandResult:
         """执行 CMake 构建。"""
-        cmd = ["cmake", "--build", str(build_dir), "-j", str(self.cfg.tidy.jobs)]
+        cmd = ["cmake", "--build", str(build_dir), "-j", str(self.cfg.project.jobs)]
         target = target or self.cfg.project.target
         if target:
             cmd.extend(["--target", target])
@@ -267,8 +268,9 @@ class Builder:
 
     def _qmake_build(self, build_dir: Path) -> CommandResult:
         """执行 qmake 项目的 make。"""
+        make = make_executable(self.cfg)
         return run_command(
-            [make_executable(self.cfg), f"-j{self.cfg.tidy.jobs}"],
+            [make] + jobs_args([], self.cfg.project.jobs, make),
             cwd=build_dir)
 
     def _generate_with_compiledb(self, build_dir: Path,
@@ -426,7 +428,7 @@ class Builder:
                 name="bear",
                 command=tuple(bear_command(
                     bear, make,
-                    make_arguments=["-B", "-j{0}".format(self.cfg.tidy.jobs)])),
+                    make_arguments=["-B", "-j{0}".format(self.cfg.project.jobs)])),
                 cwd=build_dir))
         if compiledb is not None:
             generators.append(DatabaseGenerator(
@@ -575,8 +577,8 @@ class Builder:
             ldflags = list(spec.ldflags) + sanitizer
             build_dir = spec.build_dir
         elif kind == "debug":
-            spec = self.cfg.valgrind
-            section = "valgrind"
+            spec = self.cfg.debug
+            section = "debug"
             flags, ldflags, build_dir = spec.cxxflags, [], spec.build_dir
         else:
             raise BuildError(f"未知的构建类型：{kind}")
@@ -649,7 +651,7 @@ class Builder:
         return self._run_build("ubsan", target)
 
     def build_debug(self, target: str = "") -> Path:
-        """构建 Valgrind 使用的 Debug 版本并返回路径。
+        """构建 Debug 版本并返回路径。
 
         Args:
             target (str): 可选的构建 target；为空时使用 project.target。

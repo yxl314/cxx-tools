@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 
-from cxx_tools.audit.report import (error_result, merge_sections, skipped_result,
+from cxx_tools.audit.report import (error_result, skipped_result,
                               write_summary, write_text_summary)
 from cxx_tools.audit.types import CheckResult, result_label
 
@@ -97,12 +97,6 @@ class TestReport(unittest.TestCase):
         self.assertTrue(result.skipped)
         self.assertFalse(result.ok)
         self.assertEqual(result.skip_reason, "missing pmd")
-
-    def test_merge_sections_combines_sections(self):
-        text = merge_sections("ASan", ["## a", "## b"])
-        self.assertTrue(text.startswith("# ASan"))
-        self.assertIn("## a", text)
-        self.assertIn("## b", text)
 
 
 if __name__ == "__main__":

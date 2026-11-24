@@ -32,7 +32,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 """
 
@@ -54,7 +54,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 """
 
@@ -70,7 +70,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 
 [cpd]
@@ -91,7 +91,7 @@ enabled = false
 enabled = false
 [cpd]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 
 [asan]
@@ -113,7 +113,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 
 [ubsan]
@@ -132,7 +132,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 
 [compat]
@@ -152,7 +152,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 [ubsan]
 enabled = false
@@ -197,8 +197,7 @@ class TestPreflight(unittest.TestCase):
             with mock.patch("cxx_tools.audit.preflight.require_tool"), \
                  mock.patch("cxx_tools.audit.checks.tidy.which",
                             return_value="/fake/clang-tidy"), \
-                 mock.patch("cxx_tools.audit.registry.require_tool"), \
-                 mock.patch("cxx_tools.audit.registry.which", return_value=None):
+                 mock.patch("cxx_tools.audit.registry.require_tool"):
                 check_config(cfg, "tidy")
 
     def test_check_config_tidy_all_candidates_missing_lists_them(self):
@@ -295,7 +294,7 @@ class TestPreflight(unittest.TestCase):
             'build_system = "cmake"\n\n'
             '[tidy]\nenabled = false\n[compat]\nenabled = false\n'
             '[cpd]\nenabled = false\n[asan]\nenabled = false\n'
-            '[valgrind]\nenabled = false\n[ubsan]\nenabled = false\n')
+            '[debug]\nenabled = false\n[ubsan]\nenabled = false\n')
         with temp_project() as root:
             cfg = load_config_text(root, body)
             check_config(cfg, "all", validate_only=True)

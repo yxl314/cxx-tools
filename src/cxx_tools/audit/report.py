@@ -2,7 +2,7 @@
 """检查结果汇总输出与检查结果工厂。
 
 检查项自己的报告格式由各检查模块负责；这里提供的是所有检查共用的部分：
-summary 文件、失败/跳过结果，以及多 target 报告的分节合并。
+summary 文件、失败/跳过结果。
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from ..common.paths import ensure_dir
 
 __all__ = [
     "error_result",
-    "merge_sections",
     "skipped_result",
     "write_summary",
     "write_text_summary",
@@ -122,16 +121,3 @@ def skipped_result(path: Path, name: str, title: str,
     """
     return replace(error_result(path, name, title, message), skipped=True,
                    skip_reason=message)
-
-
-def merge_sections(title: str, sections: list[str]) -> str:
-    """把多 target 的分节合并成一份报告。
-
-    Args:
-        title (str): 报告标题。
-        sections (list[str]): 每个 target 一节。
-
-    Returns:
-        str: 完整报告文本。
-    """
-    return "# {0}\n\n{1}\n".format(title, "\n".join(sections))

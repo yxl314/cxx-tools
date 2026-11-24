@@ -100,6 +100,15 @@ def resolve_project_file(table, root, source, build_system):
         if not os.path.isfile(path):
             raise ConfigError(
                 '{0}.project_file not found: {1}'.format(table.where, path))
+        name = os.path.basename(path).lower()
+        if build_system == "cmake" and name != "cmakelists.txt":
+            raise ConfigError(
+                '{0}.project_file must be CMakeLists.txt for cmake, got: {1}'
+                .format(table.where, path))
+        if build_system == "qmake" and not name.endswith(".pro"):
+            raise ConfigError(
+                '{0}.project_file must be a .pro file for qmake, got: {1}'
+                .format(table.where, path))
         return path
     if build_system == "cmake":
         path = os.path.join(source, "CMakeLists.txt")

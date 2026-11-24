@@ -2,13 +2,11 @@
 """外部进程执行层：一次性命令、脚本与超时/中断收尾。
 
 上层只关心 :class:`CommandResult` 与 :func:`run_capture` / :func:`run_script`
-的返回值，不必重复处理超时、进程树收尾与输出编码。平台差异（Shell 包装、
-进程组、taskkill）由 :mod:`cxx_tools.common.host` 提供；解码策略也集中在
-host 层。
+的返回值，不必重复处理超时、进程树收尾与输出编码。平台差异（进程树
+收尾、环境合并、输出解码）由 :mod:`cxx_tools.common.host` 提供。
 
-四个工具共用这一份实现：audit 的 ``run_command`` / ``run_shell_command``、
-pkg 的 ``run``、ci 的 ``run_capture`` 与 hooks/扩展的 ``run_script`` 都落到
-这里。
+四个工具共用这一份实现：audit 的 ``run_command``、pkg 的 ``run``、
+ci 的 ``run_capture`` 与 hooks/扩展的 ``run_script`` 都落到这里。
 """
 
 from __future__ import annotations
@@ -81,8 +79,7 @@ def _normalize_newlines(text: str) -> str:
 
 
 def _execute(
-    command: list[str] | str,
-    shell: bool,
+    command: list[str],
     cwd: Path | None,
     env: dict[str, str] | None,
     timeout: int | None,
@@ -91,8 +88,7 @@ def _execute(
     """执行一条命令并收集输出（:func:`run_command` 的公共实现）。
 
     Args:
-        command (list[str] | str): 命令及参数；``str`` 配合 ``shell=True`` 使用。
-        shell (bool): 是否交给平台 shell 执行。
+        command (list[str]): 命令及参数。
         cwd (Path | None): 工作目录。
         env (dict[str, str] | None): 额外环境变量。
         timeout (int | None): 超时秒数。
@@ -101,14 +97,13 @@ def _execute(
     Returns:
         CommandResult: 执行结果；超时返回码为 124。
     """
-    display = command if isinstance(command, str) else " ".join(command)
-    recorded = command if isinstance(command, list) else [command]
+    display = " ".join(command)
+    recorded = list(command)
     merged_env = host.merge_env(os.environ, env or {})
     started = datetime.now()
     try:
         proc = subprocess.run(
             command,
-            shell=shell,
             cwd=str(cwd) if cwd else None,
             env=merged_env,
             stdout=subprocess.PIPE,
@@ -172,33 +167,8 @@ def run_command(
     Returns:
         CommandResult: 执行结果；超时返回码为 124。
     """
-    return _execute(command, False, cwd, env, timeout, log_path)
+    return _execute(command, cwd, env, timeout, log_path)
 
-
-def run_shell_command(
-    script: str,
-    cwd: Path | None = None,
-    env: dict[str, str] | None = None,
-    timeout: int | None = None,
-    log_path: Path | None = None,
-) -> CommandResult:
-    """用平台 shell 执行一条命令（hook 用）。
-
-    POSIX 走 ``/bin/sh -c`` 的 list 形式；Windows 走 ``shell=True`` 的字符串
-    形式，保证带引号的命令与程序路径不被 list2cmdline 转义坏。
-
-    Args:
-        script (str): shell 命令文本。
-        cwd (Path | None): 工作目录。
-        env (dict[str, str] | None): 额外环境变量。
-        timeout (int | None): 超时秒数。
-        log_path (Path | None): 可选命令日志路径。
-
-    Returns:
-        CommandResult: 执行结果；超时返回码为 124。
-    """
-    command, shell = host.shell_invocation(script)
-    return _execute(command, shell, cwd, env, timeout, log_path)
 
 def _kill_tree_windows(pid):
     """用 ``taskkill /T /F`` 清理 Windows 进程树。

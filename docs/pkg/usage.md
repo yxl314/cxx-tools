@@ -48,8 +48,8 @@ TOML 子集解析器读取）。
   - 列表键（`formats`、`lib_dirs`、`files`、`dirs`、`depends`、
     `extra_plugins`、`platform_plugins`）只接受 TOML 数组，不接受逗号分隔
     字符串；
-  - 三态键 `[build].install` 与 `[qt].enabled` 接受 TOML 布尔或字符串
-    `"auto"`。
+  - `[build].install` 接受 TOML 布尔或字符串 `"auto"`；`[qt].enabled` 只
+    接受 `false` 或 `"auto"`（`true` 与 `auto` 同义，已移除）。
 - `cmake_args`、`make_args` 是"命令参数文本"（单个字符串，按宿主平台引号
   规则拆分），不是列表键。
 - 显式空数组表示真正的空列表；显式空字符串按原值保留，少数键在读取处
@@ -97,7 +97,7 @@ TOML 子集解析器读取）。
 | package | `lib_dirs` | `[]` | 额外依赖搜索目录，TOML 数组 |
 | package | `checksums` | `true` | 是否为产物写 `SHA256SUMS` |
 | package | `max_glibc` | `""` | 允许的最高 GLIBC，形如 `2.28`；超出即失败 |
-| qt | `enabled` | `"auto"` | `false` 关闭 Qt 部署；`auto` 表示链接 Qt 时部署 |
+| qt | `enabled` | `"auto"` | `false` 关闭 Qt 部署；`auto` 表示链接 Qt 时部署；`true` 非法 |
 | qt | `prefix` | `""` | Qt 安装前缀 |
 | qt | `qmldir` | `""` | 仅 Windows：传给 windeployqt `--qmldir` 的 QML 源码目录 |
 | qt | `plugins` | `""` | 插件根目录，覆盖 prefix 推导 |

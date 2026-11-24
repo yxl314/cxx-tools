@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""宿主平台层：平台判定、环境合并、输出解码、进程组与文件权限。
+"""宿主平台层：平台判定、环境合并、输出解码、进程树命令与文件权限。
 
 平台分叉集中在这一个模块：其余模块只通过 ``host.xxx()`` 触达平台差异，
 不直接判断 ``os.name``、不直接操作 ``os.chmod``、不自行解码子进程输出。
@@ -14,8 +14,6 @@ import codecs
 import locale
 import os
 import shutil
-import signal
-import subprocess
 import sys
 
 # Windows 上没有统一的 make。按这个顺序探测 PATH，都找不到时退回 nmake。
@@ -32,12 +30,6 @@ WINDOWS_QMAKE_ALIASES = {
     "qmake5": ("qmake-qt5",),
     "qmake6": ("qmake",),
 }
-
-# Windows 常量只在 Windows 解释器上存在。测试会在 POSIX 上 monkeypatch
-# is_windows() 覆盖 Windows 分支；用 getattr 取值（POSIX 上为 0），避免
-# 导入本模块时 AttributeError。私有常量：只应经由 new_process_group_kwargs()
-# 使用。
-_CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 
 def is_windows() -> bool:
     """判断当前解释器是否运行在 Windows 上。
@@ -82,7 +74,7 @@ def merge_env(base, extra) -> dict[str, str]:
     """合并环境变量，Windows 上按大小写不敏感替换同名变量。
 
     Windows 的环境变量名大小写不敏感（``PATH`` 与 ``Path`` 是同一个变量）；
-    如果直接把用户配置 ``[run].env`` 的键 ``update`` 进 ``os.environ.copy()``，
+    如果直接把用户配置的环境变量键 ``update`` 进 ``os.environ.copy()``，
     环境块里会出现两个仅大小写不同的键，子进程实际拿到哪个由系统决定。
     这里在 Windows 上保留已有键名、只覆盖其值；POSIX 保持大小写敏感语义。
 
@@ -107,40 +99,6 @@ def merge_env(base, extra) -> dict[str, str]:
             merged[current] = value
     return merged
 
-def shell_invocation(script: str) -> tuple[list[str] | str, bool]:
-    """把一条 shell 命令包装成 subprocess 可用的 (命令行, 是否 shell)。
-
-    POSIX 返回 ``(["/bin/sh", "-c", script], False)``；Windows 返回
-    ``(script, True)``。Windows 不能用 list 形式传 ``cmd.exe /c``：list 会被
-    :func:`subprocess.list2cmdline` 把内层引号转义成 ``\\"``，而 cmd.exe 不认
-    这种转义（实测 ``echo "a b"`` 会输出 ``\\"a b\\"``、带引号的程序路径直接
-    报"不是内部或外部命令"）。字符串 + ``shell=True`` 由 Python 直接拼给
-    CreateProcess，引号规则与 cmd 一致。
-
-    Args:
-        script (str): shell 命令文本。
-
-    Returns:
-        tuple[list[str] | str, bool]: 命令行，以及是否以 shell 方式执行。
-    """
-    if is_windows():
-        return script, True
-    return ["/bin/sh", "-c", script], False
-
-def new_process_group_kwargs() -> dict:
-    """返回启动独立进程组所需的 Popen 关键字参数。
-
-    POSIX 用 ``start_new_session`` 让子进程成为新会话（进程组）的首进程；
-    Windows 没有 setsid，用 ``CREATE_NEW_PROCESS_GROUP`` 标记新组，随后
-    ``taskkill /T`` 才能按树收尾。
-
-    Returns:
-        dict: 传给 ``subprocess.Popen`` 的关键字参数。
-    """
-    if is_windows():
-        return {"creationflags": _CREATE_NEW_PROCESS_GROUP}
-    return {"start_new_session": True}
-
 def taskkill_command(pid: int) -> list[str]:
     """返回按进程树强制结束进程的 Windows 命令。
 
@@ -151,79 +109,6 @@ def taskkill_command(pid: int) -> list[str]:
         list[str]: ``taskkill`` 命令行。
     """
     return ["taskkill", "/T", "/F", "/PID", str(pid)]
-
-def terminate_process_tree(proc: subprocess.Popen, timeout: int) -> None:
-    """结束被测进程及其子进程。
-
-    GUI 程序常会再拉起子进程，只 terminate 直接子进程会把它们留在后台。
-    POSIX 上子进程用独立进程组启动，先 SIGTERM 再 SIGKILL；Windows 上没有
-    进程组信号，用 ``taskkill /T /F`` 结束整棵进程树。
-
-    Args:
-        proc (subprocess.Popen): 被测进程。
-        timeout (int): 等待退出的秒数。
-    """
-    if is_windows():
-        _terminate_windows(proc, timeout)
-    else:
-        _terminate_posix(proc, timeout)
-
-def _terminate_posix(proc: subprocess.Popen, timeout: int) -> None:
-    """POSIX 分支：向进程组先发 SIGTERM，超时后再 SIGKILL。
-
-    Args:
-        proc (subprocess.Popen): 被测进程。
-        timeout (int): SIGTERM 后等待退出的秒数。
-    """
-    try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-    except OSError:
-        proc.terminate()
-    try:
-        proc.wait(timeout=timeout)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-    except OSError:
-        proc.kill()
-    proc.wait()
-
-def _terminate_windows(proc: subprocess.Popen, timeout: int) -> None:
-    """Windows 分支：用 ``taskkill /T /F`` 结束整棵进程树。
-
-    taskkill 自己可能不存在或被杀进程已经退出（返回非零），这两种情况都
-    不能让收尾再抛异常：随后仍会 wait，必要时再 terminate/kill 兜底。
-
-    Args:
-        proc (subprocess.Popen): 被测进程。
-        timeout (int): 等待退出的秒数。
-    """
-    try:
-        subprocess.run(
-            taskkill_command(proc.pid),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
-    except (OSError, subprocess.SubprocessError):
-        # taskkill 不可用（极简环境、被安全软件拦截）时至少收掉直接子进程，
-        # 不要因为收尾工具本身缺失而把异常抛给上层。
-        try:
-            proc.terminate()
-        except OSError:
-            pass
-    try:
-        proc.wait(timeout=timeout)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        proc.kill()
-    except OSError:
-        pass
-    proc.wait()
 
 def path_sep():
     """返回本平台的主路径分隔符。

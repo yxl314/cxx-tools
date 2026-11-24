@@ -40,7 +40,7 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 | `clean_paths` | `[]` | 构建目录之外的额外清理路径，支持 glob |
 | `configure_args` | `[]` | 传给 cmake 或 qmake 的参数 |
 | `build_args` | `[]` | 传给原生构建工具的额外参数；不允许 `-jN` |
-| `project_file` | 自动查找 | 构建入口文件（`CMakeLists.txt` 或 `.pro`） |
+| `project_file` | 自动查找 | 构建入口文件：cmake 必须是 `CMakeLists.txt`，qmake 必须是 `.pro` |
 | `env` | `{}` | 所有阶段共享的环境变量 |
 | `tools` | 见下 | 工具命令或绝对路径 |
 | `build` | 见下 | 构建模式 |
@@ -76,11 +76,11 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 
 - `script` 与 `command` 互斥，且必须与 `mode` 匹配。
 - `script`/`command` 以项目根为 cwd；字符串命令交给 shell，argv 不经过 shell。
-- 自定义模式不能与 `test_project` 组合，也不接受顶层 `build_system`/
-  `project_file`；这两个键显式出现即配置错误，构建入口与命令完全由
-  `script`/`command` 负责。
+- 自定义模式不能与 `test_project` 组合，也不接受顶层 `build_system`、
+  `project_file`、`configure_args`、`build_args`；这些键显式出现即配置错误，
+  构建入口与参数完全由 `script`/`command` 负责。
 - 自定义模式下 `build_system` 显示为 `custom`，不要求存在 CMakeLists.txt/`.pro`。
-- `configure_args`、`build_args` 在自定义模式下不参与执行。
+- `configure_args`、`build_args` 在自定义模式下属配置错误（脚本/命令拥有全部构建入口与参数）。
 - 所有阶段环境变量 `JOBS` 为所选并行度；`build_args` 中出现 `-jN` 直接报错。
 - 自定义脚本/命令产生 `build_dir` 之外的目录时，需自行加入 `clean_paths`。
 

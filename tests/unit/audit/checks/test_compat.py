@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from cxx_tools.audit.checks.compat import check_file, run_compat
+from cxx_tools.common.errors import ConfigError
 from tests.support.audit.project import load_config_text, prepare_project, write_text
 from tests.support.audit.project import temp_project
 
@@ -22,7 +23,7 @@ enabled = false
 enabled = false
 [asan]
 enabled = false
-[valgrind]
+[debug]
 enabled = false
 
 [compat]
@@ -131,19 +132,21 @@ class TestCompat(unittest.TestCase):
             cfg = load_config_text(root, BASE)
             self.assertFalse(run_compat(cfg).ok)
 
-    def test_run_compat_unknown_rule_returns_failure(self):
+    def test_load_config_rejects_unknown_rule_even_when_disabled(self):
         with temp_project() as root:
-            cfg = load_config_text(
-                root, BASE.replace('rules = ["nested_class"]',
-                                   'enabled = false\nrules = ["typo_rule"]'))
-            self.assertFalse(run_compat(cfg).ok)
+            with self.assertRaises(ConfigError):
+                load_config_text(
+                    root, BASE.replace(
+                        'rules = ["nested_class"]',
+                        'enabled = false\nrules = ["typo_rule"]'))
 
-    def test_run_compat_empty_rules_returns_failure(self):
+    def test_load_config_rejects_empty_rules_even_when_disabled(self):
         with temp_project() as root:
-            cfg = load_config_text(
-                root, BASE.replace('rules = ["nested_class"]',
-                                   'enabled = false\nrules = []'))
-            self.assertFalse(run_compat(cfg).ok)
+            with self.assertRaises(ConfigError):
+                load_config_text(
+                    root, BASE.replace(
+                        'rules = ["nested_class"]',
+                        'enabled = false\nrules = []'))
 
     def test_check_file_all_rules_enabled_reports_constructs(self):
         text = ("enum class Color { Red };\n"

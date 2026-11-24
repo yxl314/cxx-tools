@@ -64,7 +64,7 @@ def missing_tool() -> str | None:
 def unavailable_reason(cfg: Config) -> str | None:
     """返回"本机现在跑不了 CPD"的明确原因；可以跑时返回 None。
 
-    与 Valgrind/ASan 不同，CPD 本身跨平台可用：缺的只是外部依赖（pmd、
+    与构建型检查不同，CPD 本身跨平台可用：缺的只是外部依赖（pmd、
     java）。这里把缺件收成一份原因，运行期据此返回 SKIPPED；预检的可选
     工具提示读 :func:`missing_tool`，与这里同一套判断。
 
