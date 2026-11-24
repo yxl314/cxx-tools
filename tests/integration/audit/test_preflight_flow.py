@@ -4,17 +4,14 @@
 import io
 import json
 import os
-import sys
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 from unittest import mock
 
 from cxx_tools.audit.cli import main
 from tests.support.audit.cli_flow import run_cli, read_summary
 from tests.support.audit.fakes import fake_tool_env, write_fake_tool
-from tests.support.audit.project import prepare_project, write_text
+from tests.support.audit.project import write_text
 from tests.support.audit.project import temp_project
 
 ALL_DISABLED = """

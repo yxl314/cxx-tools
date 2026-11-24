@@ -2,7 +2,6 @@
 """``cxx_tools.audit.report`` 的单元测试。"""
 
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path

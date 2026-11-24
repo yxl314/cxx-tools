@@ -7,8 +7,6 @@
 的 except 分支显式映射，不挂在异常类上。
 """
 
-from pathlib import Path
-import sys
 import unittest
 
 

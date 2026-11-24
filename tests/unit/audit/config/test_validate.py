@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.audit.config.validate`` 的单元测试。"""
 
-import sys
 import tempfile
 import unittest
 from pathlib import Path

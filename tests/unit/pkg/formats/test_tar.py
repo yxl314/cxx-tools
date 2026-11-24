@@ -2,14 +2,9 @@
 """``cxx_tools.pkg.formats.tar`` 的单元测试：tar.gz 归档内容与命名。"""
 
 import os
-from pathlib import Path
-import shutil
-import sys
 import tarfile
-import tempfile
 import unittest
 
-from tests.support.pkg.fs import write_text
 
 from tests.support.pkg.formats_case import FormatTestCase
 

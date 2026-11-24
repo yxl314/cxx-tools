@@ -2,9 +2,7 @@
 """``cxx_tools.pkg.deps.collector`` 的单元测试：ELF 依赖闭包与收集器选择。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 

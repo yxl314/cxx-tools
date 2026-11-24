@@ -2,13 +2,9 @@
 """``cxx_tools.pkg.formats.rpm`` 的单元测试：spec 载荷与 rpmbuild 调用。"""
 
 import os
-from pathlib import Path
-import shutil
-import sys
-import tempfile
 import unittest
 
-from tests.support.pkg.fake_command import (tool, use_fake_toolchain,
+from tests.support.pkg.fake_command import (tool,
                                         write_rpm_effect)
 from tests.support.pkg.fs import ensure_parent, write_text
 

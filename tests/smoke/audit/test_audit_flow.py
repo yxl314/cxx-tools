@@ -1,19 +1,15 @@
 # -*- coding: utf-8 -*-
 """冒烟：核心完整业务流程（配置 → 检查 → 报告 → 退出码 0）。"""
 
-import json
-import os
 import subprocess
 import sys
-import tempfile
 import unittest
-from pathlib import Path
 
 from tests.support.bootstrap import subprocess_env
 
 from tests.support.audit.cli_flow import read_summary
 from tests.support.audit.fakes import write_fake_tool
-from tests.support.audit.project import prepare_project, write_text
+from tests.support.audit.project import write_text
 from tests.support.audit.project import temp_project
 
 BODY = """

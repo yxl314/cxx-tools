@@ -5,15 +5,13 @@ import os
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
-from pathlib import Path
 
 from tests.support.bootstrap import subprocess_env
 
 from tests.support.audit.fakes import write_fake_python_tool
-from tests.support.audit.project import prepare_project, write_text
+from tests.support.audit.project import write_text
 from tests.support.audit.project import temp_project
 
 BODY = """

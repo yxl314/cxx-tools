@@ -10,10 +10,8 @@
 import io
 import json
 import os
-import shutil
 import sys
 
-from unittest import mock
 
 
 class FakeWindowsHost(object):

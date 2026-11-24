@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """头文件内部步骤共享文本工具的行为测试。"""
 
-from pathlib import Path
-import sys
 import unittest
 
 

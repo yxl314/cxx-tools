@@ -2,9 +2,7 @@
 """安装布局复合流程集成测试：bin/lib 布局、额外文件与多格式产物。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tarfile
 import tempfile
 import unittest
@@ -12,7 +10,6 @@ import unittest
 
 from tests.support.pkg.binaries import (default_install_dir, executable_name,
                                     write_binary)
-from tests.support.pkg.elf import write_elf
 from tests.support.pkg.fake_command import use_fake_toolchain, write_deb_effect
 from tests.support.pkg.platform import posix_only
 from tests.support.pkg.fs import ensure_parent, toml_quote, write_text

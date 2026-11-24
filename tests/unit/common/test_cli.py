@@ -2,9 +2,7 @@
 """``cxx_tools.common.cli`` 的单元测试：通用参数、校验与入口收口。"""
 
 import argparse
-import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
 

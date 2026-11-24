@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.audit.checks.compat`` 的单元测试。"""
 
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from cxx_tools.audit.checks.compat import check_file, run_compat
 from cxx_tools.common.errors import ConfigError
-from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import load_config_text, write_text
 from tests.support.audit.project import temp_project
 
 BASE = """

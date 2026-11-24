@@ -2,17 +2,13 @@
 """集成：平台降级流程（Windows 上不支持项走 SKIPPED/配置错误）。"""
 
 import io
-import json
-import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
-from pathlib import Path
 from unittest import mock
 
 from cxx_tools.audit.cli import main
 from tests.support.audit.cli_flow import read_summary
-from tests.support.audit.project import prepare_project, write_text
+from tests.support.audit.project import write_text
 from tests.support.audit.project import temp_project
 
 BODY = """

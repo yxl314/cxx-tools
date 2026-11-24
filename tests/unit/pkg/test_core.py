@@ -4,9 +4,7 @@
 import contextlib
 import io
 import os
-from pathlib import Path
 import shutil
-import sys
 import tarfile
 import tempfile
 import unittest
@@ -17,7 +15,7 @@ import zipfile
 from tests.support.pkg.binaries import (default_install_dir, executable_name,
                                     write_binary)
 from tests.support.pkg.elf import write_elf
-from tests.support.pkg.fake_command import (executable, tool, use_fake_toolchain,
+from tests.support.pkg.fake_command import (tool, use_fake_toolchain,
                                         write_install_effect)
 from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.pe import write_pe

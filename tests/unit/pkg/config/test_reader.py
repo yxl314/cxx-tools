@@ -2,9 +2,7 @@
 """``cxx_tools.pkg.config.reader`` 的单元测试：公开的 Config 访问契约。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 import unittest.mock as mock

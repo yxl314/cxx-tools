@@ -2,9 +2,7 @@
 """``cxx_tools.pkg.formats.common`` 的单元测试：归档权限位与 staging 写入。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tarfile
 import tempfile
 import unittest

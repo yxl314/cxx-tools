@@ -5,24 +5,17 @@
 """
 
 import os
-from pathlib import Path
 import shutil
-import signal
-import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 
-from tests.support.bootstrap import subprocess_env
 
 
 from tests.support.pkg.binaries import default_install_dir, write_binary
-from tests.support.pkg.fake_bin import write_fake_executable
 from tests.support.pkg.fake_command import use_fake_toolchain
-from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
-from tests.support.pkg.platform import posix_only
+from tests.support.pkg.fs import toml_quote, write_text
 
 from cxx_tools.pkg import __version__
 from cxx_tools.pkg.cli import main

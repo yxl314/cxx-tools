@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.pkg.formats.context`` 的单元测试：打包上下文的默认值规则。"""
 
-from pathlib import Path
-import sys
 import unittest
 
 

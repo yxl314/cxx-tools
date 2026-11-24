@@ -2,15 +2,12 @@
 """``cxx_tools.pkg.layout`` 的单元测试：命名、架构与外部工具识别。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
 
-from tests.support.pkg.binaries import executable_name
 from tests.support.pkg.fake_bin import write_fake_executable
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fake_host import fake_host

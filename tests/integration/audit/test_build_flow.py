@@ -1,15 +1,12 @@
 # -*- coding: utf-8 -*-
 """集成：构建流程（cmake/qmake 构建与编译数据库生成）。"""
 
-import sys
-import tempfile
 import unittest
-from pathlib import Path
 
 from cxx_tools.audit.build import Builder
 from cxx_tools.audit.cli import main
 from tests.support.audit.fakes import fake_tool_env, write_fake_tool
-from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import load_config_text, write_text
 from tests.support.audit.project import temp_project
 
 QMAKE = """

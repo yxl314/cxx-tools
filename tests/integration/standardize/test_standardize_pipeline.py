@@ -6,7 +6,6 @@ import contextlib
 import io as io_module
 import json
 import os
-import sys
 import tempfile
 import unittest
 

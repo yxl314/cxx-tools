@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """standardize/tool_run 的单元测试。"""
 
-from pathlib import Path
-import sys
 import unittest
 from unittest import mock
 

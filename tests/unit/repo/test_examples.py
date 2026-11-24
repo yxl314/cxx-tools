@@ -15,7 +15,6 @@ from tests.support.bootstrap import PROJECT_ROOT
 from cxx_tools.audit.config.parse import load_config as load_audit
 from cxx_tools.ci import constants as ci_constants
 from cxx_tools.ci.config import load_config as load_ci
-from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.toml import load_file
 from cxx_tools.pkg import Config as PkgConfig
 from cxx_tools.standardize.config import load_config as load_standardize

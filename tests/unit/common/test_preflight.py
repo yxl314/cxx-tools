@@ -2,7 +2,6 @@
 """``cxx_tools.common.preflight`` 的单元测试：工具探测与平台候选提示。"""
 
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path

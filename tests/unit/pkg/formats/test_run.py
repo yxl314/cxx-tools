@@ -2,13 +2,8 @@
 """``cxx_tools.pkg.formats.run`` 的单元测试：自解压脚本结构。"""
 
 import os
-from pathlib import Path
-import shutil
-import sys
-import tempfile
 import unittest
 
-from tests.support.pkg.fs import write_text
 
 from tests.support.pkg.formats_case import FormatTestCase
 

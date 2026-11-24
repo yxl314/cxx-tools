@@ -2,7 +2,6 @@
 """CI 后置扩展脚本的集成流程：执行时机、环境变量与退出码。"""
 
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 

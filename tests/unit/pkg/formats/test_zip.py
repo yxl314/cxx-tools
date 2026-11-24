@@ -2,10 +2,8 @@
 """``cxx_tools.pkg.formats.zip`` 的单元测试：布局、时间戳、可复现与权限。"""
 
 import os
-from pathlib import Path
 import shutil
 import stat
-import sys
 import tempfile
 import unittest
 import zipfile

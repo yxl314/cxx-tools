@@ -2,9 +2,7 @@
 """``cxx_tools.pkg.qt.deployer`` 的单元测试：Qt 运行时部署契约。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 

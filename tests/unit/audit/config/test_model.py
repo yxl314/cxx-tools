@@ -2,7 +2,6 @@
 """``cxx_tools.audit.config.model`` 的单元测试。"""
 
 import dataclasses
-import sys
 import unittest
 from pathlib import Path
 

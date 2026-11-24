@@ -2,9 +2,7 @@
 """失败路径复合流程集成测试：外部工具失败与配置边界。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 

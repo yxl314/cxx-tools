@@ -2,9 +2,7 @@
 """安装策略复合流程集成测试：``install = false / auto`` 对包内容的影响。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tarfile
 import tempfile
 import unittest

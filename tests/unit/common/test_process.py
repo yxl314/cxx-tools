@@ -6,7 +6,6 @@
 脚本执行器（argv 校验/超时/进程树收尾）与结果解码。
 """
 
-from pathlib import Path
 import sys
 import tempfile
 import unittest

@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.audit.checks.cpd`` 的单元测试（run_command/which 全部用替身）。"""
 
-import sys
 import tempfile
 import unittest
 from pathlib import Path

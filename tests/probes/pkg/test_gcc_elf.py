@@ -2,9 +2,7 @@
 """gcc/readelf 边界的最小探针：真实编译产物能被 ELF 解析器识别。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 

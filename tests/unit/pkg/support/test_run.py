@@ -2,7 +2,6 @@
 """``cxx_tools.pkg.support.run`` 的单元测试：PackError 收敛与输出编排。"""
 
 import os
-from pathlib import Path
 import shutil
 import sys
 import tempfile

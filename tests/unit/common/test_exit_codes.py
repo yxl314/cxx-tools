@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """common/exit_codes 的单元测试。"""
 
-from pathlib import Path
-import sys
 import unittest
 
 

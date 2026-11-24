@@ -4,12 +4,10 @@
 import io
 import os
 import shutil
-import sys
 import tempfile
 import unittest
 import contextlib
 
-from pathlib import Path
 
 
 from cxx_tools.common.errors import ConfigError

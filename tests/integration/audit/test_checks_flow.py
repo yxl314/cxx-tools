@@ -4,7 +4,6 @@
 import io
 import json
 import os
-import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -14,7 +13,7 @@ from unittest import mock
 from cxx_tools.audit.cli import main
 from tests.support.audit.cli_flow import run_cli, read_summary, write_tidy_tool
 from tests.support.audit.fakes import fake_tool_env, write_fake_tool
-from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import prepare_project, write_text
 from tests.support.audit.project import temp_project
 
 DISABLED = ("[tidy]\nenabled = false\n[cpd]\nenabled = false\n"

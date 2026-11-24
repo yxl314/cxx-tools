@@ -2,9 +2,7 @@
 """``cxx_tools.pkg.stage.stager`` 的单元测试：安装暂存、额外文件与 RPATH。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 

@@ -2,7 +2,6 @@
 """standardize 命令行入口冒烟测试（clang-format 用假工具）。"""
 
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 

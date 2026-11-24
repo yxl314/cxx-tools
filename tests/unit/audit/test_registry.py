@@ -2,7 +2,6 @@
 """``cxx_tools.audit.registry`` 的单元测试。"""
 
 import dataclasses
-import sys
 import tempfile
 import unittest
 from pathlib import Path

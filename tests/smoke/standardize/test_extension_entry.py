@@ -2,7 +2,6 @@
 """外部命令扩展流程的入口冒烟：python -m 能走通配置、执行和退出码。"""
 
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 

@@ -2,9 +2,7 @@
 """``cxx_tools.pkg.deps.elf`` 的单元测试：ELF 识别与 readelf/ldd 输出解析。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 

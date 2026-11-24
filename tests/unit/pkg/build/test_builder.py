@@ -2,9 +2,7 @@
 """``cxx_tools.pkg.build.builder`` 的单元测试：构建流程的公开行为与外部 argv 契约。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 import unittest.mock as mock
@@ -12,8 +10,7 @@ import unittest.mock as mock
 
 from tests.support.pkg.binaries import (default_install_dir, executable_name,
                                     write_binary)
-from tests.support.pkg.fake_bin import write_fake_executable
-from tests.support.pkg.fake_command import (DEFAULT_TOOLS, executable, tool,
+from tests.support.pkg.fake_command import (DEFAULT_TOOLS, tool,
                                         use_fake_toolchain,
                                         write_build_effect,
                                         write_install_effect)

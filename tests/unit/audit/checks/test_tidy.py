@@ -6,7 +6,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +20,8 @@ from cxx_tools.audit.checks.tidy import (_is_inside_project,
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.process import CommandResult
-from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import (load_config_text, prepare_project,
+                                         write_text)
 
 BASE = """
 [project]

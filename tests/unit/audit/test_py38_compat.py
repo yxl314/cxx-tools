@@ -7,7 +7,6 @@
 
 from tests.support.bootstrap import PROJECT_ROOT
 import ast
-import sys
 import unittest
 from pathlib import Path
 

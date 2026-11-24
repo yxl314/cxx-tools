@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.audit.sources`` 的单元测试。"""
 
-import sys
 from pathlib import Path
 import tempfile
 import unittest

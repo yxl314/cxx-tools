@@ -2,8 +2,6 @@
 """``cxx_tools.audit.cli`` 的单元测试。"""
 
 import io
-import json
-import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout

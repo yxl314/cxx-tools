@@ -3,9 +3,7 @@
 
 import os
 import shutil
-import sys
 import tempfile
-from pathlib import Path
 
 
 from tests.support.pkg.fs import toml_quote, write_text

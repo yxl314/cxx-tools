@@ -2,9 +2,7 @@
 """``cxx_tools.common.fs`` 的单元测试：复制/删除/可执行文件扫描与符号链接策略。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 from unittest import mock

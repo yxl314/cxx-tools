@@ -2,15 +2,10 @@
 """``cxx_tools.pkg.formats.deb`` 的单元测试：control 生成与 dpkg-deb 调用。"""
 
 import os
-from pathlib import Path
-import shutil
-import sys
-import tempfile
 import unittest
 
-from tests.support.pkg.fake_command import (any_tool, use_fake_toolchain,
+from tests.support.pkg.fake_command import (any_tool,
                                         write_deb_effect)
-from tests.support.pkg.fs import write_text
 
 from tests.support.pkg.formats_case import FormatTestCase
 

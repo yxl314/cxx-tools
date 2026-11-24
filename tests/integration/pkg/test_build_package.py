@@ -2,9 +2,7 @@
 """构建 → 打包复合流程集成测试（假 cmake，真实 Packager 与归档）。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tarfile
 import tempfile
 import unittest

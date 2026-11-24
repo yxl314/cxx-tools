@@ -3,14 +3,13 @@
 
 from pathlib import Path
 import os
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
 
 from cxx_tools.common import paths
-from cxx_tools.common.paths import (EXECUTABLE_BITS, display_path,
+from cxx_tools.common.paths import (display_path,
                                     ensure_dir, find_executable,
                                     is_absolute_path)
 

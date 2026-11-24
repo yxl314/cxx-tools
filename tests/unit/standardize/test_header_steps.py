@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """头文件内部步骤的纯文本行为。"""
 
-from pathlib import Path
-import sys
 import unittest
 
 

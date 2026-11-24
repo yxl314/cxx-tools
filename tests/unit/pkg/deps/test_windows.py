@@ -2,9 +2,7 @@
 """``cxx_tools.pkg.deps.windows`` 的单元测试：PE 导入闭包补齐。"""
 
 import os
-from pathlib import Path
 import shutil
-import sys
 import tempfile
 import unittest
 

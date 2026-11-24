@@ -2,10 +2,8 @@
 """``cxx_tools.pkg.deps.pe`` 的单元测试：PE 头、导入表与系统 DLL 判定。"""
 
 import os
-from pathlib import Path
 import shutil
 import struct
-import sys
 import tempfile
 import unittest
 

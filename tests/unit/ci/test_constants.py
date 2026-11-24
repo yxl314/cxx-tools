@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """ci/constants 的单元测试。"""
 
-from pathlib import Path
-import sys
 import unittest
 
 

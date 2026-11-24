@@ -5,7 +5,6 @@ from pathlib import Path
 import contextlib
 import io as io_module
 import os
-import sys
 import tempfile
 import unittest
 
