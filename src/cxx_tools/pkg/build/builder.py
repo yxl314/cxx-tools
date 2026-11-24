@@ -38,6 +38,18 @@ CMAKE_INSTALL_PREFIX_VERSION = (3, 15)
 CMAKE_BUILD_CONFIG = "Release"
 
 
+def _has_cmake_define(arguments, name):
+    """判断 argv 中是否已有 ``-D<name>=...`` 或 ``-D <name>=...``。"""
+    prefix = "-D" + name + "="
+    for index, item in enumerate(arguments):
+        if item.startswith(prefix):
+            return True
+        if (item == "-D" and index + 1 < len(arguments)
+                and arguments[index + 1].startswith(name + "=")):
+            return True
+    return False
+
+
 def _file_has_prefix_line(path, prefix):
     """返回文件是否含以 ``prefix`` 开头的行。
 
@@ -376,8 +388,7 @@ class Builder(object):
             common.append("-DCMAKE_INSTALL_PREFIX=" + configure_prefix)
         user_args = split_args(self.config.get("build", "cmake_args"))
         qt_prefix = self.config.path_value("qt", "prefix", "")
-        if qt_prefix and not any(
-                item.startswith("-DCMAKE_PREFIX_PATH=") for item in user_args):
+        if qt_prefix and not _has_cmake_define(user_args, "CMAKE_PREFIX_PATH"):
             common.append("-DCMAKE_PREFIX_PATH=" + qt_prefix)
         if self._cross_enabled():
             toolchain = self.config.path_value("cross", "toolchain", "")
@@ -391,7 +402,9 @@ class Builder(object):
         else:
             configure_command = ([cmake, "-S", source, "-B", build_dir] +
                                  common + user_args)
-        rc, _ = run(configure_command, check=False)
+        # 旧版 CMake 的 `cmake <source>` 在当前目录生成缓存，必须显式进入
+        # build_dir；现代 `-S/-B` 不受 cwd 影响，统一传入更安全。
+        rc, _ = run(configure_command, cwd=build_dir, check=False)
         if rc != 0:
             raise PackError(self._configure_failure_message(
                 rc, configure_prefix))

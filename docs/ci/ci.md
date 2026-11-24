@@ -60,11 +60,11 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 | 键 | 默认值 |
 | --- | --- |
 | `cmake` | `cmake` |
-| `qmake` | `qmake`（Windows 候选链见 Windows 文档） |
-| `make` | `make`（Windows 候选链见 Windows 文档） |
+| `qmake` | 平台探测（Windows 候选链见 Windows 文档） |
+| `make` | 平台探测（Windows 候选链见 Windows 文档） |
 | `ctest` | `ctest` |
 
-显式配置优先。
+不配置时按平台探测（POSIX 为 `qmake`/`make`）；显式配置原样使用，不再做跨名称替换。
 
 ### `[build]`
 

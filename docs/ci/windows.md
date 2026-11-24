@@ -19,8 +19,8 @@ Qt5 的 `qmake`/`qmake-qt5`）。预检失败时错误信息列出已试候选�
 ## 行为差异
 
 - gtest/qtest 测试可执行文件写基名时自动补 `.exe`。
-- `build.script` 必须是 Windows 可直接执行的文件；解释器脚本用
-  `mode = "command"` 指定 argv。
+- `build.script` 必须是 Windows 可直接执行的文件；Windows 不做可执行位预检，
+  脚本无法启动时在运行期失败。解释器脚本用 `mode = "command"` 指定 argv。
 - 自定义构建/测试的字符串命令通过 `cmd.exe` 执行；hooks 与 argv 命令不经过 shell。
 - `[env]` 合并按 Windows 大小写不敏感：配置写 `Path` 会覆盖已有的 `PATH`。
 - 标准输出/错误重定向时切到 UTF-8（errors=replace）。

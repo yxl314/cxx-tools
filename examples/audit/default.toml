@@ -17,7 +17,8 @@ enabled = true
 clang_tidy = "clang-tidy"
 report = "reports/clang-tidy.txt"
 fail_on_warnings = true
-# 既有编译数据库过期策略：warn（默认，告警）/ regenerate / ignore。
+# 既有编译数据库过期策略：warn（默认，自动路径告警并重新生成；显式数据库只告警）
+# / regenerate / ignore。
 db_stale_policy = "warn"
 
 [tidy.groups]

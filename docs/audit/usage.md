@@ -18,7 +18,7 @@ cxx-audit --version
 | `-c, --config FILE` | 配置文件，默认 `audit.toml` |
 | `--check-config` | 只校验配置、路径与工具，不构建 |
 | `--dry-run` | 校验并打印计划，不构建 |
-| `--jobs N` | clang-tidy 与构建并行度；`0` 表示使用默认值 4 |
+| `--jobs N` | clang-tidy 与构建并行度；缺省取 `[project].jobs`（默认 4），`0` 也表示 4 |
 | `--clang-tidy NAME` | 覆盖 `[tidy].clang_tidy` |
 | `--version` | 打印版本 |
 
@@ -41,9 +41,16 @@ cxx-audit --version
 
 ## 路径规则
 
-| 相对配置文件目录 | 相对项目根 |
-| --- | --- |
-| `project.root`、`project.build_dir`、`[asan/ubsan/debug].build_dir`、`output`、`tidy.compile_commands`、检查报告路径、`[reports].dir` | `project.sources`、`project.excludes`、`project.project_file`、`cpd.dirs`、`cpd.excludes` |
+相对配置文件目录：
+
+- `project.root`、`project.build_dir`
+- `[asan]`/`[ubsan]`/`[debug]` 的 `build_dir`、`output`
+- `tidy.compile_commands`、各检查的 `report`、`[reports].dir`
+
+相对项目根：
+
+- `project.sources`、`project.excludes`、`project.project_file`
+- `cpd.dirs`、`cpd.excludes`
 
 构建目录必须位于项目根内且不能等于项目根。
 
@@ -105,7 +112,8 @@ common_bugs = true
 ```
 
 `clang_tidy` 字符串=单个命令；数组=按序探测，第一个可用生效。`extra_args`
-不允许覆盖 `--config`/`--checks`/`--header-filter`。
+不允许覆盖 `--config`/`--checks`/`--header-filter`。显式 `compile_commands`
+必须是名为 `compile_commands.json` 的文件。
 
 检查组：`null_pointer`、`uninitialized`、`memory`、`lifetime`、`integer`、
 `common_bugs`、`bounds_ub`、`performance`、`compiler_warnings`、`modernize`、
@@ -150,6 +158,25 @@ report = "reports/compat.txt"
 ```
 
 无论 `enabled` 取值如何，`rules` 都不能为空且必须是内置规则。
+
+### [tools]
+
+```toml
+[tools]
+make = "make"
+```
+
+Windows 缺省自动探测 `mingw32-make` → `make` → `jom` → `nmake`。
+
+### [reports]
+
+```toml
+[reports]
+dir = "reports"
+```
+
+`compat`、`tidy`、`cpd` 的默认报告目录，也是 `all` 的 `summary.txt` /
+`summary.json` 目录。构建变体不写报告。
 
 ## ASan / UBSan / Debug 构建
 
@@ -199,25 +226,6 @@ ASAN_OPTIONS=log_path=/abs/logs/asan ./产物
 UBSAN_OPTIONS=log_path=/abs/logs/ubsan ./产物
 valgrind --tool=memcheck --log-file=/abs/logs/valgrind.log ./产物
 ```
-
-### [tools]
-
-```toml
-[tools]
-make = "make"
-```
-
-Windows 缺省自动探测 `mingw32-make` → `make` → `jom` → `nmake`。
-
-### [reports]
-
-```toml
-[reports]
-dir = "reports"
-```
-
-`compat`、`tidy`、`cpd` 的默认报告目录，也是 `all` 的 `summary.txt` /
-`summary.json` 目录。构建变体不写报告。
 
 ## 报告与产物
 

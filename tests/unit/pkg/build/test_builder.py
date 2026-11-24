@@ -336,6 +336,40 @@ class TestBuilder(unittest.TestCase):
         install = self.chain.runner.command_with("--install")
         self.assertIn("--prefix", install)
 
+    def test_build_cmake_legacy_configure_runs_in_build_dir(self):
+        """旧版 CMake 的 `cmake <source>` 必须在构建目录执行。"""
+        self.chain.runner.cmake_version = "3.10.0"
+        build_dir = os.path.join(self.tmp, "build")
+        os.makedirs(build_dir)
+        write_binary(os.path.join(build_dir, "demo"))
+        config = self._cmake_config('install= false\n')
+        self._builder(config).build()
+        configure = next(
+            call for call in self.chain.calls()
+            if tool("cmake")(call) and "-S" not in call.command
+            and "--version" not in call.command
+            and "--build" not in call.command)
+        self.assertEqual(build_dir, configure.cwd)
+
+    def test_build_cmake_detached_prefix_path_define_is_not_duplicated(self):
+        """`-D CMAKE_PREFIX_PATH=...` 也算用户已设置，不再追加 Qt 前缀。"""
+        build_dir = os.path.join(self.tmp, "build")
+        os.makedirs(build_dir)
+        write_binary(os.path.join(build_dir, "demo"))
+        config = self._config(
+            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
+            'source= "project"\ntarget= "demo"\n'
+            'install= false\n'
+            'cmake_args= "-D CMAKE_PREFIX_PATH=/opt/custom-qt"\n'
+            '[qt]\nprefix= "/opt/qt"\n'
+            '[package]\nformats= ["tar.gz"]\n')
+        self._builder(config).build()
+        configure = [command for command in self.chain.runner.commands()
+                     if "-S" in command][0]
+        self.assertIn("-D", configure)
+        self.assertIn("CMAKE_PREFIX_PATH=/opt/custom-qt", configure)
+        self.assertNotIn("-DCMAKE_PREFIX_PATH=/opt/qt", configure)
+
     def test_build_cmake_multi_config_uses_release_config(self):
         """多配置生成器的构建与安装都带 --config Release。"""
         build_dir = os.path.join(self.tmp, "build")

@@ -62,7 +62,7 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 | `cmake_args` | `[]` | 追加给 cmake 的参数 |
 | `qmake_args` | `[]` | 追加给 qmake 的参数，插在工程文件前面 |
 | `bear` | `bear` | 自动生成编译数据库用 |
-| `make` | `make` | 自动生成编译数据库用 |
+| `make` | 平台探测 | 自动生成编译数据库用（Windows 默认换成 mingw32-make 等） |
 | `project_file` | 自动查找 | qmake `.pro` 文件 |
 | `auto_compile_commands` | `true` | 是否允许自动生成编译数据库 |
 | `tidy` | `true` | 是否运行 clang-tidy |
@@ -70,6 +70,9 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 | `header_steps` | `false` | 是否在流水线末尾执行头文件内部步骤（需同时 `format = true`） |
 | `tidy_apply` | `true` | tidy 修正是否进入可应用暂存 |
 | `extensions` | `[]` | 外部命令扩展列表（按声明顺序执行） |
+
+`make` 的缺省值以及显式写 `make` 时，Windows 上都会映射为平台实际实现
+（`mingw32-make`/`make`/`jom`/`nmake`）；其他显式值原样使用。
 
 `clang_tidy` 字符串表示单个命令；数组表示按序用 `shutil.which` 探测 PATH，第一
 个存在的生效，全部不存在时报错并列出已试候选。配置 `clang_format_config` 时

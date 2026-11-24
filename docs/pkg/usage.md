@@ -58,8 +58,8 @@ TOML 子集解析器读取）。
   表示不部署平台插件（部署阶段会报错），在 Windows 上表示不追加自定义
   平台插件，默认的 headless 插件仍会补齐。
 - 相对路径按配置文件所在目录解析。例外：`[package].install_dir` 在 POSIX
-  上必须是绝对路径，在 Windows 上只允许留空或 `.`；`[build].project_file`
-  相对 `[build].source` 解析。
+  上必须是绝对、已规范化且不含 `..` 的路径，在 Windows 上只允许留空或 `.`；
+  `[build].project_file` 相对 `[build].source` 解析。
 
 ### 键与默认值
 
@@ -92,8 +92,8 @@ TOML 子集解析器读取）。
 | package | `maintainer` | `"unknown"` | deb `Maintainer`；空值按 `unknown` |
 | package | `description` | `""` | 包描述；空时用项目名；rpm `Summary` 取其首行 |
 | package | `license` | `"Proprietary"` | 仅写入 rpm 的 `License` |
-| package | `files` | `[]` | 额外文件数组，每项 `源:目标` |
-| package | `dirs` | `[]` | 额外目录数组，每项 `源:目标` |
+| package | `files` | `[]` | 额外文件数组，每项 `源:目标`，目标相对包根 |
+| package | `dirs` | `[]` | 额外目录数组，每项 `源:目标`，目标相对包根 |
 | package | `lib_dirs` | `[]` | 额外依赖搜索目录，TOML 数组 |
 | package | `checksums` | `true` | 是否为产物写 `SHA256SUMS` |
 | package | `max_glibc` | `""` | 允许的最高 GLIBC，形如 `2.28`；超出即失败 |
@@ -127,8 +127,8 @@ TOML 子集解析器读取）。
 | `true` | 安装是硬要求：安装失败或 staging 缺少主程序时打包失败，不回退 |
 | `false` | 跳过安装，直接把构建产物收进 staging |
 
-CMake 安装前缀优先级：`[build] install_prefix` > 平台默认（Windows 为 `/`，
-POSIX 为 `[package].install_dir`）。Windows 上安装前缀固定 `/` 并由 DESTDIR 收进
+CMake 安装前缀优先级：`[build] install_prefix` > 平台默认（Windows 默认 `/`，
+POSIX 为 `[package].install_dir`）。Windows 默认用 `/` 并由 DESTDIR 收进
 staging；`cmake_args` 覆盖 `-DCMAKE_INSTALL_PREFIX=` 会被预检拒绝，需要改
 前缀时用 `install_prefix`。CMake ≥ 3.15 在 `cmake --install --prefix` 阶段
 应用前缀，configure 阶段不传安装前缀；更老的 CMake 才在 configure 阶段
@@ -145,11 +145,12 @@ CMake：
 
 ```bash
 cmake -S <source> -B <build_dir> -DCMAKE_BUILD_TYPE=Release [<cmake_args>]
-cmake --build <build_dir> --parallel <jobs>
+cmake --build <build_dir> --parallel <jobs> [-- <make_args>]
 DESTDIR=<staging> cmake --install <build_dir> --prefix <prefix>
 ```
 
-- 配置 `[qt].prefix` 时自动追加 `-DCMAKE_PREFIX_PATH`（用户参数已包含则不重复）。
+- 配置 `[qt].prefix` 时自动追加 `-DCMAKE_PREFIX_PATH`（`cmake_args` 已含
+  形如 `-DCMAKE_PREFIX_PATH=...` 或 `-D CMAKE_PREFIX_PATH=...` 时不重复）。
 - 交叉编译追加 `-DCMAKE_TOOLCHAIN_FILE` / `-DCMAKE_SYSROOT`。
 - 多配置生成器（Visual Studio、Ninja Multi-Config）追加 `--config Release`。
 - `install = true` 且 CMake < 3.15 时，回退到 configure 阶段设置前缀并用
@@ -160,8 +161,8 @@ DESTDIR=<staging> cmake --install <build_dir> --prefix <prefix>
 qmake：
 
 ```bash
-qmake -o <build_dir>/Makefile <project_file 或唯一 .pro> [-spec <qmake_spec>]
-make -C <build_dir> -j<jobs> [<make_args>]
+qmake [-spec <qmake_spec>] -o <build_dir>/Makefile <project_file 或唯一 .pro>
+make -C <build_dir> [<make_args>]                    # make 系工具由 --jobs 追加 -j
 make -C <build_dir> INSTALL_ROOT=<staging> install   # install=auto/true
 ```
 
@@ -215,7 +216,7 @@ windeployqt 查找顺序：
   [qt].windeployqt > [qt].prefix/bin/windeployqt(.exe|6.exe)
   > qmake -query QT_INSTALL_BINS > PATH
 执行：
-  windeployqt --release [--no-translations] --dir <可执行文件目录> <exe>
+  windeployqt --release --dir <staging> [--no-translations] [--qmldir <dir>] <exe>
 ```
 
 - 配置 `[qt].translations` 时不传 `--no-translations`。

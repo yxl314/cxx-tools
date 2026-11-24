@@ -19,7 +19,7 @@
 Windows 包是自包含目录：`[package].install_dir` 留空（或 `.`），staging 根
 目录就是包根目录。
 
-- CMake 构建：`[build] install` 默认 `auto`，安装前缀为 `/`，由 DESTDIR 把
+- CMake 构建：`[build] install` 默认 `auto`，默认安装前缀为 `/`，由 DESTDIR 把
   安装结果收进 staging（可执行文件可能落在 `bin/` 等子目录），不写系统目录；
   `install = false` 跳过安装，`install = true` 要求安装成功。
 - qmake 构建：`install` 同样生效；`auto` 探测 Makefile 的 `install`/`install_*` 目标是否
@@ -48,7 +48,7 @@ Windows 包是自包含目录：`[package].install_dir` 留空（或 `.`），st
 执行：
 
 ```text
-windeployqt --release [--no-translations] --dir <可执行文件目录> <exe>
+windeployqt --release --dir <staging> [--no-translations] [--qmldir <dir>] <exe>
 ```
 
 - 配置 `[qt].translations` 时不传 `--no-translations`。

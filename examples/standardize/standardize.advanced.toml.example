@@ -18,7 +18,7 @@ tidy_extra_args = []
 # clang_format_config = "config/clang-format.yaml"
 # clang_tidy_config = "config/clang-tidy.yaml"
 cmake = "cmake"
-qmake = "qmake"
+# qmake = "qmake"  # 不写则按平台探测；显式值原样使用
 # 自动生成 compile DB 时追加的参数；qmake_args 插在工程文件前面。
 # qmake_args = ["-after", "CONFIG-=precompile_header"]
 qmake_args = []
@@ -26,7 +26,7 @@ compiledb = "compiledb"
 cmake_args = []
 bear = "bear"
 make = "make"
-project_file = ""
+# project_file = ""  # 不写则自动查找
 auto_compile_commands = true
 tidy = true
 format = true
