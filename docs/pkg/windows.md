@@ -19,11 +19,11 @@
 Windows 包是自包含目录：`[package].install_dir` 留空（或 `.`），staging 根
 目录就是包根目录。
 
-- CMake 构建：`[build] install` 默认 `true`，安装前缀为 `/`，由 DESTDIR 把
+- CMake 构建：`[build] install` 默认 `auto`，安装前缀为 `/`，由 DESTDIR 把
   安装结果收进 staging（可执行文件可能落在 `bin/` 等子目录），不写系统目录；
-  `install = false` 跳过安装，`install = auto` 按是否提供 install 目标决定。
-- qmake 构建：始终执行 `make install`（`INSTALL_ROOT` 指向 staging），失败
-  或没有 install 规则时回退构建目录中的可执行文件。
+  `install = false` 跳过安装，`install = true` 要求安装成功。
+- qmake 构建：`install` 同样生效；`auto` 探测 Makefile 的 install 目标，
+  `true` 要求 `make install` 成功，`false` 跳过安装并收构建产物。
 - `cmake_args` 不允许覆盖 `-DCMAKE_INSTALL_PREFIX=`（预检按配置错误拒绝）；
   需要改 CMake 安装前缀时用 `[build].install_prefix`。
 - `[package].files` / `[package].dirs` 的目标相对包根目录。
@@ -71,7 +71,7 @@ windeployqt --release [--no-translations] --dir <可执行文件目录> <exe>
 - MSVC 运行库不随包收集。
 - 自定义安装前缀与 `install = auto` 的行为取决于项目是否真的提供 install
   规则。
-- qmake 构建的 `[build] install` / `install_prefix` 不参与安装阶段决策，
-  与 POSIX 相同。
+- qmake 的 `[build].install_prefix` 仍不参与安装决策；安装路径由 `.pro` 的
+  `target.path` / `INSTALLS` 决定。
 
 配置示例见 [examples/win-qt6.toml](../../examples/pkg/win-qt6.toml)。

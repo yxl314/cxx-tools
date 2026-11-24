@@ -383,9 +383,9 @@ class TestLayout(unittest.TestCase):
             os.path.normcase(self.chain.bin.tool_path("windeployqt")),
             os.path.normcase(layout.find_windeployqt(config)))
 
-    def test_install_mode_defaults_to_true(self):
-        """未配置 [build] install 时按 true 处理，保持既有安装行为。"""
-        self.assertEqual("true", layout.install_mode(self._config("")))
+    def test_install_mode_defaults_to_auto(self):
+        """未配置 [build] install 时默认 auto，探测安装目标。"""
+        self.assertEqual("auto", layout.install_mode(self._config("")))
 
     def test_install_mode_rejects_unknown_value(self):
         """拼写错误不当成 true/false 静默处理，加载期按配置错误报出。"""

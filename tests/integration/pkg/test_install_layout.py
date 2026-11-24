@@ -62,7 +62,7 @@ class TestInstallLayout(unittest.TestCase):
         path = write_text(
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'system= "cmake"\nsource= "project"\ntarget= "app"\n\n'
+            'system= "cmake"\ninstall= true\nsource= "project"\ntarget= "app"\n\n'
             '[package]\nformats= %s\n%s'
             'files= [%s]\n'
             % (formats_line, install_line,

@@ -68,7 +68,7 @@ class TestCore(unittest.TestCase):
         install_dir = default_install_dir()
         return self._config(
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'system= "cmake"\nsource= "project"\ntarget= "demo"\n\n'
+            'system= "cmake"\ninstall= true\nsource= "project"\ntarget= "demo"\n\n'
             '[package]\nformats= ["tar.gz"]\ninstall_dir= %s\n%s'
             % (toml_quote(install_dir), extra))
 

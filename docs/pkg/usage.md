@@ -79,7 +79,7 @@ TOML 子集解析器读取）。
 | build | `make_args` | `"-j4"` | 追加给 make 的参数文本；`-jN` 被 `--jobs` 覆盖 |
 | build | `lib_dirs` | `[]` | 依赖搜索目录，TOML 数组 |
 | build | `no_build` | `false` | `true` 跳过构建 |
-| build | `install` | `true` | `true`/`false`/`"auto"`，安装阶段策略 |
+| build | `install` | `"auto"` | `"auto"`/`true`/`false`，安装阶段策略 |
 | build | `install_prefix` | `""` | 显式安装前缀：绝对、已规范化、不含 `..` |
 | package | `formats` | `["tar.gz"]` | 输出格式，TOML 数组 |
 | package | `install_dir` | `""` | 目标机安装目录；POSIX 默认 `/opt/<name>` |
@@ -116,20 +116,22 @@ TOML 子集解析器读取）。
 用 qmake，两者同时存在或都没有则报配置错误。qmake 项目存在多个 `.pro`
 时必须用 `project_file` 指定入口。
 
-`[build] install` 控制 CMake 构建的安装阶段（qmake 项目始终执行
-`make install`，失败时回退构建产物）：
+`[build] install` 同时控制 CMake 与 qmake 的安装阶段：
 
 | 取值 | 行为 |
 | --- | --- |
-| `true`（默认） | 传入安装前缀，执行 `cmake --build --target install` |
+| `"auto"`（默认） | 探测构建系统是否提供 install 目标；有则执行安装，没有则直接收构建产物；安装失败或 staging 缺少主程序时告警并回退构建产物 |
+| `true` | 安装是硬要求：安装失败或 staging 缺少主程序时打包失败，不回退 |
 | `false` | 跳过安装，直接把构建产物收进 staging |
-| `auto` | 构建后探测是否有 install 目标；有则 `cmake --install --prefix`（CMake ≥ 3.15），没有则收构建产物 |
 
 CMake 安装前缀优先级：`[build] install_prefix` > 平台默认（Windows 为 `/`，
 POSIX 为 `[package].install_dir`）。Windows 上安装前缀固定 `/` 并由 DESTDIR 收进
 staging；`cmake_args` 覆盖 `-DCMAKE_INSTALL_PREFIX=` 会被预检拒绝，需要改
-前缀时用 `install_prefix`。安装报成功但 staging 文件数没有增加、或 staging
-中找不到主程序时，工具告警并回退构建目录中的可执行文件。
+前缀时用 `install_prefix`。`auto` 在 CMake ≥ 3.15 上用
+`cmake --install --prefix`；更老的 CMake 无法覆盖前缀时跳过安装并回退。
+
+qmake 的安装目标由生成的 Makefile 探测；`true` 始终执行 `make install`，
+失败即打包失败；`auto` 在无 install 目标或安装结果缺少主程序时回退构建产物。
 
 ## 构建
 
@@ -153,11 +155,12 @@ qmake：
 ```bash
 qmake -o <build_dir>/Makefile <project_file 或唯一 .pro> [-spec <qmake_spec>]
 make -C <build_dir> -j<jobs> [<make_args>]
-make -C <build_dir> INSTALL_ROOT=<staging> install
+make -C <build_dir> INSTALL_ROOT=<staging> install   # install=auto/true
 ```
 
-`make install` 失败或没有 install 规则时，回退到构建目录中的可执行文件
-（Windows 自动补 `.exe`）；`--no-build` 模式则直接使用 `[build].binary`。
+`install = false` 不执行安装；`auto` 在安装失败或没有 install 规则时回退到
+构建目录中的可执行文件（Windows 自动补 `.exe`）；`true` 安装失败则打包失败。
+`--no-build` 模式直接使用 `[build].binary`。
 绝对 `target.path`（例如 `/usr/bin`）装到 `install_dir` 之外的文件同样会被
 定位并打进所有格式（含 rpm 的 `%files`）。
 

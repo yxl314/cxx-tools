@@ -16,7 +16,7 @@ from tests.support.pkg.fake_command import (tool, use_fake_toolchain,
                                         write_install_effect)
 from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
 
-from cxx_tools.pkg import Config, Packager
+from cxx_tools.pkg import Config, PackError, Packager
 from cxx_tools.common import host
 
 
@@ -104,8 +104,27 @@ class TestInstallModes(unittest.TestCase):
         self.assertEqual(1, len(install_calls))
         self.assertIn("--prefix", install_calls[0].command)
 
-    def test_install_true_without_app_warns_and_uses_build_output(self):
-        """install = true 但安装规则没装主程序：告警并回退构建产物。"""
+    def test_auto_without_app_warns_and_uses_build_output(self):
+        """install = auto 但安装规则没装主程序：告警并回退构建产物。"""
+        self._write_build_files("build install: phony x\n")
+        self._expect_build_output()
+
+        def install_effect(call):
+            relative = os.path.join(call.env["DESTDIR"], "share", "data.txt")
+            ensure_parent(relative)
+            write_text(relative, "data\n")
+
+        self.chain.runner.expect(
+            lambda call: (tool("cmake")(call) and "--install" in call.command),
+            effect=install_effect)
+        outputs = Packager(self._config('install= "auto"\n'),
+                           quiet=True).run()
+        self.assertIn(self._app_member(), self._members(outputs[0]))
+        self.assertTrue(any("install = false" in message
+                            for message in self.chain.warnings))
+
+    def test_install_true_without_app_raises(self):
+        """install = true 但安装规则没装主程序：打包失败，不回退。"""
         self._expect_build_output()
 
         def install_effect(call):
@@ -116,10 +135,8 @@ class TestInstallModes(unittest.TestCase):
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call) and "install" in call.command),
             effect=install_effect)
-        outputs = Packager(self._config(""), quiet=True).run()
-        self.assertIn(self._app_member(), self._members(outputs[0]))
-        self.assertTrue(any("install = false" in message
-                            for message in self.chain.warnings))
+        with self.assertRaises(PackError):
+            Packager(self._config("install= true\n"), quiet=True).run()
 
 
 if __name__ == "__main__":

@@ -114,13 +114,18 @@ class Builder(object):
             return self.stager.locate_app(names)
         except PackError:
             # install 规则可能只来自 add_subdirectory() 里的第三方子工程：
-            # 安装"成功"、staging 里也有文件，但主程序不在其中。此时回退到
-            # 构建目录里的可执行文件，并把 staging 里装进来的东西报出来，
-            # 让用户能判断是不是子工程的 install() 泄漏进了包。
+            # 安装"成功"、staging 里也有文件，但主程序不在其中。
             build_dir = self.config.path_value(
                 "build", "build_dir", "build")
             if not os.path.isdir(build_dir):
                 raise
+            if install_mode(self.config) == "true":
+                raise PackError(
+                    "install = true 要求安装结果包含主程序，但 staging 中没有"
+                    " %s（%d 个文件；顶层：%s）。请修复安装规则，或改用 "
+                    "install = auto/false 从构建产物打包"
+                    % (self._target_name(), self._staging_file_count(),
+                       ", ".join(self._staging_top_level()) or "empty"))
             warn("no installed executable named %s found in staging "
                  "(%d file(s); top level: %s); install rules did not install "
                  "the application, using build output under %s (subproject "
@@ -334,14 +339,14 @@ class Builder(object):
 
         安装阶段由 ``[build] install`` 控制：
 
-        - ``true``（默认）：与既有行为一致——配置时传入安装前缀，安装走
-          ``cmake --build --target install``。
+        - ``auto``（默认）：构建后探测构建系统是否真的有 install 目标；
+          有则用 ``cmake --install --prefix`` 覆盖前缀，没有则跳过安装直接
+          收构建产物。
+        - ``true``：配置时传入安装前缀，安装走
+          ``cmake --build --target install``；安装失败或 staging 缺少主程序
+          时报错，不回退。
         - ``false``：不传默认前缀、不执行安装，直接把构建产物收进 staging；
           适合没有安装规则、或不想把子工程 ``install()`` 产物带进包的项目。
-        - ``auto``：配置时不传默认根前缀（避免它与
-          ``configure_package_config_file`` 冲突），构建后探测构建系统是否
-          真的有 install 目标；有则用 ``cmake --install --prefix`` 覆盖前缀，
-          没有则跳过安装直接收构建产物。
 
         Raises:
             ConfigError: cmake 不可用，或 ``[build] install`` 取值非法。
@@ -411,12 +416,28 @@ class Builder(object):
         rc, _ = run(install_command,
                     env={"DESTDIR": self.stager.root}, check=False)
         if rc != 0:
-            warn("cmake install failed; falling back to executable copy")
-            self._fallback_binary(build_dir)
+            self._install_failed("cmake install failed", build_dir)
         elif self._staging_file_count() <= before:
-            warn("cmake install reported success but installed nothing into "
-                 "staging; falling back to executable copy")
-            self._fallback_binary(build_dir)
+            self._install_failed(
+                "cmake install reported success but installed nothing into "
+                "staging", build_dir)
+
+    def _install_failed(self, message, build_dir):
+        """处理安装失败：``true`` 严格失败，``auto`` 告警回退。
+
+        Args:
+            message (str): 安装失败原因。
+            build_dir (str): 构建目录。
+
+        Raises:
+            PackError: ``[build] install = true`` 时安装失败不可回退。
+        """
+        if install_mode(self.config) == "true":
+            raise PackError(
+                "%s；[build] install = true 要求安装成功，请修复安装规则，"
+                "或改用 install = auto/false" % message)
+        warn("%s；回退构建产物" % message)
+        self._fallback_binary(build_dir)
 
     def _configure_install_prefix(self, mode, prefix):
         """返回配置阶段要传给 CMake 的安装前缀。
@@ -509,9 +530,15 @@ class Builder(object):
     def _build_qmake(self):
         """执行 qmake 生成、构建和安装。
 
+        ``[build] install`` 同样生效：
+
+        - ``auto``：检测 Makefile 是否有 install 目标；没有则收构建产物。
+        - ``true``：必须执行安装，失败或 staging 缺少主程序时报错。
+        - ``false``：跳过安装，直接收构建产物。
+
         Raises:
             ConfigError: qmake/make 不可用，或 ``.pro`` 无法确定。
-            PackError: 构建或安装失败。
+            PackError: 构建失败，或 ``install = true`` 时安装失败。
         """
         source = self.config.path_value("build", "source", ".")
         build_dir = self.config.path_value("build", "build_dir", "build")
@@ -529,11 +556,20 @@ class Builder(object):
         make = self._require_tool(find_make(self.config), "make")
         make_args = self._make_args()
         run([make, "-C", build_dir] + make_args)
+        mode = install_mode(self.config)
+        if mode == "false":
+            log("install skipped ([build] install = false)")
+            self._fallback_binary(build_dir)
+            return
+        if mode == "auto":
+            available = self._install_target_available(build_dir)
+            if available is not True:
+                self._skip_auto_install(available, build_dir)
+                return
         rc, _ = run([make, "-C", build_dir, "install"],
                     env={"INSTALL_ROOT": self.stager.root}, check=False)
         if rc != 0:
-            warn("qmake install failed; falling back to executable copy")
-            self._fallback_binary(build_dir)
+            self._install_failed("qmake install failed", build_dir)
 
     def _fallback_binary(self, build_dir):
         """安装规则缺失或失败时，从构建目录复制可执行文件。

@@ -39,7 +39,7 @@ class TestCliPackaging(unittest.TestCase):
         self.config = write_text(
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'system= "cmake"\nsource= "project"\ntarget= "demo"\n\n'
+            'system= "cmake"\ninstall= true\nsource= "project"\ntarget= "demo"\n\n'
             '[package]\nformats= ["tar.gz"]\n%s' % install_line)
 
     def _expect_install(self):
@@ -73,7 +73,7 @@ class TestCliPackaging(unittest.TestCase):
         config = write_text(
             os.path.join(self.tmp, "no-sums.toml"),
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\ntarget= "demo"\n\n[package]\nformats= ["tar.gz"]\n'
+            'install= true\nsource= "project"\ntarget= "demo"\n\n[package]\nformats= ["tar.gz"]\n'
             "%schecksums = false\n" % (
                 'install_dir= %s\n' % toml_quote(default_install_dir())
                 if default_install_dir() else ""))

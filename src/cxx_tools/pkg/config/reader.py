@@ -49,9 +49,9 @@ _SCHEMA = {
         "make_args": ("string", "-j4"),
         "lib_dirs": ("list", []),
         "no_build": ("bool", False),
-        # 安装阶段开关：true（默认，保持既有行为）/false（跳过 install，
-        # 直接收构建产物）/auto（构建后探测构建系统是否真的有 install 目标）。
-        "install": ("switch", True),
+        # 安装阶段开关：auto（默认，探测 install 目标）/true（安装必须成功）/
+        # false（跳过安装，直接收构建产物）。
+        "install": ("switch", "auto"),
         # 安装前缀；空值表示平台默认（Windows "/"，POSIX 用 package.install_dir）。
         "install_prefix": ("string", ""),
     },

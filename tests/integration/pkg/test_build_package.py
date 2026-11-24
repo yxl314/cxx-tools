@@ -38,7 +38,7 @@ class TestBuildPackage(unittest.TestCase):
         path = write_text(
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
-            'system= "cmake"\nsource= "project"\ntarget= "demo"\n\n'
+            'system= "cmake"\ninstall= true\nsource= "project"\ntarget= "demo"\n\n'
             '[package]\nformats= ["tar.gz"]\n%s' % install_line)
         return Config(path)
 

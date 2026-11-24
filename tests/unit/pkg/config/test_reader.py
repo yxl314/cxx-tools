@@ -246,9 +246,9 @@ class TestReader(unittest.TestCase):
                 'formats= [{ name = "x" }]\n')
 
     def test_build_install_keys_have_builtin_defaults(self):
-        """[build] install/install_prefix 有内置默认值，缺省即保持既有安装行为。"""
+        """[build] install/install_prefix 有内置默认值。"""
         config = self._config('[project]\nname= "demo"\n')
-        self.assertEqual("true", config.get("build", "install"))
+        self.assertEqual("auto", config.get("build", "install"))
         self.assertEqual("", config.get("build", "install_prefix"))
 
     def test_choice_keys_accept_bool_or_auto(self):
