@@ -24,8 +24,8 @@ def _check_build_env(cfg: Config, kind: str | None) -> None:
     """校验 ``build`` 子命令的构建环境。
 
     ``debug`` 构建使用 ``[debug]`` 段；``ubsan`` 与 ASan 一样使用自己的编译
-    参数和构建目录。``build`` 本身不运行被检查的程序，所以不要求机器上装了
-    valgrind；显式构建必须校验完整的构建环境。
+    参数和构建目录。``build`` 本身不运行被检查的程序，所以不要求安装 Valgrind 等
+    运行期工具；显式构建必须校验完整的构建环境。
 
     Args:
         cfg (Config): 已加载配置。
