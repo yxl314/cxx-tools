@@ -203,13 +203,13 @@ class TestPreflightFlow(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertTrue(summary["skipped_all"])
 
-    def test_cli_no_enabled_checks_returns_2(self):
+    def test_cli_no_enabled_checks_returns_2_but_check_config_passes(self):
         with temp_project() as root:
             path = write_text(root / "audit.toml", ALL_DISABLED)
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(main(["-c", str(path), "all"]), 2)
                 self.assertEqual(
-                    main(["-c", str(path), "--check-config"]), 2)
+                    main(["-c", str(path), "--check-config"]), 0)
 
     def test_cli_single_skipped_check_returns_0(self):
         with temp_project() as root:

@@ -430,8 +430,10 @@ class TestBuilder(unittest.TestCase):
         """qmake install: 目标含 recipe 时按 auto 执行安装。"""
         build_dir = os.path.join(self.tmp, "build")
         os.makedirs(build_dir)
-        write_text(os.path.join(build_dir, "Makefile"),
-                   "install: FORCE\n\t@echo install\n")
+        write_text(
+            os.path.join(build_dir, "Makefile"),
+            "install_target: first FORCE\n\t@echo install\n\n"
+            "install: install_target FORCE\n")
         self.chain.runner.expect(
             lambda call: (tool("make")(call) and "install" not in call.command),
             effect=write_build_effect(build_dir, "demo"))

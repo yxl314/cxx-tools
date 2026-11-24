@@ -95,6 +95,15 @@ class TestCore(unittest.TestCase):
         with self.assertRaises(ConfigError):
             Packager(config, formats=["msi"])
 
+    def test_constructor_empty_formats_raises_config_error(self):
+        """显式空 formats 是配置错误，不回退默认 tar.gz。"""
+        config = self._config(
+            '[project]\nname= "demo"\n\n[build]\nno_build= true\n'
+            'binary= %s\n\n[package]\nformats= []\n'
+            % toml_quote(self.binary))
+        with self.assertRaises(ConfigError):
+            Packager(config)
+
     def test_constructor_relative_install_dir_raises_config_error(self):
         """install_dir 必须是绝对路径（POSIX）。"""
         config = self._prebuilt(install_dir="",

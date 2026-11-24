@@ -78,13 +78,15 @@ def _specs_for(cfg: Config, command: str) -> list:
     return []
 
 
-def check_config(cfg: Config, command: str, kind: str | None = None) -> None:
+def check_config(cfg: Config, command: str, kind: str | None = None,
+                 validate_only: bool = False) -> None:
     """执行配置预检，失败时抛出 ConfigError。
 
     Args:
         cfg (Config): 已加载配置。
         command (str): ``all``、某个检查名或 ``build``。
         kind (str | None): ``build`` 子命令的 ``asan`` 或 ``debug``。
+        validate_only (bool): 只校验配置，不要求 ``all`` 至少有一个启用项。
 
     Raises:
         ConfigError: 没有启用的检查、路径不合法、必需工具缺失，或某项检查
@@ -92,7 +94,7 @@ def check_config(cfg: Config, command: str, kind: str | None = None) -> None:
     """
     check_project_root(cfg)
     specs = _specs_for(cfg, command)
-    if command == "all" and not specs:
+    if command == "all" and not specs and not validate_only:
         # 一个检查都没有启用时 ``all`` 什么都不会跑；静默返回 0 会让门禁
         # 显示"通过"却什么都没审，与零输入/空规则的失败语义不一致。
         raise ConfigError("no checks are enabled; nothing to run")
@@ -143,4 +145,11 @@ def print_plan(cfg: Config, command: str, kind: str | None = None) -> None:
         if detail:
             _print_check(spec.name, detail)
     if command == "build":
+        config_kind = "valgrind" if kind == "debug" else kind
+        section = getattr(cfg, config_kind, None)
+        if section is not None:
+            _print_check("build", (
+                "kind={0} target={1} compiler={2} build_dir={3} output={4}"
+            ).format(kind, cfg.project.target, section.compiler,
+                     section.build_dir, section.output or ""))
         _check_build_env(cfg, kind)

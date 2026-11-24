@@ -351,10 +351,9 @@ class QtDeployer(object):
             if not os.path.isdir(source_dir):
                 continue
             if category == "platforms":
-                names = self.config.get_list("qt", "platform_plugins")
+                candidates = self.config.get_list("qt", "platform_plugins")
             else:
-                names = []
-            candidates = names or sorted(os.listdir(source_dir))
+                candidates = sorted(os.listdir(source_dir))
             for name in candidates:
                 if not name.endswith(".so"):
                     continue

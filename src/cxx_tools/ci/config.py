@@ -125,7 +125,11 @@ def load_config(path):
         # source / clean_raw 只在加载期参与边界检查，运行期配置里不保留。
         raw_clean.extend(test_project.pop("clean_raw"))
         protected_sources.append(test_project.pop("source"))
-    clean_targets = resolve_clean_targets(raw_clean, root, protected_sources)
+    allowed_clean = [build]
+    if test_project is not None:
+        allowed_clean.append(test_project["build"])
+    clean_targets = resolve_clean_targets(
+        raw_clean, root, protected_sources, allowed_clean)
 
     # 返回 dict 只放运行期消费的键：配置路径与源码目录在加载期已用完，不暴露。
     return {

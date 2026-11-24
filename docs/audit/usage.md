@@ -18,7 +18,7 @@ cxx-audit --version
 | `-c, --config FILE` | 配置文件，默认 `audit.toml` |
 | `--check-config` | 只校验配置、路径与工具，不构建 |
 | `--dry-run` | 校验并打印计划，不构建 |
-| `--jobs N` | clang-tidy 并行度；`0` 表示使用配置值 |
+| `--jobs N` | clang-tidy 与构建并行度；`0` 表示使用配置值 |
 | `--clang-tidy NAME` | 覆盖 `[tidy].clang_tidy` |
 | `--version` | 打印版本 |
 
@@ -27,7 +27,8 @@ cxx-audit --version
 （`--kind debug` 对应 `valgrind` 的 Debug 构建）。
 
 `all` 依次执行启用的检查项并构建启用的构建变体；构建成功显示 `BUILT`，
-不冒充检查通过。
+不冒充检查通过。显式子命令（如 `compat`、`asan`）不受 `enabled = false`
+影响，用于显式覆盖；`--check-config` 不要求至少启用一项。
 
 ## 退出码
 
@@ -78,7 +79,8 @@ configure_args = []           # 自动生成编译数据库时追加给 cmake/qm
 
 `build_system` 缺省：`CMakeLists.txt` → cmake，`*.pro` → qmake，两者同时存在取
 CMake。`sources` 缺省 `["src"]`，该目录不存在时退回项目根。
-`excludes` 支持目录名、相对路径与 glob（由公共 pathmatch 实现）。
+`excludes` 支持目录名、相对路径与 glob（由公共 pathmatch 实现）。不含 `/` 的
+普通名称只匹配项目根下的同名路径；glob 可匹配任意层级。
 `configure_args` 只用于自动生成 `compile_commands.json`，不影响
 ASan/UBSan/Debug 构建。
 
@@ -112,7 +114,13 @@ common_bugs = true
 
 编译数据库来源：`tidy.compile_commands` → 自动生成（CMake 用
 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`；qmake 依次尝试 bear、compiledb，
-都不可用时回退内置 `make -n` 解析器）。过期策略由 `db_stale_policy` 控制。
+都不可用时回退内置 `make -n` 解析器）。过期策略由 `db_stale_policy` 控制：
+
+| 取值 | 行为 |
+| --- | --- |
+| `warn`（默认） | 输出显著 WARNING 并重新生成 |
+| `regenerate` | 自动生成路径下不复用，总是重新生成 |
+| `ignore` | 不检查新鲜度，直接复用（仍做健全性校验） |
 
 ### [cpd]
 

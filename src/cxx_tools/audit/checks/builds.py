@@ -80,8 +80,8 @@ def run_build_check(cfg: Config, kind: str) -> CheckResult:
         kind (str): 构建类型。
 
     Returns:
-        CheckResult: 构建成功时 ``built=True``；失败时为普通 FAIL；平台不支持
-        时标记 SKIPPED。
+        CheckResult: 构建成功时 ``built=True``；构建失败时 ``build_error=True``；
+        平台不支持时标记 SKIPPED。
     """
     spec = _spec(cfg, kind)
     reason = unsupported_reason(cfg, kind)
@@ -94,7 +94,8 @@ def run_build_check(cfg: Config, kind: str) -> CheckResult:
     except BuildError as exc:
         message = str(exc).strip()
         summary = message.splitlines()[0] if message else "构建失败"
-        return CheckResult(kind, spec.build_dir, False, summary, details=message)
+        return CheckResult(kind, spec.build_dir, False, summary,
+                           details=message, build_error=True)
     return CheckResult(
         kind, artifact, True, "构建成功；产物 {0}".format(artifact),
         built=True)

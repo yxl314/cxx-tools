@@ -45,6 +45,25 @@ class TestPreflight(unittest.TestCase):
         with mock.patch("cxx_tools.common.preflight.which", return_value=None):
             preflight.check_config(cfg, {"test"})
 
+    def test_check_config_output_dir_existing_file_raises(self):
+        (self.root / "logs").write_text("not a directory", encoding="utf-8")
+        cfg = self._config('[output]\ndir = "logs"\n')
+        with self.assertRaises(ConfigError):
+            preflight.check_config(cfg, set())
+
+    def test_check_config_explicit_test_cwd_missing_raises(self):
+        cfg = self._config(
+            '[test]\nframework = "custom"\ncommands = [["sh", "-c", "true"]]\n'
+            'cwd = "missing"\n')
+        with self.assertRaises(ConfigError):
+            preflight.check_config(cfg, {"test"})
+
+    def test_check_config_hook_command_missing_raises(self):
+        cfg = self._config('[hooks]\npost = ["definitely-missing-ci-hook"]\n')
+        with mock.patch("cxx_tools.common.preflight.which", return_value=None):
+            with self.assertRaises(ConfigError):
+                preflight.check_config(cfg, set())
+
     def test_print_header_includes_test_project(self):
         import contextlib
         import io

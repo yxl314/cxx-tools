@@ -77,9 +77,9 @@ class TidyConfig:
         report (Path): clang-tidy 报告路径。
         fail_on_warnings (bool): warning 诊断是否导致检查失败。
         db_stale_policy (str): 既有编译数据库过期时的策略：
-            ``warn``（默认，输出显著 WARNING 后仍使用）、
+            ``warn``（默认，输出显著 WARNING 并重新生成）、
             ``regenerate``（自动生成路径下不复用、总是重新生成）、
-            ``ignore``（不检查新鲜度）。
+            ``ignore``（不检查新鲜度，直接复用）。
         groups (dict[str, bool]): 启用的检查组；组内检查项由 cxx_tools.audit
             维护，不读取项目的 .clang-tidy。
     """

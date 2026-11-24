@@ -511,37 +511,39 @@ class Builder(object):
         return None
 
     def _qmake_install_rules(self, build_dir):
-        """检查 qmake Makefile 的 install 目标是否含实际安装命令。
+        """检查 qmake Makefile 是否包含实际的安装 recipe。
 
-        qmake 总会生成 ``install:`` 目标，即使项目没有声明任何 ``INSTALLS``；
-        只看目标是否存在会把空目标误判成"有安装规则"。这里要求 install 目标
-        下至少有一条 recipe 行。
+        qmake 总会生成 ``install:`` 目标；有 ``INSTALLS`` 时，真正的安装命令
+        通常挂在 ``install_target`` / ``install_*`` 目标下，``install`` 只
+        依赖这些目标。因此不能只看 ``install:`` 是否存在或它本身是否有
+        recipe，而要检查 ``install`` 以及 ``install_*`` 目标下的 recipe。
 
         Args:
             build_dir (str): 构建目录。
 
         Returns:
-            bool: install 目标含 recipe 时返回 True；目标不存在或为空返回 False。
+            bool: 存在安装 recipe 时返回 True；没有安装规则时返回 False。
         """
         makefile = os.path.join(build_dir, "Makefile")
         if not os.path.isfile(makefile):
             return False
-        in_install = False
+        current_install_target = False
         try:
             with open(makefile, "r", encoding="utf-8", errors="replace") as stream:
                 for line in stream:
-                    if line.startswith("install:"):
-                        in_install = True
+                    if not line.strip():
                         continue
-                    if not in_install:
+                    if not line.startswith((" ", "\t")):
+                        header = line.split(":", 1)
+                        name = header[0].strip() if len(header) == 2 else ""
+                        current_install_target = (
+                            name == "install" or name.startswith("install_"))
                         continue
-                    if line.startswith((" ", "\t")):
-                        stripped = line.strip()
-                        if stripped and not stripped.startswith("#"):
-                            return True
+                    if not current_install_target:
                         continue
-                    if line.strip():
-                        return False
+                    stripped = line.strip()
+                    if stripped and not stripped.startswith("#"):
+                        return True
         except OSError:
             return False
         return False

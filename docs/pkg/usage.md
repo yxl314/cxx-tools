@@ -53,7 +53,10 @@ TOML 子集解析器读取）。
 - `cmake_args`、`make_args` 是"命令参数文本"（单个字符串，按宿主平台引号
   规则拆分），不是列表键。
 - 显式空数组表示真正的空列表；显式空字符串按原值保留，少数键在读取处
-  为空值回退默认值（如 `version`、`maintainer`），见下方键表。
+  为空值回退默认值（如 `version`、`maintainer`），见下方键表。`formats = []`
+  没有可生成的格式，按配置错误拒绝；`platform_plugins = []` 在 POSIX 上
+  表示不部署平台插件（部署阶段会报错），在 Windows 上表示不追加自定义
+  平台插件，默认的 headless 插件仍会补齐。
 - 相对路径按配置文件所在目录解析。例外：`[package].install_dir` 在 POSIX
   上必须是绝对路径，在 Windows 上只允许留空或 `.`；`[build].project_file`
   相对 `[build].source` 解析。
@@ -130,9 +133,10 @@ staging；`cmake_args` 覆盖 `-DCMAKE_INSTALL_PREFIX=` 会被预检拒绝，需
 前缀时用 `install_prefix`。`auto` 在 CMake ≥ 3.15 上用
 `cmake --install --prefix`；更老的 CMake 无法覆盖前缀时跳过安装并回退。
 
-qmake 的安装规则由生成的 Makefile 探测：install 目标必须包含实际 recipe；
-空 install 目标不算安装规则。`true` 始终执行 `make install`，失败即打包失败；
-`auto` 在无有效 install 规则或安装结果缺少主程序时回退构建产物。
+qmake 的安装规则由生成的 Makefile 探测：`install` 或 `install_*` 目标必须
+包含实际 recipe；只有空的 `install:` 目标不算安装规则。`true` 始终执行
+`make install`，失败即打包失败；`auto` 在无有效 install 规则或安装结果缺少
+主程序时回退构建产物。
 
 ## 构建
 
@@ -184,10 +188,11 @@ cxx-pkg 不参与链接，只处理构建后的可执行文件：
   打包失败。Windows 不收集 MSVC 运行库。
 - GLIBC：动态 ELF 用 `readelf --version-info` 统计最高需求；配置
   `max_glibc` 后打包时超出上限即失败，`--list` 只报告不拦截。
-- 工具需求按实际产物判定：构建模式预检缺 `readelf`/`ldd`/`patchelf` 只告警，
-  构建后动态产物确实需要时在依赖收集阶段报明确错误；静态产物不受影响；
-  预编译入口（`--no-build`）静态时同样不要求这些工具。架构识别需要
-  `readelf`，配置 `[package].arch` 可跳过该步骤。
+- 工具需求按实际产物判定：架构识别需要 `readelf`，除非配置
+  `[package].arch`；构建模式缺 `readelf` 且没有显式架构时在预检阶段直接报错。
+  `ldd`/`patchelf` 只在构建后发现动态产物确实需要时才报明确错误；静态产物
+  不需要它们。预编译静态入口（`--no-build`）同样不要求 `ldd`/`patchelf`，
+  但未配置架构时仍需要 `readelf`。
 
 ## Qt 部署
 
@@ -268,7 +273,7 @@ POSIX 默认 `install_dir = /opt/<name>`：
 | 格式 | 文件名 | 平台 | 外部工具 | 要点 |
 | --- | --- | --- | --- | --- |
 | tar.gz | `<name>-<version>-<arch>.tar.gz` | 全部 | 无 | staging 原样打包 |
-| zip | `<name>-<version>-<arch>.zip` | 全部 | 无 | 条目排序、固定时间戳 1980-01-01、按扩展名固定权限、符号链接写标准链接条目，可复现 |
+| zip | `<name>-<version>-<arch>.zip` | 全部 | 无 | 条目排序、固定时间戳 1980-01-01；Windows 按扩展名固定权限，POSIX 保留源文件权限；符号链接写标准链接条目 |
 | run | `<name>-<version>-<arch>.run` | POSIX | 无 | shell + gzip 自解压，默认安装到 `/opt/<name>`（写 `/opt` 需相应权限），支持 `DESTDIR` |
 | deb | `<name>_<version>_<arch>.deb` | POSIX | `dpkg-deb`（`fakeroot` 可选） | `Depends` 来自 `[package].depends` |
 | rpm | `<name>-<version>-1.<arch>.rpm` | POSIX | `rpmbuild` | `%files` 覆盖 staging 全部内容；`Summary` 取 description 首个非空行并截断 80 字符；`License` 取 `[package].license`；关闭 debuginfo 子包 |
@@ -291,7 +296,7 @@ POSIX 默认 `install_dir = /opt/<name>`：
 | `rpmbuild` | 打 rpm | 请求 `rpm` |
 
 `--check-config` / `--dry-run` 会检查工具：构建工具与格式工具缺失直接报配置
-错误；构建模式下 `readelf`/`ldd`/`patchelf` 缺失只告警，预编译静态入口
-不要求这些工具。
+错误；构建模式下未配置 `[package].arch` 时 `readelf` 缺失直接报错，
+`ldd`/`patchelf` 缺失只告警，预编译静态入口不要求 `ldd`/`patchelf`。
 
 平台差异见 [Windows 支持](windows.md)，配置示例见 [examples/](../../examples/pkg/)。

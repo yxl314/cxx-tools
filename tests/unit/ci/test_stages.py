@@ -91,6 +91,26 @@ class _StageTestCase(unittest.TestCase):
         return result, out.getvalue()
 
 
+class TestTestEnvironment(unittest.TestCase):
+    """测试阶段环境合并遵循平台大小写语义。"""
+
+    def test_windows_test_env_overrides_case_insensitively(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        cfg = {
+            "root": str(root),
+            "build": str(root / "build"),
+            "test": {"framework": "custom", "args": [], "executables": [],
+                     "commands": [], "cwd": str(root),
+                     "env": {"Path": "cfg-path"}},
+        }
+        with mock.patch("cxx_tools.common.host.is_windows",
+                        return_value=True):
+            env = stages.prepare_stage("test", cfg, {"PATH": "base"}, 2)
+        self.assertEqual("cfg-path", env["PATH"])
+        self.assertNotIn("Path", env)
+
 class TestStageNames(unittest.TestCase):
     """阶段顺序是 --steps 校验与 dry-run 的单一事实来源。"""
 

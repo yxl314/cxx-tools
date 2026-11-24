@@ -69,9 +69,9 @@ TIDY_GROUPS = {
 DEFAULT_TIDY_GROUPS = ("common_bugs",)
 
 # 编译数据库过期策略（[tidy].db_stale_policy）：
-#   warn       —— 过期时输出显著 WARNING，仍使用现有数据库；
+#   warn       —— 过期时输出显著 WARNING 并重新生成；
 #   regenerate —— 自动生成路径下不复用现有数据库、总是重新生成；
-#   ignore     —— 不检查新鲜度（仍做健全性校验）。
+#   ignore     —— 不检查新鲜度，直接复用（仍做健全性校验）。
 DB_STALE_POLICIES = ("warn", "regenerate", "ignore")
 
 

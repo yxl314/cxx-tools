@@ -19,7 +19,8 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 | `--version` | 打印版本 |
 
 `--check-config` 与 `--dry-run` 互斥。正常执行、`--check-config`、`--dry-run`
-都先做同一份只读预检：配置、路径或工具非法时退出 2，不会先清理构建目录。
+都先做同一份只读预检：配置、输出目录、显式测试 cwd、hook 命令或工具非法时
+退出 2，不会先清理构建目录。
 `--dry-run` 额外打印并行度、clean 目标、各阶段命令与 cwd。
 
 配置文件可放在别处，用顶层 `project_root` 指向项目根；路径类字段相对
@@ -35,7 +36,7 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 | `project_root` | 配置文件目录 | 项目根，其他路径相对它解析 |
 | `source_dir` | `.` | 源码目录，必须在项目根内 |
 | `build_system` | 自动检测 | `cmake` 或 `qmake`；两种入口同时存在时必须显式指定 |
-| `build_dir` | `build/ci` | 构建目录，必须在项目根内，不能等于项目根或源码目录 |
+| `build_dir` | `build/ci` | 构建目录，必须在项目根内，不能等于或包含源码目录 |
 | `clean_paths` | `[]` | 构建目录之外的额外清理路径，支持 glob |
 | `configure_args` | `[]` | 传给 cmake 或 qmake 的参数 |
 | `build_args` | `[]` | 传给原生构建工具的额外参数；不允许 `-jN` |
@@ -43,7 +44,7 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 | `env` | `{}` | 所有阶段共享的环境变量 |
 | `tools` | 见下 | 工具命令或绝对路径 |
 | `build` | 见下 | 构建模式 |
-| `output` | 见下 | 输出过滤与日志目录 |
+| `output` | 见下 | 输出过滤与日志目录；`dir` 已存在时必须是目录 |
 | `test` | 无 | 测试配置；省略表示不运行测试 |
 | `test_project` | 无 | 独立测试工程 |
 | `hooks` | 无 | 流水线结束后的后置脚本 |
@@ -89,7 +90,7 @@ cxx-ci [-c CONFIG] [--steps LIST] [--jobs N] [--check-config] [--dry-run]
 | --- | --- | --- |
 | `build` | `all` | `all`、`warnings`、`errors` |
 | `test` | `all` | `all`、`skipped`、`failures` |
-| `dir` | `ci-logs` | 日志目录，相对项目根 |
+| `dir` | `ci-logs` | 日志目录，相对项目根；已存在时必须是目录 |
 
 失败命令始终打印完整输出，完整输出始终写入日志。构建/配置过滤按文本匹配
 warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`failures`
@@ -103,13 +104,13 @@ warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`f
 | `executables` | gtest/qtest 测试程序，支持 `*`、`?`、`[]`，不支持 `**` |
 | `args` | 追加给 ctest 或每个 gtest/qtest 程序 |
 | `commands` | custom 命令；字符串走 shell，数组直接执行 argv |
-| `cwd` | ctest 默认构建目录（有 `test_project` 时用它）；其他框架默认项目根 |
-| `env` | 测试阶段额外环境变量，覆盖顶层 `[env]` |
+| `cwd` | 显式指定时必须存在；未指定时 ctest 用构建目录（有 `test_project` 时用它），其他框架用项目根 |
+| `env` | 测试阶段额外环境变量，覆盖顶层 `[env]`（Windows 按大小写不敏感合并） |
 
 约束：`gtest`/`qtest` 必须有 `executables` 且不能用 `commands`；`custom` 必须有
 `commands`，不能用 `executables`/`args`；`ctest` 不能用 `executables`/
-`commands`；`none` 不能带测试项。QTest 未显式设置 `QT_QPA_PLATFORM` 时自动使用
-`offscreen`。
+`commands`；`none` 不能带测试项（含 `cwd`、`env`）。QTest 未显式设置
+`QT_QPA_PLATFORM` 时自动使用 `offscreen`。显式 `cwd` 在测试预检时必须存在。
 
 ### `[test_project]`
 
@@ -119,14 +120,15 @@ warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`f
 | --- | --- | --- |
 | `build_system` | 继承主项目 | `cmake` 或 `qmake` |
 | `source_dir` | `tests` | 测试工程源码目录，必须在项目根内 |
-| `build_dir` | `<主 build_dir>-tests` | 测试工程构建目录，必须在项目根内 |
+| `build_dir` | `<主 build_dir>-tests` | 测试工程构建目录，必须在项目根内，且不能等于主构建/源码目录 |
 | `project_file` | 自动查找 | 测试工程入口文件 |
 | `configure_args` | `[]` | configure 参数 |
 | `build_args` | 同构建系统时继承主项目 | 构建参数 |
 | `clean_paths` | `[]` | 额外清理路径；测试构建目录总会清理 |
 
 `test_project` 要求 `test.framework` 存在且不为 `none`；`[tools]` 与顶层
-`[env]` 由两者共享。
+`[env]` 由两者共享。`test_project.build_dir` 还不能等于主构建目录或任一
+源码目录。
 
 ### `[hooks]`
 
@@ -138,7 +140,8 @@ warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`f
 流水线结束（成功或失败）后执行一次，cwd 为项目根，不经过 shell。注入环境变量
 `CXX_CI_RESULT`、`CXX_CI_EXIT_CODE`、`CXX_CI_ROOT`、`CXX_CI_BUILD_DIR`、
 `CXX_CI_LOG_DIR`、`CXX_CI_JOBS`、`CXX_CI_HOOK_NAME`。非 0 退出使门禁失败；
-输出写入 `<output.dir>/hooks/post.log`；`--check-config`/`--dry-run` 不执行。
+输出写入 `<output.dir>/hooks/post.log`；`--check-config`/`--dry-run` 不执行，
+但会预检不带路径分隔符的 hook 命令是否存在。
 
 ## 各阶段命令
 
@@ -161,8 +164,8 @@ warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`f
 - 配置路径相对 `project_root`，可用绝对路径。
 - clean 总是清理主项目与测试工程的 `build_dir`，并清理 `clean_paths` 中存在的
   路径；不存在的跳过。
-- `clean_paths` 必须在项目根内，拒绝项目根、包含源码目录的路径、`.git` 元数据
-  以及项目根之外的路径。
+- `clean_paths` 必须在项目根内，拒绝项目根、源码目录及其内部内容（构建目录
+  除外）、`.git` 元数据以及项目根之外的路径。
 - 字面路径存在时按字面路径处理，不做 glob 展开；不存在且含 `*?[` 时按 glob 展开。
 - clean 只删除配置列出的目录，不是 `git clean`，不会改动源码。
 

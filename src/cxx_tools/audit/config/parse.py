@@ -20,6 +20,7 @@ from pathlib import Path
 
 from ...common.config import Reader, load_toml
 from ...common.errors import ConfigError
+from ...common.paths import resolve as resolve_path
 from ..rules import COMPAT_RULES, DB_STALE_POLICIES, TIDY_GROUPS, UBSAN_CHECKS
 from .model import (AsanConfig, CompatConfig, Config, CpdConfig,
                     ProjectConfig, ReportConfig, TidyConfig, ToolsConfig,
@@ -69,8 +70,7 @@ def _path(base: Path, value: str) -> Path:
     Returns:
         Path: 绝对路径。
     """
-    path = Path(value)
-    return path if path.is_absolute() else (base / path).resolve()
+    return Path(resolve_path(str(base), value))
 
 
 def _report_path(base: Path, table: Reader, reports_dir: Path,

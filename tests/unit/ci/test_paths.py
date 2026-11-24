@@ -45,11 +45,21 @@ class TestPaths(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self._clean([str(self.root / ".git")])
 
+    def test_resolve_clean_targets_rejects_source_child(self):
+        source = self.root / "src"
+        (source / "main.cpp").write_text("int main() {}\n", encoding="utf-8")
+        with self.assertRaises(ConfigError):
+            self._clean([str(source / "main.cpp")])
+
     def test_resolve_clean_targets_rejects_source_dir_parent(self):
         app = self.root / "app"
         (app / "tests").mkdir(parents=True)
         with self.assertRaises(ConfigError):
             self._clean([str(app)], sources=[app / "tests"])
+
+    def test_resolve_clean_targets_rejects_outside_unmatched_glob(self):
+        with self.assertRaises(ConfigError):
+            self._clean(["../does-not-exist/*"])
 
     def test_resolve_clean_targets_prefers_existing_literal_path(self):
         literal = self.root / "build[1]"

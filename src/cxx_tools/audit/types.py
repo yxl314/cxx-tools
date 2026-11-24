@@ -21,6 +21,7 @@ class CheckResult:
         details (str): 额外详情。
         skipped (bool): 机器上缺这个检查要用的工具，这次运行没跑成。
         built (bool): 只构建、未运行；此时 ok=True 但不算“检查通过”。
+        build_error (bool): 构建失败（退出码与配置/构建错误一致，为 2）。
         skip_reason (str): 被跳过时的完整原因（供 summary 与"全跳过"汇总使用）；
             未跳过时为空串。
 
@@ -36,6 +37,7 @@ class CheckResult:
     details: str = ""
     skipped: bool = False
     built: bool = False
+    build_error: bool = False
     skip_reason: str = ""
 
 

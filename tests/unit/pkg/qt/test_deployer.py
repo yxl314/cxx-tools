@@ -145,6 +145,23 @@ class TestDeployer(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(
             app_dir, "translations", "qt_zh.qm")))
 
+    def test_deploy_posix_empty_platform_plugins_deploys_none(self):
+        """显式 platform_plugins=[] 表示不部署平台插件，而不是复制全部。"""
+        prefix = self._qt_tree(platforms=("libqxcb.so", "libqoffscreen.so"))
+        app_dir = self._app_dir()
+        app = os.path.join(app_dir, "app")
+        write_text(app, "placeholder")
+        config = self._config(
+            '[qt]\nprefix= %s\nplugins= %s\nplatform_plugins= []\n' % (
+                toml_quote(prefix),
+                toml_quote(os.path.join(prefix, "plugins"))))
+        with fake_host(False):
+            deployer = QtDeployer(config, {"libQt5Core.so.5"}, app_dir,
+                                  os.path.join(app_dir, "plugins"),
+                                  StubCollector(), app)
+            with self.assertRaises(ConfigError):
+                deployer.deploy()
+
     def test_qt_conf_uses_lf_and_forward_slashes(self):
         """qt.conf 统一 LF 行尾，Prefix 用 / 分隔（Windows 也如此）。"""
         prefix = self._qt_tree()

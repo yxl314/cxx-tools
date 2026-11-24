@@ -152,7 +152,10 @@ class Packager(object):
             self._install_dir = normalized
         configured = formats if formats is not None else config.get_list(
             "package", "formats")
-        self._formats = configured or ["tar.gz"]
+        if not configured:
+            raise ConfigError(
+                "[package] formats must contain at least one package format")
+        self._formats = configured
         allowed = WINDOWS_FORMATS if host.is_windows() else tuple(FORMATS)
         for item in self._formats:
             if item not in FORMATS:

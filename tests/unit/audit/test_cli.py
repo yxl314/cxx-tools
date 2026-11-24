@@ -19,7 +19,7 @@ from tests.support.audit.project import temp_project
 
 DISABLED = ("[tidy]\nenabled = false\n[cpd]\nenabled = false\n"
             "[asan]\nenabled = false\n[valgrind]\nenabled = false\n"
-            "[ubsan]\nenabled = false\n")
+            "[ubsan]\nenabled = false\n[compat]\nenabled = false\n")
 
 COMPAT_ONLY = ("""
 [project]
@@ -168,6 +168,24 @@ class TestCli(unittest.TestCase):
         self.assertEqual("x.toml", before.config)
         self.assertEqual("x.toml", after.config)
         self.assertEqual(2, after.jobs)
+
+    def test_main_check_config_all_disabled_returns_0(self):
+        with temp_project() as root:
+            path = write_text(root / "audit.toml", DISABLED)
+            with redirect_stdout(io.StringIO()):
+                code = main(["-c", str(path), "--check-config"])
+            self.assertEqual(code, 0)
+
+    def test_cmd_check_build_failure_returns_2(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, BUILD_OK)
+            with mock.patch("cxx_tools.common.host.is_windows",
+                            return_value=False), \
+                 mock.patch("cxx_tools.audit.checks.builds.build_variant",
+                            side_effect=BuildError("compile failed")), \
+                 redirect_stdout(io.StringIO()):
+                code = cmd_check(cfg, "asan")
+            self.assertEqual(code, 2)
 
     def test_cmd_check_build_variant_returns_built(self):
         with temp_project() as root:

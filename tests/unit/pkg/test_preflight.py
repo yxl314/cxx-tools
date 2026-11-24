@@ -250,15 +250,31 @@ class TestPreflight(unittest.TestCase):
         write_text(os.path.join(source, "CMakeLists.txt"), "")
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\n')
+            'source= "project"\n\n[package]\narch= "x86_64"\n')
         self._restrict_path_to_fake_bin()
         for name in ("readelf", "ldd", "patchelf"):
             self.chain.bin.remove(name)
         preflight.validate(config, ["tar.gz"], no_build=False)
         warnings = " ".join(self.chain.warnings)
+        self.assertIn("readelf", warnings)
         self.assertIn("ldd", warnings)
         self.assertIn("patchelf", warnings)
         self.assertIn("build-mode preflight", warnings)
+
+    @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
+    def test_validate_tools_build_mode_needs_readelf_without_arch(self):
+        """构建模式未配置架构时 readelf 是硬需求，不能等打包阶段才失败。"""
+        source = os.path.join(self.tmp, "project")
+        os.makedirs(source)
+        write_text(os.path.join(source, "CMakeLists.txt"), "")
+        config = self._config(
+            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
+            'source= "project"\n')
+        self._restrict_path_to_fake_bin()
+        self.chain.bin.remove("readelf")
+        with self.assertRaises(ConfigError) as caught:
+            preflight.validate(config, ["tar.gz"], no_build=False)
+        self.assertIn("[package] arch", str(caught.exception))
 
     @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
     def test_validate_tools_build_mode_still_requires_cmake(self):

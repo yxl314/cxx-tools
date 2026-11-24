@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 from tests.support.pkg.binaries import executable_name
@@ -240,12 +241,22 @@ class TestLayout(unittest.TestCase):
         self.assertEqual("arm64", layout.configured_arch(config))
 
     def test_configured_arch_cross_value_needs_cross_enabled(self):
-        """[cross] arch 只在交叉模式启用时生效。"""
+        """[cross] arch 只在交叉模式启用时生效（Windows 忽略交叉段）。"""
         config = self._config('[cross]\narch= "armhf"\n')
         self.assertIsNone(layout.configured_arch(config))
         enabled = self._config(
             '[cross]\nenabled= true\narch= "armhf"\n')
-        self.assertEqual("armhf", layout.configured_arch(enabled))
+        with mock.patch("cxx_tools.pkg.layout.host.is_windows",
+                        return_value=False):
+            self.assertEqual("armhf", layout.configured_arch(enabled))
+
+    def test_configured_arch_ignores_cross_on_windows(self):
+        """Windows 忽略 [cross] 整段，架构只由 package.arch 或 PE 决定。"""
+        config = self._config(
+            '[cross]\nenabled= true\narch= "armhf"\n')
+        with mock.patch("cxx_tools.pkg.layout.host.is_windows",
+                        return_value=True):
+            self.assertIsNone(layout.configured_arch(config))
 
     def test_detect_arch_explicit_override_skips_detection(self):
         """显式架构不调用 readelf。"""

@@ -408,7 +408,8 @@ def configured_arch(config):
 
     优先级：``[package] arch`` > ``[cross] arch``；取值为空或 ``auto`` 时返回
     None，表示按可执行文件的实际架构探测。``[cross] arch`` 属于交叉段配置，
-    只在 ``cross.enabled = true`` 时生效，避免遗留配置给 native 产物贴错架构。
+    只在非 Windows 且 ``cross.enabled = true`` 时生效，避免遗留配置给 native
+    产物贴错架构。
     ``detect_arch()`` 与 ``plan()`` 共用这一份优先级规则，避免计划里报告的
     架构与真实产物不一致。
 
@@ -421,7 +422,7 @@ def configured_arch(config):
     override = config.get("package", "arch", "auto")
     if override and override != "auto":
         return override
-    if config.get_bool("cross", "enabled"):
+    if not host.is_windows() and config.get_bool("cross", "enabled"):
         return config.get("cross", "arch", "") or None
     return None
 
@@ -453,7 +454,7 @@ def detect_arch(config, app_path):
         return (name, name, name)
     readelf = readelf_command(config)
     if not shutil.which(readelf):
-        # 静态产物也可能缺 readelf（预检已不再硬性要求）：这里给出可操作
+        # 静态产物若未配置显式架构，预检仍要求 readelf；这里给出可操作
         # 的结论，而不是让子进程抛 FileNotFoundError 变成"文件系统错误"。
         raise ConfigError(
             "readelf not found: %s; required to determine target architecture "

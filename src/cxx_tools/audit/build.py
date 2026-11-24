@@ -21,7 +21,8 @@ from ..common.compile_db import (DatabaseGenerator, GenerationOutcome,
                                  run_database_generators, validate_database)
 from ..common.errors import ConfigError
 from ..common.pathmatch import ExcludeMatcher
-from ..common.paths import EXECUTABLE_BITS, ensure_dir, find_executable
+from ..common.paths import (EXECUTABLE_BITS, ensure_dir, find_executable,
+                                    resolve as resolve_path)
 from ..common.process import CommandResult, run_command
 from .sources import iter_sources
 from .toolchain import make_executable
@@ -73,7 +74,7 @@ def _absolute(root: Path, path: Path) -> Path:
     Returns:
         Path: 绝对路径（不解析符号链接）。
     """
-    return path if path.is_absolute() else (root / path)
+    return Path(resolve_path(str(root), str(path)))
 
 
 def _project_script_patterns(build_system: str) -> tuple[str, ...]:

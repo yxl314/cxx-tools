@@ -220,11 +220,10 @@ def _validate_tools(config, formats, no_build):
 def _validate_elf_tools(config, no_build):
     """校验 POSIX 上 ELF 依赖工具的外部工具需求。
 
-    构建模式下"是否需要 readelf/ldd/patchelf"取决于构建产物的链接方式，
-    而预检阶段还没有产物：静态链接不需要这些工具，动态链接才需要。这里
-    因此不硬失败，只在缺工具时警告；真正的判定在构建之后按实际产物的
-    ``.dynamic`` 段进行，需要却仍缺时报明确错误。预编译入口（``--no-build``）
-    现在就能读到动态段，按同一规则给出确定结论。
+    构建模式下架构识别始终需要 readelf，除非配置了显式 ``[package].arch``；
+    ldd/patchelf 是否真的需要取决于产物是否动态链接，因此缺这两个工具时
+    只在预检阶段警告，构建后按实际产物的 ``.dynamic`` 段判定。预编译入口
+    （``--no-build``）能立即读取动态段，按同一规则给出确定结论。
 
     Args:
         config (Config): 项目配置。
@@ -237,21 +236,29 @@ def _validate_elf_tools(config, no_build):
     cross = config.get_bool("cross", "enabled")
     if not no_build:
         _require_build_tools(config)
+        has_readelf = shutil.which(readelf) is not None
+        if not has_readelf and configured_arch(config) is None:
+            # 构建模式虽然还没产物，但架构识别在打包阶段一定需要 readelf；
+            # 静态产物也不例外。显式 [package].arch 可以跳过这一步。
+            raise ConfigError(
+                "readelf not found: %s; required to determine target "
+                "architecture (set [package] arch to skip architecture "
+                "detection)" % readelf)
         missing = []
-        if not shutil.which(readelf):
+        if not has_readelf:
             missing.append(readelf)
         if not cross and not shutil.which("ldd"):
             missing.append("ldd")
         if not shutil.which("patchelf"):
             missing.append("patchelf")
         if missing:
-            # 架构识别/GLIBC 审计还需要 readelf；动态产物的依赖收集还需要
-            # ldd，自带动态库时还需要 patchelf。这些都在构建后按实际产物
-            # 判定，静态产物不受影响。
+            # 动态产物的依赖收集还需要 readelf/ldd/patchelf；
+            # 静态产物不需要 ldd/patchelf，readelf 只为可能出现的
+            # 动态依赖兜底。构建后按实际产物判定，缺工具时给明确错误。
             warn("build-mode preflight: missing %s; static products do not "
-                 "need them, dynamically linked products will be checked "
-                 "after build and fail with an explicit error if required"
-                 % ", ".join(missing))
+                 "need the dynamic-link tools, dynamically linked products "
+                 "will be checked after build and fail with an explicit "
+                 "error if required" % ", ".join(missing))
         return
     binary = _prebuilt_binary(config)
     dynamic = has_dynamic_section(binary)

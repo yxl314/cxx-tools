@@ -2,6 +2,7 @@
 """``cxx_tools.audit.preflight`` 的单元测试。"""
 
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -288,6 +289,19 @@ class TestPreflight(unittest.TestCase):
             self.assertFalse((root / "build").exists())
             self.assertFalse((root / "reports").exists())
 
+    def test_check_config_validate_only_allows_all_disabled(self):
+        body = (
+            '[project]\nname = "demo"\nroot = "."\n'
+            'build_system = "cmake"\n\n'
+            '[tidy]\nenabled = false\n[compat]\nenabled = false\n'
+            '[cpd]\nenabled = false\n[asan]\nenabled = false\n'
+            '[valgrind]\nenabled = false\n[ubsan]\nenabled = false\n')
+        with temp_project() as root:
+            cfg = load_config_text(root, body)
+            check_config(cfg, "all", validate_only=True)
+            with self.assertRaises(ConfigError):
+                check_config(cfg, "all")
+
     def test_check_config_optional_tool_missing_is_noted(self):
         with temp_project() as root:
             cfg = load_config_text(root, CPD_ONLY)
@@ -321,9 +335,13 @@ class TestPreflight(unittest.TestCase):
     def test_print_plan_build_calls_build_env_check(self):
         with temp_project() as root:
             cfg = load_config_text(root, COMPAT_ONLY_BODY)
+            out = io.StringIO()
             with mock.patch("cxx_tools.audit.preflight.require_build_env"), \
-                 redirect_stdout(io.StringIO()):
+                 redirect_stdout(out):
                 print_plan(cfg, "build", "debug")
+            self.assertIn("kind=debug", out.getvalue())
+            self.assertIn("compiler=clang++", out.getvalue())
+            self.assertIn(os.path.join("build", "debug"), out.getvalue())
 
     def test_print_plan_empty_description_is_skipped(self):
         from cxx_tools.audit.registry import CheckSpec

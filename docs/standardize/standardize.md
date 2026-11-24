@@ -145,8 +145,8 @@ clang-tidy -> clang-format
 存在、路径与命令无 latin-1 乱码特征。缺失文件/目录只告警；发现乱码时提示并
 回退到内置原生解析（CMake 工程退回重新 configure）。已有数据库与构建入口及
 待处理源文件比较 mtime：过期时打印 `WARNING: compile database may be stale`，
-`auto_compile_commands = true` 时自动重新生成（不改写外部数据库），`false`
-时只告警。
+`auto_compile_commands = true` 时自动重新生成（不改写 `build_dir` 之外的
+外部数据库；数据库本来就在 `build_dir` 内时会被重新生成覆盖），`false` 时只告警。
 
 ### 交给 clang-tidy 前的清洗
 

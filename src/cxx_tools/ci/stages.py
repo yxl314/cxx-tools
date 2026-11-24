@@ -12,6 +12,8 @@ clean 的删除、configure 的逐单元建目录、build 的运行期目录检�
 import os
 import shutil
 
+from ..common import host
+
 from .command import display_command, display_path, run_command
 from .errors import StageError
 from .steps import (Step, as_command, build_units, command_executable,
@@ -297,10 +299,9 @@ def prepare_stage(name, cfg, env, jobs):
         cwd = test["cwd"]
         if not os.path.isdir(cwd):
             raise StageError("test cwd does not exist: {0}".format(cwd))
-        result = dict(env)
+        result = host.merge_env(env, test["env"])
         if test["framework"] == "qtest":
             result.setdefault("QT_QPA_PLATFORM", "offscreen")
-        result.update(test["env"])
         result["JOBS"] = str(jobs)
         return result
     return env

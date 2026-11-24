@@ -6,10 +6,14 @@
 :func:`describe_stage`），这里只消费结果。
 """
 
+import os
+
+from ..common.errors import ConfigError
 from ..common.preflight import require_tool
 from .command import display_path
 from .stages import (STAGE_NAMES, run_stage, skip_reason,
                      tools_for_stage)
+from .steps import command_executable
 
 
 def print_header(cfg, jobs, prefix="[cxx-ci]"):
@@ -49,6 +53,21 @@ def check_config(cfg, selected):
     Raises:
         ConfigError: 所需工具缺失。
     """
+    log_dir = cfg["output"]["dir"]
+    if os.path.exists(log_dir) and not os.path.isdir(log_dir):
+        raise ConfigError(
+            "output.dir is not a directory: {0}".format(log_dir))
+    test = cfg.get("test")
+    if (test is not None and "test" in selected
+            and skip_reason("test", cfg) is None
+            and test.get("cwd_explicit") and not os.path.isdir(test["cwd"])):
+        raise ConfigError(
+            "test.cwd is not a directory: {0}".format(test["cwd"]))
+    hook = cfg.get("hooks")
+    if hook is not None:
+        executable = command_executable(hook["post"])
+        if executable:
+            require_tool(executable, "hook tool")
     for name in STAGE_NAMES:
         if name not in selected or skip_reason(name, cfg) is not None:
             continue

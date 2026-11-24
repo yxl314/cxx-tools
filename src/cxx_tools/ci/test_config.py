@@ -118,7 +118,8 @@ def parse_test(data, root, build, test_project=None):
     command_list = test.commands("commands")
 
     raw_cwd = test.string("cwd", "")
-    if raw_cwd.strip():
+    cwd_explicit = bool(raw_cwd.strip())
+    if cwd_explicit:
         cwd = resolve(root, raw_cwd)
     elif framework == "ctest":
         # ctest 在构建目录里找 CTestTestfile.cmake；独立测试工程用它的构建目录。
@@ -144,7 +145,8 @@ def parse_test(data, root, build, test_project=None):
             raise ConfigError(
                 "test.executables/commands are not valid for ctest")
     elif framework == "none":
-        if executables or command_list or args:
+        if (executables or command_list or args or cwd_explicit
+                or test.string_map("env")):
             raise ConfigError("test settings are not valid for framework=none")
 
     return {
@@ -153,5 +155,6 @@ def parse_test(data, root, build, test_project=None):
         "executables": executables,
         "commands": command_list,
         "cwd": cwd,
+        "cwd_explicit": cwd_explicit,
         "env": test.string_map("env"),
     }

@@ -47,10 +47,12 @@ def cmd_check(cfg, name: str) -> int:
         name: 检查名，须在注册表里。
 
     Returns:
-        int: 0 通过（含跳过），1 失败。
+        int: 0 通过（含跳过），1 检查失败，2 构建失败。
     """
     result = find(name).run(cfg)
     _print_entries([result])
+    if result.build_error:
+        return 2
     return 1 if is_failure(result) else 0
 
 
@@ -122,7 +124,8 @@ def cmd_all(cfg) -> int:
         cfg: 完整配置对象。
 
     Returns:
-        int: 0 有检查执行且全部通过，1 有检查失败，2 没有任何检查被执行。
+        int: 0 有检查执行且全部通过，1 有检查失败，2 没有任何检查被执行
+            或构建失败。
     """
     runs = [(spec, spec.run(cfg)) for spec in enabled_checks(cfg)]
     entries = [entry for _spec, entry in runs]
@@ -139,6 +142,8 @@ def cmd_all(cfg) -> int:
         return 2
     print(f"summary: {summary}")
     print(f"summary: {text}")
+    if any(entry.build_error for entry in entries):
+        return 2
     return 1 if failed else 0
 
 
@@ -256,7 +261,7 @@ def _run(argv: list[str] | None = None) -> int:
         cfg = dataclasses.replace(cfg, tidy=dataclasses.replace(cfg.tidy, **overrides))
     try:
         if args.check_config:
-            check_config(cfg, "all")
+            check_config(cfg, "all", validate_only=True)
             print("[cxx-audit] check-config: ok")
             return 0
         kind = getattr(args, "kind", None)

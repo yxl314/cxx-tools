@@ -133,6 +133,24 @@ class TestTestConfig(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 test_config.parse_test(data, str(self.root), "build")
 
+    def test_parse_test_none_rejects_cwd(self):
+        with self.assertRaises(ConfigError):
+            test_config.parse_test(
+                {"test": {"framework": "none", "cwd": "sub"}},
+                str(self.root), "build")
+
+    def test_parse_test_records_explicit_cwd(self):
+        parsed = test_config.parse_test(
+            {"test": {"framework": "custom",
+                      "commands": [["sh", "-c", "true"]],
+                      "cwd": "sub"}}, str(self.root), "build")
+        self.assertTrue(parsed["cwd_explicit"])
+        parsed = test_config.parse_test(
+            {"test": {"framework": "custom",
+                      "commands": [["sh", "-c", "true"]]}},
+            str(self.root), "build")
+        self.assertFalse(parsed["cwd_explicit"])
+
     def test_parse_test_rejects_empty_executable(self):
         with self.assertRaises(ConfigError):
             test_config.parse_test(
