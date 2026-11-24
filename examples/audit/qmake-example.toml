@@ -14,7 +14,6 @@ qmake = "qmake"
 # configure_args = ["-after", "CONFIG-=precompile_header"]
 
 [tidy]
-enabled = true
 # clang-tidy 可写版本化命令名，或候选数组按序探测 PATH：
 # clang_tidy = ["clang-tidy-17", "clang-tidy"]（clang>=16 与 Qt 5.6 的
 # QFlags/Q_DECLARE_FLAGS 已知不兼容，老 Qt 建议固定旧版）
@@ -26,18 +25,14 @@ common_bugs = true
 
 [asan]
 # 只构建 ASan 版本，不运行程序。
-enabled = true
 
 [ubsan]
 # 只构建 UBSan 版本，不运行程序。
-enabled = true
 
 [debug]
 # 只构建 Debug 版本，供用户自行运行。
-enabled = true
 
 [cpd]
-enabled = true
 dirs = ["src"]
 
 [reports]

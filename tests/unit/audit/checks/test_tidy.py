@@ -31,18 +31,13 @@ build_system = "cmake"
 target = "demo"
 
 [tidy]
-enabled = true
 compile_commands = "compile_commands.json"
 fail_on_warnings = {fail_on_warnings}
 
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 """
 
 
@@ -175,8 +170,7 @@ class TestTidy(unittest.TestCase):
             cfg = _prepare(root)
             cfg = dataclasses.replace(
                 cfg, tidy=dataclasses.replace(
-                    cfg.tidy, enabled=False,
-                    groups={"common_bugs": False}))
+                    cfg.tidy, groups={"common_bugs": False}))
             result = run_tidy(cfg)
         self.assertFalse(result.ok)
 

@@ -9,7 +9,6 @@ build_dir = "build/audit"
 target = "my_app"
 
 [tidy]
-enabled = true
 # clang-tidy 可写版本化命令名，或候选数组按序探测 PATH：
 # clang_tidy = ["clang-tidy-17", "clang-tidy"]
 
@@ -21,18 +20,14 @@ common_bugs = true
 
 [asan]
 # 只构建 ASan 版本，不运行程序。
-enabled = true
 
 [ubsan]
 # 只构建 UBSan 版本，不运行程序。
-enabled = true
 
 [debug]
 # 只构建 Debug 版本，供用户自行运行。
-enabled = true
 
 [cpd]
-enabled = true
 dirs = ["src"]
 
 [reports]

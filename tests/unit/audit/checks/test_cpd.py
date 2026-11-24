@@ -18,16 +18,11 @@ root = "."
 build_system = "cmake"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 
 [cpd]
-enabled = true
 dirs = ["src"]
 report = "reports/cpd.txt"
 """
@@ -136,8 +131,8 @@ class TestCpd(unittest.TestCase):
         with temp_project() as root:
             write_text(root / "src" / "skip" / "x.cpp", "int x;\n")
             body = BASE.replace(
-                "[cpd]\nenabled = true\ndirs = [\"src\"]\n",
-                "[cpd]\nenabled = true\ndirs = [\"src\"]\n"
+                "[cpd]\ndirs = [\"src\"]\n",
+                "[cpd]\ndirs = [\"src\"]\n"
                 "excludes = [\"src/skip/*.cpp\"]\n")
             cfg = load_config_text(root, body)
             commands = []
@@ -161,8 +156,8 @@ class TestCpd(unittest.TestCase):
         # 传给 pmd 的 argv 是外部工具调用契约（忽略标识符/字面量、排除路径）。
         with temp_project() as root:
             body = BASE.replace(
-                "[cpd]\nenabled = true\ndirs = [\"src\"]\n",
-                "[cpd]\nenabled = true\ndirs = [\"src\"]\n"
+                "[cpd]\ndirs = [\"src\"]\n",
+                "[cpd]\ndirs = [\"src\"]\n"
                 "ignore_identifiers = true\nignore_literals = true\n"
                 "excludes = [\"src/skip\"]\n")
             cfg = load_config_text(root, body)

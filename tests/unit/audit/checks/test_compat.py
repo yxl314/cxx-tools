@@ -17,13 +17,9 @@ root = "."
 build_system = "cmake"
 
 [tidy]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 
 [compat]
 rules = ["nested_class"]
@@ -137,7 +133,7 @@ class TestCompat(unittest.TestCase):
                 load_config_text(
                     root, BASE.replace(
                         'rules = ["nested_class"]',
-                        'enabled = false\nrules = ["typo_rule"]'))
+                        'rules = ["typo_rule"]'))
 
     def test_load_config_rejects_empty_rules_even_when_disabled(self):
         with temp_project() as root:
@@ -145,7 +141,7 @@ class TestCompat(unittest.TestCase):
                 load_config_text(
                     root, BASE.replace(
                         'rules = ["nested_class"]',
-                        'enabled = false\nrules = []'))
+                        'rules = []'))
 
     def test_check_file_all_rules_enabled_reports_constructs(self):
         text = ("enum class Color { Red };\n"
@@ -163,8 +159,8 @@ class TestCompat(unittest.TestCase):
                          "variadic_template", "std_concurrency", "cxx11"):
             self.assertIn(expected, rules)
 
-    def test_check_file_rule_guard_skips_disabled_rule(self):
-        # 防御性守卫：门槛判断通过、记录时规则已不在 enabled 里（用桩容器注入）。
+    def test_check_file_rule_guard_skips_rule_removed_during_check(self):
+        # 防御性守卫：门槛判断通过、记录时规则已不在 rules 里（用桩容器注入）。
         from tests.support.audit.fakes import FakeGuardedRuleList
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "a.cpp"

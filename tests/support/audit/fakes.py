@@ -75,7 +75,7 @@ class FakeGuardedRuleList(list):
 
     ``compat.check_file`` 先在门槛处判断规则是否启用、再由内部 ``_add`` 二次
     防御性判断。正常调用两者结论一致；该桩用于覆盖 ``_add`` 的防御分支
-    （注入"门槛通过但记录时已不在 enabled 里"的不一致状态）。
+    （注入“门槛通过但记录时已不在 rules 里”的不一致状态）。
     """
 
     def __init__(self, rules, flip="lambda"):

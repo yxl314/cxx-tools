@@ -6,32 +6,45 @@
 ## 命令行
 
 ```text
-cxx-audit [-c CONFIG] {compat,tidy,cpd,asan,ubsan,debug,all,enabled}
-cxx-audit [-c CONFIG] --check-config
-cxx-audit [-c CONFIG] --dry-run <command>
+cxx-audit [-c CONFIG] CHECK [CHECK ...]
+cxx-audit [-c CONFIG] --check-config [CHECK ...]
+cxx-audit [-c CONFIG] --dry-run CHECK [CHECK ...]
 cxx-audit --version
 ```
 
 | 参数 | 说明 |
 | --- | --- |
 | `-c, --config FILE` | 配置文件，默认 `audit.toml` |
-| `--check-config` | 只校验启用中的检查、路径与工具，不构建 |
+| `CHECK ...` | 一个或多个检查名；`all` 表示全部，不能与其它名称混用 |
+| `--check-config` | 只校验配置、路径与工具，不构建；不带检查名时校验全部 |
 | `--dry-run` | 校验并打印计划，不构建 |
 | `--version` | 打印版本 |
 
-`asan`、`ubsan`、`debug` 是**只构建**的子命令：构建对应产物后立即结束，
-不启动程序、不运行测试、不生成运行期报告。并行度只来自 `[project].jobs`，
-clang-tidy 只来自 `[tidy].clang_tidy`（数组按候选顺序探测）。Windows 上
-`asan`/`ubsan` 按平台不支持记 SKIPPED。
+检查名：`compat`、`tidy`、`cpd`、`asan`、`ubsan`、`debug`。单项与组合直接写
+在命令行：
 
-`all` 执行注册表里的**全部**检查并构建全部变体，不读取各配置段的
-`enabled`；平台不支持或可选工具缺失的项按 SKIPPED 记录。`enabled` 只执行
-`enabled = true` 的检查和构建变体，是旧版 `all` 的行为。显式子命令（如
-`compat`、`asan`）也不受 `enabled = false` 影响，用于显式覆盖。
-`--check-config` 只校验 `enabled` 选中的检查，不要求至少启用一项。
+```bash
+cxx-audit tidy
+cxx-audit tidy cpd compat
+cxx-audit asan ubsan debug
+```
 
-因此配置里写 `enabled = false` 只影响 `enabled` 命令，不会让 `all` 少跑一项；
-需要“只跑配置启用的检查”时请显式使用 `enabled`。
+组合按注册表顺序执行，重复名称去重。`all` 执行注册表里的**全部**检查并构建
+全部变体，不能写成 `all tidy`；平台不支持或可选工具缺失的项按 SKIPPED 记录。
+
+`asan`、`ubsan`、`debug` 是**只构建**项：构建对应产物后立即结束，不启动程序、
+不运行测试、不生成运行期报告。并行度只来自 `[project].jobs`，clang-tidy 只来自
+`[tidy].clang_tidy`（数组按候选顺序探测）。Windows 上 `asan`/`ubsan` 按平台不
+支持记 SKIPPED。
+
+`--check-config` 不带检查名时校验全部检查；带检查名时只校验这些检查：
+
+```bash
+cxx-audit --check-config
+cxx-audit --check-config tidy cpd
+```
+
+`--check-config all` 没有意义，会被拒绝；不写检查名即可校验全部。
 
 ## 退出码
 
@@ -39,8 +52,11 @@ clang-tidy 只来自 `[tidy].clang_tidy`（数组按候选顺序探测）。Wind
 | --- | --- |
 | 0 | 检查通过，且所有请求的构建成功（SKIPPED、BUILT 不算失败） |
 | 1 | 检查失败 |
-| 2 | 配置/用法错误、构建失败、`all`/`enabled` 没有任何检查被执行 |
+| 2 | 配置/用法错误、构建失败、`all`/多检查组合没有任何检查被执行 |
 | 130 | 用户中断 |
+
+单项检查即使被 SKIPPED 也按 0 返回；`all` 或多检查组合中所有检查都被跳过时
+返回 2，不能把“什么都没执行”说成通过。
 
 ## 路径规则
 
@@ -99,7 +115,6 @@ ASan/UBSan/Debug 构建。
 
 ```toml
 [tidy]
-enabled = true
 clang_tidy = "clang-tidy"                           # 命令名/路径，或候选数组
 compile_commands = "path/to/compile_commands.json"  # 可选，显式数据库
 extra_args = []
@@ -138,7 +153,6 @@ common_bugs = true
 
 ```toml
 [cpd]
-enabled = true
 language = "cpp"
 dirs = ["src"]
 excludes = ["build", ".git"]
@@ -154,13 +168,12 @@ report = "reports/cpd.txt"
 
 ```toml
 [compat]
-enabled = true
 rules = ["enum_class", "nested_class", "lambda", "rvalue_ref",
          "move", "variadic_template", "std_concurrency", "cxx11"]
 report = "reports/compat.txt"
 ```
 
-无论 `enabled` 取值如何，`rules` 都不能为空且必须是内置规则。
+`rules` 不能为空且必须全部是内置规则。
 
 ### [tools]
 
@@ -178,8 +191,8 @@ Windows 缺省自动探测 `mingw32-make` → `make` → `jom` → `nmake`。
 dir = "reports"
 ```
 
-`compat`、`tidy`、`cpd` 的默认报告目录，也是 `all` 的 `summary.txt` /
-`summary.json` 目录。构建变体不写报告。
+`compat`、`tidy`、`cpd` 的默认报告目录，也是 `all` 与多检查组合的
+`summary.txt` / `summary.json` 目录。构建变体不写报告。
 
 ## ASan / UBSan / Debug 构建
 
@@ -188,7 +201,6 @@ dir = "reports"
 
 ```toml
 [asan]
-enabled = true
 build_dir = "build/asan"
 # output = "build/asan/demo"     # 可选：复制产物到指定路径
 compiler = "clang++"
@@ -198,7 +210,6 @@ cxxflags = ["-fsanitize=address",
 ldflags = ["-fsanitize=address"]
 
 [ubsan]
-enabled = true
 build_dir = "build/ubsan"
 compiler = "clang++"
 cxxflags = ["-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-g"]
@@ -207,14 +218,13 @@ checks = ["undefined"]            # undefined / integer / implicit-conversion
                                   # unsigned-integer-overflow / local-bounds
 
 [debug]
-enabled = true
 build_dir = "build/debug"         # Debug 构建
 compiler = "clang++"
 cxxflags = ["-g"]
 ```
 
-- `[asan]`、`[ubsan]`、`[debug]` 支持 `enabled`、`build_dir`、`output`、
-  `compiler`、`cxxflags`；ASan/UBSan 另支持 `ldflags`，UBSan 还支持 `checks`。
+- `[asan]`、`[ubsan]`、`[debug]` 支持 `build_dir`、`output`、`compiler`、
+  `cxxflags`；ASan/UBSan 另支持 `ldflags`，UBSan 还支持 `checks`。
 - 构建目标固定为 `project.target`；不配置 `target` 时配置错误。
 - `output` 只用于复制产物到指定路径，不改变运行方式。
 - 构建完成后命令结束，不启动软件、不运行测试。
@@ -233,9 +243,9 @@ valgrind --tool=memcheck --log-file=/abs/logs/valgrind.log ./产物
 ## 报告与产物
 
 - 检查项报告写入 `[reports].dir` 或各检查的 `report`；
-- 构建变体只输出产物路径，`all` 与 `enabled` 的 summary 用 `BUILT` 标记；
-- `all` 与 `enabled` 生成 `summary.txt` 与 `summary.json`；`summary.json` 的每项含
-  `built`、`ok`、`skipped`、`report`（构建项为产物路径）。
+- 构建变体只输出产物路径，`all` 与多检查组合的 summary 用 `BUILT` 标记；
+- `all` 与多检查组合生成 `summary.txt` 与 `summary.json`；单项检查不写 summary；
+- `summary.json` 的每项含 `built`、`ok`、`skipped`、`report`（构建项为产物路径）。
 
 ## 限制
 

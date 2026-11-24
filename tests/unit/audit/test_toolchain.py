@@ -24,15 +24,10 @@ build_system = "cmake"
 target = "demo"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 """
 
 

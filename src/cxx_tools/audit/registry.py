@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """检查器注册表。
 
-每一种检查用一条 :class:`CheckSpec` 描述：怎么判断启用、怎么执行、需要哪些
-外部工具、执行前要满足哪些前置条件。命令行子命令、``all``/``enabled`` 的遍历、
-配置预检都只读这张表——新增一种检查就是在 ``CHECKS`` 里加一条，不需要再去改
-cli、preflight 和报告。
+每一种检查用一条 :class:`CheckSpec` 描述：怎么执行、需要哪些外部工具、
+执行前要满足哪些前置条件。命令行选择、``all`` 的遍历、配置预检都只读这张
+表——新增一种检查就是在 ``CHECKS`` 里加一条，不需要再去改 cli、preflight
+和报告。
 
 ``run`` 一律返回 :class:`CheckResult`，因此 ``cli`` 可以循环遍历全部检查，
 不必为某一个检查单写特判。
@@ -42,9 +42,7 @@ class CheckSpec:
     """一种检查。
 
     Attributes:
-        name (str): 子命令名，同时用于报告里的检查项名称。
-        enabled (Callable[[Config], bool]): 是否进入 ``enabled`` 子命令的检查
-            列表；``all`` 不读取此开关。
+        name (str): 命令名，同时用于报告里的检查项名称。
         run (Callable[[Config], CheckResult]): 执行本项检查的函数。
         tools (Callable[[Config], list[Tool]]): 本项需要的外部工具。
         validate (Callable[[Config], None]): 本项特有的前置条件校验（路径、
@@ -56,7 +54,6 @@ class CheckSpec:
     """
 
     name: str
-    enabled: Callable[[Config], bool]
     run: Callable[[Config], CheckResult]
     tools: Callable[[Config], list[Tool]]
     # dry-run 里显示的一行摘要；每种检查都必须给出
@@ -238,14 +235,12 @@ def _describe_compat(cfg: Config) -> str:
 CHECKS = (
     CheckSpec(
         name="compat",
-        enabled=lambda cfg: cfg.compat.enabled,
         run=run_compat,
         tools=lambda cfg: [],
         describe=_describe_compat,
         validate=_validate_compat),
     CheckSpec(
         name="tidy",
-        enabled=lambda cfg: cfg.tidy.enabled,
         run=run_tidy,
         # clang-tidy 的存在性由 _validate_tidy 按候选列表统一探测（错误信息
         # 要列出所有已试候选，不能按单个 Tool 逐个 required 检查）。
@@ -254,7 +249,6 @@ CHECKS = (
         validate=_validate_tidy),
     CheckSpec(
         name="cpd",
-        enabled=lambda cfg: cfg.cpd.enabled,
         run=run_cpd,
         # pmd 是可选依赖：没装就跳过这一项，而不是让整个门禁变红
         tools=_cpd_tools,
@@ -262,7 +256,6 @@ CHECKS = (
         validate=_validate_cpd),
     CheckSpec(
         name="asan",
-        enabled=lambda cfg: cfg.asan.enabled,
         run=lambda cfg: run_build_check(cfg, "asan"),
         tools=lambda cfg: [],
         describe=_describe_asan,
@@ -270,7 +263,6 @@ CHECKS = (
         unsupported=lambda cfg: unsupported_reason(cfg, "asan")),
     CheckSpec(
         name="ubsan",
-        enabled=lambda cfg: cfg.ubsan.enabled,
         run=lambda cfg: run_build_check(cfg, "ubsan"),
         tools=lambda cfg: [],
         describe=_describe_ubsan,
@@ -278,7 +270,6 @@ CHECKS = (
         unsupported=lambda cfg: unsupported_reason(cfg, "ubsan")),
     CheckSpec(
         name="debug",
-        enabled=lambda cfg: cfg.debug.enabled,
         run=lambda cfg: run_build_check(cfg, "debug"),
         tools=lambda cfg: [],
         describe=_describe_debug,
@@ -286,16 +277,24 @@ CHECKS = (
 )
 
 
-def enabled_checks(cfg: Config) -> list[CheckSpec]:
-    """返回配置里启用的检查。
+def select_checks(names: list[str] | str | None) -> list[CheckSpec]:
+    """按名称选择检查，保持注册表顺序并去重。
 
     Args:
-        cfg (Config): 完整配置对象。
+        names (list[str] | str | None): 检查名或名称列表；None 或空列表表示
+            全部，``all`` 也表示全部。
 
     Returns:
-        list[CheckSpec]: 按注册顺序排列的检查。
+        list[CheckSpec]: 选中的检查。
     """
-    return [spec for spec in CHECKS if spec.enabled(cfg)]
+    if not names:
+        return list(CHECKS)
+    if isinstance(names, str):
+        names = [names]
+    if "all" in names:
+        return list(CHECKS)
+    wanted = set(names)
+    return [spec for spec in CHECKS if spec.name in wanted]
 
 
 def find(name: str) -> CheckSpec:

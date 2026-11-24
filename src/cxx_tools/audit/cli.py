@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""cxx-audit 命令行入口和子命令分发。"""
+"""cxx-audit 命令行入口、检查选择与结果汇总。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from ..common.errors import ConfigError
 from .types import is_failure, result_label
 from .config.parse import load_config
 from .preflight import check_config, print_plan
-from .registry import CHECKS, enabled_checks, find
+from .registry import CHECKS, select_checks
 from .report import write_summary, write_text_summary
 from cxx_tools import __version__
 
@@ -34,23 +34,6 @@ def _print_entries(entries):
     for e in entries:
         print(f"[{result_label(e)}] {e.name}: {e.summary}")
         print(f"       {e.report}")
-
-
-def cmd_check(cfg, name: str) -> int:
-    """执行单个检查子命令。
-
-    Args:
-        cfg: 完整配置对象。
-        name: 检查名，须在注册表里。
-
-    Returns:
-        int: 0 通过（含跳过），1 检查失败，2 构建失败。
-    """
-    result = find(name).run(cfg)
-    _print_entries([result])
-    if result.build_error:
-        return 2
-    return 1 if is_failure(result) else 0
 
 
 def _skip_tag(spec, cfg, entry) -> str:
@@ -90,31 +73,45 @@ def _print_skipped_all(cfg, runs) -> None:
     print("no check was executed; {0} skipped: {1}".format(len(runs), tags))
 
 
-def _run_specs(cfg, specs) -> int:
-    """执行给定检查列表并写 summary。
+def _run_specs(cfg, specs, write_summary_files=True,
+               skipped_all_is_error=True) -> int:
+    """执行一组检查并按需要写 summary。
 
     Args:
         cfg: 完整配置对象。
-        specs: 要执行的 ``CheckSpec`` 序列；可为空。
+        specs: 要执行的 ``CheckSpec`` 序列。
+        write_summary_files (bool): 是否写 ``summary.txt`` / ``summary.json``。
+            单项检查保持原有行为，不产生 summary；组合与 ``all`` 写 summary。
+        skipped_all_is_error (bool): 全部检查都被跳过时是否返回 2。组合与
+            ``all`` 为 True；单项显式检查允许返回 0，SKIPPED 不算失败。
 
     Returns:
-        int: 0 有检查执行且全部通过，1 有检查失败，2 没有检查可执行或构建失败。
+        int: 0 有检查执行且全部通过（或单项跳过），1 有检查失败，
+        2 没有检查可执行（仅组合/all）或构建失败。
     """
     runs = [(spec, spec.run(cfg)) for spec in specs]
     entries = [entry for _spec, entry in runs]
     failed = any(is_failure(entry) for entry in entries)
     executed = [entry for entry in entries if not entry.skipped]
-    summary = write_summary(cfg.reports.dir, entries)
-    text = write_text_summary(cfg.reports.dir, entries)
+    summary_paths = ()
+    if write_summary_files:
+        summary_paths = (
+            write_summary(cfg.reports.dir, entries),
+            write_text_summary(cfg.reports.dir, entries),
+        )
     _print_entries(entries)
     if not executed:
-        # 1 与 2 同时出现时 2 优先：没执行任何检查，就不该用"通过/失败"表述。
-        _print_skipped_all(cfg, runs)
-        print(f"summary: {summary}")
-        print(f"summary: {text}")
-        return 2
-    print(f"summary: {summary}")
-    print(f"summary: {text}")
+        # 全跳过时不能把“没有任何检查执行”说成通过；但单项显式检查的
+        # SKIPPED 仍按原有语义返回 0。
+        if skipped_all_is_error:
+            _print_skipped_all(cfg, runs)
+        if write_summary_files:
+            for path in summary_paths:
+                print(f"summary: {path}")
+        return 2 if skipped_all_is_error else 0
+    if write_summary_files:
+        for path in summary_paths:
+            print(f"summary: {path}")
     if any(entry.build_error for entry in entries):
         return 2
     return 1 if failed else 0
@@ -123,14 +120,6 @@ def _run_specs(cfg, specs) -> int:
 def cmd_all(cfg) -> int:
     """执行全部注册检查并写 summary。
 
-    ``all`` 不读各项的 ``enabled``：注册表里的 compat、tidy、cpd、
-    asan、ubsan、debug 全部执行。需要只跑 ``enabled = true`` 的检查时使用
-    ``enabled`` 子命令。
-
-    没有任何检查真正执行（全部 SKIPPED）时不能报通过：返回 2 并逐条打印
-    "哪个检查被跳过、为什么"，summary 里 ``ok`` 为 false、``skipped_all``
-    为 true。
-
     Args:
         cfg: 完整配置对象。
 
@@ -138,77 +127,51 @@ def cmd_all(cfg) -> int:
         int: 0 有检查执行且全部通过，1 有检查失败，2 没有任何检查被执行
             或构建失败。
     """
-    return _run_specs(cfg, CHECKS)
+    return _run_specs(cfg, CHECKS, write_summary_files=True,
+                      skipped_all_is_error=True)
 
 
-def cmd_enabled(cfg) -> int:
-    """执行配置中 ``enabled = true`` 的检查并写 summary。
-
-    这是旧版 ``all`` 的行为：只跑启用的检查、只构建启用的变体。
+def cmd_checks(cfg, names: list[str]) -> int:
+    """执行一个或多个具名检查。
 
     Args:
         cfg: 完整配置对象。
+        names: 检查名列表；``all`` 不能与其它名称混用，由 CLI 先行拒绝。
 
     Returns:
-        int: 0 有检查执行且全部通过，1 有检查失败，2 没有任何启用的检查
-            被执行或构建失败。
+        int: 0 通过（单项 SKIPPED 也算通过），1 检查失败，2 构建失败或
+            组合中没有任何检查执行。
     """
-    return _run_specs(cfg, enabled_checks(cfg))
-
-
-def _global_parser() -> argparse.ArgumentParser:
-    """构造可重复挂载的全局参数解析器（不注册 help）。
-
-    Returns:
-        argparse.ArgumentParser: 含 ``-c`` 与模式开关的 parent parser；
-        顶层与各子命令共用，保证全局参数写在子命令前后都成立。
-    """
-    parser = argparse.ArgumentParser(add_help=False)
-    add_config_argument(parser, "audit.toml",
-                        "TOML config (default: audit.toml)")
-    add_mode_arguments(
-        parser, "validate configuration without building",
-        "validate configuration and print the plan without building",
-        exclusive=True)
-    return parser
+    specs = select_checks(names)
+    write_summary = len(specs) > 1
+    return _run_specs(
+        cfg, specs, write_summary_files=write_summary,
+        skipped_all_is_error=write_summary)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """构造 argparse 命令行解析器。
-
-    全局参数通过 parent parser 同时注册在顶层与每个子命令上，因此
-    ``cxx-audit -c x.toml tidy`` 与 ``cxx-audit tidy -c x.toml`` 等价；
-    子命令解析器不覆盖顶层已给出的值（argparse 默认值不会覆盖已有属性）。
+    """构造命令行解析器。
 
     Returns:
-        argparse.ArgumentParser: 已注册全局参数与全部子命令的解析器。
+        argparse.ArgumentParser: 支持一个或多个检查名的解析器。
     """
-    common = _global_parser()
-    # 子命令用同一组参数但默认值设为 SUPPRESS：否则 argparse 会在子命令解析
-    # 阶段重新写入默认值，把写在子命令之前的 -c 覆盖掉。
-    sub_options = _global_parser()
-    for action in sub_options._actions:
-        action.default = argparse.SUPPRESS
     parser = argparse.ArgumentParser(
         prog="cxx-audit", description="C++/Qt audit helper",
-        parents=[common])
+        epilog=("checks: compat, tidy, cpd, asan, ubsan, debug; "
+                "'all' expands to every registered check"))
+    add_config_argument(parser, "audit.toml",
+                        "TOML config (default: audit.toml)")
+    add_mode_arguments(
+        parser,
+        "validate configuration without building (optional check names "
+        "select a subset)",
+        "validate configuration and print the plan without building",
+        exclusive=True)
+    parser.add_argument(
+        "checks", nargs="*", metavar="CHECK",
+        choices=[spec.name for spec in CHECKS] + ["all"],
+        help="one or more checks; use all for every registered check")
     add_version_argument(parser, "cxx-audit", __version__)
-    sub = parser.add_subparsers(dest="command", required=False)
-    help_text = {
-        "asan": "build ASan version",
-        "ubsan": "build UBSan version",
-        "debug": "build Debug version",
-    }
-    for spec in CHECKS:
-        sub.add_parser(
-            spec.name, parents=[sub_options],
-            help=help_text.get(spec.name, f"{spec.name} checks"))
-    sub.add_parser(
-        "all", parents=[sub_options],
-        help="run every registered check")
-    sub.add_parser(
-        "enabled", parents=[sub_options],
-        help="run checks enabled in config")
     return parser
 
 
@@ -239,33 +202,34 @@ def _run(argv: list[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.check_config and args.command:
-        parser.error("--check-config cannot be combined with a command")
-    if args.dry_run and not args.command:
-        parser.error("--dry-run requires a command")
-    if not args.check_config and not args.command:
-        parser.error("a command is required")
+    if args.check_config and "all" in args.checks:
+        parser.error("--check-config does not accept 'all'; omit checks "
+                     "to validate every registered check")
+    if args.dry_run and not args.checks:
+        parser.error("--dry-run requires at least one check")
+    if not args.check_config and not args.checks:
+        parser.error("at least one check is required")
+    if "all" in args.checks and len(args.checks) > 1:
+        parser.error("'all' cannot be combined with individual checks")
     try:
         cfg = _config(args)
     except (ConfigError, OSError) as exc:
         print(f"[cxx-audit] config error: {exc}", file=sys.stderr)
         return 2
     try:
+        commands = None if args.check_config and not args.checks else args.checks
+        # 所有入口都先过同一道预检：同一份坏配置不能因为入口不同得到
+        # 0/1/2 三种退出码。
+        check_config(cfg, commands)
         if args.check_config:
-            check_config(cfg, "enabled", validate_only=True)
             print("[cxx-audit] check-config: ok")
             return 0
-        # 所有可执行命令都先过同一道预检：同一份坏配置不能因为入口不同
-        # 得到 0/1/2 三种退出码。
-        check_config(cfg, args.command)
         if args.dry_run:
-            print_plan(cfg, args.command)
+            print_plan(cfg, commands)
             return 0
-        if args.command == "all":
+        if args.checks == ["all"]:
             return cmd_all(cfg)
-        if args.command == "enabled":
-            return cmd_enabled(cfg)
-        return cmd_check(cfg, args.command)
+        return cmd_checks(cfg, args.checks)
     except BuildError as exc:
         print(f"[cxx-audit] build error: {exc}", file=sys.stderr)
         return 2

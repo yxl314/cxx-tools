@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.audit.registry`` 的单元测试。"""
 
-import dataclasses
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 
-from cxx_tools.audit.registry import CHECKS, enabled_checks, find
+from cxx_tools.audit.registry import CHECKS, find, select_checks
 from tests.support.audit.project import load_config_text, prepare_project
 
 BASE = """
@@ -19,15 +18,10 @@ build_system = "cmake"
 target = "demo"
 
 [tidy]
-enabled = false
 [compat]
-enabled = true
 [cpd]
-enabled = true
 [asan]
-enabled = false
 [debug]
-enabled = false
 """
 
 
@@ -47,37 +41,29 @@ class TestRegistry(unittest.TestCase):
         for spec in CHECKS:
             self.assertTrue(callable(spec.describe), spec.name)
 
-    def test_enabled_checks_follows_config(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            prepare_project(Path(tmp))
-            cfg = load_config_text(Path(tmp), BASE)
-            names = [spec.name for spec in enabled_checks(cfg)]
-            self.assertEqual(names, ["compat", "cpd", "ubsan"])
-            disabled = dataclasses.replace(
-                cfg, compat=dataclasses.replace(cfg.compat, enabled=False))
-            self.assertEqual([spec.name for spec in enabled_checks(disabled)],
-                             ["cpd", "ubsan"])
+    def test_select_checks_none_and_all_return_every_check(self):
+        self.assertEqual([spec.name for spec in select_checks(None)],
+                         [spec.name for spec in CHECKS])
+        self.assertEqual([spec.name for spec in select_checks([])],
+                         [spec.name for spec in CHECKS])
+        self.assertEqual([spec.name for spec in select_checks(["all"])],
+                         [spec.name for spec in CHECKS])
+
+    def test_select_checks_keeps_registry_order_and_deduplicates(self):
+        names = ["cpd", "compat", "cpd"]
+        self.assertEqual([spec.name for spec in select_checks(names)],
+                         ["compat", "cpd"])
 
     def test_tidy_describe_includes_checks_and_header_filter(self):
         # dry-run 摘要与报告共用同一份 checks/header filter 生成逻辑。
         with tempfile.TemporaryDirectory() as tmp:
             prepare_project(Path(tmp))
-            cfg = load_config_text(
-                Path(tmp), BASE.replace("[tidy]\nenabled = false",
-                                        "[tidy]\nenabled = true"))
+            cfg = load_config_text(Path(tmp), BASE)
             detail = find("tidy").describe(cfg)
         self.assertIn("checks=-*,bugprone-*", detail)
         self.assertIn("header_filter=", detail)
         self.assertIn("src", detail)
         self.assertIn("db_stale_policy=warn", detail)
-
-    def test_ubsan_is_enabled_by_default_and_can_be_disabled(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            prepare_project(Path(tmp))
-            cfg = load_config_text(Path(tmp), BASE)
-            self.assertIn("ubsan", [spec.name for spec in enabled_checks(cfg)])
-            cfg = load_config_text(Path(tmp), BASE + "[ubsan]\nenabled = false\n")
-            self.assertNotIn("ubsan", [spec.name for spec in enabled_checks(cfg)])
 
     def test_find_known_name_returns_spec(self):
         self.assertEqual(find("tidy").name, "tidy")

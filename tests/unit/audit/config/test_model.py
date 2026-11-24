@@ -41,14 +41,12 @@ class TestModel(unittest.TestCase):
 
     def test_asan_config_has_build_only_defaults(self):
         cfg = AsanConfig()
-        self.assertTrue(cfg.enabled)
         self.assertEqual(cfg.build_dir, Path("build/asan"))
         self.assertEqual(cfg.compiler, "clang++")
         self.assertIn("-fsanitize=address", cfg.cxxflags)
 
     def test_ubsan_config_is_enabled_by_default_and_defaults_to_undefined(self):
         cfg = UbsanConfig()
-        self.assertTrue(cfg.enabled)
         self.assertEqual(cfg.checks, ["undefined"])
         self.assertEqual(cfg.build_dir, Path("build/ubsan"))
         self.assertEqual(cfg.compiler, "clang++")

@@ -19,33 +19,27 @@ build_system = "cmake"
 target = "demo"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = true
 build_dir = "build/asan"
 
 [ubsan]
-enabled = true
 build_dir = "build/ubsan"
 
 [debug]
-enabled = false
 build_dir = "build/debug"
 """
 
 class TestPlatformFlow(unittest.TestCase):
     """平台不支持的检查在 CLI 层的降级行为。"""
 
-    def test_windows_enabled_with_only_unsupported_checks_returns_2(self):
+    def test_windows_combined_unsupported_checks_returns_2(self):
         with temp_project() as root:
             path = write_text(root / "audit.toml", BODY)
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
-                code = main(["-c", str(path), "enabled"])
+                code = main(["-c", str(path), "asan", "ubsan"])
             summary = read_summary(root)
             self.assertFalse((root / "build").exists())
         self.assertEqual(code, 2)
@@ -73,7 +67,7 @@ class TestPlatformFlow(unittest.TestCase):
             with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(
-                    main(["-c", str(path), "--dry-run", "enabled"]), 0)
+                    main(["-c", str(path), "--dry-run", "asan", "ubsan"]), 0)
 
 if __name__ == "__main__":
     unittest.main()

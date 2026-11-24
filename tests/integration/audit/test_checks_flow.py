@@ -16,8 +16,8 @@ from tests.support.audit.fakes import fake_tool_env, write_fake_tool
 from tests.support.audit.project import prepare_project, write_text
 from tests.support.audit.project import temp_project
 
-DISABLED = ("[tidy]\nenabled = false\n[cpd]\nenabled = false\n"
-            "[asan]\nenabled = false\n[debug]\nenabled = false\n")
+DISABLED = ("[tidy]\n[cpd]\n"
+            "[asan]\n[debug]\n")
 
 TIDY = """
 [project]
@@ -27,18 +27,13 @@ build_system = "cmake"
 target = "demo"
 
 [tidy]
-enabled = true
 compile_commands = "compile_commands.json"
 fail_on_warnings = {fail_on_warnings}
 
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 """
 
 CPD = """
@@ -48,16 +43,11 @@ root = "."
 build_system = "cmake"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 
 [cpd]
-enabled = true
 dirs = ["src"]
 report = "reports/cpd.txt"
 """
@@ -73,17 +63,12 @@ rules = ["enum_class"]
 report = "reports/compat.txt"
 
 [tidy]
-enabled = false
 [cpd]
-enabled = true
 dirs = ["src"]
 report = "reports/cpd.txt"
 [asan]
-enabled = false
 [debug]
-enabled = false
 [ubsan]
-enabled = false
 """
 
 COMPAT = """
@@ -97,13 +82,9 @@ rules = ["enum_class"]
 report = "reports/compat.txt"
 
 [tidy]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 """
 
 def _write_pmd_tools(bin_dir, body):
@@ -166,12 +147,12 @@ class TestChecksFlow(unittest.TestCase):
                 root / "audit.toml",
                 '[project]\nname = "demo"\nroot = "."\n'
                 'build_system = "cmake"\ntarget = "demo"\n'
-                '[tidy]\nenabled = true\n'
+                '[tidy]\n'
                 'compile_commands = "compile_commands.json"\n'
                 'fail_on_warnings = false\n'
                 '[tidy.groups]\nnull_pointer = true\n'
-                '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
-                '[asan]\nenabled = false\n[debug]\nenabled = false\n')
+                '[compat]\n[cpd]\n'
+                '[asan]\n[debug]\n')
             calls, bin_dir = write_tidy_tool(root)
             code = run_cli(["-c", str(path), "tidy"], bin_dir)
             invoked = calls.read_text(encoding="utf-8")
@@ -187,8 +168,8 @@ class TestChecksFlow(unittest.TestCase):
             root = Path(tmp)
             path = _tidy_project(root, fail_on_warnings=False)
             text = path.read_text(encoding="utf-8").replace(
-                "[tidy]\nenabled = true\n",
-                "[tidy]\nenabled = true\n"
+                "[tidy]\n",
+                "[tidy]\n"
                 'clang_tidy = ["clang-tidy-17", "clang-tidy"]\n')
             path.write_text(text, encoding="utf-8")
             calls, bin_dir = write_tidy_tool(root)
@@ -218,14 +199,14 @@ class TestChecksFlow(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertTrue((root / "reports" / "compat.txt").is_file())
 
-    def test_cli_enabled_with_passing_checks_returns_0_and_writes_summary(self):
+    def test_cli_combined_checks_pass_returns_0_and_writes_summary(self):
         with temp_project() as root:
             path = write_text(root / "audit.toml", ALL_PASS)
             bin_dir = root / "bin"
             bin_dir.mkdir()
             _write_pmd_tools(bin_dir,
                              'echo "No duplicates found"\nexit 0\n')
-            code = run_cli(["-c", str(path), "enabled"], bin_dir)
+            code = run_cli(["-c", str(path), "compat", "cpd"], bin_dir)
             summary = read_summary(root)
         self.assertEqual(code, 0)
         self.assertTrue(summary["ok"])

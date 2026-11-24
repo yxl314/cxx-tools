@@ -11,10 +11,6 @@ from tests.support.audit.project import load_config_text, prepare_project, write
 from tests.support.audit.project import temp_project
 
 BASE = '[project]\nname = "demo"\nroot = "."\nbuild_system = "cmake"\n'
-def _disable_checks():
-    """返回把可选检查都关掉的配置片段。"""
-    return ("[tidy]\nenabled = false\n[cpd]\nenabled = false\n"
-            "[asan]\nenabled = false\n[debug]\nenabled = false\n")
 
 class TestParse(unittest.TestCase):
     """TOML 配置解析与格式/范围校验。"""
@@ -34,13 +30,14 @@ class TestParse(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ConfigError):
                 load_config_text(Path(tmp),
-                                 BASE + "[mystery]\nenabled = true\n")
+                                 BASE + "[mystery]\n")
 
-    def test_load_config_bool_type_error_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(ConfigError):
-                load_config_text(Path(tmp),
-                                 BASE + '[tidy]\nenabled = "yes"\n')
+    def test_load_config_rejects_removed_enabled_key(self):
+        for section in ("tidy", "cpd", "asan", "ubsan", "debug", "compat"):
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ConfigError):
+                    load_config_text(
+                        Path(tmp), BASE + "[{0}]\nenabled = true\n".format(section))
 
     def test_load_config_jobs_zero_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,14 +91,6 @@ class TestParse(unittest.TestCase):
                 load_config_text(
                     Path(tmp), BASE + "[tidy.groups]\ncommon_bugs = false\n")
 
-    def test_load_config_tidy_rejects_no_groups_even_when_disabled(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(ConfigError):
-                load_config_text(
-                    Path(tmp),
-                    BASE + "[tidy]\nenabled = false\n"
-                    "[tidy.groups]\ncommon_bugs = false\n")
-
     def test_load_config_tidy_rejects_check_override_extra_args(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ConfigError):
@@ -118,7 +107,6 @@ class TestParse(unittest.TestCase):
     def test_load_config_ubsan_enabled_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = load_config_text(Path(tmp), BASE)
-        self.assertTrue(cfg.ubsan.enabled)
         self.assertEqual(cfg.ubsan.checks, ["undefined"])
         self.assertEqual(cfg.ubsan.build_dir,
                          Path(tmp).resolve() / "build" / "ubsan")
@@ -170,7 +158,7 @@ class TestParse(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = load_config_text(
                 Path(tmp),
-                BASE + "[reports]\ndir = 'out'\n" + _disable_checks())
+                BASE + "[reports]\ndir = 'out'\n")
         self.assertEqual(cfg.compat.report, cfg.reports.dir / "compat.txt")
         self.assertEqual(cfg.tidy.report, cfg.reports.dir / "clang-tidy.txt")
         self.assertEqual(cfg.cpd.report, cfg.reports.dir / "cpd.txt")
@@ -304,6 +292,6 @@ class TestConfigTomlStrictness(unittest.TestCase):
                 load_config_text(
                     root,
                     '[project]\nname = "demo"\nroot = "."\n'
-                    '[tidy]\nenabled = true\n'
-                    '[tidy]\nenabled = false\n')
-            self.assertIn("line 6", str(ctx.exception))
+                    '[tidy]\n'
+                    '[tidy]\n')
+            self.assertIn("duplicate table definition", str(ctx.exception))

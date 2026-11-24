@@ -32,19 +32,21 @@ target = "demo"
 ```
 
 ```bash
-cxx-audit -c audit.toml --check-config      # 只校验启用中的检查、路径与工具
+cxx-audit -c audit.toml --check-config      # 校验全部检查的配置与前置条件
+cxx-audit -c audit.toml --check-config tidy # 只校验 tidy
 cxx-audit -c audit.toml --dry-run all       # 校验并打印全部检查计划
 cxx-audit -c audit.toml all                 # 执行全部检查并构建全部变体
-cxx-audit -c audit.toml enabled             # 只执行 enabled = true 的检查
 cxx-audit -c audit.toml tidy                # 单项检查
+cxx-audit -c audit.toml tidy cpd            # 自由组合检查
 cxx-audit -c audit.toml debug               # 只构建 Debug 版本
 ```
 
-检查报告默认写入 `reports/`；`all`、`enabled` 另生成 `summary.txt` 与
-`summary.json`。构建变体只输出产物路径，不运行程序、不写运行期报告。
+检查报告默认写入 `reports/`；`all` 与多检查组合另生成 `summary.txt` 与
+`summary.json`。单项检查不写 summary。构建变体只输出产物路径，不运行程序、
+不写运行期报告。
 
-`all` 不读取各配置段的 `enabled`，注册表里的检查全部执行；需要“只跑配置启用的
-检查”时使用 `enabled`。
+`all` 执行注册表里的全部检查；不给 `all` 合并其它检查名。需要只跑其中几项时，
+直接列出检查名，例如 `tidy cpd`。
 
 ## 检查项
 
@@ -56,8 +58,7 @@ cxx-audit -c audit.toml debug               # 只构建 Debug 版本
 | asan / ubsan | 只构建 sanitizer 版本（Windows 不构建） | 构建环境必需 |
 | debug | 只构建 Debug 版本，供用户自行用 Valgrind 等工具运行 | 构建环境必需 |
 
-各项默认开启；`enabled = false` 只把该检查从 `enabled` 命令中移除，
-`all` 仍会执行它。只跑启用项时请用 `enabled` 子命令。
+配置段只描述参数，不再有 `enabled` 开关；本次运行哪些检查完全由命令行决定。
 
 ## 退出码
 
@@ -65,8 +66,10 @@ cxx-audit -c audit.toml debug               # 只构建 Debug 版本
 | --- | --- |
 | 0 | 检查通过，且请求的构建成功（BUILT、SKIPPED 不算失败） |
 | 1 | 检查失败 |
-| 2 | 配置/用法错误、构建失败、`all`/`enabled` 没有任何检查被执行 |
+| 2 | 配置/用法错误、构建失败、`all`/多检查组合没有任何检查被执行 |
 | 130 | 用户中断 |
+
+单项检查被 SKIPPED 仍返回 0；`all` 或多检查组合全部被跳过时返回 2。
 
 ## 依赖
 

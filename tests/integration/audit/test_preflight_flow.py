@@ -20,17 +20,11 @@ name = "demo"
 root = "."
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 [ubsan]
-enabled = false
 """
 
 CPD_ONLY = """
@@ -40,18 +34,12 @@ root = "."
 build_system = "cmake"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 [ubsan]
-enabled = false
 
 [cpd]
-enabled = true
 dirs = ["src"]
 report = "reports/cpd.txt"
 """
@@ -63,20 +51,15 @@ root = "."
 build_system = "cmake"
 
 [tidy]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 [ubsan]
-enabled = false
 
 [compat]
 rules = ["enum_class"]
 report = "reports/compat.txt"
 
 [cpd]
-enabled = true
 dirs = ["src"]
 report = "reports/cpd.txt"
 """
@@ -89,15 +72,10 @@ build_system = "cmake"
 target = "demo"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = true
 """
 
 class TestPreflightFlow(unittest.TestCase):
@@ -108,11 +86,11 @@ class TestPreflightFlow(unittest.TestCase):
             path = write_text(
                 root / "audit.toml",
                 '[project]\nname = "demo"\nroot = "."\n'
-                'build_system = "cmake"\n[tidy]\nenabled = true\n'
+                'build_system = "cmake"\n[tidy]\n'
                 'compile_commands = "compile_commands.json"\n'
                 'clang_tidy = ["clang-tidy-99"]\n'
-                '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
-                '[asan]\nenabled = false\n[debug]\nenabled = false\n')
+                '[compat]\n[cpd]\n'
+                '[asan]\n[debug]\n')
             empty = root / "empty-bin"
             empty.mkdir()
             env, clear = fake_tool_env(empty)
@@ -132,10 +110,10 @@ class TestPreflightFlow(unittest.TestCase):
             path = write_text(
                 root / "audit.toml",
                 '[project]\nname = "demo"\nroot = "."\n'
-                'build_system = "cmake"\n[tidy]\nenabled = true\n'
+                'build_system = "cmake"\n[tidy]\n'
                 'compile_commands = "compile_commands.json"\n'
-                '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
-                '[asan]\nenabled = false\n[debug]\nenabled = false\n')
+                '[compat]\n[cpd]\n'
+                '[asan]\n[debug]\n')
             bin_dir = root / "bin"
             bin_dir.mkdir()
             write_fake_tool(bin_dir, "clang-tidy", "exit 0\n")
@@ -160,11 +138,11 @@ class TestPreflightFlow(unittest.TestCase):
             path = write_text(
                 root / "audit.toml",
                 '[project]\nname = "demo"\nroot = "."\n'
-                'build_system = "cmake"\n[tidy]\nenabled = true\n'
+                'build_system = "cmake"\n[tidy]\n'
                 'compile_commands = "compile_commands.json"\n'
                 'clang_tidy = ["clang-tidy-99"]\n'
-                '[compat]\nenabled = false\n[cpd]\nenabled = false\n'
-                '[asan]\nenabled = false\n[debug]\nenabled = false\n')
+                '[compat]\n[cpd]\n'
+                '[asan]\n[debug]\n')
             bin_dir = root / "bin"
             bin_dir.mkdir()
             write_fake_tool(bin_dir, "clang-tidy", "exit 0\n")
@@ -190,24 +168,6 @@ class TestPreflightFlow(unittest.TestCase):
                 code = main(["-c", str(path), "--dry-run", "debug"])
         self.assertEqual(code, 0)
 
-    def test_cli_enabled_all_skipped_returns_2(self):
-        with temp_project() as root:
-            path = write_text(root / "audit.toml", CPD_ONLY)
-            empty = root / "empty-bin"
-            empty.mkdir()
-            code = run_cli(["-c", str(path), "enabled"], empty)
-            summary = read_summary(root)
-        self.assertEqual(code, 2)
-        self.assertTrue(summary["skipped_all"])
-
-    def test_cli_no_enabled_checks_returns_2_but_check_config_passes(self):
-        with temp_project() as root:
-            path = write_text(root / "audit.toml", ALL_DISABLED)
-            with redirect_stdout(io.StringIO()):
-                self.assertEqual(main(["-c", str(path), "enabled"]), 2)
-                self.assertEqual(
-                    main(["-c", str(path), "--check-config"]), 0)
-
     def test_cli_single_skipped_check_returns_0(self):
         with temp_project() as root:
             path = write_text(root / "audit.toml", CPD_ONLY)
@@ -223,7 +183,7 @@ class TestPreflightFlow(unittest.TestCase):
             path = write_text(root / "audit.toml", MIXED)
             empty = root / "empty-bin"
             empty.mkdir()
-            code = run_cli(["-c", str(path), "enabled"], empty)
+            code = run_cli(["-c", str(path), "compat", "cpd"], empty)
             summary = read_summary(root)
         self.assertEqual(code, 0)
         self.assertTrue(summary["ok"])

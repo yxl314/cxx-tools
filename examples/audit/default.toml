@@ -1,4 +1,4 @@
-# all 执行全部检查；enabled 只执行 enabled = true 的检查。
+# all 执行全部检查；也可在命令行直接列出一个或多个检查名。
 [project]
 name = "example"
 root = "."
@@ -11,7 +11,6 @@ target = "example"
 jobs = 4
 
 [tidy]
-enabled = true
 # clang-tidy 可执行文件可按需指定版本化命令，例如 clang-tidy-18。
 # 也可写候选数组，按序探测 PATH、第一个可用的生效（异构机器都能跑）：
 # clang_tidy = ["clang-tidy-17", "clang-tidy"]
@@ -38,24 +37,19 @@ common_bugs = true
 
 [asan]
 # 只构建 ASan 版本，不运行程序。
-enabled = true
 
 [ubsan]
 # 只构建 UBSan 版本，不运行程序。
-enabled = true
 
 [debug]
 # 只构建 Debug 版本，供用户自行运行。
-enabled = true
 
 [compat]
-enabled = true
 rules = ["enum_class", "nested_class", "lambda", "rvalue_ref", "move",
          "variadic_template", "std_concurrency", "cxx11"]
 report = "reports/compat.txt"
 
 [cpd]
-enabled = true
 dirs = ["src"]
 min_tokens = 70
 report = "reports/cpd.txt"

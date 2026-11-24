@@ -22,16 +22,11 @@ build_system = "cmake"
 project_file = "CMakeLists.txt"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 
 [cpd]
-enabled = true
 dirs = ["src"]
 report = "reports/cpd.txt"
 """

@@ -372,12 +372,12 @@ def _variadic_template_positions(text: str) -> list[int]:
     return positions
 
 
-def check_file(path: Path, enabled: list[str]) -> list[Finding]:
+def check_file(path: Path, rules: list[str]) -> list[Finding]:
     """对单个文件执行启用的兼容性规则。
 
     Args:
         path (Path): 源文件路径。
-        enabled (list[str]): 启用的规则名。
+        rules (list[str]): 启用的规则名。
 
     Returns:
         list[Finding]: 命中的违规列表。
@@ -388,38 +388,38 @@ def check_file(path: Path, enabled: list[str]) -> list[Finding]:
 
     def _add(rule: str, pos: int, msg: str | None = None) -> None:
         """向当前文件的违规列表添加一条记录。"""
-        if rule not in enabled:
+        if rule not in rules:
             return
         line, col = _line_col(text, pos)
         findings.append(Finding(rule, path, line, col, msg or COMPAT_RULES[rule]))
 
-    if "enum_class" in enabled:
+    if "enum_class" in rules:
         for pos in _iter_regex(text, ENUM_CLASS):
             _add("enum_class", pos)
-    if "lambda" in enabled:
+    if "lambda" in rules:
         for pos in _lambda_positions(text):
             _add("lambda", pos)
-    if "move" in enabled:
+    if "move" in rules:
         for pos in _iter_regex(text, MOVE):
             _add("move", pos)
-    if "variadic_template" in enabled:
+    if "variadic_template" in rules:
         for pos in _variadic_template_positions(text):
             _add("variadic_template", pos)
-    if "std_concurrency" in enabled:
+    if "std_concurrency" in rules:
         for pos in _iter_regex(text, STD_CONCURRENCY):
             _add("std_concurrency", pos)
         for pos in _iter_regex(text, STD_HEADERS):
             _add("std_concurrency", pos, "禁止 std 并发/时间头文件")
-    if "rvalue_ref" in enabled:
+    if "rvalue_ref" in rules:
         # Conservative: type-like token followed by && and an identifier.
         for m in RVALUE_REF.finditer(text):
             _add("rvalue_ref", m.start(), "疑似右值引用，需人工确认（可能是逻辑 &&）")
-    if "cxx11" in enabled:
+    if "cxx11" in rules:
         for regex, label in CXX11_PATTERNS:
             for pos in _iter_regex(text, regex):
                 _add("cxx11", pos, f"{COMPAT_RULES['cxx11']}: {label}")
 
-    if "nested_class" in enabled:
+    if "nested_class" in rules:
         findings.extend(_nested_class_findings(path, text))
     return findings
 
@@ -435,11 +435,11 @@ def run_compat(cfg: Config) -> CheckResult:
     """
     root = cfg.project.root
     requested = cfg.compat.rules
-    enabled = [r for r in requested if r in COMPAT_RULES]
+    rules = [r for r in requested if r in COMPAT_RULES]
     unknown = [r for r in requested if r not in COMPAT_RULES]
-    if not enabled and not unknown:
-        # 没有任何规则等于什么都没查。被禁用的检查可以被显式子命令强制运行，
-        # 此时静默报通过就是假通过（与"没有源文件"同类）。
+    if not rules and not unknown:
+        # 没有任何规则等于什么都没查。静默报通过就是假通过（与“没有源文件”
+        # 同类）。
         return error_result(
             cfg.compat.report, "compat", "兼容性检查",
             "没有启用任何兼容性规则；请检查 compat.rules")
@@ -451,7 +451,7 @@ def run_compat(cfg: Config) -> CheckResult:
     findings: list[Finding] = []
     for path in files:
         try:
-            findings.extend(check_file(path, enabled))
+            findings.extend(check_file(path, rules))
         except OSError as exc:
             findings.append(Finding(
                 "io", path, 0, 0, "读取失败: {0}".format(exc)))
@@ -465,7 +465,7 @@ def run_compat(cfg: Config) -> CheckResult:
     ensure_dir(report.parent)
     with report.open("w", encoding="utf-8") as fh:
         fh.write("# 兼容性检查\n")
-        fh.write(f"# 文件: {len(files)}  规则: {', '.join(enabled)}\n\n")
+        fh.write(f"# 文件: {len(files)}  规则: {', '.join(rules)}\n\n")
         if not findings:
             fh.write("无违规。\n")
         for f in findings:

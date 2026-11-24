@@ -433,8 +433,7 @@ def run_tidy(cfg: Config) -> CheckResult:
     report = cfg.tidy.report
     ensure_dir(report.parent)
     if not any(cfg.tidy.groups.values()):
-        # 显式强制运行一个被禁用且没有打开任何组的 tidy 时，不能让
-        # clang-tidy 在空检查集上静默通过。
+        # 没有任何组打开时，不能让 clang-tidy 在空检查集上静默通过。
         return error_result(
             report, "tidy", "clang-tidy",
             "tidy.groups must enable at least one group")

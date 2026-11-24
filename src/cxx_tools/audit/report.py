@@ -30,8 +30,8 @@ def write_summary(reports_dir: Path, entries: list[CheckResult]) -> Path:
     """写入 summary.json。
 
     没有任何检查真正执行（全部 SKIPPED）时 ``ok`` 为 false 并标
-    ``skipped_all``：没有执行任何检查就不算通过，与 ``all``/``enabled``
-    的退出码 2 一致。
+    ``skipped_all``：没有执行任何检查就不算通过，与 ``all``/组合检查的
+    退出码 2 一致。
     每项的结构化跳过原因在 ``checks[].skip_reason`` 里。
 
     Args:

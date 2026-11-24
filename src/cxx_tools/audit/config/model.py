@@ -52,12 +52,10 @@ class CompatConfig:
     """兼容性检查配置。
 
     Attributes:
-        enabled (bool): 是否启用兼容性检查。
         rules (list[str]): 启用的规则名。
         report (Path): 兼容性报告路径。
     """
 
-    enabled: bool = True
     rules: list[str] = field(default_factory=lambda: [
         "enum_class", "nested_class", "lambda", "rvalue_ref", "move",
         "variadic_template", "std_concurrency", "cxx11",
@@ -70,7 +68,6 @@ class TidyConfig:
     """clang-tidy 配置。
 
     Attributes:
-        enabled (bool): 是否启用。
         clang_tidy (list[str]): clang-tidy 候选列表，按顺序用 ``shutil.which``
             探测、第一个可用的生效。配置里可写字符串（等价于单元素列表）或
             字符串数组；字符串等价于单元素列表。
@@ -87,7 +84,6 @@ class TidyConfig:
             维护，不读取项目的 .clang-tidy。
     """
 
-    enabled: bool = True
     clang_tidy: list[str] = field(default_factory=lambda: ["clang-tidy"])
     compile_commands: Path | None = None
     extra_args: list[str] = field(default_factory=list)
@@ -103,7 +99,6 @@ class AsanConfig:
     """ASan 构建配置。
 
     Attributes:
-        enabled (bool): 是否构建 ASan 版本。
         build_dir (Path): ASan 构建目录。
         output (Path | None): 复制后的可执行文件路径。
         compiler (str): C++ 编译器。
@@ -111,7 +106,6 @@ class AsanConfig:
         ldflags (list[str]): 链接参数。
     """
 
-    enabled: bool = True
     build_dir: Path = Path("build/asan")
     output: Path | None = None
     compiler: str = "clang++"
@@ -127,7 +121,6 @@ class UbsanConfig:
     """UBSan 构建配置。
 
     Attributes:
-        enabled (bool): 是否构建 UBSan 版本。
         build_dir (Path): UBSan 构建目录。
         output (Path | None): 复制后的可执行文件路径。
         compiler (str): C++ 编译器。
@@ -137,7 +130,6 @@ class UbsanConfig:
         checks (list[str]): UBSan sanitizer 组，默认 ``undefined``。
     """
 
-    enabled: bool = True
     build_dir: Path = Path("build/ubsan")
     output: Path | None = None
     compiler: str = "clang++"
@@ -153,14 +145,12 @@ class DebugConfig:
     """Debug 构建配置。
 
     Attributes:
-        enabled (bool): 是否构建 Debug 版本。
         build_dir (Path): Debug 构建目录。
         output (Path | None): 复制后的可执行文件路径。
         compiler (str): C++ 编译器。
         cxxflags (list[str]): 编译参数。
     """
 
-    enabled: bool = True
     build_dir: Path = Path("build/debug")
     output: Path | None = None
     compiler: str = "clang++"
@@ -172,7 +162,6 @@ class CpdConfig:
     """PMD CPD 重复度检查配置。
 
     Attributes:
-        enabled (bool): 是否启用。
         dirs (list[str]): 参与重复度扫描的目录。
         excludes (list[str]): 排除路径。
         min_tokens (int): 判定重复的最小 token 数。
@@ -182,7 +171,6 @@ class CpdConfig:
         report (Path): 报告路径。
     """
 
-    enabled: bool = True
     dirs: list[str] = field(default_factory=lambda: ["src"])
     excludes: list[str] = field(default_factory=list)
     min_tokens: int = 70

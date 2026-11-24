@@ -20,28 +20,23 @@ build_system = "cmake"
 target = "demo"
 
 [tidy]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 [ubsan]
-enabled = false
 
 [compat]
 rules = ["enum_class"]
 report = "reports/compat.txt"
 
 [cpd]
-enabled = true
 dirs = ["src"]
 report = "reports/cpd.txt"
 """
 
 class TestAuditFlow(unittest.TestCase):
-    """core happy path：enabled 全流程退出码 0。"""
+    """core happy path：组合检查全流程退出码 0。"""
 
-    def test_enabled_checks_pass_returns_zero_and_writes_reports(self):
+    def test_combined_checks_pass_returns_zero_and_writes_reports(self):
         with temp_project() as root:
             write_text(root / "audit.toml", BODY)
             bin_dir = root / "bin"
@@ -52,7 +47,7 @@ class TestAuditFlow(unittest.TestCase):
             env["PATH"] = str(bin_dir)
             proc = subprocess.Popen(
                 [sys.executable, "-m", "cxx_tools.audit", "-c", "audit.toml",
-                 "enabled"],
+                 "compat", "cpd"],
                 cwd=str(root), env=env, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True)
             stdout, stderr = proc.communicate(timeout=60)

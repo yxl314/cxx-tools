@@ -17,17 +17,11 @@ name = "demo"
 root = "."
 target = "demo"
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = true
 [ubsan]
-enabled = true
 [debug]
-enabled = true
 """
 
 

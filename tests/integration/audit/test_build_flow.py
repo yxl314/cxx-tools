@@ -20,13 +20,9 @@ target = "demo_app"
 qmake = "qmake"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 
 [debug]
 build_dir = "build/debug"
@@ -41,18 +37,13 @@ build_dir = "build/audit"
 target = "demo"
 
 [asan]
-enabled = true
 build_dir = "build/asan"
 output = "artifacts/asan-demo"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [debug]
-enabled = false
 """
 
 UBSAN = """
@@ -64,20 +55,14 @@ build_dir = "build/audit"
 target = "demo"
 
 [ubsan]
-enabled = true
 build_dir = "build/ubsan"
 output = "artifacts/ubsan-demo"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 """
 
 class TestBuildFlow(unittest.TestCase):
@@ -188,8 +173,7 @@ class TestBuildFlow(unittest.TestCase):
     def test_cli_debug_with_project_root_dir_returns_2(self):
         with temp_project() as root:
             cfg = CMAKE.replace(
-                '[debug]\nenabled = false',
-                '[debug]\nenabled = false\nbuild_dir = "."')
+                "[debug]\n", "[debug]\nbuild_dir = \".\"\n")
             path = write_text(root / "audit.toml", cfg)
             self.assertEqual(
                 main(["-c", str(path), "debug"]), 2)

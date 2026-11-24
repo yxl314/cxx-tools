@@ -217,11 +217,9 @@ def _compat_config(root: Reader, base: Path,
     table = root.table("compat")
     table.check_keys(_COMPAT_KEYS)
     defaults = CompatConfig()
-    enabled = table.boolean("enabled", defaults.enabled)
     rules = table.string_list("rules", defaults.rules)
-    # 规则集合是配置本身的一部分：无论检查当前是否启用都必须合法。显式子
-    # 命令会覆盖 enabled，若禁用时允许空/未知规则，同一份配置会在显式运行
-    # 时变成“检查失败”（退出 1），而不是配置错误（退出 2）。
+    # 规则集合是配置本身的一部分：允许空/未知规则会让同一份配置在运行时
+    # 变成“检查失败”（退出 1），而不是配置错误（退出 2）。
     if not rules:
         raise ConfigError("compat.rules must not be empty")
     unknown = sorted(set(rules) - set(COMPAT_RULES))
@@ -230,7 +228,6 @@ def _compat_config(root: Reader, base: Path,
             "unknown compat rule(s): {0}; choose from {1}".format(
                 ", ".join(unknown), ", ".join(sorted(COMPAT_RULES))))
     return CompatConfig(
-        enabled=enabled,
         rules=rules,
         report=_report_path(base, table, report_dir, defaults.report.name),
     )
@@ -284,7 +281,6 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
     table.check_keys(_TIDY_KEYS)
     defaults = TidyConfig()
     compile_commands = table.string("compile_commands", "")
-    enabled = table.boolean("enabled", defaults.enabled)
     groups = _tidy_groups(table, defaults)
     if not any(groups.values()):
         raise ConfigError("tidy.groups must enable at least one group")
@@ -304,7 +300,6 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
             "tidy.db_stale_policy must be one of: {0}".format(
                 ", ".join(DB_STALE_POLICIES)))
     return TidyConfig(
-        enabled=enabled,
         # 字符串=单个命令；数组=按序探测的候选列表（与 cxx_tools.ci 同名字段一致）。
         clang_tidy=table.string_or_list(
             "clang_tidy", defaults.clang_tidy, allow_empty=False),
@@ -334,7 +329,6 @@ def _asan_config(root: Reader, base: Path) -> AsanConfig:
     defaults = AsanConfig()
     output = table.string("output", "")
     return AsanConfig(
-        enabled=table.boolean("enabled", defaults.enabled),
         build_dir=_path(base, table.string(
             "build_dir", str(defaults.build_dir), empty=False)),
         output=_path(base, output) if output else None,
@@ -369,7 +363,6 @@ def _ubsan_config(root: Reader, base: Path) -> UbsanConfig:
             "unknown ubsan check(s): {0}; choose from {1}".format(
                 ", ".join(unknown), ", ".join(sorted(UBSAN_CHECKS))))
     return UbsanConfig(
-        enabled=table.boolean("enabled", defaults.enabled),
         build_dir=_path(base, table.string(
             "build_dir", str(defaults.build_dir), empty=False)),
         output=_path(base, output) if output else None,
@@ -395,7 +388,6 @@ def _debug_config(root: Reader, base: Path) -> DebugConfig:
     defaults = DebugConfig()
     output = table.string("output", "")
     return DebugConfig(
-        enabled=table.boolean("enabled", defaults.enabled),
         build_dir=_path(base, table.string(
             "build_dir", str(defaults.build_dir), empty=False)),
         output=_path(base, output) if output else None,
@@ -422,7 +414,6 @@ def _cpd_config(root: Reader, base: Path, report_dir: Path) -> CpdConfig:
     table.check_keys(_CPD_KEYS)
     defaults = CpdConfig()
     return CpdConfig(
-        enabled=table.boolean("enabled", defaults.enabled),
         dirs=table.string_list("dirs", defaults.dirs, allow_empty=False),
         excludes=table.string_list("excludes", defaults.excludes),
         min_tokens=table.integer(

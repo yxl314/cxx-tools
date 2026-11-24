@@ -14,50 +14,34 @@ from .config.model import Config
 from .config.validate import check_project_root
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
-from .registry import CHECKS, enabled_checks
+from .registry import select_checks
 
 
-def _specs_for(cfg: Config, command: str) -> list:
-    """返回该子命令要预检的检查。
+def _specs_for(cfg: Config, names: list[str] | None) -> list:
+    """返回本次要预检的检查。
 
     Args:
-        cfg (Config): 已加载配置，用于判断哪些检查处于启用状态。
-        command (str): 子命令名。
+        cfg (Config): 已加载配置（保留参数以与运行期选择保持同一入口）。
+        names (list[str] | None): 检查名列表；None/空/``all`` 表示全部。
 
     Returns:
-        list: :class:`CheckSpec` 列表；未知命令返回空表。
+        list: 按注册顺序排列的 :class:`CheckSpec` 列表。
     """
-    if command == "all":
-        # all 的语义是“真的全部”：不读 enabled，预检全部注册检查。
-        return list(CHECKS)
-    if command == "enabled":
-        # 只预检启用中的检查，与运行时选择保持一致。
-        return enabled_checks(cfg)
-    for spec in CHECKS:
-        if spec.name == command:
-            return [spec]
-    return []
+    return select_checks(names)
 
 
-def check_config(cfg: Config, command: str,
-                 validate_only: bool = False) -> None:
+def check_config(cfg: Config, names: list[str] | None = None) -> None:
     """执行配置预检，失败时抛出 ConfigError。
 
     Args:
         cfg (Config): 已加载配置。
-        command (str): ``all``、``enabled`` 或某个检查名。
-        validate_only (bool): 只校验配置，不要求 ``enabled`` 至少有一个启用项。
+        names (list[str] | None): 要预检的检查名；None/空/``all`` 表示全部。
 
     Raises:
-        ConfigError: 没有启用的检查、路径不合法、必需工具缺失，或某项检查
-            的前置条件不满足。
+        ConfigError: 路径不合法、必需工具缺失，或某项检查的前置条件不满足。
     """
     check_project_root(cfg)
-    specs = _specs_for(cfg, command)
-    if command == "enabled" and not specs and not validate_only:
-        # 一个检查都没有启用时 enabled 什么都不会跑；静默返回 0 会让门禁
-        # 显示"通过"却什么都没审，与零输入/空规则的失败语义不一致。
-        raise ConfigError("no checks are enabled; nothing to run")
+    specs = _specs_for(cfg, names)
     for spec in specs:
         reason = spec.unsupported(cfg)
         if reason is not None:
@@ -85,18 +69,18 @@ def _print_check(label: str, detail: str) -> None:
     print("[dry-run] {0}: {1}".format(label, detail))
 
 
-def print_plan(cfg: Config, command: str) -> None:
+def print_plan(cfg: Config, names: list[str] | None = None) -> None:
     """打印检查计划，不构建、不写报告。
 
     Args:
         cfg (Config): 已加载配置。
-        command (str): ``all``、``enabled`` 或某个检查名。
+        names (list[str] | None): 要打印的检查名；None/空/``all`` 表示全部。
     """
     print("[dry-run] project: {0}".format(cfg.project.name))
     print("[dry-run] root: {0}".format(cfg.project.root))
     print("[dry-run] build_system: {0}".format(cfg.project.build_system))
     print("[dry-run] build_dir: {0}".format(cfg.project.build_dir))
-    for spec in _specs_for(cfg, command):
+    for spec in _specs_for(cfg, names):
         reason = spec.unsupported(cfg)
         if reason is not None:
             _print_check(spec.name, "本平台不支持，将跳过（{0}）".format(reason))

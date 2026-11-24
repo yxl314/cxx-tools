@@ -37,14 +37,12 @@ build_dir = "build/debug"
 compile_commands = "compile_commands.json"
 
 [compat]
-enabled = false
 [cpd]
-enabled = false
 """
 
 CMAKE_GENERATE_DB = CMAKE.replace(
     "[tidy]\ncompile_commands = \"compile_commands.json\"\n",
-    "[tidy]\nenabled = false\n")
+    "[tidy]\n")
 
 UBSAN = """
 [project]
@@ -55,18 +53,12 @@ target = "demo"
 build_dir = "build/audit"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 
 [ubsan]
-enabled = true
 build_dir = "build/ubsan"
 output = "artifacts/ubsan-demo"
 checks = ["undefined", "integer"]
@@ -82,16 +74,11 @@ build_dir = "build/audit"
 target = "demo_app"
 
 [tidy]
-enabled = true
 
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 [debug]
-enabled = false
 """
 
 QMAKE = """
@@ -107,13 +94,9 @@ target = "demo_app"
 build_dir = "build/debug"
 
 [tidy]
-enabled = false
 [compat]
-enabled = false
 [cpd]
-enabled = false
 [asan]
-enabled = false
 """
 
 def _touch_executable(path):
@@ -529,8 +512,8 @@ class TestBuild(unittest.TestCase):
         with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(
-                root, QMAKE.replace("[tidy]\nenabled = false\n",
-                                    "[tidy]\nenabled = true\n"))
+                root, QMAKE.replace("[tidy]\n",
+                                    "[tidy]\n"))
             with mock.patch("cxx_tools.audit.build.run_command", return_value=OK), \
                  mock.patch("cxx_tools.audit.build.which", return_value=None):
                 with self.assertRaises(BuildError):
@@ -761,7 +744,7 @@ class TestProjectInputFiles(unittest.TestCase):
         return load_config_text(
             root, '[project]\nname = "demo"\nroot = "."\n'
                   'build_system = "cmake"\nsources = ["src"]\n'
-                  '[tidy]\nenabled = false\n')
+                  '[tidy]\n')
 
     def test_project_input_files_include_build_entry_and_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -780,7 +763,7 @@ class TestProjectInputFiles(unittest.TestCase):
                 root, '[project]\nname = "demo"\nroot = "."\n'
                       'build_system = "cmake"\nsources = ["src"]\n'
                       'excludes = ["*.generated.cpp"]\n'
-                      '[tidy]\nenabled = false\n')
+                      '[tidy]\n')
             files = {path.resolve() for path in project_input_files(cfg)}
         self.assertNotIn((root / "src" / "x.generated.cpp").resolve(), files)
 
