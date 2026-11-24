@@ -169,7 +169,9 @@ clang-tidy -> clang-format
 
 ## 忽略与禁改区
 
-- `exclude`：目录名匹配任意层级同名目录；相对路径匹配该路径及其下内容；glob 匹配。
+- `exclude`：普通名称匹配任意层级同名目录或文件；含 `/` 的相对路径匹配该
+  路径及其下内容；glob（`*`、`?`、`[…]`）匹配相对路径并覆盖其下内容；绝对路径
+  匹配自身及子树。
 - 扫描不跟随符号链接；固定排除 `build_dir`、`stage_dir`、`.git`、`.svn`、`.hg`。
 - clang-tidy 侧用 `.clang-tidy` 的 `HeaderFilterRegex`/`SystemHeaders` 限制报告范围。
 - 不支持按代码行范围禁改；用 `// clang-format off/on` 或 `NOLINT`。

@@ -9,7 +9,7 @@ from unittest import mock
 
 from cxx_tools.audit.checks.cpd import run_cpd
 from cxx_tools.common.process import CommandResult
-from tests.support.audit.project import load_config_text, prepare_project
+from tests.support.audit.project import load_config_text, prepare_project, write_text
 from tests.support.audit.project import temp_project
 
 BASE = """
@@ -132,6 +132,31 @@ class TestCpd(unittest.TestCase):
                             side_effect=["/fake/pmd", None]):
                 result = run_cpd(cfg)
         self.assertTrue(result.skipped)
+
+    def test_run_cpd_glob_excludes_expand_to_matched_paths(self):
+        with temp_project() as root:
+            write_text(root / "src" / "skip" / "x.cpp", "int x;\n")
+            body = BASE.replace(
+                "[cpd]\nenabled = true\ndirs = [\"src\"]\n",
+                "[cpd]\nenabled = true\ndirs = [\"src\"]\n"
+                "excludes = [\"src/skip/*.cpp\"]\n")
+            cfg = load_config_text(root, body)
+            commands = []
+
+            def fake_run(command, **kwargs):
+                commands.append(list(command))
+                return CommandResult(command, 0, "No duplicates found", "", 0.0)
+
+            with mock.patch("cxx_tools.audit.checks.cpd.which",
+                            return_value="/fake/pmd"), \
+                 mock.patch("cxx_tools.audit.checks.cpd.run_command",
+                            side_effect=fake_run):
+                result = run_cpd(cfg)
+        excluded = [item for item in commands[0]
+                    if item.startswith("--exclude=")]
+        self.assertEqual(len(excluded), 1)
+        self.assertTrue(excluded[0].endswith("x.cpp"))
+        self.assertTrue(result.ok)
 
     def test_run_cpd_ignore_flags_and_excludes_are_passed(self):
         # 传给 pmd 的 argv 是外部工具调用契约（忽略标识符/字面量、排除路径）。

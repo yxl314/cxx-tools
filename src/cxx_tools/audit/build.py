@@ -21,6 +21,7 @@ from ..common.compile_db import (DatabaseGenerator, GenerationOutcome,
                                  qmake_configure_command,
                                  run_database_generators, validate_database)
 from ..common.errors import ConfigError
+from ..common.pathmatch import ExcludeMatcher
 from ..common.paths import EXECUTABLE_BITS, ensure_dir, find_executable
 from ..common.process import CommandResult, run_command
 from .sources import iter_sources
@@ -121,10 +122,9 @@ def _skipped_dirs(cfg: Config) -> tuple[Path, ...]:
         tuple[Path, ...]: 绝对目录路径。
     """
     root = cfg.project.root
-    dirs = [_absolute(root, Path(item)) for item in cfg.project.excludes]
-    dirs.extend(_absolute(root, path) for path in (
+    dirs = [_absolute(root, path) for path in (
         cfg.project.build_dir, cfg.asan.build_dir, cfg.ubsan.build_dir,
-        cfg.valgrind.build_dir))
+        cfg.valgrind.build_dir)]
     return tuple(dirs)
 
 
@@ -159,13 +159,15 @@ def project_input_files(cfg: Config) -> list[Path]:
     """
     root = cfg.project.root
     skipped = _skipped_dirs(cfg)
+    excluded = ExcludeMatcher(root, cfg.project.excludes)
     candidates: list[Path] = []
     project_file = root / cfg.project.project_file
     if project_file.is_file():
         candidates.append(project_file)
     for pattern in _project_script_patterns(cfg.project.build_system):
         for path in root.rglob(pattern):
-            if path.is_file() and not _is_under_skipped(path, skipped):
+            if (path.is_file() and not _is_under_skipped(path, skipped)
+                    and not excluded.matches(path)):
                 candidates.append(path)
     candidates.extend(
         iter_sources(root, cfg.project.sources, cfg.project.excludes))

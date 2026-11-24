@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """clean 路径的边界检查与清理目标计算。路径基础函数在 common.paths。"""
 
-import glob
 import os
 
+from cxx_tools.common.pathmatch import expand_glob, has_glob
 from cxx_tools.common.paths import is_within, resolve, same_path
 
 from ..common import host
@@ -62,8 +62,8 @@ def resolve_clean_targets(raw_paths, root, source_dirs):
         # 只有字面路径不存在时，才按 glob 展开。
         if os.path.lexists(absolute):
             candidates = [absolute]
-        elif any(char in absolute for char in "*?["):
-            candidates = sorted(glob.glob(absolute))
+        elif has_glob(absolute):
+            candidates = expand_glob(absolute)
         else:
             candidates = [absolute]
         for path in candidates:

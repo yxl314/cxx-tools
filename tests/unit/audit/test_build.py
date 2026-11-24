@@ -760,6 +760,19 @@ class TestProjectInputFiles(unittest.TestCase):
         self.assertIn((root / "CMakeLists.txt").resolve(), files)
         self.assertIn((root / "src" / "a.cpp").resolve(), files)
 
+    def test_project_input_files_skip_glob_excluded_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare_project(root)
+            write_text(root / "src" / "x.generated.cpp", "int x;\n")
+            cfg = load_config_text(
+                root, '[project]\nname = "demo"\nroot = "."\n'
+                      'build_system = "cmake"\nsources = ["src"]\n'
+                      'excludes = ["*.generated.cpp"]\n'
+                      '[tidy]\nenabled = false\n')
+            files = {path.resolve() for path in project_input_files(cfg)}
+        self.assertNotIn((root / "src" / "x.generated.cpp").resolve(), files)
+
     def test_project_input_files_skip_build_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

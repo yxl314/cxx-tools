@@ -38,6 +38,30 @@ class TestSources(unittest.TestCase):
             found = iter_sources(root, ["src"], [])
             self.assertEqual([path.name for path in found], ["a.h", "b.cpp"])
 
+    def test_iter_sources_excludes_glob_file_pattern(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src" / "gen").mkdir(parents=True)
+            (root / "src" / "keep.cpp").write_text(
+                "int a;\n", encoding="utf-8")
+            (root / "src" / "gen" / "x.generated.cpp").write_text(
+                "int b;\n", encoding="utf-8")
+            found = iter_sources(root, ["src"], ["*.generated.cpp"])
+            self.assertEqual([path.name for path in found], ["keep.cpp"])
+
+    def test_iter_sources_excludes_glob_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src" / "gen1").mkdir(parents=True)
+            (root / "src" / "gen2").mkdir(parents=True)
+            (root / "src" / "keep.cpp").write_text(
+                "int a;\n", encoding="utf-8")
+            for name in ("gen1", "gen2"):
+                (root / "src" / name / "x.cpp").write_text(
+                    "int b;\n", encoding="utf-8")
+            found = iter_sources(root, ["src"], ["src/gen*"])
+            self.assertEqual([path.name for path in found], ["keep.cpp"])
+
     def test_iter_sources_excludes_directory_prefix(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -98,13 +122,13 @@ class TestExcludesCaseSensitivity(unittest.TestCase):
             (root / "Build" / "a.cpp").write_text("int a;\n", encoding="utf-8")
             (root / "src").mkdir()
             (root / "src" / "b.cpp").write_text("int b;\n", encoding="utf-8")
-            with mock.patch("cxx_tools.audit.sources.os.path.normcase",
+            with mock.patch("cxx_tools.common.pathmatch._fold",
                             side_effect=normcase):
                 found = iter_sources(root, ["."], ["build"])
         return sorted(path.relative_to(root).as_posix() for path in found)
 
     def test_case_folding_filesystem_excludes_differently_cased_dir(self):
-        # 模拟 Windows：normcase 小写化，excludes 写 "build" 也要排除 "Build"。
+        # 模拟 Windows：路径折叠为小写，excludes 写 "build" 也要排除 "Build"。
         self.assertEqual(
             self._collect(lambda value: str(value).lower()), ["src/b.cpp"])
 
@@ -112,7 +136,7 @@ class TestExcludesCaseSensitivity(unittest.TestCase):
                      "Windows 的 Path.resolve 会按文件系统真实大小写归一，"
                      "无法在 Windows 上模拟 POSIX 大小写敏感语义")
     def test_case_sensitive_filesystem_keeps_other_case(self):
-        # 模拟 POSIX：normcase 恒等，大小写不同不视为同一路径。
+        # 模拟 POSIX：路径不折叠，大小写不同不视为同一路径。
         self.assertEqual(
             self._collect(lambda value: str(value)),
             ["Build/a.cpp", "src/b.cpp"])

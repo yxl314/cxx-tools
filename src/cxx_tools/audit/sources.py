@@ -3,30 +3,11 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Iterable
 
 from ..common.compile_db import SOURCE_SUFFIXES
-
-
-def _is_excluded(path: Path, excluded: set[str],
-                 excluded_prefixes: tuple[str, ...]) -> bool:
-    """判断路径是否落在排除目录内。
-
-    Args:
-        path (Path): 待判断的源文件路径。
-        excluded (set[str]): 排除路径的规范化绝对路径。
-        excluded_prefixes (tuple[str, ...]): 排除目录的绝对路径前缀。
-
-    Returns:
-        bool: 命中排除路径时返回 True。
-    """
-    # os.path.normcase 在 POSIX 上是恒等、在 Windows 上会小写化并统一分隔符；
-    # 用它比较，Windows 文件系统大小写不敏感（excludes 写 "BUILD" 也要排除
-    # 实际目录 "build"），POSIX 保持大小写敏感语义。
-    resolved = os.path.normcase(str(path.resolve()))
-    return resolved in excluded or resolved.startswith(excluded_prefixes)
+from ..common.pathmatch import ExcludeMatcher
 
 
 def iter_sources(root: Path, dirs: Iterable[str],
@@ -36,14 +17,12 @@ def iter_sources(root: Path, dirs: Iterable[str],
     Args:
         root (Path): 项目根目录。
         dirs (Iterable[str]): 相对根目录的源码目录或文件。
-        excludes (Iterable[str]): 相对根目录的排除路径。
+        excludes (Iterable[str]): 排除模式，支持 glob。
 
     Returns:
         list[Path]: 去重并排序后的源文件路径。
     """
-    excluded = {os.path.normcase(str((root / e).resolve()))
-                for e in excludes}
-    excluded_prefixes = tuple(f"{e}{os.sep}" for e in excluded)
+    matcher = ExcludeMatcher(root, excludes)
     found: list[Path] = []
     for rel in dirs:
         base = (root / rel).resolve()
@@ -53,13 +32,13 @@ def iter_sources(root: Path, dirs: Iterable[str],
             # 显式列出的文件同样要受 excludes 约束：配置说"这个路径不检查"
             # 时，不能因为它在 sources 里又被单独点名就绕过去。
             if (base.suffix.lower() in SOURCE_SUFFIXES
-                    and not _is_excluded(base, excluded, excluded_prefixes)):
+                    and not matcher.matches(base)):
                 found.append(base)
             continue
         for p in base.rglob("*"):
             if not p.is_file() or p.suffix.lower() not in SOURCE_SUFFIXES:
                 continue
-            if _is_excluded(p, excluded, excluded_prefixes):
+            if matcher.matches(p):
                 continue
             found.append(p)
     return sorted(set(found))

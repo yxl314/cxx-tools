@@ -7,6 +7,7 @@ import os
 from shutil import which
 
 from ...common import host
+from ...common.pathmatch import ExcludeMatcher
 from ..config.model import Config
 from ...common.paths import ensure_dir
 from ...common.process import run_command
@@ -113,8 +114,9 @@ def run_cpd(cfg: Config) -> CheckResult:
         cmd.append("--ignore-identifiers")
     if cfg.cpd.ignore_literals:
         cmd.append("--ignore-literals")
-    for exclude in cfg.cpd.excludes:
-        cmd.append("--exclude=" + str((cfg.project.root / exclude).resolve()))
+    for exclude in ExcludeMatcher(
+            cfg.project.root, cfg.cpd.excludes).expand():
+        cmd.append("--exclude=" + exclude)
     result = run_command(cmd, cwd=cfg.project.root)
     text = result.output or "（无输出）"
     report.write_text("# CPD\n\n" + text + "\n", encoding="utf-8")

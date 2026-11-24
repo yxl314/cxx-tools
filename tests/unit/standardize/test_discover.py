@@ -45,6 +45,19 @@ class TestDiscover(unittest.TestCase):
             for path in files)
         self.assertEqual(relatives, ["src/a.cpp", "src/b.h"])
 
+    def test_discover_files_applies_glob_blacklist(self):
+        self._write("src/a.cpp")
+        self._write("src/a.generated.cpp")
+        self._write("src/gen/b.cpp")
+        cfg = {"root": str(self.root), "paths": [str(self.root / "src")],
+               "exclude": ["*.generated.cpp", "src/gen/*"],
+               "build_dir": str(self.root / "build"),
+               "stage_dir": str(self.root / ".standardize")}
+        relatives = sorted(
+            os.path.relpath(path, str(self.root)).replace(os.sep, "/")
+            for path in discover.discover_files(cfg))
+        self.assertEqual(relatives, ["src/a.cpp"])
+
     def test_discover_files_direct_file_target(self):
         self._write("src/a.cpp")
         cfg = {"root": str(self.root), "paths": [str(self.root / "src/a.cpp")],

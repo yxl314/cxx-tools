@@ -78,6 +78,9 @@ configure_args = []           # 自动生成编译数据库时追加给 cmake/qm
 
 `build_system` 缺省：`CMakeLists.txt` → cmake，`*.pro` → qmake，两者同时存在取
 CMake。`sources` 缺省 `["src"]`，该目录不存在时退回项目根。
+`excludes` 支持 glob（`*`、`?`、`[…]`）：绝对路径匹配自身及子树；含 `/` 的
+相对路径按项目根解析并匹配其下内容；不含 `/` 的普通名称只匹配项目根下的同名
+路径；glob 可匹配任意层级文件名或目录。
 `target` 是运行期检查的产物名，可被各检查的 `targets` 覆盖。
 `configure_args` 只用于自动生成 `compile_commands.json`，不参与
 asan/ubsan/valgrind 构建，且不允许覆盖 `CMAKE_EXPORT_COMPILE_COMMANDS`。
@@ -203,7 +206,8 @@ ignore_literals = false
 report = "reports/cpd.txt"
 ```
 
-通过 PMD CPD 文本输出判断重复代码块；缺 pmd 时 SKIPPED。
+通过 PMD CPD 文本输出判断重复代码块；缺 pmd 时 SKIPPED。`excludes` 的匹配
+规则与 `[project].excludes` 相同，支持 glob。
 
 ### [asan]
 
