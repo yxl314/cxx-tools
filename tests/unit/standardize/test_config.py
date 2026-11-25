@@ -298,6 +298,40 @@ class TestConfig(unittest.TestCase):
             os.chdir(old)
         self.assertEqual(cfg["root"], str(self.root))
 
+    def test_load_config_accepts_test_project(self):
+        tests = self.root / "tests"
+        tests.mkdir()
+        (tests / "tests.pro").write_text("TEMPLATE = app\n",
+                                         encoding="utf-8")
+        cfg = self._load(
+            "[standardize]\n"
+            "[test_project]\n"
+            'build_system = "qmake"\n'
+            'source_dir = "tests"\n'
+            'build_dir = "build/tests"\n'
+            'project_file = "tests/tests.pro"\n'
+            'qmake_args = ["-after", "CONFIG+=debug"]\n'
+            "build = false\n")
+        test = cfg["test_project"]
+        self.assertEqual("qmake", test["build_system"])
+        self.assertEqual(str(tests), test["source_dir"])
+        self.assertEqual(str(self.root / "build" / "tests"),
+                         test["build_dir"])
+        self.assertEqual(str(tests / "tests.pro"), test["project_file"])
+        self.assertEqual(["-after", "CONFIG+=debug"], test["qmake_args"])
+        self.assertFalse(test["build"])
+
+    def test_load_config_rejects_test_project_without_entry(self):
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n[test_project]\n"
+                'project_file = "tests/missing.pro"\n')
+
+    def test_load_config_rejects_unknown_test_project_key(self):
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n[test_project]\nunknown = true\n")
+
     def test_load_config_accepts_existing_project_file(self):
         (self.root / "app.pro").write_text("SOURCES += a.cpp\n",
                                            encoding="utf-8")

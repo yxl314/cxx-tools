@@ -570,7 +570,7 @@ def _checked_compile_commands(cfg, directory):
     return _recover_compile_commands(cfg)
 
 
-def prepare_compile_commands(cfg, sources=None):
+def _prepare_single_compile_commands(cfg, sources=None):
     """查找或生成 compile_commands.json，校验健全性并检查新鲜度。
 
     找到或生成数据库后都校验：JSON 可读、条目 ``file`` 存在、
@@ -630,3 +630,158 @@ def prepare_compile_commands(cfg, sources=None):
     print("[cxx-standardize] generated compile_commands.json is unusable; "
           "continuing without it")
     return None
+
+
+def _test_project_config(cfg):
+    """返回测试工程的编译数据库生成配置。
+
+    Args:
+        cfg (dict): 完整配置。
+
+    Returns:
+        dict | None: 覆盖了 build_dir/project_file 的配置；未配置测试工程时为 None。
+    """
+    test = cfg.get("test_project")
+    if not test:
+        return None
+    child = dict(cfg)
+    child["build_dir"] = test["build_dir"]
+    child["project_file"] = test["project_file"]
+    child["qmake_args"] = test["qmake_args"]
+    child["auto_compile_commands"] = True
+    child.pop("test_project", None)
+    return child
+
+
+def _build_test_project(child):
+    """构建测试工程，生成 moc/rcc 等 clang-tidy 解析所需文件。
+
+    Args:
+        child (dict): 测试工程配置视图。
+
+    Returns:
+        bool: 构建成功或无需构建时为 True。
+    """
+    if not child.get("build", True):
+        return True
+    make_name = make_tool_name(child["make"])
+    make = shutil.which(make_name)
+    if make is None:
+        print("[cxx-standardize] test_project: make not found: {0}".format(
+            make_name))
+        return False
+    print("[cxx-standardize] building test_project for generated headers")
+    code, _stdout, stderr = run_tool([make], child["build_dir"])
+    if code != 0:
+        print("[cxx-standardize] test_project build failed")
+        if stderr.strip():
+            print(stderr.strip())
+        return False
+    return True
+
+
+def _prepare_test_project_compile_commands(cfg):
+    """生成或复用测试工程的编译数据库。
+
+    Args:
+        cfg (dict): 完整配置。
+
+    Returns:
+        str | None: 测试工程数据库目录；未配置或生成失败时为 None。
+    """
+    child = _test_project_config(cfg)
+    if child is None:
+        return None
+    directory = child["build_dir"]
+    if database_path(directory).is_file():
+        checked = _checked_compile_commands(child, directory)
+        if checked:
+            if not _build_test_project(child):
+                return None
+            print("[cxx-standardize] test compile_commands: {0}".format(
+                checked))
+            return checked
+    generated = generate_compile_commands(child)
+    if not generated:
+        print("[cxx-standardize] cannot generate test_project compile database")
+        return None
+    checked = _checked_compile_commands(child, generated)
+    if checked:
+        if not _build_test_project(child):
+            return None
+        print("[cxx-standardize] test compile_commands: {0}".format(checked))
+        return checked
+    print("[cxx-standardize] test_project compile database is unusable")
+    return None
+
+
+def _merge_compile_commands(cfg, main_dir, test_dir):
+    """把主工程与测试工程的编译数据库合并到独立目录。
+
+    两个数据库的 ``directory`` 字段保持原值，clang-tidy 按条目自己的
+    工作目录解析命令；合并只负责让同一个 ``-p`` 能查到两类文件。
+
+    Args:
+        cfg (dict): 完整配置。
+        main_dir (str | None): 主工程数据库目录。
+        test_dir (str): 测试工程数据库目录。
+
+    Returns:
+        str | None: 合并后的数据库目录；读取失败时为 None。
+    """
+    merged = []
+    seen = set()
+    for directory in (main_dir, test_dir):
+        if directory is None:
+            continue
+        entries = load_entries(database_path(directory))
+        if entries is None:
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            file_path = entry.get("file")
+            if not isinstance(file_path, str):
+                continue
+            key = os.path.normcase(os.path.abspath(file_path))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(entry)
+    if not merged:
+        return None
+    target_dir = os.path.join(cfg["build_dir"], "compile-db")
+    try:
+        write_database(database_path(target_dir), merged)
+    except OSError as exc:
+        print("[cxx-standardize] cannot write merged compile database: {0}"
+              .format(exc))
+        return None
+    return target_dir
+
+
+def prepare_compile_commands(cfg, sources=None):
+    """准备主工程与可选测试工程的编译数据库。
+
+    没有 ``[test_project]`` 时与单工程行为完全一致；配置后分别生成/校验
+    两个数据库，再合并到一个目录供 clang-tidy 使用。测试工程不能复用主
+    工程的 release 编译参数，否则 debug/testlib 等差异会让测试文件失败。
+
+    Args:
+        cfg (dict): 完整配置。
+        sources (list[str] | None): 本次发现的待处理源文件。
+
+    Returns:
+        str | None: 编译数据库所在目录；都不可用时为 None。
+    """
+    main_dir = _prepare_single_compile_commands(cfg, sources)
+    test_dir = _prepare_test_project_compile_commands(cfg)
+    if test_dir is None:
+        return main_dir
+    if main_dir is None:
+        return test_dir
+    merged = _merge_compile_commands(cfg, main_dir, test_dir)
+    if merged:
+        print("[cxx-standardize] merged compile_commands: {0}".format(merged))
+        return merged
+    return main_dir

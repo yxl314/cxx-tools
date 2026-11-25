@@ -48,3 +48,12 @@ format = true
 extensions = [
   # { name = "project-extra", check = ["python3", "scripts/format_extra.py", "--check"], apply = ["python3", "scripts/format_extra.py", "--apply"], timeout_sec = 300 },
 ]
+
+# 可选：测试工程使用独立编译数据库（当前仅 qmake）。
+# [test_project]
+# build_system = "qmake"
+# source_dir = "tests"
+# build_dir = "build/standardize-tests"
+# project_file = "tests/tests.pro"
+# qmake_args = []
+# build = true

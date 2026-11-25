@@ -50,6 +50,9 @@ _DEFAULTS = {
 }
 
 _KEYS = frozenset(_DEFAULTS) | frozenset(("qmake",))
+_TEST_PROJECT_KEYS = frozenset((
+    "build_system", "source_dir", "build_dir", "project_file", "qmake_args",
+    "build"))
 _EXTENSION_KEYS = frozenset(("name", "check", "apply", "timeout_sec"))
 
 
@@ -244,7 +247,7 @@ def _read_standardize_table(path):
             ``[standardize]``。
     """
     data = load_toml(path)
-    unknown = sorted(set(data) - set(["project", "standardize"]))
+    unknown = sorted(set(data) - set(["project", "standardize", "test_project"]))
     if unknown:
         raise ConfigError(
             "unknown top-level key(s) in config {0}: {1}".format(
@@ -255,6 +258,8 @@ def _read_standardize_table(path):
     root_reader = Reader(data, "")
     project = root_reader.table("project")
     project.check_keys(("root",))
+    test_project = root_reader.table("test_project")
+    test_project.check_keys(_TEST_PROJECT_KEYS)
     return root_reader.table("standardize")
 
 
@@ -271,6 +276,21 @@ def _read_project_root(path):
     project = Reader(data, "").table("project")
     project.check_keys(("root",))
     return project.string("root", "")
+
+
+def _read_test_project(path):
+    """读取主配置的 ``[test_project]`` 原始表。
+
+    Args:
+        path (str): 主配置文件路径。
+
+    Returns:
+        dict: 原始测试工程配置；未配置时为空字典。
+    """
+    data = load_toml(path)
+    table = Reader(data, "").table("test_project")
+    table.check_keys(_TEST_PROJECT_KEYS)
+    return dict(table.data)
 
 
 def _extends_list(value, where):
@@ -340,6 +360,59 @@ def _load_standardize_raw(path, depth=1, stack=None):
     return merged
 
 
+def _test_project_config(raw, root):
+    """解析可选的测试工程配置。
+
+    Args:
+        raw (dict): ``[test_project]`` 原始表。
+        root (str): 项目根绝对路径。
+
+    Returns:
+        dict | None: 测试工程配置；未配置时返回 None。
+
+    Raises:
+        ConfigError: 字段缺失、类型非法或入口文件不存在。
+    """
+    if not raw:
+        return None
+    table = Reader(raw, "test_project")
+    table.check_keys(_TEST_PROJECT_KEYS)
+    project_file = table.string("project_file", "", empty=False)
+    if not project_file.strip():
+        raise ConfigError("test_project.project_file must not be empty")
+    project_file = resolve(root, project_file)
+    if not os.path.isfile(project_file):
+        raise ConfigError(
+            "test_project.project_file not found: {0}".format(project_file))
+    source_dir = table.string("source_dir", ".")
+    if not source_dir.strip():
+        source_dir = "."
+    source_dir = resolve(root, source_dir)
+    if not os.path.isdir(source_dir):
+        raise ConfigError(
+            "test_project.source_dir is not a directory: {0}".format(
+                source_dir))
+    build_dir = table.string("build_dir", "build/standardize-tests")
+    if not build_dir.strip():
+        build_dir = "build/standardize-tests"
+    build_dir = resolve(root, build_dir)
+    _require_directory(build_dir, "test_project.build_dir")
+    build_system = table.string("build_system", "auto").lower()
+    if build_system == "auto":
+        build_system = "cmake" if os.path.basename(project_file) == "CMakeLists.txt" else "qmake"
+    if build_system != "qmake":
+        raise ConfigError(
+            "test_project.build_system currently supports only 'qmake'")
+    return {
+        "build_system": build_system,
+        "source_dir": source_dir,
+        "build_dir": build_dir,
+        "project_file": project_file,
+        "qmake_args": table.string_list("qmake_args", []),
+        "build": table.boolean("build", True),
+    }
+
+
 def load_config(path, require_paths=True):
     """读取 standardize.toml，返回标准化后的配置。
 
@@ -357,9 +430,11 @@ def load_config(path, require_paths=True):
     """
     raw = {}
     config_root = ""
+    test_project = None
     if path and os.path.isfile(path):
         raw = _load_standardize_raw(path)
         config_root = _read_project_root(path)
+        test_project = _read_test_project(path)
     elif path:
         raise ConfigError("config file not found: {0}".format(path))
 
@@ -405,6 +480,7 @@ def load_config(path, require_paths=True):
         "make": table.string("make", _DEFAULTS["make"], empty=False),
         "project_file": table.string(
             "project_file", _DEFAULTS["project_file"]),
+        "test_project": _test_project_config(test_project, root),
         "auto_compile_commands": table.boolean(
             "auto_compile_commands", _DEFAULTS["auto_compile_commands"]),
         "tidy": table.boolean("tidy", _DEFAULTS["tidy"]),

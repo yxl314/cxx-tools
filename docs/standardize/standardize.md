@@ -30,8 +30,8 @@ cxx-standardize [options] [paths ...]
 主配置的 `[project].root` 指定（相对配置文件目录），未配置时取当前目录。
 默认：扫描项目根（`paths = ["."]`），使用 PATH 中的 clang-format/clang-tidy，
 读取项目根 `.clang-format`/`.clang-tidy`，需要时自动准备
-`compile_commands.json`。允许 `[project]`（仅 `root`）与 `[standardize]`
-两个顶层表，未知键报错。`[standardize]` 全部字段可选：
+`compile_commands.json`。允许 `[project]`（仅 `root`）、`[standardize]` 与可选的 `[test_project]`
+三个顶层表，未知键报错。`[standardize]` 全部字段可选：
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -207,3 +207,32 @@ clang-tidy ≥ 16 对 Qt 5.6 的 `QFlags`/`Q_DECLARE_FLAGS` 宏展开报错，�
 - `--apply` 使用已有暂存区，不要求源码路径仍存在；纯外部命令扩展且没有暂存区时仍会执行 apply 命令。
 - 开启 `header_steps` 时，头文件内部步骤处理混合行尾（同一文件 CRLF 与 LF
   并存）会把全文统一为 CRLF；纯 LF 或纯 CRLF 文件保持原行尾。
+
+### `[test_project]`
+
+测试工程使用独立编译数据库。标准化的文件同时来自主工程和测试工程时配置它；
+standardize 会分别生成/校验两个数据库，合并后交给 clang-tidy。测试工程当前只
+支持 qmake。
+
+```toml
+[test_project]
+build_system = "qmake"
+source_dir = "tests"
+build_dir = "build/standardize-tests"
+project_file = "tests/tests.pro"
+qmake_args = []
+build = true
+```
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `build_system` | `auto` | 当前仅支持 `qmake` |
+| `source_dir` | `.` | 测试源码目录，相对项目根 |
+| `build_dir` | `build/standardize-tests` | 测试工程构建/编译数据库目录 |
+| `project_file` | 必填 | qmake 测试工程入口，相对项目根 |
+| `qmake_args` | `[]` | 测试工程 qmake 参数 |
+| `build` | `true` | 生成编译数据库前先构建测试工程，生成 moc 等文件 |
+
+测试工程默认使用自己的 debug 配置（例如 `tests.pro` 中的 `CONFIG += debug`
+和 `QT += testlib`），不复用主工程的 release 编译参数。
+
