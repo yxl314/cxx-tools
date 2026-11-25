@@ -230,6 +230,7 @@ class TestStandaloneBuild(unittest.TestCase):
         self.assertIn(str(root / "tests" / "tests.pro"), recorded)
         self.assertIn("QMAKE_CXXFLAGS+=-fsanitize=address", recorded)
         self.assertIn("QMAKE_LFLAGS+=-fsanitize=address", recorded)
+        self.assertIn("QMAKE_LINK=clang++", recorded)
         self.assertIn("CONFIG+=debug", recorded)
         self.assertIn("make -j{0}".format(cfg.project.jobs), recorded)
 

@@ -308,6 +308,10 @@ class Builder:
         if compiler:
             arguments.append("QMAKE_CXX=" + compiler)
             arguments.append("QMAKE_CC=" + _cc_from_cxx(compiler))
+            # sanitizer 运行时必须由编译器驱动链接；qmake 默认 LINK=g++，
+            # 会把 clang 编译对象和 GCC libasan 混在一起，运行时报
+            # "ASan runtime does not come first"。
+            arguments.append("QMAKE_LINK=" + compiler)
         if flags:
             arguments.append("QMAKE_CXXFLAGS+=" + " ".join(flags))
         if ldflags:
