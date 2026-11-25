@@ -71,7 +71,7 @@ def detect_system(config):
                 "unsupported build system: %s; choose cmake or qmake"
                 % configured)
         return configured
-    source = config.path_value("build", "source", ".")
+    source = config.path("build", "source", ".")
     has_cmake = os.path.isfile(os.path.join(source, "CMakeLists.txt"))
     pro_files = [name for name in os.listdir(source)
                  if name.endswith(".pro")] if os.path.isdir(source) else []
@@ -104,7 +104,7 @@ def find_qmake(config):
     explicit = config.get("build", "qmake")
     if explicit:
         return shutil.which(explicit) or explicit
-    prefix = config.path_value("qt", "prefix", "")
+    prefix = config.path("qt", "prefix", "")
     if prefix:
         candidate = _first_file(
             os.path.join(prefix, "bin"),
@@ -179,7 +179,7 @@ def find_windeployqt(config):
         if found:
             return found
         return explicit if os.path.isfile(explicit) else ""
-    prefix = config.path_value("qt", "prefix", "")
+    prefix = config.path("qt", "prefix", "")
     if prefix:
         candidate = _first_file(os.path.join(prefix, "bin"), names)
         if candidate:

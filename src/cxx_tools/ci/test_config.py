@@ -43,7 +43,7 @@ def parse_test_project(data, root, main):
     source_real = os.path.realpath(source)
     if not is_within(root_real, source_real):
         raise ConfigError(
-            'test_project.source_dir must be inside project_root: {0}'.format(source))
+            'test_project.source_dir must be inside project root: {0}'.format(source))
 
     if value.has("build_system"):
         build_system = value.string("build_system", "")
@@ -60,7 +60,7 @@ def parse_test_project(data, root, main):
     build = checked_build_dir(
         build_dir,
         root, root_real, "test_project.build_dir",
-        [(root_real, "project_root"), (source_real, "source_dir"),
+        [(root_real, "project root"), (source_real, "source_dir"),
          (main["build_real"], "main build dir"),
          (main["source_real"], "main source dir")])
 

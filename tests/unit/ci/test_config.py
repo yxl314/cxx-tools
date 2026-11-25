@@ -47,11 +47,11 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg["build_config"]["mode"], "auto")
         self.assertEqual(cfg["output"]["build"], "all")
 
-    def test_load_name_defaults_to_project_root_basename(self):
+    def test_load_name_defaults_to_root_basename(self):
         cfg = self._load("")
         self.assertEqual(cfg["name"], self.root.name)
 
-    def test_load_blank_name_falls_back_to_project_root_basename(self):
+    def test_load_blank_name_falls_back_to_root_basename(self):
         for value in ('""', '"   "'):
             with self.subTest(value=value):
                 cfg = self._load("name = {0}\n".format(value))
@@ -62,7 +62,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg["name"], "My App")
 
     def test_load_blank_optional_strings_use_defaults(self):
-        cfg = self._load('project_root = ""\nsource_dir = "  "\n'
+        cfg = self._load('root = ""\nsource_dir = "  "\n'
                          'build_dir = ""\n[output]\ndir = ""\n')
         self.assertEqual(cfg["root"], str(self.root))
         self.assertEqual(cfg["build"], str(self.root / "build" / "ci"))
@@ -140,9 +140,14 @@ class TestConfig(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 config.load_config(str(path))
 
-    def test_load_rejects_missing_project_root(self):
+    def test_load_rejects_removed_project_root_key(self):
+        """旧字段 project_root 已删除，不再作为 root 的兼容别名。"""
         with self.assertRaises(ConfigError):
-            self._load('project_root = "missing"\n')
+            self._load('project_root = "."\n')
+
+    def test_load_rejects_missing_root(self):
+        with self.assertRaises(ConfigError):
+            self._load('root = "missing"\n')
 
     def test_load_rejects_missing_source_dir(self):
         with self.assertRaises(ConfigError):

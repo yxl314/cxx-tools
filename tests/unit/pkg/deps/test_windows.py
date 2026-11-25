@@ -161,7 +161,7 @@ class TestWindows(unittest.TestCase):
 
     def test_search_directories_skips_empty_build_dir(self):
         """build_dir 为空时不会把默认构建目录加入搜索列表（防御分支）。"""
-        config = StubConfig(path_values={("build", "build_dir"): ""})
+        config = StubConfig(paths={("build", "build_dir"): ""})
         self.assertEqual([], search_directories(config))
 
 

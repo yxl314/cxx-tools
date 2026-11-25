@@ -11,7 +11,7 @@ TOOL_KEYS = frozenset(("cmake", "qmake", "make", "ctest"))
 BUILD_KEYS = frozenset(("mode", "script", "command"))
 OUTPUT_KEYS = frozenset(("build", "test", "dir"))
 TOP_KEYS = frozenset((
-    "name", "project_root", "source_dir", "build_system", "build_dir",
+    "name", "root", "source_dir", "build_system", "build_dir",
     "jobs", "clean_paths", "configure_args", "build_args", "project_file",
     "env", "tools", "build", "output", "test", "test_project", "hooks",
 ))

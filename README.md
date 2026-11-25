@@ -76,7 +76,7 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
 一律相对项目根。
 
 - 引导字段（相对配置文件目录）：audit 的 `project.root`、pkg 的
-  `[project].root`、ci 的 `project_root`。
+  `[project].root`、ci 的顶层 `root`。
 - standardize 的项目根由 `--root` 指定。
 - 其余路径，包括源码、入口文件、构建目录、报告、输出与工具配置，全部
   相对项目根。

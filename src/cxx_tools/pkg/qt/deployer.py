@@ -199,7 +199,7 @@ class QtDeployer(object):
                 "[qt] prefix")
         deploy_dir = os.path.dirname(self.app_path) or self.app_dir
         translations = self.config.get("qt", "translations")
-        qml_source = self.config.path_value("qt", "qmldir", "")
+        qml_source = self.config.path("qt", "qmldir", "")
         command = windeployqt_command(
             executable, deploy_dir, self.app_path, translations, qml_source)
         run(command)
@@ -268,12 +268,12 @@ class QtDeployer(object):
         """
         explicit = self.config.get("qt", "plugins")
         if explicit:
-            path = self.config.path_value("qt", "plugins", "")
+            path = self.config.path("qt", "plugins", "")
             if not os.path.isdir(path):
                 raise ConfigError(
                     "qt.plugins is not a directory: %s" % path)
             return path
-        prefix = self.config.path_value("qt", "prefix", "")
+        prefix = self.config.path("qt", "prefix", "")
         if prefix:
             for relative in (os.path.join("share", "qt6", "plugins"),
                              "plugins"):
@@ -318,12 +318,12 @@ class QtDeployer(object):
         """
         explicit = self.config.get("qt", "plugins")
         if explicit:
-            path = self.config.path_value("qt", "plugins", "")
+            path = self.config.path("qt", "plugins", "")
             if not os.path.isdir(path):
                 raise ConfigError(
                     "qt.plugins is not a directory: %s" % path)
             return path
-        prefix = self.config.path_value("qt", "prefix", "")
+        prefix = self.config.path("qt", "prefix", "")
         if prefix:
             candidate = os.path.join(prefix, "plugins")
             if os.path.isdir(candidate):
@@ -382,7 +382,7 @@ class QtDeployer(object):
             ConfigError: 显式配置的翻译目录不存在。
         """
         explicit = self.config.get("qt", "translations")
-        source = (self.config.path_value("qt", "translations", "")
+        source = (self.config.path("qt", "translations", "")
                   if explicit else self._query("QT_INSTALL_TRANSLATIONS"))
         if explicit and not os.path.isdir(source):
             raise ConfigError(

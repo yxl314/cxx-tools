@@ -163,7 +163,7 @@ class DependencyCollector(object):
         Returns:
             list[str]: ``lib`` 与 ``lib64`` 目录；未配置 prefix 时为空列表。
         """
-        prefix = self.config.path_value("qt", "prefix", "")
+        prefix = self.config.path("qt", "prefix", "")
         if not prefix:
             return []
         return [os.path.join(prefix, "lib"), os.path.join(prefix, "lib64")]
@@ -178,7 +178,7 @@ class DependencyCollector(object):
             list[str]: 目录列表。
         """
         dirs = []
-        build_dir = self.config.path_value("build", "build_dir", "build")
+        build_dir = self.config.path("build", "build_dir", "build")
         if not build_dir or not os.path.isdir(build_dir):
             return dirs
         dirs.append(build_dir)
@@ -244,7 +244,7 @@ class DependencyCollector(object):
             list[str]: 去重后的目标库目录列表。
         """
         dirs = [self.lib_dir] + self._build_lib_dirs()
-        sysroot = self.config.path_value("cross", "sysroot", "")
+        sysroot = self.config.path("cross", "sysroot", "")
         if sysroot and os.path.isdir(sysroot):
             dirs.extend([
                 os.path.join(sysroot, "lib"),

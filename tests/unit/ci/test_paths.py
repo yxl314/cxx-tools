@@ -33,7 +33,7 @@ class TestPaths(unittest.TestCase):
         self.assertEqual(self._clean([str(self.root / "build")]),
                          [str(self.root / "build")])
 
-    def test_resolve_clean_targets_rejects_project_root(self):
+    def test_resolve_clean_targets_rejects_root(self):
         with self.assertRaises(ConfigError):
             self._clean([str(self.root)])
 

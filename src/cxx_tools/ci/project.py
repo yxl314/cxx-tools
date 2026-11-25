@@ -141,7 +141,7 @@ def checked_build_dir(raw_value, root, root_real, label, protected):
     build_real = os.path.realpath(build)
     if not is_within(root_real, build_real):
         raise ConfigError(
-            '{0} must be inside project_root: {1}'.format(label, build))
+            '{0} must be inside project root: {1}'.format(label, build))
     for real, description in protected:
         if same_path(build_real, real):
             raise ConfigError(

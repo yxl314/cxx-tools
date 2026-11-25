@@ -10,19 +10,18 @@ class StubConfig(object):
     """按 (section, key) 返回预设路径值的配置替身。
 
     Args:
-        path_values (dict): ``(section, key) -> str`` 的路径值。
+        paths (dict): ``(section, key) -> str`` 的路径值。
         lib_dirs (dict): ``section -> list[str]`` 的库目录。
     """
 
-    def __init__(self, path_values=None, lib_dirs=None):
+    def __init__(self, paths=None, lib_dirs=None):
         """保存预设值。"""
-        self.path_values = dict(path_values or {})
+        self.paths = dict(paths or {})
         self.lib_dirs = dict(lib_dirs or {})
-        self.base_dir = ""
 
-    def path_value(self, section, key, default=""):
+    def path(self, section, key, default=""):
         """返回预设路径值；未预设时返回 default。"""
-        return self.path_values.get((section, key), default)
+        return self.paths.get((section, key), default)
 
     def get_list(self, section, key):
         """返回预设的列表值。"""

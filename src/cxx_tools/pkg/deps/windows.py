@@ -41,12 +41,12 @@ def search_directories(config):
         list[str]: 去重后的搜索目录列表。
     """
     candidates = []
-    prefix = config.path_value("qt", "prefix", "")
+    prefix = config.path("qt", "prefix", "")
     if prefix:
         candidates.append(os.path.join(prefix, "bin"))
     candidates.extend(config_lib_dirs(config, "build"))
     candidates.extend(config_lib_dirs(config, "package"))
-    build_dir = config.path_value("build", "build_dir", "build")
+    build_dir = config.path("build", "build_dir", "build")
     if build_dir:
         candidates.append(build_dir)
     result = []

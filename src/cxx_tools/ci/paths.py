@@ -32,7 +32,7 @@ def _check_clean_path(path, real, root_real, source_dirs, allowed_dirs):
         raise ConfigError('refusing to clean git metadata: {0}'.format(path))
     # 既不能清理源码目录的父目录，也不能清理源码目录内部的内容；否则
     # clean_paths 可以把 src/main.cpp 从源码树里删掉。构建目录通常位于
-    # source_dir（甚至 project_root）内部，是允许的清理目标，单独放行。
+    # source_dir（甚至 root）内部，是允许的清理目标，单独放行。
     for source_real in source_dirs:
         if is_within(real, source_real):
             raise ConfigError(

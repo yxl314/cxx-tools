@@ -100,7 +100,7 @@ def _prebuilt_binary(config):
     Raises:
         ConfigError: 未配置 binary、文件不存在或不是 ELF/PE 可执行文件。
     """
-    binary = config.path_value("build", "binary", "")
+    binary = config.path("build", "binary", "")
     if not binary:
         raise ConfigError("build.no_build=true requires [build] binary")
     if not os.path.isfile(binary):
@@ -148,7 +148,7 @@ def _validate_build_paths(config):
     Raises:
         ConfigError: 源码目录、构建系统或入口文件不满足。
     """
-    source = config.path_value("build", "source", ".")
+    source = config.path("build", "source", ".")
     if not os.path.isdir(source):
         raise ConfigError("build.source is not a directory: %s" % source)
     system = detect_system(config)
@@ -173,7 +173,7 @@ def _validate_common_paths(config):
     Raises:
         ConfigError: 路径或额外文件配置不满足。
     """
-    out_dir = config.path_value("package", "out_dir", "dist")
+    out_dir = config.path("package", "out_dir", "dist")
     if os.path.lexists(out_dir) and not os.path.isdir(out_dir):
         raise ConfigError("[package] out_dir is not a directory: %s" % out_dir)
 
@@ -182,14 +182,14 @@ def _validate_common_paths(config):
         # Windows 的交叉启用已在 validate_paths 开头拒绝；这里只校验
         # Qt 平台路径。
         if qt_enabled:
-            prefix = config.path_value("qt", "prefix", "")
+            prefix = config.path("qt", "prefix", "")
             if prefix and not os.path.isdir(prefix):
                 raise ConfigError("qt.prefix is not a directory: %s" % prefix)
             # qmldir 只在 Windows 上作为 windeployqt --qmldir 的输入生效；
             # 配错与其等 windeployqt 在构建之后才失败，不如在写 dist/工作
             # 目录之前就按路径错误报出。POSIX 上该键不生效，因此不做存在性
             # 校验，跨平台复用的配置不会在另一个宿主上被误拒。
-            qml_source = config.path_value("qt", "qmldir", "")
+            qml_source = config.path("qt", "qmldir", "")
             if qml_source and not os.path.isdir(qml_source):
                 raise ConfigError(
                     "qt.qmldir is not a directory: %s" % qml_source)
@@ -197,16 +197,16 @@ def _validate_common_paths(config):
         # cmake_args 覆盖在 _validate_build_paths 中已统一拒绝。
     else:
         if config.get_bool("cross", "enabled"):
-            toolchain = config.path_value("cross", "toolchain", "")
+            toolchain = config.path("cross", "toolchain", "")
             if toolchain and not os.path.isfile(toolchain):
                 raise ConfigError("cross.toolchain not found: %s" % toolchain)
-            sysroot = config.path_value("cross", "sysroot", "")
+            sysroot = config.path("cross", "sysroot", "")
             if sysroot and not os.path.isdir(sysroot):
                 raise ConfigError(
                     "cross.sysroot is not a directory: %s" % sysroot)
         if qt_enabled:
             for key in ("prefix", "plugins", "translations"):
-                value = config.path_value("qt", key, "")
+                value = config.path("qt", key, "")
                 if value and not os.path.isdir(value):
                     raise ConfigError(
                         "qt.%s is not a directory: %s" % (key, value))
@@ -332,7 +332,7 @@ def _validate_windows_tools(config, formats, no_build):
     if enabled == "false":
         return
     hint = (config.get("qt", "windeployqt") or
-            config.path_value("qt", "prefix", ""))
+            config.path("qt", "prefix", ""))
     if hint and not find_windeployqt(config):
         raise ConfigError(
             "windeployqt not found; set [qt] windeployqt or [qt] prefix")
@@ -404,20 +404,20 @@ def print_plan(config, formats, no_build, jobs, install_dir):
     Raises:
         ConfigError: 构建系统无法识别，或配置值不合法。
     """
-    source = config.path_value("build", "source", ".")
+    source = config.path("build", "source", ".")
     system = "prebuilt" if no_build else detect_system(config)
     arch = configured_arch(config) or "<target-arch>"
-    out_dir = config.path_value("package", "out_dir", "dist")
+    out_dir = config.path("package", "out_dir", "dist")
     log("plan project=%s version=%s" % (config.name, config.version))
     log("plan install_dir=%s out_dir=%s formats=%s arch=%s" % (
         install_dir or "(staging root)", out_dir, ",".join(formats), arch))
     log("plan build=%s source=%s build_dir=%s target=%s jobs=%s" % (
         system, source,
-        config.path_value("build", "build_dir", "build"),
+        config.path("build", "build_dir", "build"),
         config.get("build", "target") or config.name,
         jobs))
     if no_build:
-        log("plan binary=%s" % config.path_value("build", "binary", ""))
+        log("plan binary=%s" % config.path("build", "binary", ""))
     else:
         log("plan install=%s install_prefix=%s" % (
             install_mode(config),

@@ -13,7 +13,7 @@
   字符串 ``"auto"``，通过 :meth:`Config.get_choice` 读取。
 
 加载后保存原生值：调用方按需用 ``get``/``get_bool``/``get_list``/
-``get_choice``/``path_value`` 取值。显式空字符串按原值保留，由调用方按
+``get_choice``/``path`` 取值。显式空字符串按原值保留，由调用方按
 字段语义回退默认值；显式空数组表示真正的空列表。
 """
 
@@ -218,11 +218,11 @@ class Config(object):
                 未知段/键，或已知键的类型与 TOML 原生类型不符。
         """
         self._path = os.path.abspath(path)
-        self.base_dir = os.path.dirname(self._path)
+        self._config_dir = os.path.dirname(self._path)
         raw = load_toml(self._path)
         self._data = self._parse(raw)
         raw_root = self._data["project"]["root"] or "."
-        self._root = resolve(self.base_dir, raw_root)
+        self._root = resolve(self._config_dir, raw_root)
         if not os.path.isdir(self._root):
             raise ConfigError("project.root is not a directory: %s" % self._root)
 
@@ -259,7 +259,7 @@ class Config(object):
         return self._root
 
     @property
-    def path(self):
+    def config_path(self):
         """返回配置文件的绝对路径。
 
         Returns:
@@ -422,7 +422,7 @@ class Config(object):
             return "true" if value else "false"
         return value
 
-    def path_value(self, section, key, default=""):
+    def path(self, section, key, default=""):
         """读取路径配置，并把相对路径解析到项目根目录。
 
         Args:

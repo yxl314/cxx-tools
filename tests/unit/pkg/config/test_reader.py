@@ -27,15 +27,10 @@ class TestReader(unittest.TestCase):
             write_text(self.path, text)
         return Config(self.path)
 
-    def test_path_property_returns_absolute_path(self):
-        """path 返回配置文件的绝对路径。"""
+    def test_config_path_property_returns_absolute_path(self):
+        """config_path 返回配置文件的绝对路径。"""
         config = self._config('[project]\nname= "demo"\n')
-        self.assertEqual(self.path, config.path)
-
-    def test_base_dir_property_is_config_directory(self):
-        """base_dir 是配置文件所在目录，仅用于解析 project.root。"""
-        config = self._config('[project]\nname= "demo"\n')
-        self.assertEqual(self.tmp, config.base_dir)
+        self.assertEqual(self.path, config.config_path)
 
     def test_name_property_reads_project_name(self):
         """name 返回 [project] name。"""
@@ -118,16 +113,16 @@ class TestReader(unittest.TestCase):
             ["libqxcb.so", "libqoffscreen.so", "libqminimal.so"],
             config.get_list("qt", "platform_plugins"))
 
-    def test_path_value_resolves_relative_to_project_root(self):
-        """path_value 把相对路径解析到 project.root。"""
+    def test_path_resolves_relative_to_root(self):
+        """path 把相对路径解析到 project.root。"""
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsource= "src"\n')
         self.assertEqual(os.path.join(self.tmp, "src"),
-                         config.path_value("build", "source"))
+                         config.path("build", "source"))
         with self.assertRaises(ValueError):
-            config.path_value("build", "missing", "fallback")
+            config.path("build", "missing", "fallback")
 
-    def test_path_value_uses_root_from_config_directory(self):
+    def test_path_uses_root_from_config_directory(self):
         """配置在子目录时，路径仍相对 project.root。"""
         config_dir = os.path.join(self.tmp, "configs")
         os.makedirs(config_dir)
@@ -138,22 +133,28 @@ class TestReader(unittest.TestCase):
         config = Config(path)
         self.assertEqual(self.tmp, config.root)
         self.assertEqual(os.path.join(self.tmp, "src"),
-                         config.path_value("build", "source"))
+                         config.path("build", "source"))
 
     def test_root_is_config_directory_by_default(self):
         """未写 project.root 时，项目根就是配置文件目录。"""
         config = self._config('[project]\nname= "demo"\n')
         self.assertEqual(self.tmp, config.root)
 
-    def test_missing_project_root_raises(self):
+    def test_legacy_path_api_is_removed(self):
+        """旧的 base_dir/path_value 接口不再保留。"""
+        config = self._config('[project]\nname= "demo"\n')
+        self.assertFalse(hasattr(config, "base_dir"))
+        self.assertFalse(hasattr(config, "path_value"))
+
+    def test_missing_root_raises(self):
         """project.root 不存在时按配置错误处理。"""
         with self.assertRaises(ConfigError):
             self._config('[project]\nname= "demo"\nroot= "missing"\n')
 
-    def test_path_value_returns_empty_when_unset(self):
-        """path_value 在配置与默认值都为空时返回空字符串。"""
+    def test_path_returns_empty_when_unset(self):
+        """path 在配置与默认值都为空时返回空字符串。"""
         config = self._config('[project]\nname= "demo"\n')
-        self.assertEqual("", config.path_value("build", "binary"))
+        self.assertEqual("", config.path("build", "binary"))
 
     def test_version_uses_default_when_missing(self):
         """缺省版本回退内置默认值。"""

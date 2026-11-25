@@ -35,12 +35,12 @@ def load_config(path):
 
     # 可选字符串统一口径：显式空串/纯空白视同未设置，回退该字段默认值。
     config_dir = os.path.dirname(config_path)
-    project_root = root_reader.string("project_root", ".")
-    if not project_root.strip():
-        project_root = "."
-    root = resolve(config_dir, project_root)
+    raw_root = root_reader.string("root", ".")
+    if not raw_root.strip():
+        raw_root = "."
+    root = resolve(config_dir, raw_root)
     if not os.path.isdir(root):
-        raise ConfigError('project_root is not a directory: {0}'.format(root))
+        raise ConfigError('root is not a directory: {0}'.format(root))
 
     source_dir = root_reader.string("source_dir", ".")
     if not source_dir.strip():
@@ -52,14 +52,14 @@ def load_config(path):
     root_real = os.path.realpath(root)
     source_real = os.path.realpath(source)
     if not is_within(root_real, source_real):
-        raise ConfigError('source_dir must be inside project_root: {0}'.format(source))
+        raise ConfigError('source_dir must be inside project root: {0}'.format(source))
 
     build_dir = root_reader.string("build_dir", "build/ci")
     if not build_dir.strip():
         build_dir = "build/ci"
     build = checked_build_dir(
         build_dir, root, root_real,
-        "build_dir", [(root_real, "project_root"), (source_real, "source_dir")])
+        "build_dir", [(root_real, "project root"), (source_real, "source_dir")])
     build_real = os.path.realpath(build)
 
     build_config = parse_build(data, root)

@@ -106,7 +106,7 @@ class Packager(object):
         # 子目录或逃出输出目录，必须在创建 dist/工作目录之前拒绝。
         _validate_package_component("[project] name", self._name)
         _validate_package_component("[project] version", self._version)
-        self._out_dir = config.path_value("package", "out_dir", "dist")
+        self._out_dir = config.path("package", "out_dir", "dist")
         # 每次运行独占一个工作目录。
         #
         # 目录名带随机后缀、由 mkdtemp 排他创建：两个实例同时跑（并行任务、
@@ -310,7 +310,7 @@ class Packager(object):
             raise ConfigError(
                 "build.binary is not %s: %s"
                 % (description,
-                   self._config.path_value("build", "binary", "")))
+                   self._config.path("build", "binary", "")))
         raise PackError("[build] binary is not %s: %s"
                         % (description, stager.app_path))
 

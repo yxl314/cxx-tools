@@ -128,7 +128,7 @@ class Builder(object):
         except PackError:
             # install 规则可能只来自 add_subdirectory() 里的第三方子工程：
             # 安装"成功"、staging 里也有文件，但主程序不在其中。
-            build_dir = self.config.path_value(
+            build_dir = self.config.path(
                 "build", "build_dir", "build")
             if not os.path.isdir(build_dir):
                 raise
@@ -201,7 +201,7 @@ class Builder(object):
         Raises:
             ConfigError: 未配置 ``build.binary``，或文件不存在。
         """
-        value = self.config.path_value("build", "binary", "")
+        value = self.config.path("build", "binary", "")
         if not value:
             raise ConfigError("build.no_build=true requires [build] binary")
         target = self._target_name()
@@ -367,8 +367,8 @@ class Builder(object):
             ConfigError: cmake 不可用，或 ``[build] install`` 取值非法。
             PackError: CMake 配置、构建或安装失败。
         """
-        source = self.config.path_value("build", "source", ".")
-        build_dir = self.config.path_value("build", "build_dir", "build")
+        source = self.config.path("build", "source", ".")
+        build_dir = self.config.path("build", "build_dir", "build")
         ensure_dir(build_dir)
         cmake = self._require_tool(find_cmake(self.config), "cmake")
         version = self._cmake_version(cmake)
@@ -387,12 +387,12 @@ class Builder(object):
         if configure_prefix:
             common.append("-DCMAKE_INSTALL_PREFIX=" + configure_prefix)
         user_args = split_args(self.config.get("build", "cmake_args"))
-        qt_prefix = self.config.path_value("qt", "prefix", "")
+        qt_prefix = self.config.path("qt", "prefix", "")
         if qt_prefix and not _has_cmake_define(user_args, "CMAKE_PREFIX_PATH"):
             common.append("-DCMAKE_PREFIX_PATH=" + qt_prefix)
         if self._cross_enabled():
-            toolchain = self.config.path_value("cross", "toolchain", "")
-            sysroot = self.config.path_value("cross", "sysroot", "")
+            toolchain = self.config.path("cross", "toolchain", "")
+            sysroot = self.config.path("cross", "sysroot", "")
             if toolchain:
                 common.append("-DCMAKE_TOOLCHAIN_FILE=" + toolchain)
             if sysroot:
@@ -596,8 +596,8 @@ class Builder(object):
             ConfigError: qmake/make 不可用，或 ``.pro`` 无法确定。
             PackError: 构建失败，或 ``install = true`` 时安装失败。
         """
-        source = self.config.path_value("build", "source", ".")
-        build_dir = self.config.path_value("build", "build_dir", "build")
+        source = self.config.path("build", "source", ".")
+        build_dir = self.config.path("build", "build_dir", "build")
         ensure_dir(build_dir)
         project = qmake_project_file(self.config, source)
         qmake = self._require_tool(find_qmake(self.config), "qmake")

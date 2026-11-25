@@ -39,7 +39,7 @@ class TestProject(unittest.TestCase):
         root_real = os.path.realpath(str(self.root))
         with self.assertRaises(ConfigError):
             project.checked_build_dir("../outside", str(self.root), root_real,
-                                      "build_dir", [(root_real, "project_root")])
+                                      "build_dir", [(root_real, "project root")])
 
     def test_parse_build_script_mode_requires_executable_script(self):
         script = self.root / "build.sh"
@@ -79,7 +79,7 @@ class TestProject(unittest.TestCase):
         root_real = os.path.realpath(str(self.root))
         with self.assertRaises(ConfigError):
             project.checked_build_dir("build-file", str(self.root), root_real,
-                                      "build_dir", [(root_real, "project_root")])
+                                      "build_dir", [(root_real, "project root")])
 
     def test_parse_tools_rejects_invalid_shapes(self):
         with self.assertRaises(ConfigError):
