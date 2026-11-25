@@ -209,7 +209,7 @@ class Config:
     """cxx-audit 的完整配置对象。
 
     Attributes:
-        path (Path): 配置文件路径。
+        config_path (Path): 配置文件路径。
         project (ProjectConfig): 项目配置。
         compat (CompatConfig): 兼容性检查配置。
         tidy (TidyConfig): clang-tidy 配置。
@@ -221,7 +221,7 @@ class Config:
         reports (ReportConfig): 报告目录配置。
     """
 
-    path: Path
+    config_path: Path
     project: ProjectConfig
     compat: CompatConfig
     tidy: TidyConfig

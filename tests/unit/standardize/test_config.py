@@ -285,6 +285,21 @@ class TestConfig(unittest.TestCase):
             os.chdir(old)
         self.assertEqual(cfg["root"], str(self.root))
 
+    def test_load_config_root_defaults_to_cwd_not_config_dir(self):
+        """配置文件位置不影响默认项目根。"""
+        config_dir = self.root / "configs"
+        config_dir.mkdir()
+        path = config_dir / "standardize.toml"
+        path.write_text("[standardize]\n", encoding="utf-8")
+        import os
+        old = os.getcwd()
+        os.chdir(str(self.root))
+        try:
+            cfg = config.load_config(str(path))
+        finally:
+            os.chdir(old)
+        self.assertEqual(cfg["root"], str(self.root))
+
     def test_load_config_accepts_existing_project_file(self):
         (self.root / "app.pro").write_text("SOURCES += a.cpp\n",
                                            encoding="utf-8")

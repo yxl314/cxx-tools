@@ -5,7 +5,7 @@ import importlib
 from pathlib import Path
 import unittest
 
-from tests.support.bootstrap import PROJECT_ROOT
+from tests.support.bootstrap import REPO_ROOT
 
 from cxx_tools import __version__
 from cxx_tools.common.toml import load_file
@@ -22,7 +22,7 @@ EXPECTED_PACKAGES = ("common", "ci", "standardize", "audit", "pkg")
 
 def _pyproject():
     """读取仓库 pyproject.toml。"""
-    return load_file(str(Path(PROJECT_ROOT) / "pyproject.toml"))
+    return load_file(str(Path(REPO_ROOT) / "pyproject.toml"))
 
 
 class TestPackaging(unittest.TestCase):
@@ -51,14 +51,14 @@ class TestPackaging(unittest.TestCase):
         self.assertEqual(["src"], pyproject["where"])
         for package in EXPECTED_PACKAGES:
             with self.subTest(package=package):
-                init = (Path(PROJECT_ROOT) / "src" / "cxx_tools" /
+                init = (Path(REPO_ROOT) / "src" / "cxx_tools" /
                         package / "__init__.py")
                 self.assertTrue(init.is_file())
 
     def test_readme_exists(self):
         """pyproject 引用的 README 存在。"""
         project = _pyproject()["project"]
-        self.assertTrue((Path(PROJECT_ROOT) / project["readme"]).is_file())
+        self.assertTrue((Path(REPO_ROOT) / project["readme"]).is_file())
 
     def test_dispatcher_targets_are_callable(self):
         """cxx-tools 的每个子命令目标模块都有 callable 的 main。"""

@@ -3,7 +3,7 @@
 
 ``tests`` 包被导入时自动调用 :func:`setup`，所以测试模块不需要在头部重复
 "推导仓库根、安装路径、调 setup"的样板；需要仓库根路径时从本模块
-import ``PROJECT_ROOT``。
+import ``REPO_ROOT``。
 """
 
 import os
@@ -12,10 +12,6 @@ import sys
 REPO_ROOT = os.path.dirname(os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))))
 SRC_DIR = os.path.join(REPO_ROOT, "src")
-
-#: 仓库根别名，与旧测试里的 PROJECT_ROOT 同名，便于按需 import。
-PROJECT_ROOT = REPO_ROOT
-
 
 def setup():
     """安装测试运行环境。

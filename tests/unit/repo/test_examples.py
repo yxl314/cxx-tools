@@ -10,7 +10,7 @@ import glob
 import os
 import unittest
 
-from tests.support.bootstrap import PROJECT_ROOT
+from tests.support.bootstrap import REPO_ROOT
 
 from cxx_tools.audit.config.parse import load_config as load_audit
 from cxx_tools.ci import constants as ci_constants
@@ -22,7 +22,7 @@ from cxx_tools.standardize.config import load_config as load_standardize
 
 def _examples(relative_pattern):
     """返回仓库内匹配的样例文件（按路径排序，便于稳定报错）。"""
-    return sorted(glob.glob(os.path.join(PROJECT_ROOT, relative_pattern),
+    return sorted(glob.glob(os.path.join(REPO_ROOT, relative_pattern),
                             recursive=True))
 
 
@@ -41,7 +41,7 @@ class TestExamples(unittest.TestCase):
         paths = _examples("examples/**/*.toml*")
         self.assertGreaterEqual(len(paths), 20)
         for path in paths:
-            with self.subTest(path=os.path.relpath(path, PROJECT_ROOT)):
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
                 data = load_file(path)
                 self.assertIsInstance(data, dict)
                 self.assertTrue(data)
@@ -51,7 +51,7 @@ class TestExamples(unittest.TestCase):
         paths = _examples("examples/audit/*.toml")
         self.assertTrue(paths)
         for path in paths:
-            with self.subTest(path=os.path.relpath(path, PROJECT_ROOT)):
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
                 cfg = load_audit(path)
                 self.assertTrue(cfg.project.name)
 
@@ -60,14 +60,14 @@ class TestExamples(unittest.TestCase):
         paths = _examples("examples/ci/projects/**/ci.toml")
         self.assertTrue(paths)
         for path in paths:
-            with self.subTest(path=os.path.relpath(path, PROJECT_ROOT)):
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
                 cfg = load_ci(path)
                 self.assertIn(cfg["build_system"], ("cmake", "qmake", "custom"))
 
     def test_ci_template_has_known_keys(self):
         """ci 模板的顶层键都在已知集合内（防止示例与配置模型漂移）。"""
         for path in _examples("examples/ci/*.toml*"):
-            with self.subTest(path=os.path.relpath(path, PROJECT_ROOT)):
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
                 unknown = set(load_file(path)) - ci_constants.TOP_KEYS
                 self.assertEqual(set(), unknown)
 
@@ -76,7 +76,7 @@ class TestExamples(unittest.TestCase):
         paths = _examples("examples/standardize/*.toml*")
         self.assertTrue(paths)
         for path in paths:
-            with self.subTest(path=os.path.relpath(path, PROJECT_ROOT)):
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
                 cfg = load_standardize(path, require_paths=False)
                 self.assertIn("standardize", load_file(path))
                 self.assertTrue(cfg["format"])
@@ -86,7 +86,7 @@ class TestExamples(unittest.TestCase):
         paths = _examples("examples/pkg/*.toml")
         self.assertTrue(paths)
         for path in paths:
-            with self.subTest(path=os.path.relpath(path, PROJECT_ROOT)):
+            with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
                 PkgConfig(path)
 
 

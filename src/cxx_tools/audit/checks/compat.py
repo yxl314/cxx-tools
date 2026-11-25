@@ -459,7 +459,7 @@ def run_compat(cfg: Config) -> CheckResult:
         # 解析器现在会拒绝未知规则；保留这条防御，供绕过解析器构造配置的
         # 调用方使用，避免未知规则被静默忽略。
         findings.append(Finding(
-            "config", cfg.path, 0, 0, "未知规则: " + ", ".join(unknown)))
+            "config", cfg.config_path, 0, 0, "未知规则: " + ", ".join(unknown)))
     findings.sort(key=lambda f: (str(f.path), f.line, f.column, f.rule))
     report = cfg.compat.report
     ensure_dir(report.parent)

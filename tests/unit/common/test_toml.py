@@ -5,7 +5,7 @@
 解析、文件解码（BOM/编码）、严格表语义与解析器内容护栏。
 """
 
-from tests.support.bootstrap import PROJECT_ROOT
+from tests.support.bootstrap import REPO_ROOT
 import hashlib
 import tempfile
 import unittest
@@ -14,12 +14,12 @@ from pathlib import Path
 # 解析器内容护栏：解析器是单仓唯一实现，任何改动都必须同步更新此常量。
 TOML_PARSER_SHA256 = (
     "0793cd08f9076bd97087a6862c674e316886c984014e73ef10d91f415afd24d9")
-TOML_PARSER_PATH = (Path(PROJECT_ROOT) / "src" / "cxx_tools" / "common"
+TOML_PARSER_PATH = (Path(REPO_ROOT) / "src" / "cxx_tools" / "common"
                     / "toml.py")
 
 from cxx_tools.common.toml import TomlError, load_file, loads
 
-EXAMPLES_DIR = Path(PROJECT_ROOT) / "examples" / "audit"
+EXAMPLES_DIR = Path(REPO_ROOT) / "examples" / "audit"
 
 class TestLoads(unittest.TestCase):
     """TOML 文本解析。"""

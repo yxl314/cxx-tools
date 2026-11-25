@@ -5,12 +5,12 @@
 加载只能静态检查。这里把检查固化进测试，避免以后新增代码时悄悄把基线拉高。
 """
 
-from tests.support.bootstrap import PROJECT_ROOT
+from tests.support.bootstrap import REPO_ROOT
 import ast
 import unittest
 from pathlib import Path
 
-REPO_ROOT = Path(PROJECT_ROOT)
+ROOT = Path(REPO_ROOT)
 
 # 3.9+ 才支持的可下标内置类型：在 3.8 上求值注解会 TypeError。
 _BUILTIN_GENERICS = frozenset(
@@ -18,8 +18,8 @@ _BUILTIN_GENERICS = frozenset(
 
 def _python_files():
     """返回需要检查的 Python 文件（src 与 tests）。"""
-    files = list((REPO_ROOT / "src").rglob("*.py"))
-    files.extend((REPO_ROOT / "tests").rglob("*.py"))
+    files = list((ROOT / "src").rglob("*.py"))
+    files.extend((ROOT / "tests").rglob("*.py"))
     return sorted(files)
 
 def _has_future_annotations(tree):
@@ -61,7 +61,7 @@ class TestPython38Compatibility(unittest.TestCase):
 
     def test_all_python_files_parse_with_38_grammar(self):
         for path in _python_files():
-            with self.subTest(path=str(path.relative_to(REPO_ROOT))):
+            with self.subTest(path=str(path.relative_to(ROOT))):
                 source = path.read_text(encoding="utf-8")
                 ast.parse(source, filename=str(path),
                           feature_version=(3, 8))
@@ -78,7 +78,7 @@ class TestPython38Compatibility(unittest.TestCase):
                 elif (isinstance(node, ast.ImportFrom)
                       and node.module is not None):
                     imported.append(node.module)
-            with self.subTest(path=str(path.relative_to(REPO_ROOT))):
+            with self.subTest(path=str(path.relative_to(ROOT))):
                 self.assertFalse(
                     [name for name in imported
                      if name.split(".")[0] == "tomllib"])
@@ -96,7 +96,7 @@ class TestPython38Compatibility(unittest.TestCase):
                         self.fail(
                             "{0}:{1} 使用 3.9+ 注解但缺少 "
                             "'from __future__ import annotations'".format(
-                                path.relative_to(REPO_ROOT), node.lineno))
+                                path.relative_to(ROOT), node.lineno))
 
 if __name__ == "__main__":
     unittest.main()

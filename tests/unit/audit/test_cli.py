@@ -242,8 +242,7 @@ class TestCli(unittest.TestCase):
         self.assertEqual("x.toml", before.config)
         self.assertEqual("x.toml", after.config)
 
-    def test_main_check_config_all_disabled_is_no_longer_a_concept(self):
-        # 兼容旧测试名：现在没有“全部禁用”的配置状态，只有空选择。
+    def test_main_check_config_without_checks_checks_all(self):
         with temp_project() as root:
             path = write_text(root / "audit.toml", MINIMAL)
             with mock.patch("cxx_tools.audit.cli.check_config"):

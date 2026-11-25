@@ -65,8 +65,8 @@ def _path(base: Path, value: str) -> Path:
     """把配置中的路径解析为绝对路径。
 
     Args:
-        base (Path): 项目根目录。
-        value (str): 配置值；相对路径按项目根解析。
+        base (Path): 解析基准目录。
+        value (str): 配置值；相对路径按 ``base`` 解析。
 
     Returns:
         Path: 绝对路径。
@@ -489,7 +489,7 @@ def load_config(path: str | Path) -> Config:
     root_dir = project.root
     reports = _reports_config(root, root_dir)
     return Config(
-        path=cfg_path,
+        config_path=cfg_path,
         project=project,
         compat=_compat_config(root, root_dir, reports.dir),
         tidy=_tidy_config(root, root_dir, reports.dir),

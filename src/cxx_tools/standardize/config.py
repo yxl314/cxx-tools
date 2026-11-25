@@ -327,8 +327,8 @@ def load_config(path, root=None, require_paths=True):
 
     Args:
         path (str | None): 配置文件路径；None 表示全部使用默认配置。
-        root (str | None): 显式指定的项目根目录；None 表示取配置文件所在
-            目录，没有配置文件时取当前目录。
+        root (str | None): 显式指定的项目根目录；None 表示取当前目录，
+            配置文件所在目录不参与路径解析。
         require_paths (bool): 是否要求 ``paths`` 指向存在的路径。
             ``--apply`` 只按暂存区工作，不需要重新扫描源码，因此可以为
             False；删除或移走路径不应阻止应用上一次的暂存结果。
@@ -348,7 +348,7 @@ def load_config(path, root=None, require_paths=True):
     table = Reader(raw, "standardize")
     table.check_keys(_KEYS)
     if root is None:
-        root = os.path.dirname(os.path.abspath(path)) if path else os.getcwd()
+        root = os.getcwd()
     root = os.path.abspath(root)
     if not os.path.isdir(root):
         raise ConfigError("root is not a directory: {0}".format(root))

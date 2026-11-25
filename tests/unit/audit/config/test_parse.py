@@ -187,7 +187,7 @@ class TestParse(unittest.TestCase):
                 BASE + "[reports]\ndir = 'out'\n"
                 "[compat]\nreport = 'custom/compat.txt'\n")
         self.assertEqual(cfg.compat.report,
-                         cfg.path.parent / "custom/compat.txt")
+                         cfg.config_path.parent / "custom/compat.txt")
 
     def test_load_config_tools_make_default_and_override(self):
         with tempfile.TemporaryDirectory() as tmp:
