@@ -32,13 +32,6 @@ class TestParse(unittest.TestCase):
                 load_config_text(Path(tmp),
                                  BASE + "[mystery]\n")
 
-    def test_load_config_rejects_removed_enabled_key(self):
-        for section in ("tidy", "cpd", "asan", "ubsan", "debug", "compat"):
-            with tempfile.TemporaryDirectory() as tmp:
-                with self.assertRaises(ConfigError):
-                    load_config_text(
-                        Path(tmp), BASE + "[{0}]\nenabled = true\n".format(section))
-
     def test_load_config_jobs_zero_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ConfigError):

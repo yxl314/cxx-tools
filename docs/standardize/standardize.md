@@ -12,26 +12,26 @@ cxx-standardize [options] [paths ...]
 | 参数 | 说明 |
 | --- | --- |
 | `paths` | 位置参数：要处理的文件或目录，默认项目根 |
-| `--root PATH` | 项目根目录，默认当前目录 |
 | `-c, --config PATH` | `standardize.toml` 路径 |
 | `--check` | 存在差异时返回 1；重新生成 diff 与暂存，但不写源文件 |
 | `--apply` | 应用暂存结果 |
 | `--keep-stage` | apply 后保留暂存区 |
 | `--version` | 打印版本 |
 
-`--apply` 只接受 `--root`、`--config`、`--keep-stage`；`--apply` 与 `--check`
+`--apply` 只接受 `--config`、`--keep-stage`；`--apply` 与 `--check`
 互斥，`--keep-stage` 必须配合 `--apply`。应用时源文件若在暂存后被修改，整体
-拒绝并列出冲突。除位置参数 `paths`、`--root`/`--config` 与三个动作开关外，
+拒绝并列出冲突。除位置参数 `paths`、`--config` 与三个动作开关外，
 所有行为参数（并行度、排除、构建目录、diff/暂存路径、工具、tidy/format
 开关）都只来自 `standardize.toml`。
 
 ## 配置
 
-`standardize.toml` 可以完全不写。配置文件的位置不参与路径解析；所有相对
-路径统一相对 `--root` 指定的项目根。默认：扫描项目根（`paths = ["."]`），使用
-PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-tidy`，
-需要时自动准备 `compile_commands.json`。只允许 `[standardize]` 顶层表，未知键
-报错。全部字段可选：
+`standardize.toml` 可以完全不写。配置文件的位置不参与路径解析；项目根由
+主配置的 `[project].root` 指定（相对配置文件目录），未配置时取当前目录。
+默认：扫描项目根（`paths = ["."]`），使用 PATH 中的 clang-format/clang-tidy，
+读取项目根 `.clang-format`/`.clang-tidy`，需要时自动准备
+`compile_commands.json`。允许 `[project]`（仅 `root`）与 `[standardize]`
+两个顶层表，未知键报错。`[standardize]` 全部字段可选：
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -82,7 +82,8 @@ jobs = 8
 - 相对包含该键的配置文件所在目录解析；可写数组，按顺序合并，后者覆盖前者。
 - 浅合并：标量、数组、`extensions`（外部命令扩展）整体覆盖，不拼接。
 - 继承深度上限 8 层；循环引用报错并列出链路。
-- 每层文件都要求只有 `[standardize]` 表并校验未知键；路径字段相对项目根。
+- 每层文件允许 `[project]` 与 `[standardize]` 表并校验未知键；路径字段相对
+  主配置 `[project].root` 指定的项目根。
 
 ## 流水线
 

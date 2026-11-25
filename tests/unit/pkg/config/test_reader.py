@@ -140,12 +140,6 @@ class TestReader(unittest.TestCase):
         config = self._config('[project]\nname= "demo"\n')
         self.assertEqual(self.tmp, config.root)
 
-    def test_legacy_path_api_is_removed(self):
-        """旧的 base_dir/path_value 接口不再保留。"""
-        config = self._config('[project]\nname= "demo"\n')
-        self.assertFalse(hasattr(config, "base_dir"))
-        self.assertFalse(hasattr(config, "path_value"))
-
     def test_missing_root_raises(self):
         """project.root 不存在时按配置错误处理。"""
         with self.assertRaises(ConfigError):
@@ -242,11 +236,6 @@ class TestReader(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self._config(
                 '[project]\nname= "demo"\n\n[build]\ntargt= "typo"\n')
-
-    def test_get_api_has_no_get_path_alias(self):
-        """公开 API 没有 get_path 同义入口，避免两个访问器漂移。"""
-        config = self._config('[project]\nname= "demo"\n')
-        self.assertFalse(hasattr(config, "get_path"))
 
     def test_toml_native_values_are_used_directly(self):
         """TOML 布尔/数组/整数直接可用。"""

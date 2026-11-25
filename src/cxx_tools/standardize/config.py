@@ -244,7 +244,7 @@ def _read_standardize_table(path):
             ``[standardize]``。
     """
     data = load_toml(path)
-    unknown = sorted(set(data) - set(["standardize"]))
+    unknown = sorted(set(data) - set(["project", "standardize"]))
     if unknown:
         raise ConfigError(
             "unknown top-level key(s) in config {0}: {1}".format(
@@ -252,7 +252,25 @@ def _read_standardize_table(path):
     if "standardize" not in data:
         raise ConfigError(
             "config must contain [standardize]: {0}".format(path))
-    return Reader(data, "").table("standardize")
+    root_reader = Reader(data, "")
+    project = root_reader.table("project")
+    project.check_keys(("root",))
+    return root_reader.table("standardize")
+
+
+def _read_project_root(path):
+    """读取主配置的 ``[project].root`` 引导字段。
+
+    Args:
+        path (str): 主配置文件路径。
+
+    Returns:
+        str: 原始 root 值；未配置或为空时返回空字符串。
+    """
+    data = load_toml(path)
+    project = Reader(data, "").table("project")
+    project.check_keys(("root",))
+    return project.string("root", "")
 
 
 def _extends_list(value, where):
@@ -322,13 +340,11 @@ def _load_standardize_raw(path, depth=1, stack=None):
     return merged
 
 
-def load_config(path, root=None, require_paths=True):
+def load_config(path, require_paths=True):
     """读取 standardize.toml，返回标准化后的配置。
 
     Args:
         path (str | None): 配置文件路径；None 表示全部使用默认配置。
-        root (str | None): 显式指定的项目根目录；None 表示取当前目录，
-            配置文件所在目录不参与路径解析。
         require_paths (bool): 是否要求 ``paths`` 指向存在的路径。
             ``--apply`` 只按暂存区工作，不需要重新扫描源码，因此可以为
             False；删除或移走路径不应阻止应用上一次的暂存结果。
@@ -340,14 +356,18 @@ def load_config(path, root=None, require_paths=True):
         ConfigError: 配置文件、字段类型或工具配置非法。
     """
     raw = {}
+    config_root = ""
     if path and os.path.isfile(path):
         raw = _load_standardize_raw(path)
+        config_root = _read_project_root(path)
     elif path:
         raise ConfigError("config file not found: {0}".format(path))
 
     table = Reader(raw, "standardize")
     table.check_keys(_KEYS)
-    if root is None:
+    if config_root:
+        root = resolve(os.path.dirname(os.path.abspath(path)), config_root)
+    else:
         root = os.getcwd()
     root = os.path.abspath(root)
     if not os.path.isdir(root):

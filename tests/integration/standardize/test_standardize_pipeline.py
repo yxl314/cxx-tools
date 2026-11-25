@@ -27,6 +27,8 @@ class TestStandardizePipeline(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        self._old_cwd = os.getcwd()
+        os.chdir(str(self.root))
         self.source = self.root / "src" / "main.cpp"
         if not self.source.parent.is_dir():
             os.makedirs(str(self.source.parent))
@@ -39,6 +41,7 @@ class TestStandardizePipeline(unittest.TestCase):
             str(self.root), replace=[["int main(){", "int main() {"]])
 
     def tearDown(self):
+        os.chdir(self._old_cwd)
         self._tmp.cleanup()
 
     def _config(self, extra=""):
@@ -52,20 +55,20 @@ class TestStandardizePipeline(unittest.TestCase):
 
     def test_check_then_apply_updates_source_only_on_apply(self):
         config = self._config()
-        code, _output = _run(["--root", str(self.root), "--check"])
+        code, _output = _run(["--check"])
         self.assertEqual(code, 1)
         self.assertTrue((self.root / "standardize.diff").is_file())
         self.assertEqual(self.source.read_text(encoding="utf-8"),
                          "int main(){return 0;}\n")
 
-        code, _output = _run(["--root", str(self.root), "--apply"])
+        code, _output = _run(["--apply"])
         self.assertEqual(code, 0)
         self.assertIn("int main() {", self.source.read_text(encoding="utf-8"))
 
     def test_apply_conflict_after_source_change_returns_two(self):
-        _run(["--root", str(self.root)])
+        _run([])
         self.source.write_text("int main(){return 9;}\n", encoding="utf-8")
-        code, _output = _run(["--root", str(self.root), "--apply"])
+        code, _output = _run(["--apply"])
         self.assertEqual(code, 2)
         self.assertEqual(self.source.read_text(encoding="utf-8"),
                          "int main(){return 9;}\n")
@@ -77,7 +80,7 @@ class TestStandardizePipeline(unittest.TestCase):
         config.write_text(
             '[standardize]\npaths = ["src"]\ntidy = false\nformat = true\n'
             'clang_format = "{0}"\n'.format(failing.config_path), encoding="utf-8")
-        code, _output = _run(["--root", str(self.root)])
+        code, _output = _run([])
         self.assertEqual(code, 2)
         self.assertEqual(self.source.read_text(encoding="utf-8"),
                          "int main(){return 0;}\n")
@@ -123,11 +126,11 @@ class TestStandardizePipeline(unittest.TestCase):
             'clang_tidy = "{0}"\nbuild_dir = "build/std"\n'
             'auto_compile_commands = false\ndiff = "standardize.diff"\n'
             'stage_dir = ".standardize"\n'.format(tidy.config_path), encoding="utf-8")
-        code, _output = _run(["--root", str(self.root), "--check"])
+        code, _output = _run(["--check"])
         self.assertEqual(code, 1)
         self.assertEqual(third.read_text(encoding="utf-8"),
                          "inline int vendor() { return 2; }\n")
-        code, _output = _run(["--root", str(self.root), "--apply"])
+        code, _output = _run(["--apply"])
         self.assertEqual(code, 0)
         self.assertIn("return 7;", self.source.read_text(encoding="utf-8"))
 
@@ -178,7 +181,7 @@ class TestStandardizePipeline(unittest.TestCase):
             'build_dir = "build/std"\nauto_compile_commands = false\n'
             'diff = "standardize.diff"\nstage_dir = ".standardize"\n'.format(
                 tidy.config_path, formatter.config_path), encoding="utf-8")
-        code, _output = _run(["--root", str(self.root), "--check"])
+        code, _output = _run(["--check"])
         self.assertEqual(code, 1)
         diff_text = (self.root / "standardize.diff").read_text(
             encoding="utf-8")
@@ -193,7 +196,7 @@ class TestStandardizePipeline(unittest.TestCase):
         self.assertFalse(stages["tidy"]["applied"])
         self.assertTrue(stages["format"]["applied"])
 
-        code, _output = _run(["--root", str(self.root), "--apply"])
+        code, _output = _run(["--apply"])
         self.assertEqual(code, 0)
         applied = self.source.read_text(encoding="utf-8")
         # format 改动被应用，tidy 改动只留在 diff 里。
@@ -215,7 +218,7 @@ class TestStandardizePipeline(unittest.TestCase):
             'build_dir = "build/std"\nauto_compile_commands = false\n'
             'diff = "standardize.diff"\nstage_dir = ".standardize"\n'.format(
                 tidy.config_path), encoding="utf-8")
-        code, output = _run(["--root", str(self.root)])
+        code, output = _run([])
         self.assertEqual(code, 0)
         self.assertIn("report-only: 1", output)
         diff_text = (self.root / "standardize.diff").read_text(
@@ -228,7 +231,7 @@ class TestStandardizePipeline(unittest.TestCase):
         self.assertFalse(
             meta["report_only"][0]["stages"]["tidy"]["applied"])
 
-        code, output = _run(["--root", str(self.root), "--apply"])
+        code, output = _run(["--apply"])
         self.assertEqual(code, 0)
         self.assertIn("report-only changes not applied: 1", output)
         self.assertEqual(self.source.read_text(encoding="utf-8"),
@@ -244,7 +247,7 @@ class TestStandardizePipeline(unittest.TestCase):
             '[standardize]\npaths = ["empty"]\ntidy = false\nformat = true\n'
             'clang_format = "{0}"\n'.format(self.formatter.config_path),
             encoding="utf-8")
-        code, _output = _run(["--root", str(self.root)])
+        code, _output = _run([])
         self.assertEqual(code, 0)
         self.assertEqual(stale.read_text(encoding="utf-8"), "")
 

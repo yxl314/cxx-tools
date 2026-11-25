@@ -4,6 +4,7 @@
 from pathlib import Path
 import io
 import json
+import os
 import tempfile
 import unittest
 
@@ -24,6 +25,8 @@ class TestExtensionFlow(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        self._old_cwd = os.getcwd()
+        os.chdir(str(self.root))
         self.formatter = FakeTool(
             str(self.root), name="fake-extension", env_name="CUSTOM_ENV")
         self.config = self.root / "standardize.toml"
@@ -35,6 +38,7 @@ class TestExtensionFlow(unittest.TestCase):
             encoding="utf-8")
 
     def tearDown(self):
+        os.chdir(self._old_cwd)
         self._tmp.cleanup()
 
     def _calls(self):
@@ -42,12 +46,12 @@ class TestExtensionFlow(unittest.TestCase):
             return [json.loads(line) for line in stream if line.strip()]
 
     def test_check_runs_only_check_argv_in_project_root(self):
-        code = cli.main(["--root", str(self.root), "--check"])
+        code = cli.main(["--check"])
         self.assertEqual(code, 0)
         self.assertEqual(self._calls(), [["--check"]])
 
     def test_apply_runs_apply_argv_without_requiring_staging(self):
-        code = cli.main(["--root", str(self.root), "--apply"])
+        code = cli.main(["--apply"])
         self.assertEqual(code, 0)
         self.assertEqual(self._calls(), [["--apply"]])
 
@@ -60,7 +64,7 @@ class TestExtensionFlow(unittest.TestCase):
                     'apply = ["%s", "--apply"] },\n'
                     % (failing.config_path, failing.config_path)),
             encoding="utf-8")
-        self.assertEqual(cli.main(["--root", str(self.root), "--check"]), 1)
+        self.assertEqual(cli.main(["--check"]), 1)
 
     def test_normal_mode_reports_differences_without_failing(self):
         failing = FakeTool(str(self.root), name="fake-extension-diff",
@@ -71,7 +75,7 @@ class TestExtensionFlow(unittest.TestCase):
                     'apply = ["%s", "--apply"] },\n'
                     % (failing.config_path, failing.config_path)),
             encoding="utf-8")
-        self.assertEqual(cli.main(["--root", str(self.root)]), 0)
+        self.assertEqual(cli.main([]), 0)
 
     def test_check_timeout_returns_two(self):
         slow = FakeTool(str(self.root), name="fake-extension-slow", sleep=2)
@@ -82,7 +86,7 @@ class TestExtensionFlow(unittest.TestCase):
                     % (slow.config_path, slow.config_path)),
             encoding="utf-8")
         self.assertEqual(
-            cli.main(["--root", str(self.root), "--check"]), 2)
+            cli.main(["--check"]), 2)
 
     def test_apply_failure_returns_two(self):
         failing = FakeTool(str(self.root), name="fake-extension-apply-fail",
@@ -93,7 +97,7 @@ class TestExtensionFlow(unittest.TestCase):
                     'apply = ["%s", "--apply"] },\n'
                     % (failing.config_path, failing.config_path)),
             encoding="utf-8")
-        self.assertEqual(cli.main(["--root", str(self.root), "--apply"]), 2)
+        self.assertEqual(cli.main(["--apply"]), 2)
 
     def test_multiple_extensions_run_in_order(self):
         first = FakeTool(str(self.root), name="fake-extension-first")
@@ -109,7 +113,7 @@ class TestExtensionFlow(unittest.TestCase):
                 % (first.config_path, first.config_path,
                    second.config_path, second.config_path)),
             encoding="utf-8")
-        self.assertEqual(cli.main(["--root", str(self.root), "--check"]), 0)
+        self.assertEqual(cli.main(["--check"]), 0)
         self.assertEqual(
             [call[0] for call in self._calls_for(first)], ["--check"])
         self.assertEqual(

@@ -1,3 +1,6 @@
+[project]
+root = "."
+
 # standardize 最小示例；不写配置文件时默认扫描项目根、使用 PATH 中的工具。
 [standardize]
 paths = ["src", "include"]

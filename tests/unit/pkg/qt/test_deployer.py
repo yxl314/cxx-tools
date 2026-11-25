@@ -192,7 +192,7 @@ class TestDeployer(unittest.TestCase):
         self.assertFalse(deployer.deploy())
 
     def test_deploy_false_values_disable_deployment(self):
-        """enabled = false 时关闭部署；旧的 "off"/"no" 写法不再是合法值。"""
+        """enabled = false 时关闭部署。"""
         prefix = self._qt_tree()
         app_dir = self._app_dir()
         app = os.path.join(app_dir, "app")

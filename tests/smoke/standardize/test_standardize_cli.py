@@ -65,7 +65,7 @@ class TestStandardizeCli(unittest.TestCase):
                 '[standardize]\npaths = ["main.cpp"]\ntidy = false\n'
                 'format = true\nclang_format = "{0}"\n'.format(
                     formatter.config_path), encoding="utf-8")
-            code, _stdout, stderr = _run(["--root", tmp, "--check"], root)
+            code, _stdout, stderr = _run(["--check"], root)
         self.assertEqual(code, 1, stderr)
 
 

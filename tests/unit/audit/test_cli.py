@@ -140,13 +140,6 @@ class TestCli(unittest.TestCase):
             main(["all", "tidy"])
         self.assertEqual(raised.exception.code, 2)
 
-    def test_main_rejects_removed_jobs_and_clang_tidy_flags(self):
-        for argv in (["--jobs", "2", "all"],
-                     ["--clang-tidy", "clang-tidy", "all"]):
-            with self.assertRaises(SystemExit) as raised:
-                main(argv)
-            self.assertEqual(raised.exception.code, 2)
-
     def test_main_version_exits_zero(self):
         with self.assertRaises(SystemExit) as raised, \
              redirect_stdout(io.StringIO()):

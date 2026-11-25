@@ -5,6 +5,7 @@ from pathlib import Path
 import contextlib
 import io as io_module
 import sys
+import os
 import tempfile
 import unittest
 
@@ -26,6 +27,8 @@ class TestHeaderStepsFlow(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        self._old_cwd = os.getcwd()
+        os.chdir(str(self.root))
         self.header = self.root / "src" / "widget.hpp"
         self.header.parent.mkdir(parents=True)
         self.original = (
@@ -38,6 +41,7 @@ class TestHeaderStepsFlow(unittest.TestCase):
         self.formatter = FakeTool.clang_format(str(self.root))
 
     def tearDown(self):
+        os.chdir(self._old_cwd)
         self._tmp.cleanup()
 
     def _write_config(self, extra="", header_steps=True, format_enabled=True):
@@ -54,19 +58,19 @@ class TestHeaderStepsFlow(unittest.TestCase):
 
     def test_header_steps_check_then_apply(self):
         self._write_config()
-        code, output = _run(["--root", str(self.root), "--check"])
+        code, output = _run(["--check"])
         self.assertEqual(code, 1)
         self.assertIn(
             "header step order_header_sections: classes=1, skipped=0", output)
         self.assertIn("header step align_comments: doxygen=0, members=0", output)
         self.assertEqual(self.header.read_text(encoding="utf-8"), self.original)
 
-        code, _ = _run(["--root", str(self.root), "--apply"])
+        code, _ = _run(["--apply"])
         self.assertEqual(code, 0)
         after = self.header.read_text(encoding="utf-8")
         self.assertIn("public:\n  int value", after)
 
-        code, _ = _run(["--root", str(self.root), "--check"])
+        code, _ = _run(["--check"])
         self.assertEqual(code, 0)
 
     def test_align_comments_reports_comment_counts(self):
@@ -75,7 +79,7 @@ class TestHeaderStepsFlow(unittest.TestCase):
             "  /// \\brief run.\n  void run();\n};\n",
             encoding="utf-8")
         self._write_config()
-        code, output = _run(["--root", str(self.root), "--check"])
+        code, output = _run(["--check"])
         self.assertEqual(code, 1)
         self.assertIn(
             "header step align_comments: doxygen=1, members=0", output)
@@ -99,9 +103,9 @@ class TestHeaderStepsFlow(unittest.TestCase):
                 marker.as_posix(), sys.executable.replace("\\", "/"),
                 script.as_posix(), marker.as_posix()))
         self.assertEqual(
-            _run(["--root", str(self.root), "--check"])[0], 1)
+            _run(["--check"])[0], 1)
         self.assertEqual(
-            _run(["--root", str(self.root), "--apply"])[0], 0)
+            _run(["--apply"])[0], 0)
         self.assertEqual(marker.read_text(encoding="utf-8"), "seen")
 
     def test_external_check_sees_header_steps_staged_result(self):
@@ -123,7 +127,7 @@ class TestHeaderStepsFlow(unittest.TestCase):
                 sys.executable.replace("\\", "/"), script.as_posix(),
                 marker.as_posix(), sys.executable.replace("\\", "/"),
                 script.as_posix(), marker.as_posix()))
-        code, output = _run(["--root", str(self.root), "--check"])
+        code, output = _run(["--check"])
         self.assertEqual(code, 1)
         self.assertEqual(marker.read_text(encoding="utf-8"), "seen")
         self.assertIn("extension external check", output)
@@ -132,7 +136,7 @@ class TestHeaderStepsFlow(unittest.TestCase):
     def test_header_steps_disabled_by_default(self):
         """不写 header_steps 时默认不重排/对齐，也没有内部步骤统计。"""
         self._write_config(header_steps=False)
-        code, output = _run(["--root", str(self.root), "--check"])
+        code, output = _run(["--check"])
         self.assertEqual(code, 0)
         self.assertNotIn("header step", output)
         self.assertEqual(self.header.read_text(encoding="utf-8"), self.original)
@@ -142,7 +146,7 @@ class TestHeaderStepsFlow(unittest.TestCase):
         self._write_config(header_steps=True, format_enabled=False)
         stderr = io_module.StringIO()
         with contextlib.redirect_stderr(stderr):
-            code = main(["--root", str(self.root), "--check"])
+            code = main(["--check"])
         self.assertEqual(code, 2)
         self.assertIn("header_steps requires format = true", stderr.getvalue())
         self.assertEqual(self.header.read_text(encoding="utf-8"), self.original)
@@ -170,8 +174,8 @@ class TestHeaderStepsFlow(unittest.TestCase):
                     sys.executable.replace("\\", "/"), script.as_posix(),
                     sys.executable.replace("\\", "/"), script.as_posix())))
         # 先跑一次普通模式生成暂存区（无改动），再走 --apply 触发外部命令。
-        self.assertEqual(_run(["--root", str(self.root), "--check"])[0], 0)
-        self.assertEqual(_run(["--root", str(self.root), "--apply"])[0], 0)
+        self.assertEqual(_run(["--check"])[0], 0)
+        self.assertEqual(_run(["--apply"])[0], 0)
         self.assertEqual(
             self.header.read_text(encoding="utf-8"), broken)
 
@@ -191,8 +195,8 @@ class TestHeaderStepsFlow(unittest.TestCase):
             ']\n' % (
                 sys.executable.replace("\\", "/"), script.as_posix(),
                 sys.executable.replace("\\", "/"), script.as_posix()))
-        self.assertEqual(_run(["--root", str(self.root), "--check"])[0], 1)
-        self.assertEqual(_run(["--root", str(self.root), "--apply"])[0], 0)
+        self.assertEqual(_run(["--check"])[0], 1)
+        self.assertEqual(_run(["--apply"])[0], 0)
         after = self.header.read_text(encoding="utf-8")
         self.assertLess(after.index("public:\n  void run();"),
                         after.index("public:\n  int value"))

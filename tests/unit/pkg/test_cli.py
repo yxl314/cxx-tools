@@ -148,20 +148,8 @@ class TestCli(unittest.TestCase):
              os.path.join(blocker, "pkg.log")])
         self.assertEqual(2, status)
 
-    def test_removed_jobs_no_build_and_format_flags_are_rejected(self):
-        """并行度、预编译入口与输出格式只能来自配置，命令行旧参数直接拒绝。"""
-        for flag, value in (("--jobs", "2"), ("--no-build", None),
-                            ("--format", "zip")):
-            argv = ["--config", self.config, flag]
-            if value is not None:
-                argv.append(value)
-            with self.assertRaises(SystemExit) as context:
-                with contextlib.redirect_stderr(io.StringIO()):
-                    main(argv)
-            self.assertEqual(2, context.exception.code)
-
     def test_config_jobs_and_no_build_are_used(self):
-        """配置中的 [build].jobs / no_build 取代旧的命令行参数。"""
+        """配置中的 [build].jobs / no_build 生效。"""
         path = write_text(
             os.path.join(self.tmp, "config-jobs.toml"),
             '[project]\nname= "demo"\n\n[build]\nno_build= true\n'

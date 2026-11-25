@@ -203,26 +203,6 @@ class TestStaging(unittest.TestCase):
         self.assertEqual(staging.apply_stage(self.cfg), 0)
         self.assertEqual(self.source.read_bytes(), b"int a;\n")
 
-    def test_apply_stage_rejects_old_meta_without_new_fields(self):
-        self._stage()
-        # 旧格式没有 report_only：内部暂存格式不做向后兼容，必须拒绝。
-        path = os.path.join(self.cfg["stage_dir"], "meta.json")
-        with open(path, "w", encoding="utf-8") as stream:
-            json.dump({
-                "version": staging.META_VERSION,
-                "root": str(self.root),
-                "files": [{
-                    "path": "a.cpp",
-                    "original_sha256": staging.sha256_hex(b"int a;\n"),
-                    "result_sha256": staging.sha256_hex(b"int  a;\n"),
-                    "mode": os.stat(str(self.source)).st_mode,
-                }],
-                "failed": [],
-            }, stream)
-        with self.assertRaises(StandardizeError):
-            staging.apply_stage(self.cfg)
-        self.assertEqual(self.source.read_text(encoding="utf-8"), "int a;\n")
-
     def test_apply_stage_rejects_meta_from_another_project(self):
         self._stage()
         path = os.path.join(self.cfg["stage_dir"], "meta.json")

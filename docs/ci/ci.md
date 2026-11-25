@@ -22,7 +22,7 @@ cxx-ci [-c CONFIG] [--check-config] [--dry-run]
 不会声称它们已验证；`--dry-run` 会明确打印这一点。
 `--dry-run` 额外打印并行度、clean 目标、各阶段命令与 cwd。
 
-配置文件可放在别处，用顶层 `root` 指向项目根；只有 `root`
+配置文件可放在别处，用 `[project].root` 指向项目根；只有 `root`
 本身相对配置文件目录，其余路径统一相对 `root` 解析。
 
 ## 配置
@@ -32,7 +32,7 @@ cxx-ci [-c CONFIG] [--check-config] [--dry-run]
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
 | `name` | 项目目录名 | 显示名称；显式空串或纯空白时用项目目录名 |
-| `root` | 配置文件目录 | 项目根，其他路径相对它解析 |
+| `project` | 无 | 项目级配置；目前只有 `root` |
 | `source_dir` | `.` | 源码目录，必须在项目根内 |
 | `build_system` | 自动检测 | `cmake` 或 `qmake`；两种入口同时存在时必须显式指定 |
 | `build_dir` | `build/ci` | 构建目录，必须在项目根内，不能等于或包含源码目录 |
@@ -49,11 +49,17 @@ cxx-ci [-c CONFIG] [--check-config] [--dry-run]
 | `test_project` | 无 | 独立测试工程 |
 | `hooks` | 无 | 流水线结束后的后置脚本 |
 
-可选字符串的空值按"未设置"处理：`name`、`root`、`source_dir`、
+可选字符串的空值按"未设置"处理：`name`、`project.root`、`source_dir`、
 `build_dir` 以及各配置段的路径字段写成空串或纯空白时回退默认值；枚举型字段
 （`build_system`、`build.mode`、`output.build`/`output.test`）、命令字段
 （`[tools]`、`script`、`command`）与显式指定的 `project_file` 的空串仍按非法
 配置报错。
+
+### `[project]`
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `root` | 配置文件目录 | 项目根；相对配置文件目录解析 |
 
 ### `[tools]`
 

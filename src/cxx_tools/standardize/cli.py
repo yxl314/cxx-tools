@@ -40,21 +40,19 @@ def _load(args):
         ConfigError: 配置文件、字段或路径非法。
         StandardizeError: 根目录或命令行覆盖路径非法。
     """
-    root = os.path.abspath(args.root)
-    if not os.path.isdir(root):
-        raise StandardizeError("root is not a directory: {0}".format(root))
     config_path = args.config
     explicit = config_path is not None
     if config_path is None:
-        config_path = os.path.join(root, "standardize.toml")
+        config_path = os.path.join(os.getcwd(), "standardize.toml")
     else:
-        config_path = resolve(root, config_path)
+        config_path = os.path.abspath(config_path)
     require_paths = not args.apply
     if explicit or os.path.isfile(config_path):
-        cfg = load_config(config_path, root, require_paths)
+        cfg = load_config(config_path, require_paths)
     else:
-        cfg = load_config(None, root, require_paths)
+        cfg = load_config(None, require_paths)
 
+    root = cfg["root"]
     if args.paths:
         paths = []
         for item in args.paths:
@@ -426,7 +424,6 @@ def build_parser():
         prog="cxx-standardize",
         description="clang-format/clang-tidy batch standardizer")
     parser.add_argument("paths", nargs="*", help="files or directories to process")
-    parser.add_argument("--root", default=os.getcwd(), help="project root")
     add_config_argument(parser, None, "standardize.toml", metavar=None)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--apply", action="store_true",

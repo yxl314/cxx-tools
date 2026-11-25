@@ -1,3 +1,6 @@
+[project]
+root = "."
+
 # standardize 高级参考模板：列出全部可选字段；普通项目不需要这些。
 [standardize]
 # 可选：继承基础配置（相对本文件目录解析；子覆盖父，数组/extensions 整体覆盖）。

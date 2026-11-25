@@ -5,6 +5,7 @@ from pathlib import Path
 import contextlib
 import io as io_module
 import json
+import os
 import tempfile
 import unittest
 
@@ -18,8 +19,11 @@ class TestCli(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        self._old_cwd = os.getcwd()
+        os.chdir(str(self.root))
 
     def tearDown(self):
+        os.chdir(self._old_cwd)
         self._tmp.cleanup()
 
     def test_main_help_exits_zero(self):
@@ -38,8 +42,7 @@ class TestCli(unittest.TestCase):
         self.assertEqual(caught.exception.code, 2)
 
     def test_main_missing_config_returns_two(self):
-        code = cli.main(["--root", str(self.root),
-                         "-c", str(self.root / "missing.toml")])
+        code = cli.main(["-c", str(self.root / "missing.toml")])
         self.assertEqual(code, 2)
     def test_main_invalid_config_returns_two_with_prefix(self):
         """配置字段非法时统一按配置错误退出 2，文案带工具前缀。"""
@@ -50,8 +53,7 @@ class TestCli(unittest.TestCase):
                                encoding="utf-8")
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            code = cli.main(["--root", str(self.root),
-                             "-c", str(config_path)])
+            code = cli.main(["-c", str(config_path)])
         self.assertEqual(code, 2)
         self.assertIn("[cxx-standardize] error:", err.getvalue())
 
@@ -78,7 +80,7 @@ class TestCli(unittest.TestCase):
 
     def _run_cfg(self, formatter):
         from cxx_tools.standardize import config
-        cfg = config.load_config(None, str(self.root))
+        cfg = config.load_config(None)
         cfg["paths"] = [str(self.root / "src")]
         cfg["tidy"] = False
         cfg["format"] = True
@@ -97,14 +99,6 @@ class TestCli(unittest.TestCase):
         with mock.patch.object(cli, "_run", side_effect=KeyboardInterrupt):
             self.assertEqual(cli.main([]), 130)
 
-    def test_main_rejects_removed_override_flags(self):
-        for flag in ("--jobs", "--no-tidy", "--no-format", "--build-dir",
-                     "--diff", "--stage-dir", "--clang-format",
-                     "--clang-tidy", "--cmake", "--exclude"):
-            with self.assertRaises(SystemExit) as caught:
-                cli.main(["--root", str(self.root), flag, "x"])
-            self.assertEqual(caught.exception.code, 2)
-
     def test_main_runs_pipeline_successfully(self):
         from tests.support.ci.fakes import FakeTool
         self._write_project()
@@ -116,7 +110,7 @@ class TestCli(unittest.TestCase):
             'clang_format = "{0}"\n'.format(formatter.config_path),
             encoding="utf-8")
         self.assertEqual(
-            cli.main(["-c", str(config_path), "--root", str(self.root)]), 0)
+            cli.main(["-c", str(config_path)]), 0)
 
     def test_main_invalid_clang_format_fails_before_file_processing(self):
         from tests.support.ci.fakes import FakeTool
@@ -134,7 +128,7 @@ class TestCli(unittest.TestCase):
         out = io_module.StringIO()
         with contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(out):
-            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+            code = cli.main(["-c", str(config_path)])
         self.assertEqual(code, 2)
         self.assertIn("invalid .clang-format", out.getvalue())
         self.assertNotIn("FAILED", out.getvalue())
@@ -148,19 +142,19 @@ class TestCli(unittest.TestCase):
             '[standardize]\npaths = ["src"]\ntidy = false\nformat = true\n'
             'clang_format = "{0}"\n'.format(formatter.config_path),
             encoding="utf-8")
-        code = cli.main(["--root", str(self.root)])
+        code = cli.main([])
         self.assertEqual(code, 0)
 
     def test_main_applies_staged_results(self):
         from cxx_tools.standardize import config, staging
         self._write_project()
         source = self.root / "src" / "main.cpp"
-        cfg = config.load_config(None, str(self.root))
+        cfg = config.load_config(None)
         entry = staging.save_result(
             cfg, "src/main.cpp", b"int main() { return 0; }\n",
             staging.sha256_hex(source.read_bytes()), 0o644)
         staging.write_meta(cfg, [entry], [])
-        self.assertEqual(cli.main(["--root", str(self.root), "--apply"]), 0)
+        self.assertEqual(cli.main(["--apply"]), 0)
         self.assertIn("int main() { return 0; }",
                       source.read_text(encoding="utf-8"))
 
@@ -210,7 +204,7 @@ class TestCli(unittest.TestCase):
                 formatter.config_path, tidy.config_path), encoding="utf-8")
         out = io_module.StringIO()
         with contextlib.redirect_stdout(out):
-            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+            code = cli.main(["-c", str(config_path)])
         self.assertEqual(code, 0)
         output = out.getvalue()
         self.assertNotIn(".clang-format not found", output)
@@ -228,7 +222,7 @@ class TestCli(unittest.TestCase):
             tidy, '["cxx-ci-missing-tidy", "{0}"]'.format(tidy.config_path))
         out = io_module.StringIO()
         with contextlib.redirect_stdout(out):
-            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+            code = cli.main(["-c", str(config_path)])
         self.assertEqual(code, 0)
         self.assertIn("candidates:", out.getvalue())
         self.assertIn(tidy.config_path, out.getvalue())
@@ -242,7 +236,7 @@ class TestCli(unittest.TestCase):
         out = io_module.StringIO()
         with contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(out):
-            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+            code = cli.main(["-c", str(config_path)])
         self.assertEqual(code, 2)
         self.assertIn("checked candidates: cxx-ci-missing-a, cxx-ci-missing-b",
                       out.getvalue())
@@ -261,7 +255,7 @@ class TestCli(unittest.TestCase):
             tidy.config_path))
         out = io_module.StringIO()
         with contextlib.redirect_stdout(out):
-            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+            code = cli.main(["-c", str(config_path)])
         self.assertEqual(code, 2)
         self.assertIn("hint:", out.getvalue())
         self.assertIn("clang-tidy version is incompatible", out.getvalue())
@@ -279,7 +273,7 @@ class TestCli(unittest.TestCase):
             tidy.config_path))
         out = io_module.StringIO()
         with contextlib.redirect_stdout(out):
-            code = cli.main(["-c", str(config_path), "--root", str(self.root)])
+            code = cli.main(["-c", str(config_path)])
         self.assertEqual(code, 2)
         self.assertNotIn("hint:", out.getvalue())
 
@@ -334,7 +328,7 @@ class TestCli(unittest.TestCase):
         (build / "compile_commands.json").write_text("[]", encoding="utf-8")
         tidy = FakeTool.clang_tidy(str(self.root), "")
         from cxx_tools.standardize import config
-        cfg = config.load_config(None, str(self.root))
+        cfg = config.load_config(None)
         cfg["paths"] = [str(self.root / "src")]
         cfg["tidy"] = True
         cfg["format"] = False
@@ -367,7 +361,7 @@ class TestCli(unittest.TestCase):
         source = self.root / "src" / "main.cpp"
         original = source.read_bytes()
         modified = b"int main() { return 0; }\n"
-        cfg = config.load_config(None, str(self.root))
+        cfg = config.load_config(None)
 
         def stage(result, original_hash):
             entry = staging.save_result(

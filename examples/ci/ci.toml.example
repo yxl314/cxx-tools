@@ -1,3 +1,6 @@
+[project]
+root = "."
+
 # ci.toml 最小示例：CMake + CTest。
 jobs = 4
 [test]

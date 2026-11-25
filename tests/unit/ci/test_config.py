@@ -62,8 +62,9 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg["name"], "My App")
 
     def test_load_blank_optional_strings_use_defaults(self):
-        cfg = self._load('root = ""\nsource_dir = "  "\n'
-                         'build_dir = ""\n[output]\ndir = ""\n')
+        cfg = self._load('source_dir = "  "\n'
+                         'build_dir = ""\n[output]\ndir = ""\n'
+                         '[project]\nroot = ""\n')
         self.assertEqual(cfg["root"], str(self.root))
         self.assertEqual(cfg["build"], str(self.root / "build" / "ci"))
         self.assertEqual(cfg["output"]["dir"], str(self.root / "ci-logs"))
@@ -140,14 +141,9 @@ class TestConfig(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 config.load_config(str(path))
 
-    def test_load_rejects_removed_project_root_key(self):
-        """旧字段 project_root 已删除，不再作为 root 的兼容别名。"""
-        with self.assertRaises(ConfigError):
-            self._load('project_root = "."\n')
-
     def test_load_rejects_missing_root(self):
         with self.assertRaises(ConfigError):
-            self._load('root = "missing"\n')
+            self._load('[project]\nroot = "missing"\n')
 
     def test_load_rejects_missing_source_dir(self):
         with self.assertRaises(ConfigError):

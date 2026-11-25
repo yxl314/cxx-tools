@@ -6,7 +6,7 @@ import os
 from cxx_tools.common.cli import DEFAULT_JOBS
 from cxx_tools.common.paths import is_within, resolve
 
-from .constants import BUILD_SYSTEMS, TOP_KEYS
+from .constants import BUILD_SYSTEMS, PROJECT_KEYS, TOP_KEYS
 from ..common.config import Reader, load_toml, reject_jobs_args
 from ..common.errors import ConfigError
 from .hooks import parse_hooks
@@ -35,12 +35,14 @@ def load_config(path):
 
     # 可选字符串统一口径：显式空串/纯空白视同未设置，回退该字段默认值。
     config_dir = os.path.dirname(config_path)
-    raw_root = root_reader.string("root", ".")
+    project = root_reader.table("project")
+    project.check_keys(PROJECT_KEYS)
+    raw_root = project.string("root", ".")
     if not raw_root.strip():
         raw_root = "."
     root = resolve(config_dir, raw_root)
     if not os.path.isdir(root):
-        raise ConfigError('root is not a directory: {0}'.format(root))
+        raise ConfigError('project.root is not a directory: {0}'.format(root))
 
     source_dir = root_reader.string("source_dir", ".")
     if not source_dir.strip():

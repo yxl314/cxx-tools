@@ -25,7 +25,7 @@ class TestExtensionEntry(unittest.TestCase):
                     tool.config_path),
                 encoding="utf-8")
             code, _stdout, stderr = run_module(
-                ["cxx_tools.standardize", "--root", tmp, "--check"], root)
+                ["cxx_tools.standardize", "--check"], root)
         self.assertEqual(code, 0, stderr)
 
     def test_ci_hook_entry(self):

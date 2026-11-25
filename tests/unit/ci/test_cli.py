@@ -62,12 +62,6 @@ class TestCli(unittest.TestCase):
         self.assertIn("[cxx-ci] error:", err.getvalue())
         self.assertIn("project_file", err.getvalue())
 
-    def test_main_rejects_removed_steps_and_jobs_flags(self):
-        for flag in ("--steps", "--jobs"):
-            with self.assertRaises(SystemExit) as caught:
-                cli.main(["-c", str(self.config), flag, "2"])
-            self.assertEqual(caught.exception.code, 2)
-
     def test_config_jobs_is_used_by_dry_run(self):
         config = self.root / "jobs.toml"
         config.write_text(

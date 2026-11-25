@@ -18,26 +18,29 @@ class TestConfig(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        self._old_cwd = os.getcwd()
+        os.chdir(str(self.root))
 
     def tearDown(self):
+        os.chdir(self._old_cwd)
         self._tmp.cleanup()
 
     def _load(self, text):
         path = self.root / "standardize.toml"
         path.write_text(text, encoding="utf-8")
-        return config.load_config(str(path), str(self.root))
+        return config.load_config(str(path))
 
     def test_load_accepts_utf8_bom(self):
         cfg = self._load('[standardize]\njobs = 2\n')
         # _load 用 write_text 写；这里再单独验证带 BOM 的字节内容。
         path = self.root / "bom.toml"
         path.write_bytes(b"\xef\xbb\xbf[standardize]\njobs = 3\n")
-        bom_cfg = config.load_config(str(path), str(self.root))
+        bom_cfg = config.load_config(str(path))
         self.assertEqual(cfg["jobs"], 2)
         self.assertEqual(bom_cfg["jobs"], 3)
 
     def test_load_config_missing_file_uses_defaults(self):
-        cfg = config.load_config(None, str(self.root))
+        cfg = config.load_config(None)
         self.assertEqual(cfg["jobs"], 4)
         self.assertTrue(cfg["tidy"])
         self.assertTrue(cfg["format"])
@@ -65,7 +68,7 @@ class TestConfig(unittest.TestCase):
                     "[standardize]\ntidy_apply = {0}\n".format(value))
 
     def test_load_header_steps_defaults_to_false(self):
-        cfg = config.load_config(None, str(self.root))
+        cfg = config.load_config(None)
         self.assertFalse(cfg["header_steps"])
 
     def test_load_header_steps_override(self):
@@ -194,16 +197,16 @@ class TestConfig(unittest.TestCase):
         path = self.root / "standardize.toml"
         path.write_text("bad = [", encoding="utf-8")
         with self.assertRaises(ConfigError):
-            config.load_config(str(path), str(self.root))
+            config.load_config(str(path))
         path.write_text("[other]\nx = 1\n", encoding="utf-8")
         with self.assertRaises(ConfigError):
-            config.load_config(str(path), str(self.root))
+            config.load_config(str(path))
         path.write_text("", encoding="utf-8")
         with self.assertRaises(ConfigError):
-            config.load_config(str(path), str(self.root))
+            config.load_config(str(path))
         path.write_text("standardize = 1\n", encoding="utf-8")
         with self.assertRaises(ConfigError):
-            config.load_config(str(path), str(self.root))
+            config.load_config(str(path))
 
     def test_load_config_rejects_unreadable_file_and_missing_paths(self):
         from unittest import mock
@@ -212,13 +215,9 @@ class TestConfig(unittest.TestCase):
         with mock.patch("cxx_tools.common.config.load_file",
                         side_effect=OSError("denied")):
             with self.assertRaises(ConfigError):
-                config.load_config(str(path), str(self.root))
+                config.load_config(str(path))
         with self.assertRaises(ConfigError):
-            config.load_config(str(self.root / "missing.toml"),
-                               str(self.root))
-        with self.assertRaises(ConfigError):
-            config.load_config(None, str(self.root / "missing"))
-
+            config.load_config(str(self.root / "missing.toml"))
     def test_load_config_rejects_invalid_fields(self):
         cases = [
             "[standardize]\njobs = true\n",
@@ -239,7 +238,7 @@ class TestConfig(unittest.TestCase):
             path = self.root / "bad.toml"
             path.write_text(text, encoding="utf-8")
             with self.assertRaises(ConfigError):
-                config.load_config(str(path), str(self.root))
+                config.load_config(str(path))
 
     def test_load_config_rejects_paths_with_wrong_types(self):
         (self.root / "build-file").write_text("x\n", encoding="utf-8")
@@ -247,23 +246,22 @@ class TestConfig(unittest.TestCase):
         path.write_text('[standardize]\nbuild_dir = "build-file"\n',
                        encoding="utf-8")
         with self.assertRaises(ConfigError):
-            config.load_config(str(path), str(self.root))
+            config.load_config(str(path))
         path.write_text('[standardize]\nstage_dir = "build-file"\n',
                         encoding="utf-8")
         with self.assertRaises(ConfigError):
-            config.load_config(str(path), str(self.root))
+            config.load_config(str(path))
         (self.root / "diff-dir").mkdir()
         path.write_text('[standardize]\ndiff = "diff-dir"\n',
                         encoding="utf-8")
         with self.assertRaises(ConfigError):
-            config.load_config(str(path), str(self.root))
+            config.load_config(str(path))
 
     def test_load_config_skips_path_existence_for_apply(self):
         path = self.root / "standardize.toml"
         path.write_text('[standardize]\npaths = ["missing"]\n',
                         encoding="utf-8")
-        cfg = config.load_config(str(path), str(self.root),
-                                 require_paths=False)
+        cfg = config.load_config(str(path), require_paths=False)
         self.assertEqual(cfg["paths"], [str(self.root / "missing")])
 
     def test_load_config_keeps_explicit_windows_qmake_name(self):
@@ -272,7 +270,7 @@ class TestConfig(unittest.TestCase):
                         encoding="utf-8")
         from tests.support.ci.fakes import FakeWindowsHost
         with FakeWindowsHost(config.host, True):
-            cfg = config.load_config(str(path), str(self.root))
+            cfg = config.load_config(str(path))
         self.assertEqual(cfg["qmake"], "qmake5")
 
     def test_load_config_defaults_root_to_cwd(self):
@@ -306,7 +304,7 @@ class TestConfig(unittest.TestCase):
         path = self.root / "standardize.toml"
         path.write_text('[standardize]\nproject_file = "app.pro"\n',
                         encoding="utf-8")
-        cfg = config.load_config(str(path), str(self.root))
+        cfg = config.load_config(str(path))
         self.assertEqual(cfg["project_file"], str(self.root / "app.pro"))
 
     def test_load_config_requires_existing_paths_by_default(self):
@@ -314,10 +312,10 @@ class TestConfig(unittest.TestCase):
         path.write_text('[standardize]\npaths = ["missing"]\n',
                         encoding="utf-8")
         with self.assertRaises(ConfigError):
-            config.load_config(str(path), str(self.root))
+            config.load_config(str(path))
 
     def test_load_extensions_defaults_to_empty(self):
-        cfg = config.load_config(None, str(self.root))
+        cfg = config.load_config(None)
         self.assertEqual(cfg["extensions"], [])
 
     def test_load_extensions_accepts_command_entries(self):
@@ -399,8 +397,11 @@ class TestConfigExtends(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        self._old_cwd = os.getcwd()
+        os.chdir(str(self.root))
 
     def tearDown(self):
+        os.chdir(self._old_cwd)
         self._tmp.cleanup()
 
     def _write(self, relative, text):
@@ -414,7 +415,7 @@ class TestConfigExtends(unittest.TestCase):
     def _load(self, text, path="standardize.toml"):
         """写 main 配置并加载。"""
         config_path = self._write(path, text)
-        return config.load_config(str(config_path), str(self.root))
+        return config.load_config(str(config_path))
 
     def test_extends_merges_parent_and_child_wins(self):
         (self.root / "src").mkdir()
