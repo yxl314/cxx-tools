@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Iterable
 
 from ...common.errors import ConfigError
+from ...common.paths import is_within_real
 from .model import Config
 
 
@@ -85,3 +86,58 @@ def check_build_dir(root: Path, path: Path, label: str) -> None:
             "{0} is outside project root: {1}".format(label, path)) from None
     if resolved == resolved_root:
         raise ConfigError("{0} must not be project root".format(label))
+
+
+def require_test_cwd(cfg: Config) -> None:
+    """要求显式配置的 ``test.cwd`` 存在且是目录。
+
+    未配置 ``test.cwd`` 时工作目录由框架/构建布局在运行期决定，这里不做校验。
+
+    Args:
+        cfg (Config): 已加载配置。
+
+    Raises:
+        ConfigError: ``test.cwd`` 指向的路径不存在或不是目录。
+    """
+    cwd = cfg.test.cwd
+    if cwd is not None and not cwd.is_dir():
+        raise ConfigError("test.cwd is not a directory: {0}".format(cwd))
+
+
+def require_test_project(cfg: Config) -> None:
+    """校验独立测试工程的路径、构建目录与入口文件。
+
+    ``[test_project]`` 的入口文件是配置的一部分：缺少入口无法构建，必须在
+    预检阶段报配置错误（退出 2），而不是等到构建时才失败。
+
+    Args:
+        cfg (Config): 已加载配置。
+
+    Raises:
+        ConfigError: 测试工程目录/构建目录不合法，或缺少入口文件。
+    """
+    test_project = cfg.test_project
+    if test_project is None:
+        return
+    root = cfg.project.root
+    source = test_project.source_dir
+    if not source.is_dir():
+        raise ConfigError(
+            "test_project.source_dir is not a directory: {0}".format(source))
+    if not is_within_real(str(root), str(source)):
+        raise ConfigError(
+            "test_project.source_dir is outside project root: {0}".format(
+                source))
+    check_build_dir(root, test_project.build_dir, "test_project.build_dir")
+    if test_project.build_dir.resolve() == source.resolve():
+        raise ConfigError(
+            "test_project.build_dir must not be project root of the test "
+            "project: {0}".format(test_project.build_dir))
+    if not test_project.project_file:
+        raise ConfigError(
+            "test_project.project_file is required: set the test project "
+            "entry file (no unique *.pro found in {0})".format(source))
+    entry = source / test_project.project_file
+    if not entry.is_file():
+        raise ConfigError(
+            "test_project project_file not found: {0}".format(entry))

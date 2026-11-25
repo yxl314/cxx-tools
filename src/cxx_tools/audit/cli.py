@@ -157,8 +157,8 @@ def build_parser() -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(
         prog="cxx-audit", description="C++/Qt audit helper",
-        epilog=("checks: compat, tidy, cpd, asan, ubsan, debug; "
-                "'all' expands to every registered check"))
+        epilog=("checks: compat, tidy, cpd, asan, asan-test, ubsan, "
+                "ubsan-test, debug; 'all' expands to every registered check"))
     add_config_argument(parser, "audit.toml",
                         "TOML config (default: audit.toml)")
     add_mode_arguments(

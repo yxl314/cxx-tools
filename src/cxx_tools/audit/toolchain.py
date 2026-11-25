@@ -61,23 +61,48 @@ def require_build_env(cfg: Config, section: str) -> None:
     require_build_tools(cfg, need_make=True)
 
 
-def require_build_tools(cfg: Config, need_make: bool = False) -> None:
+def require_build_tools(cfg: Config, need_make: bool = False,
+                        build_system: str = "") -> None:
     """要求构建系统所需的工具可用。
 
     Args:
         cfg (Config): 完整配置对象。
         need_make (bool): qmake 工程是否还要求 make。
+        build_system (str): 要校验的构建系统；空串表示主工程的构建系统。
+            独立测试工程可以用与主工程不同的构建系统。
 
     Raises:
         ConfigError: 构建系统不受支持，或缺 cmake/qmake/make。
     """
-    if cfg.project.build_system == "cmake":
+    build_system = build_system or cfg.project.build_system
+    if build_system == "cmake":
         require_tool("cmake", "cmake")
         return
-    if cfg.project.build_system == "qmake":
+    if build_system == "qmake":
         require_tool(cfg.project.qmake, "qmake")
         if need_make:
             require_tool(make_executable(cfg), "make")
         return
     raise ConfigError(
-        "unsupported build_system: {0}".format(cfg.project.build_system))
+        "unsupported build_system: {0}".format(build_system))
+
+
+def require_sanitizer_build_env(cfg: Config, section: str,
+                                build_system: str = "") -> None:
+    """要求某个 sanitizer 变体的构建环境可用（测试构建检查用）。
+
+    与 :func:`require_build_env` 的区别：测试构建不指定 ``project.target``
+    （测试目标由测试工程/主工程自己的构建入口决定），因此这里只校验编译器
+    与构建工具。
+
+    Args:
+        cfg (Config): 完整配置对象。
+        section (str): ``asan`` 或 ``ubsan``。
+        build_system (str): 构建系统；空串表示主工程。
+
+    Raises:
+        ConfigError: 编译器或构建工具缺失。
+    """
+    spec = {"asan": cfg.asan, "ubsan": cfg.ubsan}[section]
+    require_tool(spec.compiler, section + ".compiler")
+    require_build_tools(cfg, need_make=True, build_system=build_system)

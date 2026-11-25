@@ -22,9 +22,11 @@ from ...common import host
 from ...common.config import Reader, load_toml
 from ...common.errors import ConfigError
 from ...common.paths import resolve as resolve_path
-from ..rules import COMPAT_RULES, DB_STALE_POLICIES, TIDY_GROUPS, UBSAN_CHECKS
+from ..rules import (COMPAT_RULES, DB_STALE_POLICIES, TEST_FRAMEWORKS,
+                     TIDY_GROUPS, UBSAN_CHECKS)
 from .model import (AsanConfig, CompatConfig, Config, CpdConfig,
-                    ProjectConfig, ReportConfig, TidyConfig, ToolsConfig,
+                    ProjectConfig, ReportConfig, TestConfig,
+                    TestProjectConfig, TidyConfig, ToolsConfig,
                     UbsanConfig, DebugConfig)
 
 
@@ -59,6 +61,12 @@ _CPD_KEYS = _keys(CpdConfig)
 _TOOLS_KEYS = _keys(ToolsConfig)
 
 _REPORT_KEYS = _keys(ReportConfig)
+
+# configured 由"是否出现 [test] 段"推导，两个 report 路径由 [reports].dir 推导，
+# 都不是用户可写的键。
+_TEST_KEYS = _keys(TestConfig) - {"configured", "report_asan", "report_ubsan"}
+
+_TEST_PROJECT_KEYS = _keys(TestProjectConfig)
 
 
 def _path(base: Path, value: str) -> Path:
@@ -427,6 +435,153 @@ def _cpd_config(root: Reader, base: Path, report_dir: Path) -> CpdConfig:
     )
 
 
+def _test_project_file(source: Path, build_system: str) -> str:
+    """推导独立测试工程的入口文件名。
+
+    只做无副作用的推导：qmake 工程恰好有一个 ``*.pro`` 时取它；没有或不止
+    一个时返回空串，由校验阶段给出"请显式配置 test_project.project_file"的
+    明确错误。这样 ``load_config`` 不依赖测试工程目录当前是否存在（示例配置
+    也能被加载）。
+
+    Args:
+        source (Path): 测试工程根目录。
+        build_system (str): ``cmake`` 或 ``qmake``。
+
+    Returns:
+        str: 入口文件名；cmake 固定 ``CMakeLists.txt``，qmake 无法唯一确定时
+        返回空串。
+    """
+    if build_system != "qmake":
+        return "CMakeLists.txt"
+    if not source.is_dir():
+        return ""
+    pro_files = sorted(source.glob("*.pro"))
+    if len(pro_files) == 1:
+        return pro_files[0].name
+    return ""
+
+
+def _test_config(root: Reader, base: Path,
+                 report_dir: Path) -> TestConfig:
+    """解析 ``[test]`` 段。
+
+    Args:
+        root (Reader): 根配置表。
+        base (Path): 项目根目录。
+        report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
+
+    Returns:
+        TestConfig: 测试运行配置；没有 ``[test]`` 段时 ``configured=False``。
+
+    Raises:
+        ConfigError: 缺 framework、framework 未知，或该框架的字段组合非法。
+    """
+    report_asan = report_dir / "test-asan.txt"
+    report_ubsan = report_dir / "test-ubsan.txt"
+    if not root.has("test"):
+        return TestConfig(report_asan=report_asan, report_ubsan=report_ubsan)
+    table = root.table("test")
+    table.check_keys(_TEST_KEYS)
+    if not table.has("framework"):
+        raise ConfigError("test.framework is required")
+    framework = table.string("framework", "", empty=False)
+    if framework not in TEST_FRAMEWORKS:
+        raise ConfigError(
+            "test.framework must be one of: {0}".format(
+                ", ".join(TEST_FRAMEWORKS)))
+    executables = table.string_list("executables", [])
+    args = table.string_list("args", [])
+    commands = table.commands("commands")
+    raw_cwd = table.string("cwd", "")
+    cwd = _path(base, raw_cwd) if raw_cwd.strip() else None
+    env = table.string_map("env")
+    # 每种框架只接受自己用得到的键：qtest/gtest 不执行 commands，custom 的
+    # 参数必须写进 commands，ctest 自己发现用例。写错的键不能悄悄无效。
+    if framework in ("qtest", "gtest"):
+        if not executables:
+            raise ConfigError(
+                "test.executables is required for {0}".format(framework))
+        if commands:
+            raise ConfigError(
+                "test.commands is not valid for {0}".format(framework))
+    elif framework == "custom":
+        if not commands:
+            raise ConfigError("test.commands is required for custom")
+        if executables:
+            raise ConfigError(
+                "test.executables is not valid for custom")
+        if args:
+            raise ConfigError(
+                "test.args is not valid for custom; put arguments in commands")
+    elif framework == "ctest":
+        if executables or commands:
+            raise ConfigError(
+                "test.executables/commands are not valid for ctest")
+    elif framework == "none":
+        if executables or commands or args or cwd is not None or env:
+            raise ConfigError("test settings are not valid for framework=none")
+    return TestConfig(
+        configured=True,
+        framework=framework,
+        executables=executables,
+        args=args,
+        commands=commands,
+        cwd=cwd,
+        env=env,
+        report_asan=report_asan,
+        report_ubsan=report_ubsan,
+    )
+
+
+def _test_project_config(root: Reader, base: Path, project: ProjectConfig,
+                         test: TestConfig) -> TestProjectConfig | None:
+    """解析 ``[test_project]`` 段（独立测试工程）。
+
+    Args:
+        root (Reader): 根配置表。
+        base (Path): 项目根目录。
+        project (ProjectConfig): 已解析的主工程配置，用于继承 build_system。
+        test (TestConfig): 已解析的测试配置。
+
+    Returns:
+        TestProjectConfig | None: 测试工程配置；没有该段时返回 None。
+
+    Raises:
+        ConfigError: 没有 ``[test]`` 却写了 ``[test_project]``、framework 为
+            none，或字段类型/取值非法。
+    """
+    if not root.has("test_project"):
+        return None
+    if not test.configured:
+        raise ConfigError("test_project requires a [test] section")
+    if test.framework == "none":
+        raise ConfigError("test_project is not valid for framework=none")
+    table = root.table("test_project")
+    table.check_keys(_TEST_PROJECT_KEYS)
+    defaults = TestProjectConfig()
+    raw_source = table.string("source_dir", str(defaults.source_dir)).strip()
+    source = _path(base, raw_source or str(defaults.source_dir))
+    build_system = table.string("build_system", "").strip()
+    if build_system:
+        if build_system not in ("cmake", "qmake"):
+            raise ConfigError(
+                "test_project.build_system must be 'cmake' or 'qmake'")
+    else:
+        build_system = project.build_system
+    project_file = table.string("project_file", "").strip()
+    if not project_file:
+        project_file = _test_project_file(source, build_system)
+    return TestProjectConfig(
+        source_dir=source,
+        build_system=build_system,
+        project_file=project_file,
+        build_dir=_path(base, table.string(
+            "build_dir", str(defaults.build_dir), empty=False)),
+        configure_args=table.string_list(
+            "configure_args", defaults.configure_args),
+    )
+
+
 def _tools_config(root: Reader) -> ToolsConfig:
     """解析 ``[tools]`` 段。
 
@@ -443,7 +598,8 @@ def _tools_config(root: Reader) -> ToolsConfig:
     table.check_keys(_TOOLS_KEYS)
     defaults = ToolsConfig()
     return ToolsConfig(
-        make=table.string("make", defaults.make, empty=False))
+        make=table.string("make", defaults.make, empty=False),
+        ctest=table.string("ctest", defaults.ctest, empty=False))
 
 
 def _reports_config(root: Reader, base: Path) -> ReportConfig:
@@ -488,6 +644,7 @@ def load_config(path: str | Path) -> Config:
     # 相对项目根，配置放在哪里都不改变含义。
     root_dir = project.root
     reports = _reports_config(root, root_dir)
+    test = _test_config(root, root_dir, reports.dir)
     return Config(
         config_path=cfg_path,
         project=project,
@@ -499,4 +656,6 @@ def load_config(path: str | Path) -> Config:
         cpd=_cpd_config(root, root_dir, reports.dir),
         tools=_tools_config(root),
         reports=reports,
+        test=test,
+        test_project=_test_project_config(root, root_dir, project, test),
     )

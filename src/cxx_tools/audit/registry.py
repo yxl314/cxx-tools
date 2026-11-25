@@ -20,15 +20,21 @@ from .types import CheckResult
 from .checks.builds import run_build_check, unsupported_reason
 from .checks.compat import run_compat
 from .checks.cpd import missing_tool as cpd_missing_tool, run_cpd
+from .checks.testrun import (report_path as test_report_path,
+                             run_test_check,
+                             test_skip_reason,
+                             unsupported_reason as test_unsupported_reason)
 from .checks.tidy import (resolve_clang_tidy, run_tidy, tidy_checks,
                           tidy_header_filter)
 from ..common.compile_db import describe_db_problems, validate_database
 from .config.model import Config
 from .config.validate import (check_build_dir, require_paths,
-                              require_project_file)
+                              require_project_file, require_test_cwd,
+                              require_test_project)
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
-from .toolchain import make_executable, require_build_env
+from .toolchain import (make_executable, require_build_env,
+                        require_sanitizer_build_env)
 
 # 一种外部工具的声明。
 #
@@ -162,6 +168,91 @@ def _validate_debug(cfg: Config) -> None:
     _validate_build(cfg, "debug")
 
 
+def _validate_test(cfg: Config, section: str) -> None:
+    """校验测试变体的前置条件。
+
+    没有 ``[test]``（或 framework=none）时直接返回：这两项检查运行时记
+    SKIPPED，预检不能拿它们用不到的构建环境把整条命令拦成配置错误。
+
+    Args:
+        cfg (Config): 完整配置对象。
+        section (str): ``asan`` 或 ``ubsan``。
+
+    Raises:
+        ConfigError: 测试工作目录、独立测试工程入口或构建环境不可用。
+    """
+    if test_skip_reason(cfg) is not None:
+        return
+    require_test_cwd(cfg)
+    spec = {"asan": cfg.asan, "ubsan": cfg.ubsan}[section]
+    if cfg.test_project is not None:
+        require_test_project(cfg)
+        require_sanitizer_build_env(
+            cfg, section, cfg.test_project.build_system)
+        return
+    require_project_file(cfg)
+    check_build_dir(cfg.project.root, spec.build_dir, section + ".build_dir")
+    require_sanitizer_build_env(cfg, section)
+
+
+def _validate_asan_test(cfg: Config) -> None:
+    """校验 ASan 测试运行的前置条件。"""
+    _validate_test(cfg, "asan")
+
+
+def _validate_ubsan_test(cfg: Config) -> None:
+    """校验 UBSan 测试运行的前置条件。"""
+    _validate_test(cfg, "ubsan")
+
+
+def _test_tools(cfg: Config) -> list[Tool]:
+    """返回测试运行依赖的外部工具。
+
+    ctest 框架才需要外部 ctest；qtest/gtest 的测试程序是构建产物，
+    custom 的命令由用户自己保证可执行（可能是构建产物或项目脚本）。
+
+    Args:
+        cfg (Config): 完整配置对象。
+
+    Returns:
+        list[Tool]: 需要的工具；测试未启用时为空。
+    """
+    if test_skip_reason(cfg) is not None:
+        return []
+    if cfg.test.framework == "ctest":
+        return [Tool(cfg.tools.ctest, True)]
+    return []
+
+
+def _describe_test(cfg: Config, section: str) -> str:
+    """返回测试运行检查的计划摘要。
+
+    Args:
+        cfg (Config): 完整配置对象。
+        section (str): ``asan`` 或 ``ubsan``。
+
+    Returns:
+        str: dry-run 显示的一行摘要；未配置/平台不支持时说明跳过原因。
+    """
+    reason = (test_unsupported_reason(cfg, section)
+              or test_skip_reason(cfg))
+    if reason is not None:
+        return "跳过：{0}".format(reason)
+    if cfg.test_project is not None:
+        layout = "test_project({0})".format(cfg.test_project.build_system)
+    else:
+        layout = "main"
+    if cfg.test.framework in ("qtest", "gtest"):
+        detail = "executables=" + ",".join(cfg.test.executables)
+    elif cfg.test.framework == "ctest":
+        detail = "ctest=" + cfg.tools.ctest
+    else:
+        detail = "commands={0}".format(len(cfg.test.commands))
+    return "framework={0} layout={1} {2} report={3}".format(
+        cfg.test.framework, layout, detail,
+        test_report_path(cfg, section))
+
+
 def _describe_tidy(cfg: Config) -> str:
     """返回 tidy 的计划摘要（与报告一致：组、检查项、header filter）。"""
     groups = [name for name, enabled in cfg.tidy.groups.items() if enabled]
@@ -262,12 +353,26 @@ CHECKS = (
         validate=_validate_asan,
         unsupported=lambda cfg: unsupported_reason(cfg, "asan")),
     CheckSpec(
+        name="asan-test",
+        run=lambda cfg: run_test_check(cfg, "asan"),
+        tools=_test_tools,
+        describe=lambda cfg: _describe_test(cfg, "asan"),
+        validate=_validate_asan_test,
+        unsupported=lambda cfg: test_unsupported_reason(cfg, "asan")),
+    CheckSpec(
         name="ubsan",
         run=lambda cfg: run_build_check(cfg, "ubsan"),
         tools=lambda cfg: [],
         describe=_describe_ubsan,
         validate=_validate_ubsan,
         unsupported=lambda cfg: unsupported_reason(cfg, "ubsan")),
+    CheckSpec(
+        name="ubsan-test",
+        run=lambda cfg: run_test_check(cfg, "ubsan"),
+        tools=_test_tools,
+        describe=lambda cfg: _describe_test(cfg, "ubsan"),
+        validate=_validate_ubsan_test,
+        unsupported=lambda cfg: test_unsupported_reason(cfg, "ubsan")),
     CheckSpec(
         name="debug",
         run=lambda cfg: run_build_check(cfg, "debug"),

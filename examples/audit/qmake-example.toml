@@ -32,6 +32,19 @@ common_bugs = true
 [debug]
 # 只构建 Debug 版本，供用户自行运行。
 
+# 测试是独立 qmake 工程：asan-test/ubsan-test 用测试工程自己的入口构建，
+# 每个变体构建到 <test_project.build_dir>/<asan|ubsan>，然后运行测试。
+[test]
+framework = "qtest"
+executables = ["tst_*"]
+args = ["-v1"]
+
+[test_project]
+source_dir = "tests"
+build_system = "qmake"
+# project_file = "tests.pro"       # 缺省自动探测 source_dir 下唯一的 *.pro
+build_dir = "build/audit-tests"
+
 [cpd]
 dirs = ["src"]
 

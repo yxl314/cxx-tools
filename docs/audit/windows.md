@@ -5,7 +5,7 @@
 | 项目 | Windows |
 | --- | --- |
 | compat / clang-tidy / CPD | 支持 |
-| ASan / UBSan 构建 | 未实现，检查子命令记 SKIPPED |
+| ASan / UBSan 构建与测试运行 | 未实现，asan/ubsan/asan-test/ubsan-test 记 SKIPPED |
 | Debug 构建 | 支持；Windows 无原生 Valgrind |
 
 CPD 需要 `pmd` 在 PATH；PMD 的 `.bat`/`.cmd` 启动器还要求 `java` 在 PATH。
@@ -20,15 +20,17 @@ qmake 编译数据库需要 bear 或 compiledb，都不可用时回退内置 `ma
 | 编译数据库 | 校验条目、`-I`/`-isystem` 目录与乱码；剔除 qmake PCH 引用与 MinGW 私有参数；bear/compiledb 不可用或校验失败时回退内置解析器 |
 | 路径语义 | `/`、`\` 开头的 rooted path 视为绝对路径（CPython 3.13 起 `ntpath.isabs` 不再如此判定） |
 
-显式 `asan`/`ubsan` 子命令在 Windows 上记录 SKIPPED 并返回 0（SKIPPED 不算失败）；
-`all`/多检查组合没有任何检查真正执行时返回 2；单项检查被跳过仍返回 0。
-Debug 构建没有平台限制。
+显式 `asan`/`ubsan`/`asan-test`/`ubsan-test` 子命令在 Windows 上记录 SKIPPED
+并返回 0（SKIPPED 不算失败）；`all`/多检查组合没有任何检查真正执行时返回 2；
+单项检查被跳过仍返回 0。Debug 构建没有平台限制。配置 `[test]` 不影响这一平台
+限制：测试构建依赖 sanitizer 构建路径。
 
 qmake PCH 冲突可从源头关闭：`[project].configure_args = ["-after",
 "CONFIG-=precompile_header"]`。
 
 ## 限制
 
-- ASan/UBSan 的 Windows 构建路径未实现；
-- 不自动运行软件或测试，不收集运行期日志；
+- ASan/UBSan 的 Windows 构建路径未实现，asan-test/ubsan-test 因此也无法运行；
+- 不自动运行主程序；测试运行仅限 Linux 上的 asan-test/ubsan-test，不收集其它
+  运行期日志；
 - PMD 的 `.bat`/`.cmd` 启动器依赖 PATH 中的 `java`。

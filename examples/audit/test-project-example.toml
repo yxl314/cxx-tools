@@ -1,0 +1,37 @@
+# 独立测试工程示例：主工程与测试工程可以各自用 cmake 或 qmake。
+# 运行：cxx-audit -c test-project-example.toml asan-test ubsan-test
+[project]
+name = "my-cpp-project"
+root = "."
+sources = ["src"]
+build_system = "cmake"
+project_file = "CMakeLists.txt"
+build_dir = "build/audit"
+target = "my_app"
+
+[test]
+# qtest/gtest 需要 executables；ctest 不需要；custom 需要 commands。
+framework = "qtest"
+executables = ["tst_*"]
+args = ["-v1"]
+# 显式工作目录（可选）：不写时 ctest 用构建目录，其余框架用项目根。
+# cwd = "tests"
+# 覆盖默认 sanitizer 环境（可选）；不覆盖时 asan-test 设 ASAN_OPTIONS、
+# ubsan-test 设 UBSAN_OPTIONS，qtest 另设 QT_QPA_PLATFORM=offscreen。
+# env = { ASAN_OPTIONS = "detect_leaks=0" }
+
+[test_project]
+# 测试工程根目录（相对项目根），必须存在且在项目根内。
+source_dir = "tests"
+build_system = "cmake"
+project_file = "CMakeLists.txt"
+# ASan/UBSan 两个变体分别构建到 build/audit-tests/asan、build/audit-tests/ubsan。
+build_dir = "build/audit-tests"
+configure_args = ["-DBUILD_TESTING=ON"]
+
+[tools]
+# test.framework = "ctest" 时可覆盖 ctest 命令。
+ctest = "ctest"
+
+[reports]
+dir = "reports"

@@ -84,3 +84,11 @@ UBSAN_CHECKS = frozenset((
     "unsigned-integer-overflow",
     "local-bounds",
 ))
+
+# 测试框架。语义与 cxx-ci 的 [test].framework 保持一致：
+#   none   —— 显式关闭测试，asan-test/ubsan-test 记 SKIPPED；
+#   qtest  —— 逐个运行 test.executables，静默平台默认 offscreen；
+#   gtest  —— 逐个运行 test.executables；
+#   ctest  —— 在构建目录执行 ctest --output-on-failure；
+#   custom —— 逐条运行 test.commands。
+TEST_FRAMEWORKS = ("none", "qtest", "gtest", "ctest", "custom")

@@ -181,6 +181,67 @@ class CpdConfig:
 
 
 @dataclass(frozen=True)
+class TestProjectConfig:
+    """独立测试工程配置（``[test_project]``）。
+
+    测试是独立工程时，测试构建使用它自己的入口文件与构建系统，而不是主工程
+    的入口；因此 source_dir、project_file、build_system 都可以与主工程不同。
+
+    Attributes:
+        source_dir (Path): 测试工程根目录（绝对路径）。
+        build_system (str): ``cmake`` 或 ``qmake``；未配置时继承主工程。
+        project_file (str): 测试工程入口文件名，相对 ``source_dir``；未配置时
+            cmake 取 ``CMakeLists.txt``，qmake 自动探测唯一的 ``*.pro``。
+        build_dir (Path): 测试工程构建目录的基准（绝对路径）。ASan/UBSan 两个
+            变体分别使用其下的 ``asan``、``ubsan`` 子目录，避免两套 sanitizer
+            参数共用同一份构建缓存。
+        configure_args (list[str]): configure 阶段追加给 cmake/qmake 的参数。
+    """
+
+    source_dir: Path = Path("tests")
+    build_system: str = "cmake"
+    project_file: str = "CMakeLists.txt"
+    build_dir: Path = Path("build/audit-tests")
+    configure_args: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class TestConfig:
+    """测试运行配置（``[test]``）。
+
+    没有 ``[test]`` 段（或 ``framework = "none"``）时 asan-test/ubsan-test 两项
+    检查记 SKIPPED，不构建、不运行、不写运行期报告。
+
+    Attributes:
+        configured (bool): 配置里是否出现了 ``[test]`` 段。
+        framework (str): ``qtest`` / ``gtest`` / ``ctest`` / ``custom`` /
+            ``none``；未配置时为空串。
+        executables (list[str]): qtest/gtest 的测试程序路径或 glob 模式。
+            相对模式先按本变体测试构建目录解析，再按项目根解析；绝对路径
+            原样使用。可执行文件由测试构建产出，因此预检不校验它们是否存在。
+        args (list[str]): 追加给每个测试程序（或 ctest）的参数。
+        commands (list): custom 框架的命令列表；每项是 argv 数组，或按平台
+            规则拆分的命令字符串。
+        cwd (Path | None): 测试命令的工作目录；None 表示按框架取默认值
+            （ctest 用构建目录，其余用项目根）。
+        env (dict[str, str]): 追加/覆盖的测试环境变量，例如自定义
+            ``ASAN_OPTIONS``。
+        report_asan (Path): ASan 测试运行报告路径。
+        report_ubsan (Path): UBSan 测试运行报告路径。
+    """
+
+    configured: bool = False
+    framework: str = ""
+    executables: list[str] = field(default_factory=list)
+    args: list[str] = field(default_factory=list)
+    commands: list = field(default_factory=list)
+    cwd: Path | None = None
+    env: dict[str, str] = field(default_factory=dict)
+    report_asan: Path = Path("reports/test-asan.txt")
+    report_ubsan: Path = Path("reports/test-ubsan.txt")
+
+
+@dataclass(frozen=True)
 class ToolsConfig:
     """外部工具覆盖配置。
 
@@ -188,9 +249,12 @@ class ToolsConfig:
         make (str): make 可执行文件名。缺省 ``"make"``；Windows 上缺省值会
             换成平台实际实现（mingw32-make / make / jom / nmake），显式写
             其它值时原样使用。
+        ctest (str): ctest 可执行文件名或路径；仅在 ``test.framework = "ctest"``
+            时使用。
     """
 
     make: str = "make"
+    ctest: str = "ctest"
 
 
 @dataclass(frozen=True)
@@ -219,6 +283,9 @@ class Config:
         cpd (CpdConfig): CPD 配置。
         tools (ToolsConfig): 外部工具覆盖配置。
         reports (ReportConfig): 报告目录配置。
+        test (TestConfig): 测试运行配置。
+        test_project (TestProjectConfig | None): 独立测试工程配置；None 表示
+            测试集成在主工程里。
     """
 
     config_path: Path
@@ -231,3 +298,5 @@ class Config:
     cpd: CpdConfig
     tools: ToolsConfig
     reports: ReportConfig
+    test: TestConfig = field(default_factory=TestConfig)
+    test_project: TestProjectConfig | None = None

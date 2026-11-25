@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from pathlib import Path
 import os
 import shutil
@@ -63,6 +64,44 @@ def _ubsan_sanitizer_flags(checks: list[str]) -> list[str]:
     if not checks:
         return []
     return ["-fsanitize=" + ",".join(checks)]
+
+
+@dataclass
+class BuildStep:
+    """构建过程中的一条命令记录（报告用）。
+
+    Attributes:
+        label (str): 阶段说明，例如 ``cmake 配置（asan 测试）``。
+        cwd (Path): 命令的工作目录。
+        result (CommandResult): 命令执行结果。
+    """
+
+    label: str
+    cwd: Path
+    result: CommandResult
+
+
+@dataclass
+class TestBuildResult:
+    """一次测试变体构建的记录，供测试运行报告使用。
+
+    Attributes:
+        kind (str): ``asan`` 或 ``ubsan``。
+        build_dir (Path): 测试程序产出所在的构建目录。
+        layout (str): ``main``（测试集成在主工程）或 ``test_project``。
+        build_system (str): 实际使用的构建系统（``cmake`` 或 ``qmake``）。
+        project_file (Path): 实际使用的构建入口文件。
+        steps (list[BuildStep]): 构建各阶段执行的命令（configure/build）。
+        compiler (str): 实际传给构建系统的 C++ 编译器。
+    """
+
+    kind: str
+    build_dir: Path
+    layout: str
+    build_system: str
+    project_file: Path
+    steps: list[BuildStep] = field(default_factory=list)
+    compiler: str = ""
 
 
 def _absolute(root: Path, path: Path) -> Path:
@@ -195,7 +234,8 @@ class Builder:
 
     def _cmake_configure(self, build_dir: Path, flags: list[str], ldflags: list[str],
                          extra: list[str] | None = None, export_commands: bool = False,
-                         compiler: str = "") -> CommandResult:
+                         compiler: str = "",
+                         root: Path | None = None) -> CommandResult:
         """生成 CMake 构建目录；命令构造与编译数据库生成共用。
 
         Args:
@@ -205,28 +245,41 @@ class Builder:
             extra (list[str] | None): 额外 cmake 参数。
             export_commands (bool): 是否导出 compile_commands.json。
             compiler (str): C++ 编译器路径。
+            root (Path | None): 工程源码根目录；None 表示主工程根目录。
 
         Returns:
             CommandResult: cmake configure 结果。
         """
         ensure_dir(build_dir)
+        source_root = root or self.root
         command = cmake_configure_command(
-            "cmake", self.root, build_dir, extra=extra or (),
+            "cmake", source_root, build_dir, extra=extra or (),
             export_commands=export_commands, build_type="Debug",
             compiler=compiler, flags=flags, ldflags=ldflags)
-        return run_command(command, cwd=self.root)
+        return run_command(command, cwd=source_root)
 
-    def _cmake_build(self, build_dir: Path, target: str = "") -> CommandResult:
-        """执行 CMake 构建。"""
+    def _cmake_build(self, build_dir: Path, target: str | None = None,
+                     root: Path | None = None) -> CommandResult:
+        """执行 CMake 构建。
+
+        Args:
+            build_dir (Path): 构建目录。
+            target (str | None): 构建 target；None 表示 ``project.target``，
+                空串表示构建全部目标（测试集成主工程时用）。
+            root (Path | None): 命令工作目录；None 表示主工程根目录。独立测试
+                工程用它自己的源码根目录，报告里的 cwd 与实际执行一致。
+        """
         cmd = ["cmake", "--build", str(build_dir), "-j", str(self.cfg.project.jobs)]
-        target = target or self.cfg.project.target
+        if target is None:
+            target = self.cfg.project.target
         if target:
             cmd.extend(["--target", target])
-        return run_command(cmd, cwd=self.root)
+        return run_command(cmd, cwd=root or self.root)
 
     def _qmake_configure(self, build_dir: Path, flags: list[str], ldflags: list[str],
                          extra: list[str] | None = None, compiler: str = "",
-                         target: str = "") -> CommandResult:
+                         target: str | None = None, root: Path | None = None,
+                         project_file: str = "") -> CommandResult:
         """生成 qmake Makefile。
 
         Args:
@@ -235,13 +288,20 @@ class Builder:
             ldflags (list[str]): 链接参数。
             extra (list[str] | None): 额外 qmake 参数。
             compiler (str): C++ 编译器，同时推导对应的 C 编译器。
-            target (str): 构建产物名；空表示沿用 .pro 的 TARGET。
+            target (str | None): 构建产物名；None 表示 ``project.target``，
+                空串表示沿用 .pro 的 TARGET（测试构建用）。
+            root (Path | None): 工程源码根目录；None 表示主工程根目录。
+            project_file (str): 工程入口文件名；空串表示主工程的
+                ``project.project_file``。
 
         Returns:
             CommandResult: qmake configure 结果。
         """
         ensure_dir(build_dir)
-        project = (self.root / self.cfg.project.project_file).resolve()
+        source_root = root or self.root
+        project = (
+            source_root / (project_file or self.cfg.project.project_file)
+        ).resolve()
         if not project.is_file():
             raise BuildError(f"未找到 qmake 工程文件：{project}")
         arguments: list[str] = []
@@ -252,7 +312,8 @@ class Builder:
             arguments.append("QMAKE_CXXFLAGS+=" + " ".join(flags))
         if ldflags:
             arguments.append("QMAKE_LFLAGS+=" + " ".join(ldflags))
-        target = target or self.cfg.project.target
+        if target is None:
+            target = self.cfg.project.target
         if target:
             # 产物名由 TARGET 决定；QMAKE_TARGET 只是 qmake 生成 Makefile 时的
             # 派生变量，命令行赋给它不会改可执行文件名。
@@ -532,6 +593,156 @@ class Builder:
         if self.cfg.project.build_system == "qmake":
             return self._ensure_qmake_compile_db(build_dir)
         raise BuildError(f"不支持的 build_system：{self.cfg.project.build_system}")
+
+    def _require_step_ok(self, step: BuildStep) -> None:
+        """构建阶段失败时抛出带命令、目录与输出的 BuildError。
+
+        Args:
+            step (BuildStep): 该阶段命令的执行记录。
+
+        Raises:
+            BuildError: 命令返回码非 0；错误信息包含命令、目录与输出，
+                报告里能直接看到失败原因。
+        """
+        if step.result.ok:
+            return
+        raise BuildError(
+            "{0}失败（退出码 {1}）：\n命令: {2}\n目录: {3}\n{4}".format(
+                step.label, step.result.returncode,
+                " ".join(step.result.command), step.cwd,
+                step.result.output or "（无输出）"))
+
+    def _sanitizer_test_flags(self, kind: str) -> tuple[list[str], list[str], str]:
+        """返回测试构建使用的 (cxxflags, ldflags, compiler)。
+
+        与实际构建检查共用同一份配置段，避免"检查用一套参数、测试用另一套"
+        的漂移；UBSan 的 sanitizer 组同时追加到编译与链接参数。
+
+        Args:
+            kind (str): ``asan`` 或 ``ubsan``。
+
+        Returns:
+            tuple: C++ 编译参数、链接参数、编译器。
+        """
+        if kind == "asan":
+            spec = self.cfg.asan
+            return list(spec.cxxflags), list(spec.ldflags), spec.compiler
+        if kind == "ubsan":
+            spec = self.cfg.ubsan
+            sanitizer = _ubsan_sanitizer_flags(spec.checks)
+            return (list(spec.cxxflags) + sanitizer,
+                    list(spec.ldflags) + sanitizer, spec.compiler)
+        raise BuildError("未知的测试构建类型：{0}".format(kind))
+
+    def build_tests(self, kind: str) -> TestBuildResult:
+        """构建某个 sanitizer 变体的 debug 测试目标。
+
+        两种布局：
+
+        - 测试集成主工程（没有 ``[test_project]``）：复用 ``[asan]``/``[ubsan]``
+          的构建目录，构建**全部**目标，测试可执行文件是主工程构建产物；
+        - 独立测试工程（有 ``[test_project]``）：用测试工程自己的入口与构建
+          系统，构建到 ``test_project.build_dir/<kind>``。
+
+        两种布局都用 Debug 构建，并同时带上对应 sanitizer 的编译与链接参数。
+
+        Args:
+            kind (str): ``asan`` 或 ``ubsan``。
+
+        Returns:
+            TestBuildResult: 构建目录、布局与各阶段命令记录。
+
+        Raises:
+            BuildError: 构建目录越界、配置缺失或任一构建阶段失败。
+        """
+        if kind not in ("asan", "ubsan"):
+            raise BuildError("未知的测试构建类型：{0}".format(kind))
+        spec = self.cfg.asan if kind == "asan" else self.cfg.ubsan
+        flags, ldflags, compiler = self._sanitizer_test_flags(kind)
+        test_project = self.cfg.test_project
+        if test_project is None:
+            build_dir = spec.build_dir
+            self._require_build_dir(build_dir, kind + ".build_dir")
+            build_system = self.cfg.project.build_system
+            root = self.root
+            project_file = root / self.cfg.project.project_file
+            steps = self._build_test_targets(
+                kind, build_dir, root, project_file, build_system,
+                flags, ldflags, compiler, extra=[])
+            return TestBuildResult(
+                kind, build_dir, "main", build_system, project_file,
+                steps, compiler)
+
+        build_base = test_project.build_dir
+        self._require_build_dir(build_base, "test_project.build_dir")
+        build_dir = build_base / kind
+        root = test_project.source_dir
+        project_file = root / test_project.project_file
+        steps = self._build_test_targets(
+            kind, build_dir, root, project_file, test_project.build_system,
+            flags, ldflags, compiler,
+            extra=list(test_project.configure_args))
+        return TestBuildResult(
+            kind, build_dir, "test_project", test_project.build_system,
+            project_file, steps, compiler)
+
+    def _build_test_targets(self, kind: str, build_dir: Path, root: Path,
+                            project_file: Path, build_system: str,
+                            flags: list[str], ldflags: list[str],
+                            compiler: str,
+                            extra: list[str]) -> list[BuildStep]:
+        """配置并构建一个测试变体，返回成功执行过的命令记录。
+
+        Args:
+            kind (str): ``asan`` 或 ``ubsan``，只用于日志标签。
+            build_dir (Path): 构建目录。
+            root (Path): 工程源码根目录。
+            project_file (Path): 构建入口文件。
+            build_system (str): ``cmake`` 或 ``qmake``。
+            flags (list[str]): C++ 编译参数。
+            ldflags (list[str]): 链接参数。
+            compiler (str): C++ 编译器。
+            extra (list[str]): configure 阶段追加参数。
+
+        Returns:
+            list[BuildStep]: configure 与 build 阶段的命令记录。
+
+        Raises:
+            BuildError: 构建系统不受支持或任一阶段失败。
+        """
+        steps: list[BuildStep] = []
+        if build_system == "cmake":
+            configure = BuildStep(
+                "cmake 配置（{0} 测试）".format(kind), root,
+                self._cmake_configure(
+                    build_dir, flags, ldflags, extra=extra,
+                    compiler=compiler, root=root))
+            steps.append(configure)
+            self._require_step_ok(configure)
+            build = BuildStep(
+                "构建（{0} 测试）".format(kind), root,
+                self._cmake_build(build_dir, target="", root=root))
+            steps.append(build)
+            self._require_step_ok(build)
+            return steps
+        if build_system == "qmake":
+            configure = BuildStep(
+                "qmake 配置（{0} 测试）".format(kind), build_dir,
+                self._qmake_configure(
+                    build_dir, flags, ldflags,
+                    extra=["CONFIG+=debug"] + list(extra),
+                    compiler=compiler, target="", root=root,
+                    project_file=project_file.name))
+            steps.append(configure)
+            self._require_step_ok(configure)
+            build = BuildStep(
+                "构建（{0} 测试）".format(kind), build_dir,
+                self._qmake_build(build_dir))
+            steps.append(build)
+            self._require_step_ok(build)
+            return steps
+        raise BuildError(
+            "不支持的 build_system：{0}".format(build_system))
 
     def _run_build(self, kind: str, target: str = "") -> Path:
         """构建指定类型并返回目标路径。

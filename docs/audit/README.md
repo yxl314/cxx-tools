@@ -1,7 +1,8 @@
 # cxx-audit
 
-配置驱动的 C++ / Qt 项目审计工具：兼容性扫描、clang-tidy、PMD CPD，以及
-ASan、UBSan、Debug 三种构建产物。
+配置驱动的 C++ / Qt 项目审计工具：兼容性扫描、clang-tidy、PMD CPD、ASan、
+UBSan、Debug 构建产物，以及在配置了 `[test]` 后自动构建并运行 ASan/UBSan
+版本的测试、生成运行期报告。
 
 ## 环境要求
 
@@ -39,11 +40,13 @@ cxx-audit -c audit.toml all                 # 执行全部检查并构建全部�
 cxx-audit -c audit.toml tidy                # 单项检查
 cxx-audit -c audit.toml tidy cpd            # 自由组合检查
 cxx-audit -c audit.toml debug               # 只构建 Debug 版本
+cxx-audit -c audit.toml asan-test ubsan-test  # 配置 [test] 后运行 sanitizer 测试
 ```
 
 检查报告默认写入 `reports/`；`all` 与多检查组合另生成 `summary.txt` 与
 `summary.json`。单项检查不写 summary。构建变体只输出产物路径，不运行程序、
-不写运行期报告。
+不写运行期报告；配置 `[test]` 后 `asan-test`/`ubsan-test` 会构建并运行测试，
+报告写入 `reports/test-asan.txt` / `reports/test-ubsan.txt`。
 
 `all` 执行注册表里的全部检查；不给 `all` 合并其它检查名。需要只跑其中几项时，
 直接列出检查名，例如 `tidy cpd`。
@@ -56,6 +59,7 @@ cxx-audit -c audit.toml debug               # 只构建 Debug 版本
 | tidy | clang-tidy，检查组由 `[tidy.groups]` 生成，不读项目 `.clang-tidy` | clang-tidy 为必需工具，缺失退出 2 |
 | cpd | PMD CPD 重复代码 | pmd 缺失记 SKIPPED |
 | asan / ubsan | 只构建 sanitizer 版本（Windows 不构建） | 构建环境必需 |
+| asan-test / ubsan-test | 构建 debug + sanitizer 测试目标并运行测试，自动写运行期报告；未配置 `[test]` 时 SKIPPED | 构建环境 + 测试配置必需 |
 | debug | 只构建 Debug 版本，供用户自行用 Valgrind 等工具运行 | 构建环境必需 |
 
 配置段只描述参数，不再有 `enabled` 开关；本次运行哪些检查完全由命令行决定。
@@ -78,7 +82,7 @@ cxx-audit -c audit.toml debug               # 只构建 Debug 版本
 | 构建 / 编译数据库 | cmake 或 qmake + make + 编译器；CMake 由实际生成器调用构建工具，预检只校验 cmake；qmake 可用 bear/compiledb，都不可用时回退内置 `make -n` 解析 |
 | clang-tidy | clang-tidy（可用候选列表按序探测） |
 | cpd | pmd（需要 Java） |
-| asan / ubsan | clang++ / g++（Linux） |
+| asan / ubsan / asan-test / ubsan-test | clang++ / g++（Linux）；测试运行另需测试框架自带运行时，ctest 框架需 ctest |
 | debug | 不要求：audit 只构建 Debug 版本 |
 
 ## 文档

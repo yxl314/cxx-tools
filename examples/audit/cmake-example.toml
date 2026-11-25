@@ -27,6 +27,13 @@ common_bugs = true
 [debug]
 # 只构建 Debug 版本，供用户自行运行。
 
+# 测试集成主工程：测试目标是主工程构建的一部分。配置后 asan-test/ubsan-test
+# 会在 [asan]/[ubsan].build_dir 构建全部目标并运行测试，报告写入 reports/。
+[test]
+framework = "qtest"
+executables = ["tst_*"]           # 相对本变体构建目录，也可写项目根路径/绝对路径
+args = ["-v1"]
+
 [cpd]
 dirs = ["src"]
 
