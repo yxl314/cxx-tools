@@ -60,16 +60,13 @@ cxx-audit --check-config tidy cpd
 
 ## 路径规则
 
-相对配置文件目录：
+所有相对路径统一相对项目根，只有 `project.root` 是引导字段：
 
-- `project.root`、`project.build_dir`
-- `[asan]`/`[ubsan]`/`[debug]` 的 `build_dir`、`output`
-- `tidy.compile_commands`、各检查的 `report`、`[reports].dir`
-
-相对项目根：
-
-- `project.sources`、`project.excludes`、`project.project_file`
-- `cpd.dirs`、`cpd.excludes`
+- 相对配置文件目录：`project.root`
+- 相对项目根：其余全部路径，包括 `project.build_dir`、
+  `project.sources`、`project.project_file`、`[asan]`/`[ubsan]`/`[debug]`
+  的 `build_dir`/`output`、`tidy.compile_commands`、各检查的 `report`、
+  `[reports].dir`、`cpd.dirs`、`cpd.excludes`
 
 构建目录必须位于项目根内且不能等于项目根。
 

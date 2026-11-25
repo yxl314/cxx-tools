@@ -143,7 +143,7 @@ def find_cmake(config):
 def config_lib_dirs(config, section):
     """读取 ``[<section>] lib_dirs`` 并解析为绝对路径。
 
-    相对路径按配置文件所在目录解析；调用方（ELF/PE 依赖收集、计划输出）
+    相对路径按项目根目录解析；调用方（ELF/PE 依赖收集、计划输出）
     共用这一份规则，避免两处对"库目录在哪"给出不同答案。
 
     Args:
@@ -155,7 +155,7 @@ def config_lib_dirs(config, section):
     """
     result = []
     for item in config.get_list(section, "lib_dirs"):
-        result.append(resolve(config.base_dir, item))
+        result.append(resolve(config.root, item))
     return result
 
 
@@ -368,7 +368,7 @@ def qmake_project_file(config, source):
     """
     configured = config.get("build", "project_file")
     if configured:
-        project = resolve(source, configured)
+        project = resolve(config.root, configured)
         if not os.path.isfile(project):
             raise ConfigError("qmake project_file not found: %s" % project)
         return project

@@ -37,6 +37,8 @@ _SCHEMA = {
     "project": {
         "name": ("string", ""),
         "version": ("string", "1.0.0"),
+        # 唯一相对配置文件目录解析的引导字段；其余路径相对它解析。
+        "root": ("string", "."),
     },
     "build": {
         "system": ("string", "auto"),
@@ -198,7 +200,8 @@ def _spec(section, key):
 class Config(object):
     """单个 ``cxx_pkg.toml`` 文件的只读视图。
 
-    相对于配置文件所在目录的路径由 :meth:`path_value` 解析。
+    配置中的路径统一相对 ``[project].root`` 解析；只有 ``root`` 本身
+    相对配置文件所在目录解析。
 
     Args:
         path (str): 配置文件路径。
@@ -218,6 +221,10 @@ class Config(object):
         self.base_dir = os.path.dirname(self._path)
         raw = load_toml(self._path)
         self._data = self._parse(raw)
+        raw_root = self._data["project"]["root"] or "."
+        self._root = resolve(self.base_dir, raw_root)
+        if not os.path.isdir(self._root):
+            raise ConfigError("project.root is not a directory: %s" % self._root)
 
     def _parse(self, raw):
         """按 schema 严格校验并保存原生值。
@@ -241,6 +248,15 @@ class Config(object):
             for key, (kind, default) in kinds.items():
                 data[section][key] = _read_field(table, key, kind, default)
         return data
+
+    @property
+    def root(self):
+        """返回项目根目录的绝对路径。
+
+        Returns:
+            str: 项目根目录的绝对路径。
+        """
+        return self._root
 
     @property
     def path(self):
@@ -407,7 +423,7 @@ class Config(object):
         return value
 
     def path_value(self, section, key, default=""):
-        """读取路径配置，并把相对路径解析到配置文件目录。
+        """读取路径配置，并把相对路径解析到项目根目录。
 
         Args:
             section (str): 配置段名。
@@ -425,4 +441,4 @@ class Config(object):
             value = default
         if not value:
             return ""
-        return resolve(self.base_dir, value)
+        return resolve(self.root, value)

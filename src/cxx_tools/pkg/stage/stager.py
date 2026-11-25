@@ -22,12 +22,12 @@ def _extra_source_path(config, source):
 
     Args:
         config (Config): 项目配置。
-        source (str): 源路径；相对路径按配置文件所在目录解析。
+        source (str): 源路径；相对路径按项目根目录解析。
 
     Returns:
         str: 绝对源路径。
     """
-    return resolve(config.base_dir, source)
+    return resolve(config.root, source)
 
 
 def _split_extra_item(item, source_exists):

@@ -154,6 +154,23 @@ class TestParse(unittest.TestCase):
 
 
 
+    def test_load_config_resolves_paths_from_project_root(self):
+        """除 project.root 外，路径不以配置文件目录为基准。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            write_text(project / "CMakeLists.txt", "project(demo CXX)\n")
+            config_dir = project / "configs"
+            path = write_text(
+                config_dir / "audit.toml",
+                '[project]\nname = "demo"\nroot = ".."\n'
+                'build_system = "cmake"\nbuild_dir = "build/audit"\n'
+                '[asan]\nbuild_dir = "build/asan"\n'
+                '[reports]\ndir = "reports"\n')
+            cfg = load_config(path)
+        self.assertEqual(project / "build" / "audit", cfg.project.build_dir)
+        self.assertEqual(project / "build" / "asan", cfg.asan.build_dir)
+        self.assertEqual(project / "reports", cfg.reports.dir)
+
     def test_load_config_reports_dir_sets_default_report_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = load_config_text(

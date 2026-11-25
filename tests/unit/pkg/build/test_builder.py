@@ -300,7 +300,7 @@ class TestBuilder(unittest.TestCase):
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
             'make_args= "-j9 VERBOSE=1"\nsource= "project"\n'
-            'project_file= "app.pro"\ntarget= "demo"\n\n'
+            'project_file= "project/app.pro"\ntarget= "demo"\n\n'
             '[package]\nformats= ["tar.gz"]\n')
         builder = self._builder(config, jobs=2)
         self.assertEqual(["VERBOSE=1"], builder._make_args("nmake"))
@@ -434,7 +434,7 @@ class TestBuilder(unittest.TestCase):
             effect=write_build_effect(build_dir, "demo"))
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= false\nsource= "project"\nproject_file= "app.pro"\n'
+            'install= false\nsource= "project"\nproject_file= "project/app.pro"\n'
             'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
@@ -450,7 +450,7 @@ class TestBuilder(unittest.TestCase):
             effect=write_build_effect(build_dir, "demo"))
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= "auto"\nsource= "project"\nproject_file= "app.pro"\n'
+            'install= "auto"\nsource= "project"\nproject_file= "project/app.pro"\n'
             'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
@@ -467,7 +467,7 @@ class TestBuilder(unittest.TestCase):
             effect=write_build_effect(build_dir, "demo"))
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= "auto"\nsource= "project"\nproject_file= "app.pro"\n'
+            'install= "auto"\nsource= "project"\nproject_file= "project/app.pro"\n'
             'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
@@ -490,7 +490,7 @@ class TestBuilder(unittest.TestCase):
             effect=write_install_effect(default_install_dir(), "demo"))
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= "auto"\nsource= "project"\nproject_file= "app.pro"\n'
+            'install= "auto"\nsource= "project"\nproject_file= "project/app.pro"\n'
             'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
@@ -504,7 +504,7 @@ class TestBuilder(unittest.TestCase):
             returncode=1)
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= true\nsource= "project"\nproject_file= "app.pro"\n'
+            'install= true\nsource= "project"\nproject_file= "project/app.pro"\n'
             'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         with self.assertRaises(PackError):
             self._builder(config).build()
@@ -522,7 +522,7 @@ class TestBuilder(unittest.TestCase):
             effect=install_effect)
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= true\nsource= "project"\nproject_file= "app.pro"\n'
+            'install= true\nsource= "project"\nproject_file= "project/app.pro"\n'
             'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         with self.assertRaises(PackError):
             self._builder(config).build()
@@ -534,7 +534,7 @@ class TestBuilder(unittest.TestCase):
             effect=write_install_effect(default_install_dir(), "demo"))
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= true\nsource= "project"\nproject_file= "app.pro"\n'
+            'install= true\nsource= "project"\nproject_file= "project/app.pro"\n'
             'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))

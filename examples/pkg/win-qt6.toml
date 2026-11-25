@@ -15,6 +15,7 @@
 [project]
 name = "myapp"
 version = "1.0.0"
+root = "."
 
 [build]
 system = "cmake"
@@ -34,7 +35,7 @@ checksums = true
 # Windows 包是自包含目录：install_dir 留空（或 .），包内布局就是 staging 根目录。
 # install_dir =
 #
-# 额外载荷按原样放进包（源相对配置文件目录，目标相对包根目录）：
+# 额外载荷按原样放进包（源相对项目根，目标相对包根目录）：
 # files = ["LICENSE:LICENSE"]
 # dirs = ["bin/realesrgan:bin/realesrgan"]
 

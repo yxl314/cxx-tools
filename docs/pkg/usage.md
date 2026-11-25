@@ -57,9 +57,9 @@ TOML 子集解析器读取）。
   没有可生成的格式，按配置错误拒绝；`platform_plugins = []` 在 POSIX 上
   表示不部署平台插件（部署阶段会报错），在 Windows 上表示不追加自定义
   平台插件，默认的 headless 插件仍会补齐。
-- 相对路径按配置文件所在目录解析。例外：`[package].install_dir` 在 POSIX
-  上必须是绝对、已规范化且不含 `..` 的路径，在 Windows 上只允许留空或 `.`；
-  `[build].project_file` 相对 `[build].source` 解析。
+- 相对路径统一按 `[project].root` 解析；只有 `root` 自身相对配置文件目录。
+  例外：`[package].install_dir` 在 POSIX 上必须是绝对、已规范化且不含 `..`
+  的路径，在 Windows 上只允许留空或 `.`；`[build].project_file` 也相对项目根。
 
 ### 键与默认值
 
@@ -69,11 +69,12 @@ TOML 子集解析器读取）。
 | --- | --- | --- | --- |
 | project | `name` | `""` | 必填；用于包名、归档目录与默认安装目录；不能含路径分隔符或 `.`/`..` |
 | project | `version` | `"1.0.0"` | 包版本；不能含路径分隔符（deb/rpm 另有格式校验） |
+| project | `root` | `"."` | 项目根；相对配置文件目录，其余路径相对它解析 |
 | build | `system` | `"auto"` | `auto`/`cmake`/`qmake` |
 | build | `source` | `"."` | 源码目录 |
 | build | `build_dir` | `"build"` | 构建目录 |
 | build | `target` | `""` | 可执行文件名；空时用项目名 |
-| build | `project_file` | `""` | qmake 多 `.pro` 时的入口，相对 `source` |
+| build | `project_file` | `""` | qmake 多 `.pro` 时的入口，相对项目根 |
 | build | `binary` | `""` | `no_build = true` 时的预编译可执行文件 |
 | build | `qmake` | `""` | qmake 命令；空值时按 prefix/PATH 平台候选查找（Windows：qmake6/qmake/qmake-qt5/qmake5） |
 | build | `make` | `""` | make 命令；空值时按平台候选查找（Windows：mingw32-make/make/jom/nmake） |

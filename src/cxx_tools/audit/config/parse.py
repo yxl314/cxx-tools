@@ -65,8 +65,8 @@ def _path(base: Path, value: str) -> Path:
     """把配置中的路径解析为绝对路径。
 
     Args:
-        base (Path): 配置文件所在目录。
-        value (str): 配置值；相对路径按 ``base`` 解析。
+        base (Path): 项目根目录。
+        value (str): 配置值；相对路径按项目根解析。
 
     Returns:
         Path: 绝对路径。
@@ -82,7 +82,7 @@ def _report_path(base: Path, table: Reader, reports_dir: Path,
     仍然优先。这样 ``[reports].dir`` 是"默认报告目录"而不是只管 summary。
 
     Args:
-        base (Path): 配置文件所在目录。
+        base (Path): 项目根目录。
         table (Reader): 对应配置段。
         reports_dir (Path): ``[reports].dir`` 解析后的绝对路径。
         filename (str): 默认报告文件名。
@@ -148,7 +148,7 @@ def _project_config(root: Reader, base: Path) -> ProjectConfig:
 
     Args:
         root (Reader): 根配置表。
-        base (Path): 配置文件所在目录。
+        base (Path): 配置文件所在目录，仅用于解析 ``project.root``。
 
     Returns:
         ProjectConfig: 项目配置。
@@ -191,7 +191,7 @@ def _project_config(root: Reader, base: Path) -> ProjectConfig:
         build_system=build_system,
         project_file=_project_file(
             table, project_root, build_system, defaults.project_file),
-        build_dir=_path(base, table.string(
+        build_dir=_path(project_root, table.string(
             "build_dir", str(defaults.build_dir), empty=False)),
         target=table.string("target", defaults.target),
         # Windows 上 qmake 的默认名并不总是 qmake（qmake6 等）；默认值
@@ -208,7 +208,7 @@ def _compat_config(root: Reader, base: Path,
 
     Args:
         root (Reader): 根配置表。
-        base (Path): 配置文件所在目录。
+        base (Path): 项目根目录。
         report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
@@ -268,7 +268,7 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
 
     Args:
         root (Reader): 根配置表。
-        base (Path): 配置文件所在目录。
+        base (Path): 项目根目录。
         report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
@@ -319,7 +319,7 @@ def _asan_config(root: Reader, base: Path) -> AsanConfig:
 
     Args:
         root (Reader): 根配置表。
-        base (Path): 配置文件所在目录。
+        base (Path): 项目根目录。
 
     Returns:
         AsanConfig: ASan 构建配置。
@@ -343,7 +343,7 @@ def _ubsan_config(root: Reader, base: Path) -> UbsanConfig:
 
     Args:
         root (Reader): 根配置表。
-        base (Path): 配置文件所在目录。
+        base (Path): 项目根目录。
 
     Returns:
         UbsanConfig: UBSan 构建配置。
@@ -378,7 +378,7 @@ def _debug_config(root: Reader, base: Path) -> DebugConfig:
 
     Args:
         root (Reader): 根配置表。
-        base (Path): 配置文件所在目录。
+        base (Path): 项目根目录。
 
     Returns:
         DebugConfig: Debug 构建配置。
@@ -401,7 +401,7 @@ def _cpd_config(root: Reader, base: Path, report_dir: Path) -> CpdConfig:
 
     Args:
         root (Reader): 根配置表。
-        base (Path): 配置文件所在目录。
+        base (Path): 项目根目录。
         report_dir (Path): ``[reports].dir`` 解析后的绝对路径。
 
     Returns:
@@ -451,7 +451,7 @@ def _reports_config(root: Reader, base: Path) -> ReportConfig:
 
     Args:
         root (Reader): 根配置表。
-        base (Path): 配置文件所在目录。
+        base (Path): 项目根目录。
 
     Returns:
         ReportConfig: 报告目录配置。
@@ -483,20 +483,20 @@ def load_config(path: str | Path) -> Config:
 
     root = Reader(raw, "config")
     root.check_keys(_TOP_KEYS)
-    reports = _reports_config(root, base)
     project = _project_config(root, base)
-    asan = _asan_config(root, base)
-    ubsan = _ubsan_config(root, base)
-    debug = _debug_config(root, base)
+    # project.root 是唯一相对配置文件目录解析的引导字段；其余路径统一
+    # 相对项目根，配置放在哪里都不改变含义。
+    root_dir = project.root
+    reports = _reports_config(root, root_dir)
     return Config(
         path=cfg_path,
         project=project,
-        compat=_compat_config(root, base, reports.dir),
-        tidy=_tidy_config(root, base, reports.dir),
-        asan=asan,
-        ubsan=ubsan,
-        debug=debug,
-        cpd=_cpd_config(root, base, reports.dir),
+        compat=_compat_config(root, root_dir, reports.dir),
+        tidy=_tidy_config(root, root_dir, reports.dir),
+        asan=_asan_config(root, root_dir),
+        ubsan=_ubsan_config(root, root_dir),
+        debug=_debug_config(root, root_dir),
+        cpd=_cpd_config(root, root_dir, reports.dir),
         tools=_tools_config(root),
         reports=reports,
     )

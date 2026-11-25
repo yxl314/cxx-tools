@@ -33,7 +33,7 @@ class TestReader(unittest.TestCase):
         self.assertEqual(self.path, config.path)
 
     def test_base_dir_property_is_config_directory(self):
-        """base_dir 是配置文件所在目录，相对路径据此解析。"""
+        """base_dir 是配置文件所在目录，仅用于解析 project.root。"""
         config = self._config('[project]\nname= "demo"\n')
         self.assertEqual(self.tmp, config.base_dir)
 
@@ -118,14 +118,37 @@ class TestReader(unittest.TestCase):
             ["libqxcb.so", "libqoffscreen.so", "libqminimal.so"],
             config.get_list("qt", "platform_plugins"))
 
-    def test_path_value_resolves_relative_to_config(self):
-        """path_value 把相对路径解析到配置文件目录。"""
+    def test_path_value_resolves_relative_to_project_root(self):
+        """path_value 把相对路径解析到 project.root。"""
         config = self._config(
             '[project]\nname= "demo"\n\n[build]\nsource= "src"\n')
         self.assertEqual(os.path.join(self.tmp, "src"),
                          config.path_value("build", "source"))
         with self.assertRaises(ValueError):
             config.path_value("build", "missing", "fallback")
+
+    def test_path_value_uses_root_from_config_directory(self):
+        """配置在子目录时，路径仍相对 project.root。"""
+        config_dir = os.path.join(self.tmp, "configs")
+        os.makedirs(config_dir)
+        path = write_text(
+            os.path.join(config_dir, "cxx_pkg.toml"),
+            '[project]\nname= "demo"\nroot= ".."\n\n'
+            '[build]\nsource= "src"\n')
+        config = Config(path)
+        self.assertEqual(self.tmp, config.root)
+        self.assertEqual(os.path.join(self.tmp, "src"),
+                         config.path_value("build", "source"))
+
+    def test_root_is_config_directory_by_default(self):
+        """未写 project.root 时，项目根就是配置文件目录。"""
+        config = self._config('[project]\nname= "demo"\n')
+        self.assertEqual(self.tmp, config.root)
+
+    def test_missing_project_root_raises(self):
+        """project.root 不存在时按配置错误处理。"""
+        with self.assertRaises(ConfigError):
+            self._config('[project]\nname= "demo"\nroot= "missing"\n')
 
     def test_path_value_returns_empty_when_unset(self):
         """path_value 在配置与默认值都为空时返回空字符串。"""

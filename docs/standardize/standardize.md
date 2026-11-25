@@ -27,7 +27,8 @@ cxx-standardize [options] [paths ...]
 
 ## 配置
 
-`standardize.toml` 可以完全不写。默认：扫描项目根（`paths = ["."]`），使用
+`standardize.toml` 可以完全不写。配置文件的位置不参与路径解析；所有相对
+路径统一相对 `--root` 指定的项目根。默认：扫描项目根（`paths = ["."]`），使用
 PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-tidy`，
 需要时自动准备 `compile_commands.json`。只允许 `[standardize]` 顶层表，未知键
 报错。全部字段可选：

@@ -22,8 +22,8 @@ cxx-ci [-c CONFIG] [--check-config] [--dry-run]
 不会声称它们已验证；`--dry-run` 会明确打印这一点。
 `--dry-run` 额外打印并行度、clean 目标、各阶段命令与 cwd。
 
-配置文件可放在别处，用顶层 `project_root` 指向项目根；路径类字段相对
-`project_root` 解析。
+配置文件可放在别处，用顶层 `project_root` 指向项目根；只有 `project_root`
+本身相对配置文件目录，其余路径统一相对 `project_root` 解析。
 
 ## 配置
 

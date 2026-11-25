@@ -72,13 +72,16 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
 
 ### 路径解析
 
-字段内相对路径的基准由字段语义决定，并在各工具文档里逐项写明：
+四个工具采用同一坐标：除用于定位项目根的引导字段外，配置中的相对路径
+一律相对项目根。
 
-- 相对配置文件目录：audit 的报告/构建目录与 pkg 的路径字段；ci 的
-  `project_root`（其余路径再相对项目根）。
-- 相对项目根：standardize 的路径字段；ci 的 `source_dir`/`build_dir` 等。
+- 引导字段（相对配置文件目录）：audit 的 `project.root`、pkg 的
+  `[project].root`、ci 的 `project_root`。
+- standardize 的项目根由 `--root` 指定。
+- 其余路径，包括源码、入口文件、构建目录、报告、输出与工具配置，全部
+  相对项目根。
 
-同一个工具内保持同一种写法，不引入第二套隐式基准。
+这样配置文件放在任何位置都不改变这些路径的含义。
 
 ### 错误与退出码
 
