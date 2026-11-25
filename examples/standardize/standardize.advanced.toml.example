@@ -49,7 +49,19 @@ extensions = [
   # { name = "project-extra", check = ["python3", "scripts/format_extra.py", "--check"], apply = ["python3", "scripts/format_extra.py", "--apply"], timeout_sec = 300 },
 ]
 
-# 可选：测试工程使用独立编译数据库（当前仅 qmake）。
+# 可选：测试工程使用独立编译数据库（支持 qmake 与 CMake）。
+# 字段与 cxx-ci 的 [test_project] 对齐；qmake 旧写法继续有效。
+# [test_project]
+# build_system = "cmake"                  # auto/qmake/cmake
+# source_dir = "tests"
+# build_dir = "build/standardize-tests"
+# project_file = "tests/CMakeLists.txt"   # 可省略，默认 source_dir/CMakeLists.txt
+# configure_args = ["-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_TESTING=ON"]
+# build_args = ["--config", "Debug"]      # cmake --build 参数；qmake 时传给 make
+# clean_paths = []                        # 与 cxx-ci 对齐；standardize 只校验不删除
+# build = true                            # 构建测试工程生成 moc/rcc 等文件
+#
+# qmake 测试工程示例：
 # [test_project]
 # build_system = "qmake"
 # source_dir = "tests"

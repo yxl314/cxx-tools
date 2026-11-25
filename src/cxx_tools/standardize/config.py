@@ -11,7 +11,7 @@ import shutil
 
 from cxx_tools.common.cli import DEFAULT_JOBS
 from cxx_tools.common.config import Reader, load_toml
-from cxx_tools.common.paths import resolve
+from cxx_tools.common.paths import is_within_real, resolve, same_path
 
 from ..common import host
 from ..common.errors import ConfigError
@@ -50,9 +50,12 @@ _DEFAULTS = {
 }
 
 _KEYS = frozenset(_DEFAULTS) | frozenset(("qmake",))
+# 字段与 cxx-ci 的 [test_project] 对齐；qmake_args 是历史字段，等价于
+# configure_args 的 qmake 前缀写法，保留以兼容已有配置。
 _TEST_PROJECT_KEYS = frozenset((
-    "build_system", "source_dir", "build_dir", "project_file", "qmake_args",
-    "build"))
+    "build_system", "source_dir", "build_dir", "project_file",
+    "configure_args", "build_args", "clean_paths", "qmake_args", "build"))
+_TEST_PROJECT_BUILD_SYSTEMS = ("auto", "qmake", "cmake")
 _EXTENSION_KEYS = frozenset(("name", "check", "apply", "timeout_sec"))
 
 
@@ -360,8 +363,146 @@ def _load_standardize_raw(path, depth=1, stack=None):
     return merged
 
 
+def _test_project_pro_files(source_dir):
+    """返回测试源码目录下所有 ``.pro`` 文件。
+
+    Args:
+        source_dir (str): 已解析的测试源码目录。
+
+    Returns:
+        list[str]: 排序后的 ``.pro`` 文件绝对路径。
+    """
+    try:
+        names = sorted(os.listdir(source_dir))
+    except OSError:
+        return []
+    return [os.path.join(source_dir, name) for name in names
+            if name.endswith(".pro")
+            and os.path.isfile(os.path.join(source_dir, name))]
+
+
+def _detect_test_build_system(source_dir):
+    """按源码目录内容自动检测测试工程构建系统。
+
+    Args:
+        source_dir (str): 已解析的测试源码目录。
+
+    Returns:
+        str: ``cmake`` 或 ``qmake``。
+
+    Raises:
+        ConfigError: 目录里没有构建入口，或两种入口同时存在。
+    """
+    pro_files = _test_project_pro_files(source_dir)
+    has_cmake = os.path.isfile(os.path.join(source_dir, "CMakeLists.txt"))
+    if has_cmake and pro_files:
+        raise ConfigError(
+            "test_project: both CMakeLists.txt and .pro found in "
+            "test_project.source_dir {0}; set test_project.build_system"
+            .format(source_dir))
+    if has_cmake:
+        return "cmake"
+    if pro_files:
+        return "qmake"
+    raise ConfigError(
+        "test_project: cannot detect build system in test_project.source_dir "
+        "{0}; set test_project.build_system".format(source_dir))
+
+
+def _test_project_file(raw, root, source_dir, build_system):
+    """解析并校验测试工程的构建入口文件。
+
+    不配置 ``project_file`` 时按 ``build_system`` 从 ``source_dir`` 推断：
+    CMake 用 ``CMakeLists.txt``，qmake 用唯一的 ``.pro``。
+
+    Args:
+        raw (dict): ``[test_project]`` 原始表。
+        root (str): 项目根绝对路径。
+        source_dir (str): 已解析的测试源码目录。
+        build_system (str): ``cmake`` 或 ``qmake``。
+
+    Returns:
+        str: 构建入口文件的绝对路径。
+
+    Raises:
+        ConfigError: 入口文件缺失、类型与构建系统不匹配，或 .pro 不唯一。
+    """
+    table = Reader(raw, "test_project")
+    if table.has("project_file"):
+        value = table.string("project_file", "", empty=False)
+        path = resolve(root, value)
+        if not os.path.isfile(path):
+            raise ConfigError(
+                "test_project.project_file not found: {0}".format(path))
+        name = os.path.basename(path).lower()
+        if build_system == "cmake" and name != "cmakelists.txt":
+            raise ConfigError(
+                "test_project.project_file must be CMakeLists.txt for cmake, "
+                "got: {0}".format(path))
+        if build_system == "qmake" and not name.endswith(".pro"):
+            raise ConfigError(
+                "test_project.project_file must be a .pro file for qmake, "
+                "got: {0}".format(path))
+        return path
+    if build_system == "cmake":
+        path = os.path.join(source_dir, "CMakeLists.txt")
+        if not os.path.isfile(path):
+            raise ConfigError(
+                "test_project: CMakeLists.txt not found in source_dir: {0}"
+                .format(source_dir))
+        return path
+    pro_files = _test_project_pro_files(source_dir)
+    if not pro_files:
+        raise ConfigError(
+            "test_project: no .pro file found in source_dir {0}; set "
+            "test_project.project_file".format(source_dir))
+    if len(pro_files) > 1:
+        names = ", ".join(os.path.basename(item) for item in pro_files)
+        raise ConfigError(
+            "test_project: multiple .pro files found; set "
+            "test_project.project_file: {0}".format(names))
+    return pro_files[0]
+
+
+def _test_clean_paths(table, root):
+    """解析测试工程的 ``clean_paths``。
+
+    standardize 没有 clean 阶段，这里只做配置校验，保留字段是为了与 cxx-ci
+    的 ``[test_project]`` 配置对齐。路径必须位于项目根内且不能是项目根本身，
+    校验通过也不会删除任何文件。
+
+    Args:
+        table (Reader): ``[test_project]`` 表。
+        root (str): 项目根绝对路径。
+
+    Returns:
+        list[str]: 已解析的绝对路径列表。
+
+    Raises:
+        ConfigError: 路径越过项目根，或等于项目根。
+    """
+    result = []
+    for index, raw in enumerate(table.string_list("clean_paths", [])):
+        path = resolve(root, raw)
+        real = os.path.realpath(path)
+        label = "test_project.clean_paths[{0}]".format(index)
+        if same_path(real, os.path.realpath(root)):
+            raise ConfigError(
+                "{0} must not be the project root: {1}".format(label, path))
+        if not is_within_real(root, path):
+            raise ConfigError(
+                "{0} must be inside project root: {1}".format(label, path))
+        result.append(path)
+    return result
+
+
 def _test_project_config(raw, root):
-    """解析可选的测试工程配置。
+    """解析可选的测试工程配置（qmake + CMake）。
+
+    字段与 cxx-ci 的 ``[test_project]`` 对齐：``build_system`` 支持
+    auto/qmake/cmake，入口文件可省略（按构建系统从 ``source_dir`` 推断），
+    ``configure_args``/``build_args`` 分别传给 configure 与 build 阶段。
+    ``qmake_args`` 是历史字段，继续生效并排在 ``configure_args`` 之前。
 
     Args:
         raw (dict): ``[test_project]`` 原始表。
@@ -377,13 +518,6 @@ def _test_project_config(raw, root):
         return None
     table = Reader(raw, "test_project")
     table.check_keys(_TEST_PROJECT_KEYS)
-    project_file = table.string("project_file", "", empty=False)
-    if not project_file.strip():
-        raise ConfigError("test_project.project_file must not be empty")
-    project_file = resolve(root, project_file)
-    if not os.path.isfile(project_file):
-        raise ConfigError(
-            "test_project.project_file not found: {0}".format(project_file))
     source_dir = table.string("source_dir", ".")
     if not source_dir.strip():
         source_dir = "."
@@ -392,22 +526,38 @@ def _test_project_config(raw, root):
         raise ConfigError(
             "test_project.source_dir is not a directory: {0}".format(
                 source_dir))
+    build_system = table.string("build_system", "auto")
+    if not build_system.strip():
+        build_system = "auto"
+    build_system = build_system.strip().lower()
+    if build_system not in _TEST_PROJECT_BUILD_SYSTEMS:
+        raise ConfigError(
+            "test_project.build_system must be one of: {0}".format(
+                ", ".join(_TEST_PROJECT_BUILD_SYSTEMS)))
+    if build_system == "auto":
+        configured = table.string("project_file", "")
+        name = os.path.basename(configured.strip()).lower()
+        if name == "cmakelists.txt":
+            build_system = "cmake"
+        elif name.endswith(".pro"):
+            build_system = "qmake"
+        else:
+            build_system = _detect_test_build_system(source_dir)
+    project_file = _test_project_file(
+        raw, root, source_dir, build_system)
     build_dir = table.string("build_dir", "build/standardize-tests")
     if not build_dir.strip():
         build_dir = "build/standardize-tests"
     build_dir = resolve(root, build_dir)
     _require_directory(build_dir, "test_project.build_dir")
-    build_system = table.string("build_system", "auto").lower()
-    if build_system == "auto":
-        build_system = "cmake" if os.path.basename(project_file) == "CMakeLists.txt" else "qmake"
-    if build_system != "qmake":
-        raise ConfigError(
-            "test_project.build_system currently supports only 'qmake'")
     return {
         "build_system": build_system,
         "source_dir": source_dir,
         "build_dir": build_dir,
         "project_file": project_file,
+        "configure_args": table.string_list("configure_args", []),
+        "build_args": table.string_list("build_args", []),
+        "clean_paths": _test_clean_paths(table, root),
         "qmake_args": table.string_list("qmake_args", []),
         "build": table.boolean("build", True),
     }

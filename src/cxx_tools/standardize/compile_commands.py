@@ -15,12 +15,13 @@ from cxx_tools.common.compile_db import (CMAKE_EXPORT_ARGUMENT, DB_FILENAME,
                                          clean_database_entries,
                                          cmake_configure_command,
                                          compiledb_dry_run_command,
-                                         database_path, find_database,
-                                         find_stale_input,
+                                         database_path, entry_arguments,
+                                         find_database, find_stale_input,
                                          generate_native_database,
                                          inspect_database, load_entries,
                                          make_tool_name, qmake_configure_command,
-                                         run_database_generators, write_database)
+                                         run_database_generators,
+                                         write_database)
 from cxx_tools.common.process import CommandResult
 
 from ..common import host
@@ -99,6 +100,10 @@ def _generate_native(cfg):
         return None
     makefile = os.path.join(cfg["build_dir"], "Makefile")
     if not os.path.isfile(makefile):
+        if cfg.get("build_system") == "cmake":
+            # 显式声明为 CMake 的测试工程没有 Makefile（Ninja 等生成器）时
+            # 不能把 CMakeLists.txt 当成 qmake 工程文件。
+            return None
         project_file = _find_pro_file(cfg)
         if not project_file:
             print("[cxx-standardize] native parser: no Makefile in {0} and "
@@ -305,6 +310,10 @@ def _generate_cmake(cfg):
     Returns:
         str | None: 生成文件所在目录；未生成时为 None。
     """
+    if cfg.get("build_system") == "qmake":
+        # 显式声明为 qmake 的测试工程即使源码目录里还有 CMakeLists.txt，
+        # 也不能改用 CMake 生成数据库。
+        return None
     cmake_file = os.path.join(cfg["root"], "CMakeLists.txt")
     if not os.path.isfile(cmake_file):
         return None
@@ -400,6 +409,9 @@ def _generate_qmake(cfg):
     Returns:
         str | None: 生成文件所在目录；未生成时为 None。
     """
+    if cfg.get("build_system") == "cmake":
+        # 显式声明为 CMake 的测试工程不能用 qmake 生成数据库。
+        return None
     project_file = _find_pro_file(cfg)
     if not project_file:
         return None
@@ -534,8 +546,14 @@ def _recover_compile_commands(cfg):
           "(make -n -B output parsed as UTF-8)")
     generated = _generate_native(cfg)
     if generated is None:
-        # CMake 工程可能没有 Makefile（Ninja 等生成器），退回 CMake configure。
-        generated = _generate_cmake(cfg)
+        # CMake/Ninja 工程可能没有 Makefile，退回对应构建系统的 configure。
+        # 测试工程走它自己的构建系统生成器（含多配置数据库查找）。
+        if cfg.get("build_system") == "cmake":
+            generated = _generate_cmake_test_project(cfg)
+        elif cfg.get("build_system") == "qmake":
+            generated = _generate_qmake(cfg)
+        else:
+            generated = _generate_cmake(cfg)
     if generated is None:
         print("[cxx-standardize] native fallback failed; delete or fix the "
               "damaged compile_commands.json and regenerate it")
@@ -632,25 +650,254 @@ def _prepare_single_compile_commands(cfg, sources=None):
     return None
 
 
+# CMake 多配置生成器（Visual Studio、Xcode、Ninja Multi-Config 等）可能把
+# compile_commands.json 写进配置子目录；这些是 CMake 的标准配置名。
+_CMAKE_MULTI_CONFIG_NAMES = ("Debug", "Release", "RelWithDebInfo", "MinSizeRel")
+
+
 def _test_project_config(cfg):
     """返回测试工程的编译数据库生成配置。
+
+    测试工程复用主工程的大部分工具配置，但源码根、构建目录、构建系统和
+    configure/build 参数来自 ``[test_project]``。``root`` 取入口文件所在
+    目录：CMake 的 ``-S`` 与 qmake 的工程文件查找都以它为准。
 
     Args:
         cfg (dict): 完整配置。
 
     Returns:
-        dict | None: 覆盖了 build_dir/project_file 的配置；未配置测试工程时为 None。
+        dict | None: 测试工程配置视图；未配置测试工程时为 None。
     """
     test = cfg.get("test_project")
     if not test:
         return None
     child = dict(cfg)
+    child["root"] = os.path.dirname(test["project_file"])
     child["build_dir"] = test["build_dir"]
     child["project_file"] = test["project_file"]
-    child["qmake_args"] = test["qmake_args"]
+    child["build_system"] = test["build_system"]
+    child["build"] = test["build"]
+    child["build_args"] = list(test["build_args"])
+    child["clean_paths"] = list(test["clean_paths"])
+    if test["build_system"] == "cmake":
+        child["cmake_args"] = list(test["configure_args"])
+        child["qmake_args"] = []
+    else:
+        # qmake_args 是历史字段，排在通用 configure_args 之前，保持旧配置
+        # 里 "-after CONFIG-=precompile_header" 之类的顺序语义。
+        child["cmake_args"] = []
+        child["qmake_args"] = (
+            list(test["qmake_args"]) + list(test["configure_args"]))
     child["auto_compile_commands"] = True
     child.pop("test_project", None)
     return child
+
+
+def _test_project_database_candidates(child):
+    """返回测试工程编译数据库的候选目录（按优先级）。
+
+    Args:
+        child (dict): 测试工程配置视图。
+
+    Returns:
+        list[str]: 构建目录本身与多配置生成器的标准配置子目录。
+    """
+    build_dir = child["build_dir"]
+    candidates = [build_dir]
+    candidates.extend(
+        os.path.join(build_dir, name) for name in _CMAKE_MULTI_CONFIG_NAMES)
+    return candidates
+
+
+def _find_test_project_database(child):
+    """查找测试工程已有的编译数据库目录。
+
+    先查构建目录与标准配置子目录；再兜底扫描构建目录的一级子目录，兼容
+    自定义配置名的多配置生成器。返回顺序稳定，避免误取主工程数据库。
+
+    Args:
+        child (dict): 测试工程配置视图。
+
+    Returns:
+        str | None: 数据库所在目录；不存在时为 None。
+    """
+    found = find_database(_test_project_database_candidates(child))
+    if found is not None:
+        return found
+    build_dir = child["build_dir"]
+    try:
+        names = sorted(os.listdir(build_dir))
+    except OSError:
+        return None
+    nested = [os.path.join(build_dir, name) for name in names
+              if os.path.isdir(os.path.join(build_dir, name))]
+    return find_database(nested)
+
+
+def _discard_test_project_database(child):
+    """删除测试工程旧的编译数据库，避免 configure 失败时误用旧库。
+
+    只删除候选目录（含兜底扫描到的多配置子目录）下的
+    ``compile_commands.json``，不动其他构建产物。
+
+    Args:
+        child (dict): 测试工程配置视图。
+
+    Returns:
+        bool: 全部删除成功（或本来就不存在）时返回 True。
+    """
+    directories = list(_test_project_database_candidates(child))
+    found = _find_test_project_database(child)
+    if found is not None and found not in directories:
+        directories.append(found)
+    for directory in directories:
+        path = database_path(directory)
+        if not path.is_file():
+            continue
+        try:
+            path.unlink()
+        except OSError as exc:
+            print("[cxx-standardize] cannot remove stale test_project "
+                  "compile_commands.json {0}: {1}".format(path, exc))
+            return False
+    return True
+
+
+def _invalid_test_project_database_entries(entries):
+    """返回缺少 ``file`` 或 ``command``/``arguments`` 的条目序号。
+
+    Args:
+        entries (list): ``load_entries`` 读出的原始条目。
+
+    Returns:
+        list[int]: 1 基的非法条目序号。
+    """
+    invalid = []
+    for index, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            invalid.append(index)
+            continue
+        file_path = entry.get("file")
+        if not isinstance(file_path, str) or not file_path.strip():
+            invalid.append(index)
+            continue
+        if entry_arguments(entry) is None:
+            invalid.append(index)
+    return invalid
+
+
+def _generate_cmake_test_project(child):
+    """用 CMake 为测试工程生成独立编译数据库。
+
+    执行 ``cmake -S <入口目录> -B <build_dir> -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    <configure_args>``，然后校验生成的 JSON/条目。生成前先删除旧数据库：
+    configure 失败或生成器不导出数据库时宁可明确报错，也不静默沿用旧库。
+
+    Args:
+        child (dict): 测试工程配置视图。
+
+    Returns:
+        str | None: 校验通过的数据库目录；失败时为 None。
+    """
+    cmake = shutil.which(child["cmake"])
+    if cmake is None:
+        print("[cxx-standardize] test_project: cmake not found: {0}".format(
+            child["cmake"]))
+        return None
+    if not _ensure_build_dir(child):
+        return None
+    if not _discard_test_project_database(child):
+        return None
+    command = cmake_configure_command(
+        cmake, child["root"], child["build_dir"], export_commands=True,
+        extra=child.get("cmake_args") or ())
+    print("[cxx-standardize] generating test_project compile_commands.json "
+          "with CMake")
+    code, _stdout, stderr = run_tool(command, child["build_dir"])
+    if code != 0:
+        print("[cxx-standardize] test_project cmake configure failed")
+        if stderr.strip():
+            print(stderr.strip())
+        return None
+    directory = _find_test_project_database(child)
+    if directory is None:
+        print("[cxx-standardize] test_project cmake configure did not produce "
+              "compile_commands.json under {0}".format(child["build_dir"]))
+        print("[cxx-standardize] CMAKE_EXPORT_COMPILE_COMMANDS requires a "
+              "single-config Makefile/Ninja generator; the Visual Studio "
+              "generator does not support it. Use a supported generator or "
+              "export the database with build_args (e.g. [\"--config\", "
+              "\"Debug\"]) for multi-config generators")
+        return None
+    entries = load_entries(database_path(directory))
+    if entries is None:
+        print("[cxx-standardize] test_project compile_commands.json is not "
+              "valid JSON: {0}".format(directory))
+        return None
+    if not entries:
+        print("[cxx-standardize] test_project compile_commands.json is empty "
+              "(no compile commands): {0}".format(directory))
+        return None
+    report = inspect_database(database_path(directory))
+    if report.encoding_damaged:
+        print("[cxx-standardize] test_project compile_commands.json appears "
+              "to be encoding-damaged: {0}".format(directory))
+        return None
+    invalid = _invalid_test_project_database_entries(entries)
+    if invalid:
+        print("[cxx-standardize] test_project compile_commands.json has "
+              "invalid entries (missing file or command/arguments): {0} "
+              "(e.g. entry {1})".format(directory, invalid[0]))
+        return None
+    return directory
+
+
+def _generate_test_project_compile_commands(child):
+    """按测试工程声明的构建系统生成编译数据库。
+
+    Args:
+        child (dict): 测试工程配置视图。
+
+    Returns:
+        str | None: 数据库目录；失败时为 None。
+    """
+    if child["build_system"] == "cmake":
+        return _generate_cmake_test_project(child)
+    return _generate_qmake(child)
+
+
+def _build_cmake_test_project(child):
+    """用 ``cmake --build <build_dir>`` 构建测试工程。
+
+    并行度交给 cmake 的 ``--parallel``；``build_args`` 原样追加在
+    ``cmake --build`` 之后，因此可以直接写多配置生成器的
+    ``["--config", "Debug"]``。需要传给底层构建工具的参数由配置自己加
+    ``--`` 前缀（cmake 会把 ``--`` 之后的参数透传）。
+
+    Args:
+        child (dict): 测试工程配置视图。
+
+    Returns:
+        bool: 构建成功时返回 True。
+    """
+    cmake = shutil.which(child["cmake"])
+    if cmake is None:
+        print("[cxx-standardize] test_project: cmake not found: {0}".format(
+            child["cmake"]))
+        return False
+    command = [cmake, "--build", child["build_dir"]]
+    jobs = child.get("jobs") or 0
+    if jobs > 0:
+        command.extend(["--parallel", str(jobs)])
+    command.extend(child.get("build_args") or [])
+    print("[cxx-standardize] building test_project for generated headers")
+    code, _stdout, stderr = run_tool(command, child["build_dir"])
+    if code != 0:
+        print("[cxx-standardize] test_project build failed")
+        if stderr.strip():
+            print(stderr.strip())
+        return False
+    return True
 
 
 def _build_test_project(child):
@@ -664,14 +911,17 @@ def _build_test_project(child):
     """
     if not child.get("build", True):
         return True
+    if child["build_system"] == "cmake":
+        return _build_cmake_test_project(child)
     make_name = make_tool_name(child["make"])
     make = shutil.which(make_name)
     if make is None:
         print("[cxx-standardize] test_project: make not found: {0}".format(
             make_name))
         return False
+    command = [make] + list(child.get("build_args") or [])
     print("[cxx-standardize] building test_project for generated headers")
-    code, _stdout, stderr = run_tool([make], child["build_dir"])
+    code, _stdout, stderr = run_tool(command, child["build_dir"])
     if code != 0:
         print("[cxx-standardize] test_project build failed")
         if stderr.strip():
@@ -683,6 +933,11 @@ def _build_test_project(child):
 def _prepare_test_project_compile_commands(cfg):
     """生成或复用测试工程的编译数据库。
 
+    已有的数据库先校验；没有或不可用时按 ``build_system`` 重新生成。复用
+    多配置生成器写在配置子目录里的数据库时，返回的实际目录会被合并阶段
+    使用。生成或构建失败都会明确报错并返回 None——调用方不会拿主工程数据库
+    顶替测试工程数据库。
+
     Args:
         cfg (dict): 完整配置。
 
@@ -692,18 +947,24 @@ def _prepare_test_project_compile_commands(cfg):
     child = _test_project_config(cfg)
     if child is None:
         return None
-    directory = child["build_dir"]
-    if database_path(directory).is_file():
-        checked = _checked_compile_commands(child, directory)
-        if checked:
-            if not _build_test_project(child):
-                return None
-            print("[cxx-standardize] test compile_commands: {0}".format(
-                checked))
-            return checked
-    generated = generate_compile_commands(child)
+    found = _find_test_project_database(child)
+    if found is not None:
+        report = inspect_database(database_path(found))
+        if report.readable and not report.encoding_damaged:
+            checked = _checked_compile_commands(child, found)
+            if checked:
+                if not _build_test_project(child):
+                    return None
+                print("[cxx-standardize] test compile_commands: {0}".format(
+                    checked))
+                return checked
+        else:
+            print("[cxx-standardize] test_project compile_commands.json is "
+                  "unusable; regenerating: {0}".format(found))
+    generated = _generate_test_project_compile_commands(child)
     if not generated:
-        print("[cxx-standardize] cannot generate test_project compile database")
+        print("[cxx-standardize] WARNING: test_project compile database is "
+              "unavailable; continuing without it")
         return None
     checked = _checked_compile_commands(child, generated)
     if checked:

@@ -11,6 +11,7 @@ from unittest import mock
 
 from cxx_tools.common.compile_db import make_tool_name
 from cxx_tools.standardize import compile_commands
+from cxx_tools.standardize import config
 from tests.support.ci.fakes import FakeTool, FakeWindowsHost
 
 
@@ -604,6 +605,316 @@ class TestCompileCommands(unittest.TestCase):
             second = compile_commands.prepare_tidy_compile_commands(
                 str(self.root))
         self.assertEqual(first, second)
+
+
+class TestTestProjectCompileCommands(unittest.TestCase):
+    """独立测试工程（qmake/CMake）的数据库生成、校验与合并。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.src = self.root / "src"
+        self.src.mkdir()
+        (self.src / "main.cpp").write_text("int main() { return 0; }\n",
+                                           encoding="utf-8")
+        self.tests = self.root / "tests"
+        self.tests.mkdir()
+        (self.tests / "test.cpp").write_text("int test() { return 0; }\n",
+                                             encoding="utf-8")
+        self.main_build = self.root / "build"
+        self._write_database(self.main_build, [self._entry(self.src / "main.cpp")])
+        self._old_cwd = os.getcwd()
+        os.chdir(str(self.root))
+
+    def tearDown(self):
+        os.chdir(self._old_cwd)
+        self._tmp.cleanup()
+
+    def _entry(self, path):
+        """构造一条最小可用的编译数据库条目。"""
+        return {"directory": str(self.root), "file": str(path),
+                "arguments": ["g++", "-c", str(path)]}
+
+    def _write_database(self, directory, entries):
+        """写目录下的 compile_commands.json。"""
+        if not directory.is_dir():
+            os.makedirs(str(directory))
+        (directory / "compile_commands.json").write_text(
+            json.dumps(entries, ensure_ascii=False), encoding="utf-8")
+
+    def _load(self, test_lines, tools=None):
+        """写配置并返回解析后的完整配置。
+
+        Args:
+            test_lines (str): ``[test_project]`` 表内容。
+            tools (dict | None): ``[standardize]`` 里要覆盖的工具配置。
+
+        Returns:
+            dict: 完整配置。
+        """
+        lines = [
+            "[standardize]",
+            'paths = ["src", "tests"]',
+            "tidy = false",
+            "auto_compile_commands = false",
+            'build_dir = "build"',
+            'compiledb = "no-such-compiledb"',
+            'bear = "no-such-bear"',
+        ]
+        for key, value in (tools or {}).items():
+            lines.append('{0} = "{1}"'.format(key, value))
+        lines.extend(["[test_project]", test_lines])
+        path = self.root / "standardize.toml"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return config.load_config(str(path))
+
+    def _capture(self, callback):
+        """执行回调并返回 (结果, stdout)。"""
+        import contextlib
+        import io as io_module
+        out = io_module.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = callback()
+        return result, out.getvalue()
+
+    def _tool_calls(self, name):
+        """读取 FakeTool 记录的 argv 列表。"""
+        path = self.root / (name + ".calls.jsonl")
+        with open(str(path), "r", encoding="utf-8") as stream:
+            return [json.loads(line) for line in stream if line.strip()]
+
+    def _merged_entries(self):
+        """读取合并后的数据库条目。"""
+        path = self.root / "build" / "compile-db" / "compile_commands.json"
+        with open(str(path), "r", encoding="utf-8") as stream:
+            return json.load(stream)
+
+    def test_qmake_test_project_keeps_legacy_flow(self):
+        # qmake 旧配置不回归：qmake 参数顺序、原生解析器、make 构建、合并。
+        (self.tests / "tests.pro").write_text("SOURCES += test.cpp\n",
+                                              encoding="utf-8")
+        test_build = self.root / "build" / "tests"
+        qmake = FakeTool(str(self.root), name="qmake",
+                         create_dir=str(test_build),
+                         create_file=str(test_build / "Makefile"),
+                         create_text="all:\n")
+        make = FakeTool(
+            str(self.root), name="make",
+            stdout="g++ -c -I. -o test.o {0}\n".format(
+                self.tests / "test.cpp"))
+        cfg = self._load(
+            'build_system = "qmake"\n'
+            'source_dir = "tests"\n'
+            'build_dir = "build/tests"\n'
+            'project_file = "tests/tests.pro"\n'
+            'qmake_args = ["-after", "CONFIG-=precompile_header"]\n'
+            'configure_args = ["CONFIG+=debug"]\n'
+            "build = true\n",
+            tools={"qmake": qmake.config_path, "make": make.config_path})
+        result, _output = self._capture(
+            lambda: compile_commands.prepare_compile_commands(cfg))
+        self.assertEqual(
+            result, str(self.root / "build" / "compile-db"))
+        files = sorted(Path(item["file"]).name
+                       for item in self._merged_entries())
+        self.assertEqual(files, ["main.cpp", "test.cpp"])
+        self.assertEqual(
+            self._tool_calls("qmake")[0],
+            ["-after", "CONFIG-=precompile_header", "CONFIG+=debug",
+             str(self.tests / "tests.pro")])
+        # 一次原生解析器的 make -n -B，一次 build=true 的实际构建。
+        self.assertEqual(2, len(self._tool_calls("make")))
+
+    def test_cmake_test_project_generates_and_merges_database(self):
+        (self.tests / "CMakeLists.txt").write_text("project(t)\n",
+                                                   encoding="utf-8")
+        test_build = self.root / "build" / "cmake-tests"
+        cmake = FakeTool(
+            str(self.root), name="cmake",
+            create_dir=str(test_build),
+            create_file=str(test_build / "compile_commands.json"),
+            create_text=json.dumps([self._entry(self.tests / "test.cpp")]))
+        cfg = self._load(
+            'build_system = "cmake"\n'
+            'source_dir = "tests"\n'
+            'build_dir = "build/cmake-tests"\n'
+            'configure_args = ["-DFOO=1"]\n'
+            "build = true\n",
+            tools={"cmake": cmake.config_path})
+        result, _output = self._capture(
+            lambda: compile_commands.prepare_compile_commands(cfg))
+        self.assertEqual(
+            result, str(self.root / "build" / "compile-db"))
+        files = sorted(Path(item["file"]).name
+                       for item in self._merged_entries())
+        self.assertEqual(files, ["main.cpp", "test.cpp"])
+        calls = self._tool_calls("cmake")
+        self.assertEqual(
+            calls[0][:4],
+            ["-S", str(self.tests), "-B", str(test_build)])
+        self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", calls[0])
+        self.assertEqual("-DFOO=1", calls[0][-1])
+        # build=true：cmake --build <build_dir> --parallel <jobs>
+        self.assertEqual(calls[1][:2], ["--build", str(test_build)])
+        self.assertIn("--parallel", calls[1])
+
+    def test_cmake_test_project_accepts_build_args(self):
+        (self.tests / "CMakeLists.txt").write_text("project(t)\n",
+                                                   encoding="utf-8")
+        test_build = self.root / "build" / "cmake-tests"
+        cmake = FakeTool(
+            str(self.root), name="cmake",
+            create_dir=str(test_build),
+            create_file=str(test_build / "compile_commands.json"),
+            create_text=json.dumps([self._entry(self.tests / "test.cpp")]))
+        cfg = self._load(
+            'build_system = "cmake"\n'
+            'source_dir = "tests"\n'
+            'build_dir = "build/cmake-tests"\n'
+            'build_args = ["--config", "Debug"]\n'
+            "build = true\n",
+            tools={"cmake": cmake.config_path})
+        self._capture(lambda: compile_commands.prepare_compile_commands(cfg))
+        calls = self._tool_calls("cmake")
+        # build_args 原样追加给 cmake --build（不强行补 --），多配置生成器
+        # 的 --config 才能生效。
+        self.assertEqual(calls[1][-2:], ["--config", "Debug"])
+        self.assertNotIn("--", calls[1])
+
+    def test_cmake_test_project_finds_multi_config_database(self):
+        (self.tests / "CMakeLists.txt").write_text("project(t)\n",
+                                                   encoding="utf-8")
+        test_build = self.root / "build" / "cmake-tests"
+        cmake = FakeTool(
+            str(self.root), name="cmake",
+            create_dir=str(test_build / "Debug"),
+            create_file=str(test_build / "Debug" / "compile_commands.json"),
+            create_text=json.dumps([self._entry(self.tests / "test.cpp")]))
+        cfg = self._load(
+            'build_system = "cmake"\n'
+            'source_dir = "tests"\n'
+            'build_dir = "build/cmake-tests"\n'
+            "build = false\n",
+            tools={"cmake": cmake.config_path})
+        result, _output = self._capture(
+            lambda: compile_commands.prepare_compile_commands(cfg))
+        self.assertEqual(
+            result, str(self.root / "build" / "compile-db"))
+        files = sorted(Path(item["file"]).name
+                       for item in self._merged_entries())
+        self.assertEqual(files, ["main.cpp", "test.cpp"])
+        # build=false 时只 configure，不调用 cmake --build。
+        self.assertEqual(1, len(self._tool_calls("cmake")))
+
+    def test_cmake_configure_failure_does_not_fall_back_to_main_database(self):
+        (self.tests / "CMakeLists.txt").write_text("project(t)\n",
+                                                   encoding="utf-8")
+        test_build = self.root / "build" / "cmake-tests"
+        if not test_build.is_dir():
+            os.makedirs(str(test_build))
+        stale = test_build / "compile_commands.json"
+        stale.write_text("not json", encoding="utf-8")
+        cmake = FakeTool(str(self.root), name="cmake", exit_code=1,
+                         stderr="boom")
+        cfg = self._load(
+            'build_system = "cmake"\n'
+            'source_dir = "tests"\n'
+            'build_dir = "build/cmake-tests"\n'
+            "build = false\n",
+            tools={"cmake": cmake.config_path})
+        result, output = self._capture(
+            lambda: compile_commands.prepare_compile_commands(cfg))
+        self.assertEqual(result, str(self.main_build))
+        self.assertIn("test_project cmake configure failed", output)
+        self.assertIn("WARNING: test_project compile database is unavailable",
+                      output)
+        # 旧测试数据库被删除，不会被当成有效数据库合并。
+        self.assertFalse(stale.exists())
+        self.assertFalse(
+            (self.root / "build" / "compile-db").exists())
+
+    def test_cmake_without_database_reports_generator_hint(self):
+        (self.tests / "CMakeLists.txt").write_text("project(t)\n",
+                                                   encoding="utf-8")
+        cmake = FakeTool(str(self.root), name="cmake")
+        cfg = self._load(
+            'build_system = "cmake"\n'
+            'source_dir = "tests"\n'
+            'build_dir = "build/cmake-tests"\n'
+            "build = false\n",
+            tools={"cmake": cmake.config_path})
+        result, output = self._capture(
+            lambda: compile_commands.prepare_compile_commands(cfg))
+        self.assertEqual(result, str(self.main_build))
+        self.assertIn("did not produce compile_commands.json", output)
+        self.assertIn("Visual Studio", output)
+
+    def test_cmake_empty_database_is_rejected(self):
+        (self.tests / "CMakeLists.txt").write_text("project(t)\n",
+                                                   encoding="utf-8")
+        test_build = self.root / "build" / "cmake-tests"
+        cmake = FakeTool(
+            str(self.root), name="cmake",
+            create_dir=str(test_build),
+            create_file=str(test_build / "compile_commands.json"),
+            create_text="[]")
+        cfg = self._load(
+            'build_system = "cmake"\n'
+            'source_dir = "tests"\n'
+            'build_dir = "build/cmake-tests"\n'
+            "build = false\n",
+            tools={"cmake": cmake.config_path})
+        result, output = self._capture(
+            lambda: compile_commands.prepare_compile_commands(cfg))
+        self.assertEqual(result, str(self.main_build))
+        self.assertIn("is empty", output)
+
+    def test_cmake_database_with_invalid_entries_is_rejected(self):
+        (self.tests / "CMakeLists.txt").write_text("project(t)\n",
+                                                   encoding="utf-8")
+        test_build = self.root / "build" / "cmake-tests"
+        cmake = FakeTool(
+            str(self.root), name="cmake",
+            create_dir=str(test_build),
+            create_file=str(test_build / "compile_commands.json"),
+            create_text=json.dumps([{
+                "directory": str(test_build),
+                "file": str(self.tests / "test.cpp"),
+            }]))
+        cfg = self._load(
+            'build_system = "cmake"\n'
+            'source_dir = "tests"\n'
+            'build_dir = "build/cmake-tests"\n'
+            "build = false\n",
+            tools={"cmake": cmake.config_path})
+        result, output = self._capture(
+            lambda: compile_commands.prepare_compile_commands(cfg))
+        self.assertEqual(result, str(self.main_build))
+        self.assertIn("invalid entries", output)
+
+    def test_cmake_test_project_handles_unicode_and_space_paths(self):
+        tests = self.root / "测试 工程"
+        tests.mkdir()
+        (tests / "CMakeLists.txt").write_text("project(t)\n",
+                                              encoding="utf-8")
+        test_build = self.root / "构建 输出"
+        cmake = FakeTool(
+            str(self.root), name="cmake",
+            create_dir=str(test_build),
+            create_file=str(test_build / "compile_commands.json"),
+            create_text=json.dumps([self._entry(tests / "test.cpp")]))
+        cfg = self._load(
+            'build_system = "cmake"\n'
+            'source_dir = "测试 工程"\n'
+            'build_dir = "构建 输出"\n'
+            "build = true\n",
+            tools={"cmake": cmake.config_path})
+        result, output = self._capture(
+            lambda: compile_commands.prepare_compile_commands(cfg))
+        self.assertEqual(
+            result, str(self.root / "build" / "compile-db"))
+        self.assertNotIn("encoding-damaged", output)
+        self.assertEqual(2, len(self._merged_entries()))
 
 
 if __name__ == "__main__":

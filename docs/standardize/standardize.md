@@ -211,8 +211,27 @@ clang-tidy ≥ 16 对 Qt 5.6 的 `QFlags`/`Q_DECLARE_FLAGS` 宏展开报错，�
 ### `[test_project]`
 
 测试工程使用独立编译数据库。标准化的文件同时来自主工程和测试工程时配置它；
-standardize 会分别生成/校验两个数据库，合并后交给 clang-tidy。测试工程当前只
-支持 qmake。
+standardize 会分别生成/校验两个数据库，合并到主工程 `build_dir` 下的
+`compile-db/` 后交给 clang-tidy。支持 qmake 与 CMake，字段与 cxx-ci 的
+`[test_project]` 一致；qmake 的旧配置（`build_system = "qmake"` +
+`qmake_args`）行为不变。
+
+CMake 测试工程：
+
+```toml
+[test_project]
+build_system = "cmake"
+source_dir = "tests"
+build_dir = "build/standardize-tests"
+# 可省略：默认 source_dir/CMakeLists.txt
+project_file = "tests/CMakeLists.txt"
+configure_args = ["-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_TESTING=ON"]
+# cmake --build 的参数；多配置生成器用它选择配置
+build_args = ["--config", "Debug"]
+build = true
+```
+
+qmake 测试工程（保持原有写法）：
 
 ```toml
 [test_project]
@@ -226,13 +245,35 @@ build = true
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `build_system` | `auto` | 当前仅支持 `qmake` |
-| `source_dir` | `.` | 测试源码目录，相对项目根 |
-| `build_dir` | `build/standardize-tests` | 测试工程构建/编译数据库目录 |
-| `project_file` | 必填 | qmake 测试工程入口，相对项目根 |
-| `qmake_args` | `[]` | 测试工程 qmake 参数 |
-| `build` | `true` | 生成编译数据库前先构建测试工程，生成 moc 等文件 |
+| `build_system` | `auto` | `auto`/`qmake`/`cmake`；`auto` 先按 `project_file` 文件名判断，未配置时按 `source_dir` 里的 `CMakeLists.txt` 或唯一 `.pro` 检测；两种入口同时存在或都没有时报错 |
+| `source_dir` | `.` | 测试源码目录，相对项目根；`project_file` 省略时从这里查找入口 |
+| `build_dir` | `build/standardize-tests` | 测试工程构建目录与编译数据库位置，相对项目根 |
+| `project_file` | 自动检测 | 构建入口，相对项目根；CMake 必须是 `CMakeLists.txt`，qmake 必须是 `.pro` |
+| `configure_args` | `[]` | configure 阶段参数：CMake 追加在 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` 之后；qmake 追加在 `qmake_args` 之后、工程文件之前 |
+| `qmake_args` | `[]` | 历史字段，仅 qmake；排在 `configure_args` 之前（保留 `-after` 顺序语义） |
+| `build_args` | `[]` | build 阶段参数：CMake 原样追加给 `cmake --build`（可直接写 `["--config", "Debug"]`；透传给底层构建工具时自己加 `--`）；qmake 原样传给 `make` |
+| `clean_paths` | `[]` | 与 cxx-ci 配置对齐的可选清理路径；standardize 没有 clean 阶段，只校验（必须在项目根内且不能是项目根）而不会删除 |
+| `build` | `true` | 生成编译数据库后构建测试工程，生成 moc/rcc 等 clang-tidy 解析所需文件 |
 
-测试工程默认使用自己的 debug 配置（例如 `tests.pro` 中的 `CONFIG += debug`
-和 `QT += testlib`），不复用主工程的 release 编译参数。
+CMake 数据库生成细节：
+
+- 执行 `cmake -S <project_file 所在目录> -B <build_dir>
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON <configure_args>`；生成前会删除旧测试
+  工程 `compile_commands.json`，配置失败时不会静默沿用旧数据库。
+- 生成后校验 JSON 可读、条目数非空、每条含 `file` 与
+  `command`/`arguments`、路径编码未损坏；失败时明确报错并继续不带测试工程
+  数据库，不会把主工程数据库套用到测试文件。
+- 兼容多配置生成器：数据库可能落在 `build_dir` 或 `Debug`/`Release`/
+  `RelWithDebInfo`/`MinSizeRel` 等配置子目录，`build_dir` 下一级自定义配置
+  目录也会查找。Visual Studio 生成器不支持
+  `CMAKE_EXPORT_COMPILE_COMMANDS`，会明确报错；请改用 Makefile/Ninja 生成器。
+- `build = true` 时执行 `cmake --build <build_dir> --parallel <jobs>
+  <build_args>`；`build_args` 原样追加，多配置生成器用
+  `build_args = ["--config", "Debug"]` 指定要构建的配置，需要透传给底层
+  构建工具时自己写 `--` 前缀。
+- 路径按 argv 传递，不经过 shell，工作区路径含空格或中文时不受影响。
+
+测试工程默认使用自己的 debug/test 配置（CMake `CMAKE_BUILD_TYPE` 或
+`tests.pro` 中的 `CONFIG += debug`/`QT += testlib`），不复用主工程的 release
+编译参数。
 

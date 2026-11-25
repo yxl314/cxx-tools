@@ -16,3 +16,12 @@ exclude = ["third_party", "generated/**"]
 # extensions = [
 #   { name = "project-extra", check = ["python3", "scripts/format_extra.py", "--check"], apply = ["python3", "scripts/format_extra.py", "--apply"] },
 # ]
+# 可选：测试工程使用独立编译数据库（qmake 与 CMake 均支持）。
+# [test_project]
+# build_system = "cmake"
+# source_dir = "tests"
+# build_dir = "build/standardize-tests"
+# project_file = "tests/CMakeLists.txt"   # 可省略
+# configure_args = []
+# build_args = []
+# build = true

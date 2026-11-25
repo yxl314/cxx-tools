@@ -332,6 +332,183 @@ class TestConfig(unittest.TestCase):
             self._load(
                 "[standardize]\n[test_project]\nunknown = true\n")
 
+    def _make_tests_dir(self, cmake=True, pro=True):
+        """创建测试工程目录，按需放 CMake/qmake 入口。
+
+        Args:
+            cmake (bool): 是否放 CMakeLists.txt。
+            pro (bool): 是否放 tests.pro。
+
+        Returns:
+            Path: 测试工程目录。
+        """
+        tests = self.root / "tests"
+        if not tests.is_dir():
+            tests.mkdir()
+        if cmake:
+            (tests / "CMakeLists.txt").write_text("project(t)\n",
+                                                  encoding="utf-8")
+        if pro:
+            (tests / "tests.pro").write_text("TEMPLATE = app\n",
+                                             encoding="utf-8")
+        return tests
+
+    def test_load_config_accepts_cmake_test_project(self):
+        tests = self._make_tests_dir(cmake=True, pro=False)
+        cfg = self._load(
+            "[standardize]\n"
+            "[test_project]\n"
+            'build_system = "cmake"\n'
+            'source_dir = "tests"\n'
+            'build_dir = "build/cmake-tests"\n'
+            'project_file = "tests/CMakeLists.txt"\n'
+            'configure_args = ["-DCMAKE_BUILD_TYPE=Debug"]\n'
+            'build_args = ["--config", "Debug"]\n'
+            'clean_paths = ["build/tests-scratch"]\n'
+            "build = true\n")
+        test = cfg["test_project"]
+        self.assertEqual("cmake", test["build_system"])
+        self.assertEqual(str(tests), test["source_dir"])
+        self.assertEqual(str(self.root / "build" / "cmake-tests"),
+                         test["build_dir"])
+        self.assertEqual(str(tests / "CMakeLists.txt"),
+                         test["project_file"])
+        self.assertEqual(["-DCMAKE_BUILD_TYPE=Debug"],
+                         test["configure_args"])
+        self.assertEqual(["--config", "Debug"], test["build_args"])
+        self.assertEqual([str(self.root / "build" / "tests-scratch")],
+                         test["clean_paths"])
+        self.assertEqual([], test["qmake_args"])
+        self.assertTrue(test["build"])
+
+    def test_load_config_auto_detects_cmake_test_project(self):
+        tests = self._make_tests_dir(cmake=True, pro=False)
+        cfg = self._load(
+            "[standardize]\n"
+            "[test_project]\n"
+            'source_dir = "tests"\n')
+        test = cfg["test_project"]
+        self.assertEqual("cmake", test["build_system"])
+        self.assertEqual(str(tests / "CMakeLists.txt"),
+                         test["project_file"])
+
+    def test_load_config_auto_detects_qmake_test_project(self):
+        tests = self._make_tests_dir(cmake=False, pro=True)
+        cfg = self._load(
+            "[standardize]\n"
+            "[test_project]\n"
+            'source_dir = "tests"\n')
+        test = cfg["test_project"]
+        self.assertEqual("qmake", test["build_system"])
+        self.assertEqual(str(tests / "tests.pro"), test["project_file"])
+
+    def test_load_config_auto_detects_from_project_file_name(self):
+        # 兼容旧写法：没有 build_system 时按 project_file 后缀判断，
+        # 不依赖 source_dir 里还有没有其他入口。
+        tests = self._make_tests_dir(cmake=False, pro=True)
+        cfg = self._load(
+            "[standardize]\n"
+            "[test_project]\n"
+            'source_dir = "tests"\n'
+            'project_file = "tests/tests.pro"\n')
+        self.assertEqual("qmake", cfg["test_project"]["build_system"])
+
+    def test_load_config_rejects_invalid_test_project_build_system(self):
+        self._make_tests_dir()
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n"
+                "[test_project]\n"
+                'build_system = "ninja"\n'
+                'source_dir = "tests"\n')
+
+    def test_load_config_rejects_cmake_test_project_without_cmakelists(self):
+        tests = self.root / "tests"
+        tests.mkdir()
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n"
+                "[test_project]\n"
+                'build_system = "cmake"\n'
+                'source_dir = "tests"\n')
+
+    def test_load_config_rejects_qmake_test_project_without_pro(self):
+        tests = self.root / "tests"
+        tests.mkdir()
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n"
+                "[test_project]\n"
+                'build_system = "qmake"\n'
+                'source_dir = "tests"\n')
+
+    def test_load_config_rejects_ambiguous_auto_detection(self):
+        self._make_tests_dir(cmake=True, pro=True)
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n"
+                "[test_project]\n"
+                'source_dir = "tests"\n')
+
+    def test_load_config_rejects_auto_detection_without_entry(self):
+        (self.root / "tests").mkdir()
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n"
+                "[test_project]\n"
+                'source_dir = "tests"\n')
+
+    def test_load_config_rejects_project_file_for_wrong_build_system(self):
+        tests = self._make_tests_dir(cmake=True, pro=True)
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n"
+                "[test_project]\n"
+                'build_system = "cmake"\n'
+                'source_dir = "tests"\n'
+                'project_file = "tests/tests.pro"\n')
+
+    def test_load_config_rejects_empty_test_project_project_file(self):
+        self._make_tests_dir()
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n"
+                "[test_project]\n"
+                'source_dir = "tests"\n'
+                'project_file = ""\n')
+
+    def test_load_config_rejects_clean_path_outside_root(self):
+        self._make_tests_dir()
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n"
+                "[test_project]\n"
+                'source_dir = "tests"\n'
+                'clean_paths = ["../outside"]\n')
+
+    def test_load_config_rejects_project_root_as_clean_path(self):
+        self._make_tests_dir()
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n"
+                "[test_project]\n"
+                'source_dir = "tests"\n'
+                'clean_paths = ["."]\n')
+
+    def test_load_config_qmake_configure_args_are_kept_with_legacy_args(self):
+        self._make_tests_dir(cmake=False, pro=True)
+        cfg = self._load(
+            "[standardize]\n"
+            "[test_project]\n"
+            'build_system = "qmake"\n'
+            'source_dir = "tests"\n'
+            'qmake_args = ["-after", "CONFIG-=precompile_header"]\n'
+            'configure_args = ["CONFIG+=debug"]\n')
+        test = cfg["test_project"]
+        self.assertEqual(["-after", "CONFIG-=precompile_header"],
+                         test["qmake_args"])
+        self.assertEqual(["CONFIG+=debug"], test["configure_args"])
+
     def test_load_config_accepts_existing_project_file(self):
         (self.root / "app.pro").write_text("SOURCES += a.cpp\n",
                                            encoding="utf-8")
