@@ -234,8 +234,8 @@ def _describe_test(cfg: Config, section: str) -> str:
     Returns:
         str: dry-run 显示的一行摘要；未配置/平台不支持时说明跳过原因。
     """
-    reason = (test_unsupported_reason(cfg, section)
-              or test_skip_reason(cfg))
+    reason = (test_skip_reason(cfg)
+              or test_unsupported_reason(cfg, section))
     if reason is not None:
         return "跳过：{0}".format(reason)
     if cfg.test_project is not None:

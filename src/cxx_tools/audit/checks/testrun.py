@@ -128,6 +128,10 @@ def unsupported_reason(cfg: Config, kind: str) -> str | None:
     Returns:
         str | None: 平台不支持时的原因。
     """
+    if test_skip_reason(cfg) is not None:
+        # 没有测试配置时，Windows 平台限制没有意义；让调用方优先报告
+        # "未配置测试"，而不是把平台不支持当成唯一原因。
+        return None
     return build_unsupported_reason(cfg, kind)
 
 
@@ -480,11 +484,11 @@ def run_test_check(cfg: Config, kind: str) -> CheckResult:
     name = check_name(kind)
     title = TITLES[kind]
     report = report_path(cfg, kind)
-    reason = unsupported_reason(cfg, kind)
+    reason = test_skip_reason(cfg)
     if reason is not None:
         return CheckResult(
             name, report, False, reason, skipped=True, skip_reason=reason)
-    reason = test_skip_reason(cfg)
+    reason = unsupported_reason(cfg, kind)
     if reason is not None:
         return CheckResult(
             name, report, False, reason, skipped=True, skip_reason=reason)

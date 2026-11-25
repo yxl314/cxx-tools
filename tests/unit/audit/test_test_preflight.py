@@ -2,6 +2,7 @@
 """测试运行检查的配置预检与 dry-run。"""
 
 import io
+import os
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
@@ -52,6 +53,8 @@ def _all_tools_present(name):
     return "/fake/{0}".format(name)
 
 
+@unittest.skipIf(os.name == "nt",
+                 "平台不适用: Windows 上 asan/ubsan 测试检查平台 SKIPPED")
 class TestCheckConfig(unittest.TestCase):
     """预检只在测试已配置时校验测试相关路径与工具。"""
 
@@ -191,6 +194,8 @@ class TestRequireTestProject(unittest.TestCase):
 class TestDryRun(unittest.TestCase):
     """dry-run 不建目录、不写报告，只显示计划。"""
 
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 上测试检查平台 SKIPPED")
     def test_print_plan_shows_configured_framework(self):
         with temp_project() as root:
             cfg = load_config_text(root, QTEST)

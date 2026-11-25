@@ -139,6 +139,8 @@ class TestSkip(unittest.TestCase):
             self.assertIsNone(test_skip_reason(load_config_text(root, QTEST)))
 
 
+@unittest.skipIf(os.name == "nt",
+                 "平台不适用: Windows 上 asan/ubsan 测试检查先 SKIPPED")
 class TestBuildFailure(unittest.TestCase):
     """测试构建失败按构建错误记账（退出码 2）并写报告。"""
 
@@ -259,6 +261,8 @@ build_dir = "build/tests"
         self.assertIn("build/tests/asan", report)
 
 
+@unittest.skipIf(os.name == "nt",
+                 "平台不适用: Windows 上 asan/ubsan 测试检查先 SKIPPED")
 class TestCtestRun(unittest.TestCase):
     """ctest 框架：命令构造、零用例判定。"""
 
@@ -299,6 +303,8 @@ class TestCtestRun(unittest.TestCase):
         self.assertTrue(tools[0].required)
 
 
+@unittest.skipIf(os.name == "nt",
+                 "平台不适用: Windows 上 asan/ubsan 测试检查先 SKIPPED")
 class TestCustomRun(unittest.TestCase):
     """custom 框架：逐条执行命令，字符串按平台规则拆分。"""
 
@@ -376,6 +382,8 @@ class TestHelpers(unittest.TestCase):
                                     'executables = ["tst_*"]\ncwd = "src"'))
             self.assertEqual(default_cwd(explicit, "asan", build), root / "src")
 
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 假工具会额外生成 .bat")
     def test_expand_executables_prefers_build_dir_then_root(self):
         with temp_project() as root:
             build_dir = root / "build" / "asan"
@@ -396,6 +404,8 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(found, [binary])
 
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 假工具会额外生成 .bat")
     def test_expand_executables_ignores_object_files(self):
         with temp_project() as root:
             build_dir = root / "build" / "asan"
@@ -406,6 +416,8 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual([path.name for path in found], ["tst_a"])
 
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 假工具会额外生成 .bat")
     def test_expand_executables_only_objects_reports_permission_problem(self):
         with temp_project() as root:
             build_dir = root / "build" / "asan"
@@ -488,6 +500,8 @@ class TestRegistryIntegration(unittest.TestCase):
         self.assertIn("跳过", detail)
         self.assertIn("[test]", detail)
 
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 上测试检查平台 SKIPPED")
     def test_describe_configured_shows_framework_and_report(self):
         with temp_project() as root:
             cfg = load_config_text(root, QTEST)
