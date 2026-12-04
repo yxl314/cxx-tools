@@ -4,7 +4,7 @@ import glob
 import os
 from collections import namedtuple
 
-from cxx_tools.common.paths import resolve
+from cxx_tools.common.paths import path_key, resolve
 
 from ..common import host
 from cxx_tools.common.paths import display_path
@@ -35,6 +35,13 @@ def command_executable(command):
 
 Step = namedtuple("Step", "label command cwd log_name mode")
 
+#: 一个参与 configure/build 的构建单元（主工程或独立测试工程）。字段名与
+#: ``[test_project]`` 的规范化结果对齐，阶段函数不需要关心 unit 是 dict 还是
+#: 测试工程配置，避免 ``unit["build"]`` 与 ``unit["build_dir"]`` 两套键名。
+BuildUnit = namedtuple(
+    "BuildUnit",
+    "label build_dir build_system project_file configure_args build_args")
+
 
 def as_command(command):
     """把配置里的命令统一成 Step 能用的形态。
@@ -60,11 +67,26 @@ def build_units(cfg):
         cfg (dict): 完整配置。
 
     Returns:
-        list: ``(标签, 单元配置)`` 列表。
+        list[BuildUnit]: 主工程在前、测试工程在后。
     """
-    units = [("main", cfg)]
-    if cfg["test_project"] is not None:
-        units.append(("test_project", cfg["test_project"]))
+    units = [BuildUnit(
+        label="main",
+        build_dir=cfg["build"],
+        build_system=cfg["build_system"],
+        project_file=cfg["project_file"],
+        configure_args=list(cfg["configure_args"]),
+        build_args=list(cfg["build_args"]),
+    )]
+    test_project = cfg["test_project"]
+    if test_project is not None:
+        units.append(BuildUnit(
+            label="test_project",
+            build_dir=test_project["build_dir"],
+            build_system=test_project["build_system"],
+            project_file=test_project["project_file"],
+            configure_args=list(test_project["configure_args"]),
+            build_args=list(test_project["build_args"]),
+        ))
     return units
 
 
@@ -80,9 +102,9 @@ def unit_tool_names(cfg, cmake_key, fallback_key):
         list[str]: 每个构建单元对应的工具名。
     """
     names = []
-    for _label, unit in build_units(cfg):
+    for unit in build_units(cfg):
         names.append(cfg["tools"][cmake_key]
-                     if unit["build_system"] == "cmake"
+                     if unit.build_system == "cmake"
                      else cfg["tools"][fallback_key])
     return names
 
@@ -144,7 +166,7 @@ def expand_executables(patterns, root, required):
                 raise StageError(
                     "test executable is not executable: {0}".format(
                         display_path(path, root)))
-            key = os.path.normcase(os.path.abspath(path))
+            key = path_key(path)
             if key in seen:
                 continue
             seen.add(key)

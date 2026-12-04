@@ -11,20 +11,21 @@ from cxx_tools.common.cli import (add_config_argument, add_version_argument,
                                   run_main)
 from cxx_tools.common.paths import resolve
 from cxx_tools.common.process import run_script
+from cxx_tools.common.tools import resolve_tool
 
-from . import diff, discover, staging
-from .compile_commands import (prepare_compile_commands,
-                               prepare_tidy_compile_commands)
+from . import diff, discover, rename, staging
+from .compile_db.validate import (prepare_compile_commands,
+                                  prepare_tidy_compile_commands)
 from .config import load_config, resolve_clang_tidy
 from .formatting import validate_style
 from .. import __version__
 from ..common.errors import ConfigError
 from .errors import StandardizeError
 from .process import finalize_header_steps, header_steps_enabled, process_file
-from .tidy_fixit import framework_header_advice
+from ..common.compile_db.tidy import framework_header_advice
 
 
-def _load(args):
+def _load(args, require_paths=None):
     """读取配置并应用本次运行的路径列表覆盖。
 
     除位置参数 ``paths`` 外，所有行为参数都来自 ``standardize.toml``；
@@ -32,6 +33,9 @@ def _load(args):
 
     Args:
         args (argparse.Namespace): 已解析的命令行参数。
+        require_paths (bool | None): 是否要求配置路径存在；None 表示按
+            ``--apply`` 推导（应用暂存区不需要重新扫描源码，改名模式则需
+            要）。
 
     Returns:
         dict: 完整 standardize 配置。
@@ -46,7 +50,8 @@ def _load(args):
         config_path = os.path.join(os.getcwd(), "standardize.toml")
     else:
         config_path = os.path.abspath(config_path)
-    require_paths = not args.apply
+    if require_paths is None:
+        require_paths = not args.apply
     if explicit or os.path.isfile(config_path):
         cfg = load_config(config_path, require_paths)
     else:
@@ -64,6 +69,26 @@ def _load(args):
     return cfg
 
 
+def _rule_configured(cfg, config_key, root_name):
+    """返回项目是否配置了某个 clang 工具的规则文件。
+
+    只判断配置来源是否存在，不判断工具可执行文件是否可用：``--apply``
+    不需要工具，但必须用与 ``run`` 相同的"能否处理源码"口径。clang-format
+    与 clang-tidy 的判定只差配置键和默认文件名，实现共用这一份。
+
+    Args:
+        cfg (dict): 完整配置。
+        config_key (str): 显式规则文件路径的配置键。
+        root_name (str): 项目根下的默认规则文件名（如 ``.clang-format``）。
+
+    Returns:
+        bool: 显式配置了 ``config_key``，或项目根存在 ``root_name`` 时返回
+        True。
+    """
+    return bool(cfg.get(config_key)) or os.path.isfile(
+        os.path.join(cfg["root"], root_name))
+
+
 def _format_effective(cfg):
     """返回 format 是否真的可用（配置 + 配置文件 + 命令）。
 
@@ -72,19 +97,33 @@ def _format_effective(cfg):
     """
     if not cfg.get("format"):
         return False
-    configured = bool(cfg.get("clang_format_config")) or os.path.isfile(
-        os.path.join(cfg["root"], ".clang-format"))
-    return configured and shutil.which(cfg["clang_format"]) is not None
+    return (_rule_configured(cfg, "clang_format_config", ".clang-format")
+            and resolve_tool(cfg["clang_format"]) is not None)
 
 
 def _has_processing(cfg):
-    """返回是否需要扫描和处理源码。
+    """返回本次配置是否会扫描/处理源码。
 
-    头文件内部步骤要求 ``header_steps = true`` 且 ``format = true``，因此
-    跟随 ``format`` 开关，不再单独触发源码扫描；只配了外部命令扩展时不需要
-    发现源文件。
+    与 :func:`_configure_tools` 关闭缺失配置文件后的结果保持一致：头文件内部
+    步骤要求 ``header_steps = true`` 且 ``format = true``，因此跟随 ``format``
+    开关，不单独触发源码扫描；只配了外部命令扩展时不需要发现源文件。
+
+    ``apply`` 不经过 ``_configure_tools``，但必须用同一判定：否则"只配置了
+    外部命令扩展、项目根没有 .clang-format/.clang-tidy"的配置在 ``run`` 里
+    不会产生暂存区，``--apply`` 却按"应该有暂存区"报 no staged result。
+
+    Args:
+        cfg (dict): 完整配置。
+
+    Returns:
+        bool: 需要发现并处理源文件时返回 True。
     """
-    return cfg["format"] or cfg["tidy"]
+    format_configured = _rule_configured(
+        cfg, "clang_format_config", ".clang-format")
+    tidy_configured = _rule_configured(
+        cfg, "clang_tidy_config", ".clang-tidy")
+    return ((cfg["format"] and format_configured)
+            or (cfg["tidy"] and tidy_configured))
 
 
 def _configure_tools(cfg):
@@ -104,12 +143,10 @@ def _configure_tools(cfg):
     has_commands = bool(cfg.get("extensions"))
     if not cfg["format"] and not cfg["tidy"] and not has_commands:
         raise StandardizeError("format and tidy are both disabled; nothing to do")
-    # 显式配置了 clang_format_config / clang_tidy_config 时不再要求项目根
+    # 显式配置了 clang_format_config / clang_tidy_config 时不要求项目根
     # 有默认文件（配置加载阶段已校验显式文件存在）。
-    has_format = bool(cfg.get("clang_format_config")) or os.path.isfile(
-        os.path.join(cfg["root"], ".clang-format"))
-    has_tidy = bool(cfg.get("clang_tidy_config")) or os.path.isfile(
-        os.path.join(cfg["root"], ".clang-tidy"))
+    has_format = _rule_configured(cfg, "clang_format_config", ".clang-format")
+    has_tidy = _rule_configured(cfg, "clang_tidy_config", ".clang-tidy")
     if cfg["format"] and not has_format:
         print("[cxx-standardize] warning: .clang-format not found; format disabled")
         cfg["format"] = False
@@ -119,7 +156,7 @@ def _configure_tools(cfg):
     if not cfg["format"] and not cfg["tidy"] and not has_commands:
         raise StandardizeError(
             "no .clang-format or .clang-tidy found at project root")
-    if cfg["format"] and shutil.which(cfg["clang_format"]) is None:
+    if cfg["format"] and resolve_tool(cfg["clang_format"]) is None:
         raise StandardizeError(
             "clang-format not found: {0}".format(cfg["clang_format"]))
     if cfg["format"]:
@@ -127,7 +164,7 @@ def _configure_tools(cfg):
             cfg, os.path.join(cfg["root"], ".cxx_standardize_style_probe.cpp"))
     if cfg["tidy"]:
         # 候选列表在这里统一解析并写入 cfg，后续 tidy_fixit 直接复用，
-        # 不再逐文件 shutil.which；全部候选缺失时错误信息列出已试候选。
+        # 不逐文件探测；全部候选缺失时错误信息列出已试候选。
         cfg["clang_tidy_path"] = resolve_clang_tidy(cfg)
         candidates = cfg["clang_tidy_candidates"]
         if len(candidates) > 1:
@@ -206,7 +243,9 @@ def _print_tidy_failure_advice(cfg, failed):
     if not cfg.get("tidy") or not failed:
         return
     output = "\n".join(str(item.get("error", "")) for item in failed)
-    advice = framework_header_advice(output, cfg["root"])
+    # 单次运行的输出只需一条 error 就值得提示（audit 的门槛更严）。
+    advice = framework_header_advice([output], cfg["root"],
+                                     min_errors=1)
     if advice:
         print("[cxx-standardize] hint: {0}".format(advice))
 
@@ -306,11 +345,15 @@ def run(cfg, check=False):
                     try:
                         results.append(future.result())
                     except Exception as exc:
+                        # 单个 worker 里未被 process_file 收敛的异常（编程
+                        # 错误或环境问题）不能带崩整批处理；但只留消息会丢失
+                        # 异常类型，报告里补上类型名便于定位。
                         results.append({
                             "path": futures[future],
                             "ok": False,
                             "changed": False,
-                            "error": str(exc),
+                            "error": "{0}: {1}".format(
+                                type(exc).__name__, exc),
                         })
             results.sort(key=lambda item: item["path"])
 
@@ -430,6 +473,10 @@ def build_parser():
                         help="apply staged results instead of processing")
     action.add_argument("--check", action="store_true",
                         help="return 1 when changes are found")
+    parser.add_argument(
+        "--rename", action="store_true",
+        help="fix readability-identifier-naming violations from .clang-tidy "
+             "(dry run unless --apply is given)")
     parser.add_argument("--keep-stage", action="store_true",
                         help="keep stage directory after apply")
     add_version_argument(parser, "cxx-standardize", __version__)
@@ -449,9 +496,19 @@ def _run(argv=None):
     args = parser.parse_args(argv)
     if args.keep_stage and not args.apply:
         parser.error("--keep-stage requires --apply")
-    if args.apply and args.paths:
+    if args.rename and args.keep_stage:
+        parser.error("--keep-stage cannot be used with --rename")
+    if args.rename and args.paths:
+        parser.error("--rename does not accept paths")
+    if args.rename and args.check:
+        parser.error("--check cannot be used with --rename; the dry run "
+                     "already returns 1 when renames are found")
+    if args.apply and args.paths and not args.rename:
         parser.error("--apply does not accept paths")
     try:
+        if args.rename:
+            cfg = _load(args, require_paths=True)
+            return rename.run(cfg, apply_mode=args.apply)
         cfg = _load(args)
         if args.apply:
             return apply(cfg, args.keep_stage)

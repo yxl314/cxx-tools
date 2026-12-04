@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """头文件内部步骤共享的 C++ 头文件文本工具。
 
-两个内部步骤都要做同一类底层工作：屏蔽注释/字符串、拆分行尾注释、
-保持源文件原有换行风格。把这些只依赖标准库的状态机集中在这里，避免
-`order_header_sections` 和 `align_comments` 各自维护一份。
+两个内部步骤都要做同一类底层工作：拆分行尾注释、保持源文件原有换行风格。
+把这些只依赖标准库的状态机集中在这里，避免 `order_header_sections` 和
+`align_comments` 各自维护一份。
+
+屏蔽注释与字符串的状态机由 ``common.cpp`` 唯一提供（含原始字符串与转义
+处理），两个内部步骤直接从那里 import，本模块不转出。
 """
 
 
@@ -49,72 +52,6 @@ def apply_preserving_newlines(text, callback):
     """
     normalized, newline = normalize_newlines(text)
     return restore_newlines(callback(normalized), newline)
-
-
-def mask_comments_strings(text):
-    """用空格替换注释和字符串内容，保留换行与字符位置。
-
-    Args:
-        text (str): 原始文本。
-
-    Returns:
-        str: 与输入等长、注释/字符串内容被空格替换的文本。
-    """
-    out = []
-    index = 0
-    length = len(text)
-    in_block = False
-    in_string = None
-    while index < length:
-        char = text[index]
-        if in_block:
-            if text.startswith("*/", index):
-                out.append("  ")
-                index += 2
-                in_block = False
-            else:
-                out.append("\n" if char == "\n" else " ")
-                index += 1
-            continue
-        if in_string is not None:
-            if char == "\\":
-                out.append("  ")
-                if index + 1 < length:
-                    if text[index + 1] == "\n":
-                        out.append("\n")
-                    else:
-                        out.append(" ")
-                index += 2
-                continue
-            if char == in_string:
-                out.append(" ")
-                in_string = None
-                index += 1
-                continue
-            out.append("\n" if char == "\n" else " ")
-            index += 1
-            continue
-        if text.startswith("//", index):
-            end = text.find("\n", index)
-            if end < 0:
-                out.append(" " * (length - index))
-                break
-            out.append(" " * (end - index))
-            index = end
-            continue
-        if text.startswith("/*", index):
-            out.append("  ")
-            index += 2
-            in_block = True
-            continue
-        if char in ("\"", "'"):
-            out.append(" ")
-            in_string = char
-            index += 1
-            continue
-        out.append(char)
-        index += 1
-    return "".join(out)
 
 
 def split_line_comment(line):

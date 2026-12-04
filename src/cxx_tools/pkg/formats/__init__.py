@@ -6,16 +6,17 @@
 """
 
 from ...common.errors import ConfigError
-from .context import PackageContext
 from .deb import validate_metadata as validate_deb_metadata
 from .deb import write_deb
+from .dmg import write_dmg
 from .rpm import validate_metadata as validate_rpm_metadata
 from .rpm import write_rpm
 from .run import write_run
 from .tar import write_tar
 from .zip import write_zip
 
-__all__ = ["FORMATS", "WINDOWS_FORMATS", "PackageContext", "validate_metadata",
+__all__ = ["FORMATS", "WINDOWS_FORMATS", "MACOS_FORMATS",
+           "validate_metadata",
            "write_packages"]
 
 # 格式名 → 生成函数。名即配置里 [package] formats 的取值。
@@ -25,10 +26,15 @@ FORMATS = {
     "deb": write_deb,
     "rpm": write_rpm,
     "zip": write_zip,
+    "dmg": write_dmg,
 }
 
 # Windows 上可用的格式：deb/rpm/run 依赖 Linux 工具链或 POSIX 布局。
 WINDOWS_FORMATS = ("tar.gz", "zip")
+
+# macOS 上可用的原生格式：纯归档 + 系统 hdiutil 生成的磁盘镜像。
+# deb/rpm/run 是 Linux 包语义，不在 macOS 上伪造。
+MACOS_FORMATS = ("tar.gz", "zip", "dmg")
 
 
 # 格式名 → 元数据校验函数。只在请求该格式时才校验，tar.gz/zip 等不写

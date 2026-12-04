@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 
+from cxx_tools.common.process import CommandResult
 from cxx_tools.standardize import formatting
 from cxx_tools.standardize.errors import StandardizeError
 from tests.support.ci.fakes import FakeTool
@@ -37,10 +38,12 @@ class TestFormatting(unittest.TestCase):
         tool = FakeTool.clang_format(str(self.root))
         cfg = {"root": str(self.root), "clang_format": tool.path}
         with mock.patch.object(
-                formatting, "run_tool",
-                side_effect=[(0, "one\n", ""),
-                             (0, "two\n", ""),
-                             (0, "two\n", "")]) as runner:
+                formatting, "run_command",
+                side_effect=[
+                    CommandResult(["clang-format"], 0, "one\n", "", 0.0),
+                    CommandResult(["clang-format"], 0, "two\n", "", 0.0),
+                    CommandResult(["clang-format"], 0, "two\n", "", 0.0),
+                ]) as runner:
             result = formatting.format_text(cfg, str(self.source), "zero\n")
         self.assertEqual(result, "two\n")
         self.assertEqual(runner.call_count, 3)
@@ -49,14 +52,29 @@ class TestFormatting(unittest.TestCase):
         tool = FakeTool.clang_format(str(self.root))
         cfg = {"root": str(self.root), "clang_format": tool.path}
         with mock.patch.object(
-                formatting, "run_tool",
-                side_effect=[(0, "one\n", ""),
-                             (0, "two\n", ""),
-                             (0, "three\n", ""),
-                             (0, "four\n", "")]) as runner:
+                formatting, "run_command",
+                side_effect=[
+                    CommandResult(["clang-format"], 0, "one\n", "", 0.0),
+                    CommandResult(["clang-format"], 0, "two\n", "", 0.0),
+                    CommandResult(["clang-format"], 0, "three\n", "", 0.0),
+                    CommandResult(["clang-format"], 0, "four\n", "", 0.0),
+                ]) as runner:
             result = formatting.format_text(cfg, str(self.source), "zero\n")
         self.assertEqual(result, "three\n")
         self.assertEqual(runner.call_count, formatting.MAX_FORMAT_PASSES)
+
+    def test_format_text_passes_content_as_stdin_input(self):
+        tool = FakeTool.clang_format(str(self.root))
+        cfg = {"root": str(self.root), "clang_format": tool.path}
+        with mock.patch.object(
+                formatting, "run_command",
+                return_value=CommandResult(
+                    ["clang-format"], 0, "formatted\n", "", 0.0)) as runner:
+            result = formatting.format_text(cfg, str(self.source), "raw\n")
+        self.assertEqual(result, "formatted\n")
+        first_call = runner.call_args_list[0]
+        self.assertEqual(first_call.kwargs["input_text"], "raw\n")
+        self.assertFalse(first_call.kwargs["normalize_newlines"])
 
     def test_validate_style_reports_invalid_config(self):
         tool = FakeTool.clang_format(

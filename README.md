@@ -5,9 +5,9 @@ C++ / Qt 项目工具集：一个仓库、一个发行包 `cxx-tools`，包含�
 
 | 命令 | 模块 | 用途 |
 | --- | --- | --- |
-| `cxx-audit` | `cxx_tools.audit` | 兼容性规则、clang-tidy、PMD CPD，以及 ASan/UBSan/Debug 构建产物（只构建） |
-| `cxx-ci` | `cxx_tools.ci` | `clean -> configure -> build -> test` 流水线 |
-| `cxx-standardize` | `cxx_tools.standardize` | clang-format / clang-tidy 批量排版与风格处理 |
+| `cxx-audit` | `cxx_tools.audit` | 兼容性规则、clang-tidy、PMD CPD、ASan/UBSan/Debug 构建产物；配置 `[test]` 后构建并运行 sanitizer 测试 |
+| `cxx-ci` | `cxx_tools.ci` | `gate -> clean -> configure -> build -> test` 流水线 |
+| `cxx-standardize` | `cxx_tools.standardize` | clang-format / clang-tidy 批量排版与风格处理；`--rename` 按 `.clang-tidy` 修复命名 |
 | `cxx-pkg` | `cxx_tools.pkg` | 构建、依赖收集、Qt 部署、打包 |
 | `cxx-tools` | `cxx_tools` | 按子命令分发到上面四个工具 |
 
@@ -15,8 +15,25 @@ C++ / Qt 项目工具集：一个仓库、一个发行包 `cxx-tools`，包含�
 
 ## 环境要求
 
-- Python 3.8+，运行时只依赖标准库。
-- 各工具的外部命令依赖见对应模块文档。
+- Python 3.11+，运行时只依赖标准库（TOML 解析使用标准库 `tomllib`）。
+- 支持 Linux、Windows 与 macOS；各工具的外部命令依赖见对应模块文档
+  （macOS 打包见 [`docs/pkg/macos.md`](docs/pkg/macos.md)）。
+
+## 快速开始
+
+每个工具默认读取当前目录下自己命名的配置文件（`-c/--config` 可指定其它
+位置）。先做只读校验，再执行真正的工作：
+
+| 工具 | 默认配置 | 最小配置 | 校验 / 运行 |
+| --- | --- | --- | --- |
+| `cxx-audit` | `audit.toml` | `[project]` 的 `name` 与 `target`（只跑非构建检查时 `target` 可省） | `cxx-audit --check-config` / `cxx-audit all` |
+| `cxx-ci` | `ci.toml` | `[test] framework = "ctest"`（CMake + CTest） | `cxx-ci --check-config` / `cxx-ci` |
+| `cxx-standardize` | `standardize.toml`（可选） | 可不写配置 | `cxx-standardize --check`（只算差异）/ `cxx-standardize` / `cxx-standardize --rename`（命名规范化） |
+| `cxx-pkg` | `cxx_pkg.toml` | `[project] name`/`version` + `[package] formats` | `cxx-pkg --check-config` / `cxx-pkg` |
+
+`cxx-standardize` 没有 `--check-config`：不给配置文件也能直接运行，配置只在
+需要覆盖默认值时才写。完整示例见 [`examples/`](examples/)，字段与平台差异
+见下文"文档"一节的各工具文档。
 
 ## 安装与运行
 
@@ -42,9 +59,8 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
 
 ### 文件与解析
 
-- 配置文件均为 TOML，UTF-8 编码，允许带 BOM；由内置子集解析器读取：支持表、
-  点分键、行内表、数组、字符串、布尔、整数（十/十六/八/二进制）与浮点，
-  不支持日期时间、多行字符串和数组表。支持范围内的写法按 TOML 1.0 严格校验。
+- 配置文件均为 TOML，UTF-8 编码，允许带 BOM；解析使用标准库 `tomllib`
+  （TOML 1.0）。
 - 读取统一走 `cxx_tools.common.config.load_toml`：文件不存在、无法读取、
   非 UTF-8、TOML 语法错误都转成 `ConfigError`，四个工具的文案一致。
 
@@ -58,9 +74,6 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
   `extends`）：字符串写法和数组写法都合法，具体含义见各工具文档（例如
   `clang_tidy` 数组是按序探测的候选，`command` 数组是 argv）。
   `commands`（ci 测试命令）的单项可以是 shell 字符串或 argv 数组。
-- `[build].install` 是三态开关，接受 TOML 布尔或字符串 `"auto"`；
-  `[qt].enabled` 只接受 `false`/`"auto"`；`true` 非法（不再按 `auto` 处理）。
-  其余字符串（如 `"off"`）报错。
 
 ### 未知键与空值
 
@@ -72,16 +85,30 @@ PYTHONPATH=src python3 -m cxx_tools.audit --help
 
 ### 路径解析
 
-四个工具采用同一坐标：除用于定位项目根的引导字段外，配置中的相对路径
-一律相对项目根。
+四个工具采用同一坐标：除"定位项目根"与"配置文件包含"两类引导字段外，
+配置中的相对路径一律相对项目根。
 
-- 引导字段（相对配置文件目录）：audit 的 `[project].root`、pkg 的
-  `[project].root`、ci 的 `[project].root`、standardize 的
-  `[project].root`。
-- 其余路径，包括源码、入口文件、构建目录、报告、输出与工具配置，全部
-  相对项目根。
+- 相对配置文件目录：各工具的 `[project].root`；standardize 的
+  `[standardize].extends`（相对包含该键的配置文件）。
+- 相对项目根：其余项目路径，包括源码/入口文件、构建目录、报告、输出、
+  定位编译数据库的路径与工具配置。
+- 不属于普通配置路径的例外：`[test].executables` 是构建产物定位规则
+  （ci 相对项目根；audit 先按本变体构建目录、再按项目根）；pkg 的
+  `[package].install_dir` 在 POSIX 必须是绝对路径（Windows 只允许留空或
+  `.`）。
 
-这样配置文件放在任何位置都不改变这些路径的含义。
+这样配置文件放在任何位置都不改变这些项目路径的含义。
+
+### 测试相关配置
+
+- `[test]`：cxx-audit 只用于 `asan-test`/`ubsan-test`（构建并运行
+  sanitizer 测试）；cxx-ci 用于流水线的 test 阶段；cxx-standardize 与
+  cxx-pkg 不读取它。
+- `[test_project]`：cxx-ci 与 cxx-standardize 共用
+  `cxx_tools.common.test_project` 的统一解析，同一份配置在两个工具中
+  字段、默认值与路径语义一致（`build_args` 只来自该表、不继承主工程，且
+  没有 qmake 专用的 `qmake_args`）。cxx-audit 的 `[test_project]` 只描述
+  要构建的 sanitizer 测试工程，字段更少（不含 `build_args`/`clean_paths`）。
 
 ### 错误与退出码
 

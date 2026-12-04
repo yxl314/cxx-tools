@@ -1,10 +1,19 @@
+# ci.toml 最小示例：CMake + CTest。
+jobs = 4
+
 [project]
 root = "."
 
-# ci.toml 最小示例：CMake + CTest。
-jobs = 4
 [test]
 framework = "ctest"
+
+# 可选：流水线开始前执行的门禁脚本（全部通过才继续）。
+# [gate]
+# commands = [
+#     ["scripts/check-version.sh"],
+#     ["python3", "scripts/check-license.py"],
+# ]
+# timeout_sec = 300
 
 # 可选：流水线结束后的项目脚本（路径按项目实际布局填写）。
 # [hooks]

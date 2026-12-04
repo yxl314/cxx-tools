@@ -14,9 +14,9 @@ import argparse
 from ..common.cli import (add_config_argument, add_version_argument,
                           run_main)
 
-from . import Config, ConfigError, Packager, PackError, __version__
-from ..common.log import (close_log_file, configure as _configure_log,
-                          emit, error, set_log_file)
+from .. import __version__
+from . import Config, ConfigError, Packager, PackError
+from ..common.log import close_log_file, configure, emit, error, set_log_file
 
 # 进程被 Ctrl-C 中断时的退出码（POSIX 惯例：128 + SIGINT）。
 __all__ = ["main"]
@@ -64,7 +64,7 @@ def _main(argv=None):
         int: 成功返回 0，打包失败返回 1，配置或用法错误返回 2，用户中断
             返回 130。
     """
-    _configure_log("[cxx-pkg]")
+    configure("[cxx-pkg]")
     parser = _build_parser()
     args = parser.parse_args(argv)
     try:

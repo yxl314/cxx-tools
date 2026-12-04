@@ -54,7 +54,7 @@ class TestStandardizePipeline(unittest.TestCase):
         return path
 
     def test_check_then_apply_updates_source_only_on_apply(self):
-        config = self._config()
+        self._config()
         code, _output = _run(["--check"])
         self.assertEqual(code, 1)
         self.assertTrue((self.root / "standardize.diff").is_file())
@@ -172,7 +172,7 @@ class TestStandardizePipeline(unittest.TestCase):
             str(self.root), self._fixes_yaml(offset, 1, "7"))
         formatter = FakeTool.clang_format(
             str(self.root), replace=[["int b=0;", "int b = 0;"]])
-        build = self._tidy_build_dir()
+        self._tidy_build_dir()
         config = self.root / "standardize.toml"
         config.write_text(
             '[standardize]\npaths = ["src"]\ntidy = true\nformat = true\n'

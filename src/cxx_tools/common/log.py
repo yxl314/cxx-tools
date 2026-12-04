@@ -74,24 +74,50 @@ def set_log_file(path):
 
 
 def close_log_file():
-    """关闭日志文件。"""
+    """关闭日志文件。
+
+    ``close()`` 会先刷缓冲，磁盘满/管道断开时可能抛 ``OSError``。收尾阶段的
+    写日志失败不能覆盖工具已经得出的结论（否则 ``--log-file`` 写失败会以
+    traceback 结束），这里把异常降级成 stderr 警告。
+    """
     global _LOG_STREAM
-    if _LOG_STREAM is not None:
-        try:
-            _LOG_STREAM.close()
-        finally:
-            _LOG_STREAM = None
+    stream = _LOG_STREAM
+    _LOG_STREAM = None
+    if stream is None:
+        return
+    try:
+        stream.close()
+    except (OSError, ValueError) as exc:
+        write_stream(sys.stderr,
+                     "%s WARNING: cannot close log file: %s\n"
+                     % (_PREFIX, exc))
 
 
 def write_log(text):
     """写入完整日志文件（不输出到控制台）。
 
+    写失败（磁盘满、日志文件被外部删除/截断等）不能让工具以 traceback 收场：
+    关掉坏掉的流、向 stderr 报一次原因，之后只输出到控制台。
+
     Args:
         text (str): 已格式化（含换行）的日志文本。
     """
-    if _LOG_STREAM is not None:
-        _LOG_STREAM.write(text)
-        _LOG_STREAM.flush()
+    global _LOG_STREAM
+    stream = _LOG_STREAM
+    if stream is None:
+        return
+    try:
+        stream.write(text)
+        stream.flush()
+    except (OSError, ValueError) as exc:
+        _LOG_STREAM = None
+        try:
+            stream.close()
+        except (OSError, ValueError):
+            pass
+        write_stream(sys.stderr,
+                     "%s WARNING: cannot write log file, file logging "
+                     "disabled: %s\n" % (_PREFIX, exc))
 
 
 def write_stream(stream, text):
@@ -113,18 +139,30 @@ def write_stream(stream, text):
         stream.write(text.encode(encoding, "backslashreplace").decode(encoding))
 
 
+def _write(message, label, stream, honor_quiet):
+    """写一行带前缀的消息：完整日志 + 控制台（普通消息受 ``--quiet`` 抑制）。
+
+    Args:
+        message (str): 消息正文。
+        label (str): 级别标签，例如 ``WARNING: ``；空串表示普通消息。
+        stream: 目标标准流（stdout 或 stderr）。
+        honor_quiet (bool): 为 True 时静默模式下不写控制台。
+    """
+    text = "%s %s%s\n" % (_PREFIX, label, message)
+    write_log(text)
+    if honor_quiet and _QUIET:
+        return
+    write_stream(stream, text)
+    stream.flush()
+
+
 def log(message):
     """向标准输出写一条普通工具消息。
 
     Args:
         message (str): 消息正文；函数自动加前缀。
     """
-    text = "%s %s\n" % (_PREFIX, message)
-    write_log(text)
-    if _QUIET:
-        return
-    write_stream(sys.stdout, text)
-    sys.stdout.flush()
+    _write(message, "", sys.stdout, True)
 
 
 def warn(message):
@@ -133,10 +171,7 @@ def warn(message):
     Args:
         message (str): 警告正文；函数自动加 ``WARNING:`` 前缀。
     """
-    text = "%s WARNING: %s\n" % (_PREFIX, message)
-    write_log(text)
-    write_stream(sys.stderr, text)
-    sys.stderr.flush()
+    _write(message, "WARNING: ", sys.stderr, False)
 
 
 def error(message):
@@ -145,10 +180,7 @@ def error(message):
     Args:
         message (str): 错误正文；函数自动加 ``ERROR:`` 前缀。
     """
-    text = "%s ERROR: %s\n" % (_PREFIX, message)
-    write_log(text)
-    write_stream(sys.stderr, text)
-    sys.stderr.flush()
+    _write(message, "ERROR: ", sys.stderr, False)
 
 
 def emit(text):

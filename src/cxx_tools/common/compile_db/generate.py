@@ -10,8 +10,6 @@ audit 与 standardize 的生成步骤相似（按各自顺序尝试 cmake/qmake/
 错误模型由工具通过 ``on_failure``/``StepOutcome`` 决定。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -149,7 +147,7 @@ def _run_generator_command(generator: DatabaseGenerator, build_dir: Path,
     return run(list(generator.command), **kwargs)
 
 
-def run_database_generators(generators, build_dir, run, *, database=None,
+def run_database_generators(generators, build_dir, run, *,
                             validate=None, discard_existing: bool = False,
                             on_failure=None) -> GenerationOutcome:
     """按顺序尝试生成器，返回第一个成功且通过校验的数据库。
@@ -162,8 +160,6 @@ def run_database_generators(generators, build_dir, run, *, database=None,
         generators: 按尝试顺序排列的 :class:`DatabaseGenerator`。
         build_dir: 构建目录（数据库默认位置与默认工作目录）。
         run (callable): 命令执行函数，例如 ``run(command, cwd=...)``。
-        database (Path | None): 期望的数据库路径；None 表示
-            ``build_dir/compile_commands.json``。
         validate (callable | None): 校验函数 ``path -> list[str]``；None 不校验。
         discard_existing (bool): 尝试前是否删除既有数据库。
         on_failure (callable | None): 每次失败后的回调，接收
@@ -174,7 +170,7 @@ def run_database_generators(generators, build_dir, run, *, database=None,
         全部失败记录。
     """
     directory = Path(build_dir)
-    path = Path(database) if database is not None else database_path(directory)
+    path = database_path(directory)
     if discard_existing and path.exists():
         path.unlink()
     failures = []
@@ -255,8 +251,9 @@ def generate_native_database(make: str, build_dir, run, root=None,
     """执行 ``make -n -B``，按 UTF-8 解析输出并写出 compile_commands.json。
 
     不经过 compiledb：它按非 UTF-8 解码 make 输出，工作区路径含中文时会生成
-    mojibake 数据库。调用方注入 ``run``（一般是工具的 run_command/run_tool
-    包装），本函数只负责执行、解析与写盘，不打印任何提示。
+    mojibake 数据库。调用方注入 ``run``（一般是
+    :func:`cxx_tools.common.process.run_command`），本函数只负责执行、解析与
+    写盘，不打印任何提示。
 
     Args:
         make (str): make 可执行文件路径或命令名。

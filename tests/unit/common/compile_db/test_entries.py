@@ -3,8 +3,9 @@
 
 import unittest
 
-from cxx_tools.common.compile_db import (entry_arguments, entry_include_dirs,
-                                         looks_like_mojibake)
+from cxx_tools.common.compile_db.entries import (entry_arguments,
+                                                 entry_include_dirs,
+                                                 looks_like_mojibake)
 
 
 class TestMojibakeDetection(unittest.TestCase):

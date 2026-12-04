@@ -52,7 +52,8 @@ class TestInterruptFlow(unittest.TestCase):
             proc = subprocess.Popen(
                 [sys.executable, "-m", "cxx_tools.audit", "-c", "audit.toml", "cpd"],
                 cwd=str(root), env=env, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True)
+                stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                errors="replace")
             try:
                 deadline = time.monotonic() + 15
                 while not marker.exists() and time.monotonic() < deadline:

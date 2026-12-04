@@ -13,6 +13,7 @@ from tests.support.pkg.fake_command import (tool, use_fake_toolchain,
                                         write_build_effect,
                                         write_install_effect)
 from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
+from tests.support.pkg.fake_host import use_linux_host
 
 from cxx_tools.pkg import Config, PackError, Packager
 from cxx_tools.common import host
@@ -22,6 +23,7 @@ class TestInstallModes(unittest.TestCase):
     """install 开关与 auto 探测决定"包里装什么"。"""
 
     def setUp(self):
+        use_linux_host(self)
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-install-modes-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.chain = use_fake_toolchain(self, self.tmp)
@@ -70,7 +72,7 @@ class TestInstallModes(unittest.TestCase):
         """install = false：包内只有构建产物，不调用安装命令。"""
         self._expect_build_output()
         outputs = Packager(self._config('install= false\n'),
-                           quiet=True).run()
+                           quiet=True, commands=self.chain.runner).run()
         self.assertEqual(1, len(outputs))
         self.assertIn(self._app_member(), self._members(outputs[0]))
         self.assertFalse([call for call in self.chain.calls()
@@ -81,7 +83,7 @@ class TestInstallModes(unittest.TestCase):
         self._write_build_files("build all: phony app\n")
         self._expect_build_output()
         outputs = Packager(self._config('install= "auto"\n'),
-                           quiet=True).run()
+                           quiet=True, commands=self.chain.runner).run()
         self.assertIn(self._app_member(), self._members(outputs[0]))
         self.assertFalse([call for call in self.chain.calls()
                           if "--install" in call.command])
@@ -95,7 +97,7 @@ class TestInstallModes(unittest.TestCase):
             lambda call: (tool("cmake")(call) and "--install" in call.command),
             effect=write_install_effect(default_install_dir(), "app"))
         outputs = Packager(self._config('install= "auto"\n'),
-                           quiet=True).run()
+                           quiet=True, commands=self.chain.runner).run()
         self.assertIn(self._app_member(), self._members(outputs[0]))
         install_calls = [call for call in self.chain.calls()
                          if "--install" in call.command]
@@ -116,7 +118,7 @@ class TestInstallModes(unittest.TestCase):
             lambda call: (tool("cmake")(call) and "--install" in call.command),
             effect=install_effect)
         outputs = Packager(self._config('install= "auto"\n'),
-                           quiet=True).run()
+                           quiet=True, commands=self.chain.runner).run()
         self.assertIn(self._app_member(), self._members(outputs[0]))
         self.assertTrue(any("install = false" in message
                             for message in self.chain.warnings))
@@ -134,7 +136,7 @@ class TestInstallModes(unittest.TestCase):
             lambda call: (tool("cmake")(call) and "--install" in call.command),
             effect=install_effect)
         with self.assertRaises(PackError):
-            Packager(self._config("install= true\n"), quiet=True).run()
+            Packager(self._config("install= true\n"), quiet=True, commands=self.chain.runner).run()
 
 
 if __name__ == "__main__":

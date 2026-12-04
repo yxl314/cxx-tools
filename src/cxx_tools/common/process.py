@@ -5,12 +5,14 @@
 的返回值，不必重复处理超时、进程树收尾与输出编码。平台差异（进程树
 收尾、环境合并、输出解码）由 :mod:`cxx_tools.common.host` 提供。
 
-四个工具共用这一份实现：audit 的 ``run_command``、pkg 的 ``run``、
-ci 的 ``run_capture`` 与 hooks/扩展的 ``run_script`` 都落到这里。
+四个工具共用这一份实现：audit/standardize 的 ``run_command``、pkg 的
+``run``、ci 的 ``run_capture`` 与 hooks/扩展的 ``run_script`` 都落到这里。
+``run_command`` 支持用 ``input_text`` 从 stdin 传入文本，供 clang-format
+这类从标准输入读取源码的工具使用；``normalize_newlines=False`` 可保留
+工具输出的原始行尾，便于把 stdout 原样写回源文件。
 """
 
-from __future__ import annotations
-
+import ntpath
 import os
 import shlex
 import signal
@@ -64,10 +66,10 @@ class CommandResult:
 
 
 def _normalize_newlines(text: str) -> str:
-    """恢复 subprocess ``text=True`` 时的通用换行归一化。
+    """统一换行符：``\r\n`` 与孤立的 ``\r`` 都归一为 ``\n``。
 
-    ``\r\n`` 与孤立的 ``\r`` 都归一为 ``\n``。``run_command`` 现在自己解码
-    字节，这一步必须显式做，否则输出会从旧的 ``\n`` 行尾变成保留 ``\r``。
+    ``run_command`` 自己解码字节、不经过 ``subprocess`` 的文本模式，因此
+    这一步必须显式做，否则输出会保留 ``\r``。
 
     Args:
         text (str): 解码后的文本。
@@ -78,40 +80,110 @@ def _normalize_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _execute(
+def _identity(text: str) -> str:
+    """原样返回文本（用于关闭行尾归一化）。
+
+    Args:
+        text (str): 解码后的文本。
+
+    Returns:
+        str: 未经修改的文本。
+    """
+    return text
+
+
+def _normalize_batch_path(command):
+    """Windows 批处理入口改成反斜杠路径。
+
+    配置里为了 TOML 可读性常把路径写成 ``C:/...``；``cmd.exe`` 会把
+    正斜杠批处理路径当成驱动器名加参数。这里只改写入口，``.exe`` 等
+    不受影响。
+    """
+    if not command or not host.is_windows():
+        return command
+    executable = command[0]
+    if executable.lower().endswith((".cmd", ".bat")):
+        return [ntpath.normpath(executable)] + list(command[1:])
+    return command
+
+
+def _quote_batch_argument(value):
+    """为批处理命令行生成一个不会被 cmd 解释的参数。
+
+    没有双引号的参数（例如 ``--header-filter=^(A|B)$``）强制加引号，cmd
+    的 ``|``/``&``/括号在引号内是字面量；本身带双引号的参数（审计的
+    ``--config={...}`` JSON）交给 :func:`subprocess.list2cmdline`，由它
+    按 Windows 的引号/反斜杠规则转义。
+    """
+    if '"' in value:
+        return subprocess.list2cmdline([value])
+    return '"' + value + '"'
+
+
+def _batch_command(command):
+    """把批处理入口包装成显式 ``cmd.exe /c`` 字符串调用。
+
+    传 list 给 ``subprocess`` 时它会再次按 CRT 规则拼命令行，正则里的
+    ``|`` 会重新暴露给 cmd；这里自己拼一条已引号化的命令行。批处理里的
+    ``%*`` 展开后还要经第二次 cmd 解析，所以每个参数都必须带引号。
+    """
+    normalized = _normalize_batch_path(command)
+    line = " ".join(_quote_batch_argument(item) for item in normalized)
+    comspec = os.environ.get("COMSPEC") or "cmd.exe"
+    return '"{0}" /d /v:off /s /c "{1}"'.format(comspec, line)
+
+
+def run_command(
     command: list[str],
-    cwd: Path | None,
-    env: dict[str, str] | None,
-    timeout: int | None,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    timeout: int | None = None,
+    input_text: str | None = None,
+    normalize_newlines: bool = True,
 ) -> CommandResult:
-    """执行一条命令并收集输出（:func:`run_command` 的公共实现）。
+    """执行子进程并收集 stdout/stderr。
 
     Args:
         command (list[str]): 命令及参数。
         cwd (Path | None): 工作目录。
         env (dict[str, str] | None): 额外环境变量。
         timeout (int | None): 超时秒数。
+        input_text (str | None): 需要从 stdin 传入的文本；None 表示继承
+            当前进程的 stdin。文本统一按 UTF-8 编码，解码仍走
+            :func:`host.decode_output`。
+        normalize_newlines (bool): 是否把输出行尾归一化为 LF。抓取日志时
+            保持 True；需要把 stdout 原样写回、保留源文件行尾的文本处理
+            工具（如 clang-format）传 False。
 
     Returns:
-        CommandResult: 执行结果；超时返回码为 124。
+        CommandResult: 执行结果；超时返回码为 124，可执行文件不存在为
+        127，其它无法执行的情况为 126。
     """
+    command = list(command)
     display = " ".join(command)
     recorded = list(command)
+    executable = command
+    if host.is_windows() and command and command[0].lower().endswith(
+            (".cmd", ".bat")):
+        executable = _batch_command(command)
     merged_env = host.merge_env(os.environ, env or {})
+    payload = None if input_text is None else input_text.encode("utf-8")
+    normalize = _normalize_newlines if normalize_newlines else _identity
     started = datetime.now()
     try:
         proc = subprocess.run(
-            command,
+            executable,
             cwd=str(cwd) if cwd else None,
             env=merged_env,
+            input=payload,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=timeout,
         )
         result = CommandResult(
             recorded, proc.returncode,
-            _normalize_newlines(host.decode_output(proc.stdout or b"")),
-            _normalize_newlines(host.decode_output(proc.stderr or b"")),
+            normalize(host.decode_output(proc.stdout or b"")),
+            normalize(host.decode_output(proc.stderr or b"")),
             (datetime.now() - started).total_seconds())
     except subprocess.TimeoutExpired as exc:
         out = exc.stdout or b""
@@ -122,13 +194,21 @@ def _execute(
             err = host.decode_output(err)
         result = CommandResult(
             recorded, EXIT_TIMEOUT,
-            _normalize_newlines(out),
-            _normalize_newlines(err + "\n[timeout]").strip(),
+            normalize(out),
+            normalize(err + "\n[timeout]").strip(),
             (datetime.now() - started).total_seconds())
     except FileNotFoundError as exc:
         result = CommandResult(
             recorded, EXIT_COMMAND_MISSING, "",
             "[command not found] {0}".format(exc.filename or display),
+            (datetime.now() - started).total_seconds())
+    except ValueError as exc:
+        # argv/cwd/env 里含 NUL 等"参数本身非法"的情况：subprocess 抛的是
+        # ValueError 而不是 OSError。它同样意味着"这条命令跑不起来"，
+        # 不能穿透成本工具的 traceback。
+        result = CommandResult(
+            recorded, EXIT_CANNOT_EXECUTE, "",
+            "[cannot execute] {0}".format(exc),
             (datetime.now() - started).total_seconds())
     except OSError as exc:
         # 权限不足（EACCES）、路径里有 NUL（ValueError 之外的 ENOTDIR）等
@@ -138,26 +218,6 @@ def _execute(
             "[cannot execute] {0}".format(exc),
             (datetime.now() - started).total_seconds())
     return result
-
-
-def run_command(
-    command: list[str],
-    cwd: Path | None = None,
-    env: dict[str, str] | None = None,
-    timeout: int | None = None,
-) -> CommandResult:
-    """执行子进程并收集 stdout/stderr。
-
-    Args:
-        command (list[str]): 命令及参数。
-        cwd (Path | None): 工作目录。
-        env (dict[str, str] | None): 额外环境变量。
-        timeout (int | None): 超时秒数。
-
-    Returns:
-        CommandResult: 执行结果；超时返回码为 124。
-    """
-    return _execute(command, cwd, env, timeout)
 
 
 def _kill_tree_windows(pid):
@@ -187,7 +247,7 @@ def _terminate(process):
         process (subprocess.Popen): 正在运行的进程。
     """
     try:
-        if os.name == "nt":
+        if host.is_windows():
             if _kill_tree_windows(process.pid):
                 return
             process.kill()
@@ -229,7 +289,7 @@ def run_script(command, cwd, timeout_sec, env=None):
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
     }
-    if os.name == "nt":
+    if host.is_windows():
         # 独立进程组让超时能终止脚本拉起的子进程树。
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         if flags:
@@ -240,6 +300,11 @@ def run_script(command, cwd, timeout_sec, env=None):
     try:
         process = subprocess.Popen(list(command), **kwargs)
     except OSError as exc:
+        return (EXIT_COMMAND_MISSING, "",
+                "cannot execute {0}: {1}".format(command[0], exc))
+    except ValueError as exc:
+        # argv/cwd/env 含 NUL 等非法参数：同属"无法启动"，返回 127 而不是
+        # 把 ValueError 穿透给调用方。
         return (EXIT_COMMAND_MISSING, "",
                 "cannot execute {0}: {1}".format(command[0], exc))
 
@@ -362,11 +427,18 @@ def run_capture(command, cwd=None, env=None):
         tuple[int, str]: 返回码与合并输出文本。
 
     Raises:
-        OSError: 可执行文件不存在或无法启动（由调用方转成各自的错误类型）。
+        OSError: 可执行文件不存在或无法启动（由调用方转成各自的错误类型）；
+            argv/cwd/env 里含 NUL 等非法参数（subprocess 抛 ValueError）也
+            收敛为 OSError，调用方只需处理一种"跑不起来"的异常。
     """
-    process = subprocess.Popen(
-        command, cwd=cwd, env=env, shell=isinstance(command, str),
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        process = subprocess.Popen(
+            command, cwd=cwd, env=env, shell=isinstance(command, str),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except ValueError as exc:
+        # 参数本身非法（例如含 NUL）时 subprocess 抛 ValueError；这里统一成
+        # OSError，保持"无法启动"的单一异常契约。
+        raise OSError("cannot start command: {0}".format(exc)) from exc
     try:
         raw_output, _ = process.communicate()
     except BaseException:

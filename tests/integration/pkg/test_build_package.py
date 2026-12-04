@@ -12,6 +12,7 @@ from tests.support.pkg.binaries import default_install_dir, executable_name
 from tests.support.pkg.fake_command import use_fake_toolchain, write_install_effect
 from tests.support.pkg.fs import toml_quote, write_text
 from tests.support.pkg.platform import posix_only
+from tests.support.pkg.fake_host import use_linux_host
 
 from cxx_tools.pkg import Config, Packager
 from cxx_tools.common import host
@@ -21,6 +22,7 @@ class TestBuildPackage(unittest.TestCase):
     """CMake 构建到 tar.gz 的数据流。"""
 
     def setUp(self):
+        use_linux_host(self)
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-build-package-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.chain = use_fake_toolchain(self, self.tmp)
@@ -59,7 +61,7 @@ class TestBuildPackage(unittest.TestCase):
         """安装到 staging 的产物进入归档，工作目录被清理。"""
         self._expect_install()
         outputs = Packager(self._config(),
-                           quiet=True).run()
+                           quiet=True, commands=self.chain.runner).run()
         self.assertEqual(1, len(outputs))
         member = (executable_name("demo") if host.is_windows()
                   else "opt/demo/demo")
@@ -77,7 +79,7 @@ class TestBuildPackage(unittest.TestCase):
         for name in ("ldd", "patchelf"):
             self.chain.bin.remove(name)
         outputs = Packager(self._config(),
-                           quiet=True).run()
+                           quiet=True, commands=self.chain.runner).run()
         self.assertEqual(1, len(outputs))
         self.assertTrue(os.path.isfile(outputs[0]))
         dynamic_tools = [
@@ -88,7 +90,7 @@ class TestBuildPackage(unittest.TestCase):
     def test_build_flow_passes_install_prefix_to_cmake(self):
         """安装前缀通过 cmake --install --prefix 传入（外部 argv 契约）。"""
         self._expect_install()
-        Packager(self._config(), quiet=True).run()
+        Packager(self._config(), quiet=True, commands=self.chain.runner).run()
         install = self.chain.runner.command_with("--install")
         expected_prefix = "/" if host.is_windows() else "/opt/demo"
         self.assertEqual(expected_prefix,

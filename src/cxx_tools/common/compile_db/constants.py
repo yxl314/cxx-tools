@@ -22,7 +22,7 @@ TRANSLATION_UNIT_SUFFIXES = frozenset((".c", ".cc", ".cpp", ".cxx"))
 
 # 默认的 GNU 目标三元组：pip 装的 clang-tidy 是 MSVC 目标构建，Windows 上
 # 混用 MinGW 的编译数据库时需要补一个 GNU 目标，让 clang 按 libstdc++ 解析
-# （见 :func:`cxx_tools.common.compile_db.tidy_target_arguments`）。
+# （见 :func:`cxx_tools.common.compile_db.tidy.tidy_target_arguments`）。
 MINGW_X86_64_TARGET = "x86_64-w64-windows-gnu"
 MINGW_I686_TARGET = "i686-w64-windows-gnu"
 

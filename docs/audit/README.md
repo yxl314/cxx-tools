@@ -6,7 +6,7 @@ UBSan、Debug 构建产物，以及在配置了 `[test]` 后自动构建并运�
 
 ## 环境要求
 
-- Python 3.8+，运行时只依赖标准库（内置 TOML 解析器）。
+- Python 3.11+，运行时只依赖标准库（TOML 解析使用标准库 `tomllib`）。
 - 检查与构建都需要项目自身的 CMake/qmake、编译器；ASan/UBSan 由编译器
   提供，不要求安装 Valgrind 等运行期工具。
 
@@ -46,7 +46,8 @@ cxx-audit -c audit.toml asan-test ubsan-test  # 配置 [test] 后运行 sanitize
 检查报告默认写入 `reports/`；`all` 与多检查组合另生成 `summary.txt` 与
 `summary.json`。单项检查不写 summary。构建变体只输出产物路径，不运行程序、
 不写运行期报告；配置 `[test]` 后 `asan-test`/`ubsan-test` 会构建并运行测试，
-报告写入 `reports/test-asan.txt` / `reports/test-ubsan.txt`。
+报告默认写入 `reports/test-asan.txt` / `reports/test-ubsan.txt`，可用
+`[test].report_asan` / `report_ubsan` 单独指定（相对项目根）。
 
 `all` 执行注册表里的全部检查；不给 `all` 合并其它检查名。需要只跑其中几项时，
 直接列出检查名，例如 `tidy cpd`。
@@ -62,7 +63,7 @@ cxx-audit -c audit.toml asan-test ubsan-test  # 配置 [test] 后运行 sanitize
 | asan-test / ubsan-test | 构建 debug + sanitizer 测试目标并运行测试，自动写运行期报告；未配置 `[test]` 时 SKIPPED | 构建环境 + 测试配置必需 |
 | debug | 只构建 Debug 版本，供用户自行用 Valgrind 等工具运行 | 构建环境必需 |
 
-配置段只描述参数，不再有 `enabled` 开关；本次运行哪些检查完全由命令行决定。
+配置段只描述参数；本次运行哪些检查完全由命令行决定。
 
 ## 退出码
 

@@ -14,6 +14,8 @@ from tests.support.pkg.platform import posix_only
 
 from cxx_tools.pkg.formats import write_packages
 from cxx_tools.pkg.formats.common import add_stage, archive_entry_mode, payload_tar
+from tests.support.pkg.fake_command import FakeCommandRunner
+
 from cxx_tools.pkg.formats.context import PackageContext
 
 
@@ -32,7 +34,8 @@ class TestCommon(unittest.TestCase):
         """构造最小打包上下文。"""
         return PackageContext("demo", "1.0.0", self.stage, self.tmp,
                               self.tmp, "/opt/demo",
-                              ("x86_64", "amd64", "x86_64"))
+                              ("x86_64", "amd64", "x86_64"),
+                              commands=FakeCommandRunner())
 
     @posix_only("权限位来自 POSIX stat")
     def test_archive_entry_mode_uses_posix_stat_mode(self):

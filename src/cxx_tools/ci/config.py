@@ -6,34 +6,24 @@ import os
 from cxx_tools.common.cli import DEFAULT_JOBS
 from cxx_tools.common.paths import is_within, resolve
 
-from .constants import BUILD_SYSTEMS, PROJECT_KEYS, TOP_KEYS
+from ..common.buildtools import BUILD_SYSTEMS
+from .constants import PROJECT_KEYS, TOP_KEYS
 from ..common.config import Reader, load_toml, reject_jobs_args
 from ..common.errors import ConfigError
 from .hooks import parse_hooks
+from .gate import parse_gate
 from .paths import resolve_clean_targets
-from .project import (checked_build_dir, detect_build_system, parse_build,
-                      parse_output, parse_tools, resolve_project_file)
+from ..common.test_project import (checked_build_dir, detect_build_system,
+                                   resolve_project_file)
+from .project import parse_build, parse_output, parse_tools
 from .test_config import parse_test, parse_test_project
 
 
-def load_config(path):
-    """读取并校验 TOML 配置。
+def _resolve_directories(root_reader, config_path):
+    """解析项目根、源码目录与构建目录，并做根内校验。
 
-    Args:
-        path (str): 配置文件路径。
-
-    Returns:
-        dict: 完整流水线配置。
-
-    Raises:
-        ConfigError: 文件不存在、TOML 非法或字段校验失败。
+    可选字符串统一口径：显式空串/纯空白视同未设置，回退该字段默认值。
     """
-    config_path = os.path.abspath(path)
-    data = load_toml(config_path)
-    root_reader = Reader(data, "config")
-    root_reader.check_keys(TOP_KEYS)
-
-    # 可选字符串统一口径：显式空串/纯空白视同未设置，回退该字段默认值。
     config_dir = os.path.dirname(config_path)
     project = root_reader.table("project")
     project.check_keys(PROJECT_KEYS)
@@ -54,46 +44,77 @@ def load_config(path):
     root_real = os.path.realpath(root)
     source_real = os.path.realpath(source)
     if not is_within(root_real, source_real):
-        raise ConfigError('source_dir must be inside project root: {0}'.format(source))
+        raise ConfigError(
+            'source_dir must be inside project root: {0}'.format(source))
 
     build_dir = root_reader.string("build_dir", "build/ci")
     if not build_dir.strip():
         build_dir = "build/ci"
     build = checked_build_dir(
-        build_dir, root, root_real,
-        "build_dir", [(root_real, "project root"), (source_real, "source_dir")])
-    build_real = os.path.realpath(build)
+        build_dir, root, "build_dir",
+        [(root, "project root"), (source, "source_dir")])
+    return root, source, build
 
+
+def _resolve_build_entry(root_reader, data, root, source):
+    """解析构建模式与入口文件，返回 ``(build_config, 构建系统, 入口)``。
+
+    ``custom`` 模式下构建入口完全由 script/command 决定；此时再写
+    ``project_file``/``build_system`` 等键说明配置意图矛盾，明确报错而不是
+    静默忽略。
+    """
     build_config = parse_build(data, root)
     if build_config["mode"] != "auto":
         if root_reader.has("test_project"):
             raise ConfigError(
                 "custom build mode cannot be combined with test_project; "
                 "the build script/command owns all builds")
-        # 自定义模式的构建入口完全由 script/command 决定；显式写这两个键说明
-        # 配置意图互相矛盾，明确报错而不是静默忽略。
         for key in ("project_file", "build_system", "configure_args",
                     "build_args"):
             if root_reader.has(key):
                 raise ConfigError(
                     "custom build mode cannot be combined with {0}; "
                     "the build script/command owns all builds".format(key))
-        build_system = "custom"
-        project_file = None
+        return build_config, "custom", None
+
+    if root_reader.has("build_system"):
+        build_system = root_reader.string("build_system", "")
+        if build_system not in BUILD_SYSTEMS:
+            raise ConfigError("build_system must be 'cmake' or 'qmake'")
+    elif root_reader.has("project_file"):
+        raw_project = root_reader.string("project_file", "")
+        if not raw_project:
+            raise ConfigError("project_file must not be empty")
+        build_system = ("qmake" if raw_project.lower().endswith(".pro")
+                        else "cmake")
     else:
-        if root_reader.has("build_system"):
-            build_system = root_reader.string("build_system", "")
-            if build_system not in BUILD_SYSTEMS:
-                raise ConfigError("build_system must be 'cmake' or 'qmake'")
-        elif root_reader.has("project_file"):
-            raw_project = root_reader.string("project_file", "")
-            if not raw_project:
-                raise ConfigError("project_file must not be empty")
-            build_system = "qmake" if raw_project.lower().endswith(".pro") else "cmake"
-        else:
-            build_system = detect_build_system(source)
-        project_file = resolve_project_file(
-            root_reader, root, source, build_system)
+        build_system = detect_build_system(source)
+    project_file = resolve_project_file(
+        root_reader, root, source, build_system)
+    return build_config, build_system, project_file
+
+
+def load_config(path):
+    """读取并校验 TOML 配置。
+
+    Args:
+        path (str): 配置文件路径。
+
+    Returns:
+        dict: 完整流水线配置。
+
+    Raises:
+        ConfigError: 文件不存在、TOML 非法或字段校验失败。
+    """
+    config_path = os.path.abspath(path)
+    data = load_toml(config_path)
+    root_reader = Reader(data, "config")
+    root_reader.check_keys(TOP_KEYS)
+
+    root, source, build = _resolve_directories(
+        root_reader, config_path)
+    build_config, build_system, project_file = _resolve_build_entry(
+        root_reader, data, root, source)
 
     default_name = os.path.basename(root.rstrip(os.sep))
     if not default_name:
@@ -107,35 +128,30 @@ def load_config(path):
     configure_args = root_reader.string_list("configure_args", [])
     build_args = root_reader.string_list("build_args", [])
     reject_jobs_args(build_args, "build_args")
-    main_info = {
-        "source": source,
-        "source_real": source_real,
-        "build": build,
-        "build_real": build_real,
-        "build_system": build_system,
-        "project_file": project_file,
-        "build_args": build_args,
-    }
+    main_info = {"source": source, "build": build}
     test_project = parse_test_project(data, root, main_info)
     test = parse_test(data, root, build, test_project)
     output_config = parse_output(data, root)
 
+    # clean 目标：主构建目录 + 顶层 clean_paths + 测试工程构建目录与
+    # test_project.clean_paths。test_project 的路径已在公共解析中做过根内
+    # 校验，这里再统一做 clean 特有的源码目录/.git 保护。
     raw_clean = [build] + root_reader.string_list("clean_paths", [])
     protected_sources = [source]
+    allowed_clean = [build]
     if test_project is not None:
         if test is None or test["framework"] == "none":
             raise ConfigError(
                 "test_project requires test.framework other than 'none'")
-        # source / clean_raw 只在加载期参与边界检查，运行期配置里不保留。
-        raw_clean.extend(test_project.pop("clean_raw"))
-        protected_sources.append(test_project.pop("source"))
-    allowed_clean = [build]
-    if test_project is not None:
-        allowed_clean.append(test_project["build"])
+        raw_clean.extend(test_project["clean_paths"])
+        raw_clean.append(test_project["build_dir"])
+        protected_sources.append(test_project["source_dir"])
+        allowed_clean.append(test_project["build_dir"])
     clean_targets = resolve_clean_targets(
         raw_clean, root, protected_sources, allowed_clean)
 
-    # 返回 dict 只放运行期消费的键：配置路径与源码目录在加载期已用完，不暴露。
+    # test_project 保留规范化后的只读字段（source_dir/build_dir/...），
+    # 与 cxx-standardize 的同名字段含义一致；clean/build 边界已在加载期校验。
     return {
         "name": name,
         "root": root,
@@ -153,4 +169,5 @@ def load_config(path):
         "test": test,
         "test_project": test_project,
         "hooks": parse_hooks(data),
+        "gate": parse_gate(data),
     }

@@ -2,7 +2,7 @@
 
 ## 要求
 
-- 原生 CPython 3.8+，不需要 POSIX shell。
+- 原生 CPython 3.11+，不需要 POSIX shell。
 - 项目所需的 CMake 或 qmake、编译器、make。
 
 ## 工具查找
@@ -18,13 +18,13 @@ Qt5 的 `qmake`/`qmake-qt5`）。预检失败时错误信息列出已试候选�
 
 ## 行为差异
 
-- gtest/qtest 测试可执行文件写基名时自动补 `.exe`。
+- gtest/qtest 测试程序写基名时自动补 `.exe`。
 - `build.script` 必须是 Windows 可直接执行的文件；Windows 不做可执行位预检，
   脚本无法启动时在运行期失败。解释器脚本用 `mode = "command"` 指定 argv。
-- 自定义构建/测试的字符串命令通过 `cmd.exe` 执行；hooks 与 argv 命令不经过 shell。
+- 自定义构建/测试的字符串命令通过 `cmd.exe` 执行；gate 与 hooks 的 argv 命令不经过 shell。
 - `[env]` 合并按 Windows 大小写不敏感：配置写 `Path` 会覆盖已有的 `PATH`。
 - 标准输出/错误重定向时切到 UTF-8（errors=replace）。
-- 超时的 hooks/扩展脚本以独立进程组启动，用 `taskkill /T /F` 清理进程树。
+- 超时的 gate/hook/扩展脚本以独立进程组启动，用 `taskkill /T /F` 清理进程树。
 - 子进程输出按 UTF-8 逐行解码，失败时回退系统编码；日志行尾统一为 LF。
 
 ## 限制

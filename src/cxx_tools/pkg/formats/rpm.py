@@ -13,9 +13,10 @@ import tarfile
 from ...common.errors import ConfigError
 from ..errors import PackError
 from ...common.log import log
-from ..support.run import run
 from ...common.paths import ensure_dir
-from .common import add_stage
+from ...common.text import truncate
+from ..layout import install_path
+from .common import add_stage, reject_multiline
 
 # rpm 的 Summary 是单行字段：完整 description（可能多行、可能很长）直接写
 # 进 spec 会失真。取首个非空行并截断到常见元数据工具都能处理的长度。
@@ -47,9 +48,7 @@ def validate_metadata(name, version, license_id=""):
             "rpm version must start with a letter or digit and contain only "
             "alphanumerics and . _ + ~ (no '-', '%%' or spaces): %r"
             % (version,))
-    if any(char in str(license_id) for char in ("\n", "\r", "\0")):
-        raise ConfigError(
-            "[package].license must be a single line (rpm spec field)")
+    reject_multiline(license_id, "[package].license", "rpm spec field")
 
 
 def _escape_percent(text):
@@ -84,23 +83,7 @@ def _summary(description):
         if text:
             first = text
             break
-    if len(first) > RPM_SUMMARY_LIMIT:
-        first = first[:RPM_SUMMARY_LIMIT - 3].rstrip() + "..."
-    return first
-
-
-def _install_path(stage_root, path):
-    """把 staging 中的路径转换为目标机上的安装路径。
-
-    Args:
-        stage_root (str): staging 根目录。
-        path (str): staging 中的路径。
-
-    Returns:
-        str: 以 ``/`` 开头的安装路径。
-    """
-    relative = os.path.relpath(path, stage_root)
-    return "/" + relative.replace(os.sep, "/")
+    return truncate(first, RPM_SUMMARY_LIMIT, rstrip=True)
 
 
 def _is_covered(path, entries):
@@ -150,19 +133,19 @@ def _uncovered_payload(stage_root, entries):
         kept = []
         for name in sorted(dirs):
             path = os.path.join(base, name)
-            install_path = _install_path(stage_root, path)
-            if _is_covered(install_path, entries):
+            installed = install_path(stage_root, path)
+            if _is_covered(installed, entries):
                 continue        # 整个子树已被条目覆盖
             if os.path.islink(path):
                 # os.walk 不跟随目录链接，链接本身也是载荷的一部分。
-                missing.append(install_path)
+                missing.append(installed)
                 continue
             kept.append(name)
         dirs[:] = kept
         for name in sorted(files):
-            install_path = _install_path(stage_root, os.path.join(base, name))
-            if not _is_covered(install_path, entries):
-                missing.append(install_path)
+            installed = install_path(stage_root, os.path.join(base, name))
+            if not _is_covered(installed, entries):
+                missing.append(installed)
     return missing
 
 
@@ -237,7 +220,8 @@ def write_rpm(ctx):
         stream.write("mkdir -p %{buildroot}\ncp -a . %{buildroot}/\n\n")
         stream.write("%%files\n%s\n" % "\n".join(
             _escape_percent(entry) for entry in file_entries))
-    run([rpmbuild, "-bb", "--define", "_topdir " + top, spec])
+    ctx.commands.run(
+        [rpmbuild, "-bb", "--define", "_topdir " + top, spec])
     directory = os.path.join(top, "RPMS", ctx.arch[2])
     candidates = sorted(os.listdir(directory)) if os.path.isdir(directory) else []
     if not candidates:

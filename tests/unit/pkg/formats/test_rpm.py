@@ -26,7 +26,7 @@ class TestRpm(FormatTestCase):
         return PackageContext("demo", "1.0.0", self.stage, self.work,
                               self.out, "/opt/demo",
                               ("x86_64", "amd64", "x86_64"),
-                              extra_paths=extra_paths, **kwargs)
+                              extra_paths=extra_paths, **kwargs, commands=self.chain.runner)
 
     def _write_and_read_spec(self, context):
         """用假 rpmbuild 生成 spec 并返回文本。"""

@@ -1,0 +1,16 @@
+# macOS: CMake .app bundle -> tar.gz + dmg
+[project]
+name = "Demo"
+version = "1.0.0"
+root = "."
+
+[build]
+system = "cmake"
+source = "."
+build_dir = "build"
+target = "Demo"
+install = true
+
+[package]
+formats = ["tar.gz", "dmg"]
+install_dir = "/Applications"

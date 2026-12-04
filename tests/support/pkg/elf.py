@@ -14,6 +14,45 @@ SHT_DYNAMIC = 6
 SHT_PROGBITS = 1
 
 
+def _header64(dynamic=True, order="<"):
+    """构造 64 位 ELF 头的公共前缀（magic、类别、字节序）。
+
+    各构造器只负责打包自己关心的字段（段表、程序头、e_type 等），
+    避免每个构造器都重复 magic/class/data 三行。
+
+    Args:
+        dynamic (bool): True 时返回的段类型为 SHT_DYNAMIC。
+        order (str): ``struct`` 字节序；``>`` 表示大端。
+
+    Returns:
+        tuple[bytearray, int]: ``(header, section_type)``。
+    """
+    section_type = SHT_DYNAMIC if dynamic else SHT_PROGBITS
+    header = bytearray(64)
+    header[0:4] = ELF_MAGIC
+    header[4] = 2                     # ELFCLASS64
+    header[5] = 2 if order == ">" else 1
+    return header, section_type
+
+
+def _section_table_header64(dynamic=True, shnum=1):
+    """构造带段表布局的 64 位小端 ELF 头（e_type=ET_EXEC）。
+
+    Args:
+        dynamic (bool): True 时返回的段类型为 SHT_DYNAMIC。
+        shnum (int): e_shnum；0 表示使用扩展节索引。
+
+    Returns:
+        tuple[bytearray, int]: ``(header, section_type)``。
+    """
+    header, section_type = _header64(dynamic)
+    struct.pack_into("<H", header, 16, 2)     # e_type = ET_EXEC
+    struct.pack_into("<Q", header, 40, 64)    # e_shoff
+    struct.pack_into("<H", header, 58, 64)    # e_shentsize
+    struct.pack_into("<H", header, 60, shnum)  # e_shnum
+    return header, section_type
+
+
 def build_elf(dynamic=True):
     """构造一个只含一个段表项的 64 位小端 ELF 字节串。
 
@@ -24,15 +63,7 @@ def build_elf(dynamic=True):
     Returns:
         bytes: 合法的 ELF 文件内容。
     """
-    section_type = SHT_DYNAMIC if dynamic else SHT_PROGBITS
-    header = bytearray(64)
-    header[0:4] = ELF_MAGIC
-    header[4] = 2                     # ELFCLASS64
-    header[5] = 1                     # ELFDATA2LSB
-    struct.pack_into("<H", header, 16, 2)     # e_type = ET_EXEC
-    struct.pack_into("<Q", header, 40, 64)    # e_shoff
-    struct.pack_into("<H", header, 58, 64)    # e_shentsize
-    struct.pack_into("<H", header, 60, 1)     # e_shnum
+    header, section_type = _section_table_header64(dynamic)
     section = bytearray(64)
     struct.pack_into("<I", section, 4, section_type)
     return bytes(header) + bytes(section)
@@ -40,6 +71,10 @@ def build_elf(dynamic=True):
 
 def write_elf(path, dynamic=True):
     """把构造出的 ELF 写入文件并返回路径。
+
+    与真实构建产物一致，夹具默认带可执行位：``is_elf_executable`` 会把
+    "有 ELF 结构但没有可执行位"判为非可执行程序，需要该分支的测试自行
+    ``os.chmod``。
 
     Args:
         path (str): 目标文件路径。
@@ -53,6 +88,7 @@ def write_elf(path, dynamic=True):
         os.makedirs(parent)
     with open(path, "wb") as stream:
         stream.write(build_elf(dynamic=dynamic))
+    os.chmod(path, 0o755)
     return path
 
 
@@ -90,11 +126,7 @@ def build_elf64_big_endian(dynamic=True):
     Returns:
         bytes: ELF64 大端文件内容。
     """
-    section_type = SHT_DYNAMIC if dynamic else SHT_PROGBITS
-    header = bytearray(64)
-    header[0:4] = ELF_MAGIC
-    header[4] = 2                     # ELFCLASS64
-    header[5] = 2                     # ELFDATA2MSB
+    header, section_type = _header64(dynamic, order=">")
     struct.pack_into(">Q", header, 40, 64)    # e_shoff
     struct.pack_into(">H", header, 58, 64)    # e_shentsize
     struct.pack_into(">H", header, 60, 1)     # e_shnum
@@ -115,15 +147,7 @@ def build_elf_extended_section_count(dynamic=True):
     Returns:
         bytes: 使用扩展节索引的 ELF 文件内容。
     """
-    section_type = SHT_DYNAMIC if dynamic else SHT_PROGBITS
-    header = bytearray(64)
-    header[0:4] = ELF_MAGIC
-    header[4] = 2
-    header[5] = 1
-    struct.pack_into("<H", header, 16, 2)     # e_type = ET_EXEC
-    struct.pack_into("<Q", header, 40, 64)    # e_shoff
-    struct.pack_into("<H", header, 58, 64)    # e_shentsize
-    struct.pack_into("<H", header, 60, 0)     # e_shnum = 0（扩展索引）
+    header, section_type = _section_table_header64(dynamic, shnum=0)
     first = bytearray(64)                     # 0 号节头：sh_type = SHT_NULL
     struct.pack_into("<Q", first, 32, 2)      # sh_size = 真实节数
     second = bytearray(64)
@@ -141,10 +165,7 @@ def build_elf_with_program_headers(dynamic=True):
         bytes: 不含节表、含一个程序头的 ELF 文件内容。
     """
     program_type = 2 if dynamic else 1     # PT_DYNAMIC / PT_LOAD
-    header = bytearray(64)
-    header[0:4] = ELF_MAGIC
-    header[4] = 2
-    header[5] = 1
+    header, _ = _header64()
     struct.pack_into("<H", header, 16, 2)     # e_type = ET_EXEC
     struct.pack_into("<Q", header, 32, 64)    # e_phoff
     struct.pack_into("<H", header, 54, 56)    # e_phentsize
@@ -160,10 +181,7 @@ def build_elf_huge_section_count():
     Returns:
         bytes: 段表字段为 0xffff 的畸形 ELF 文件内容。
     """
-    header = bytearray(64)
-    header[0:4] = ELF_MAGIC
-    header[4] = 2
-    header[5] = 1
+    header, _ = _header64()
     struct.pack_into("<Q", header, 40, 64)    # e_shoff
     struct.pack_into("<H", header, 58, 0xFFFF)  # e_shentsize
     struct.pack_into("<H", header, 60, 0xFFFF)  # e_shnum
@@ -176,10 +194,7 @@ def build_elf64_truncated_header():
     Returns:
         bytes: 声明为 ELFCLASS64 但不足 64 字节的文件内容。
     """
-    header = bytearray(64)
-    header[0:4] = ELF_MAGIC
-    header[4] = 2
-    header[5] = 1
+    header, _ = _header64()
     return bytes(header[:60])
 
 
@@ -195,10 +210,7 @@ def build_elf_with_section_table(shoff=0, shentsize=0, shnum=0, entry=None):
     Returns:
         bytes: ELF 文件内容。
     """
-    header = bytearray(64)
-    header[0:4] = ELF_MAGIC
-    header[4] = 2
-    header[5] = 1
+    header, _ = _header64()
     struct.pack_into("<Q", header, 40, shoff)
     struct.pack_into("<H", header, 58, shentsize)
     struct.pack_into("<H", header, 60, shnum)

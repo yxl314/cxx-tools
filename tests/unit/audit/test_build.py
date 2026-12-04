@@ -12,7 +12,7 @@ from unittest import mock
 from cxx_tools.audit.build import Builder, project_input_files
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.process import CommandResult
-from cxx_tools.audit.toolchain import make_executable
+from cxx_tools.common.compile_db.generate import make_tool_name
 from tests.support.audit.project import load_config_text, prepare_project, write_text
 from tests.support.audit.project import temp_project
 
@@ -108,19 +108,19 @@ def _touch_executable(path):
 class TestBuild(unittest.TestCase):
     """Builder 公开方法与 target 解析。"""
 
-    def test_builder_build_asan_copies_output(self):
+    def test_builder_run_build_asan_copies_output(self):
         with temp_project() as root:
             _touch_executable(root / "build/asan/demo")
             cfg = load_config_text(root, CMAKE)
             with mock.patch("cxx_tools.audit.build.run_command", return_value=OK):
-                output = Builder(cfg).build_asan()
+                output = Builder(cfg).run_build("asan")
             self.assertEqual(output, root / "artifacts/asan-demo")
             self.assertTrue(output.read_text(encoding="utf-8"))
             if os.name != "nt":
                 # Windows 没有 POSIX 执行位，只断言产物存在与内容。
                 self.assertTrue(output.stat().st_mode & 0o111)
 
-    def test_builder_build_ubsan_copies_output_and_passes_sanitizer_flags(self):
+    def test_builder_run_build_ubsan_copies_output_and_passes_sanitizer_flags(self):
         with temp_project() as root:
             _touch_executable(root / "build/ubsan/demo")
             cfg = load_config_text(root, UBSAN)
@@ -133,7 +133,7 @@ class TestBuild(unittest.TestCase):
 
             with mock.patch("cxx_tools.audit.build.run_command",
                             side_effect=fake_run):
-                output = Builder(cfg).build_ubsan()
+                output = Builder(cfg).run_build("ubsan")
             self.assertEqual(output, root / "artifacts/ubsan-demo")
             self.assertTrue(output.is_file())
         configure = next(cmd for cmd in commands if "-S" in cmd)
@@ -146,7 +146,7 @@ class TestBuild(unittest.TestCase):
             item == "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined,integer"
             for item in configure))
 
-    def test_builder_build_asan_project_root_dir_raises(self):
+    def test_builder_run_build_asan_project_root_dir_raises(self):
         with temp_project() as root:
             cfg = load_config_text(
                 root, CMAKE.replace('build_dir = "build/asan"',
@@ -154,9 +154,9 @@ class TestBuild(unittest.TestCase):
             with mock.patch("cxx_tools.audit.build.run_command",
                             side_effect=AssertionError("不应执行构建命令")):
                 with self.assertRaises(BuildError):
-                    Builder(cfg).build_asan()
+                    Builder(cfg).run_build("asan")
 
-    def test_builder_build_asan_outside_root_raises(self):
+    def test_builder_run_build_asan_outside_root_raises(self):
         with temp_project() as root:
             cfg = load_config_text(
                 root, CMAKE.replace('build_dir = "build/asan"',
@@ -164,7 +164,7 @@ class TestBuild(unittest.TestCase):
             with mock.patch("cxx_tools.audit.build.run_command",
                             side_effect=AssertionError("不应执行构建命令")):
                 with self.assertRaises(BuildError):
-                    Builder(cfg).build_asan()
+                    Builder(cfg).run_build("asan")
 
     def test_builder_ensure_compile_commands_explicit_missing_raises(self):
         with temp_project() as root:
@@ -484,14 +484,14 @@ class TestBuild(unittest.TestCase):
             self.assertEqual(path, root / "build/audit/compile_commands.json")
             self.assertTrue(path.is_file())
 
-    def test_builder_build_debug_qmake_passes_target_variable(self):
+    def test_builder_run_build_debug_qmake_passes_target_variable(self):
         # qmake 命令行里的 TARGET=/QMAKE_CXX= 是 qmake 的对外调用契约。
         with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(root, QMAKE)
             # Windows 上 make 名由 host.default_make() 决定（mingw32-make/
             # jom/nmake），不能硬编码 "make"。
-            make_cmd = make_executable(cfg)
+            make_cmd = make_tool_name(cfg.tools.make)
             commands = []
 
             def fake_run(command, **kwargs):
@@ -503,7 +503,7 @@ class TestBuild(unittest.TestCase):
 
             with mock.patch("cxx_tools.audit.build.run_command",
                             side_effect=fake_run):
-                found = Builder(cfg).build_debug()
+                found = Builder(cfg).run_build("debug")
             self.assertEqual(found, root / "build/debug/demo_app")
             self.assertTrue(any("TARGET=demo_app" in cmd for cmd in commands))
             self.assertTrue(any("QMAKE_CXX=clang++" in cmd for cmd in commands))
@@ -519,7 +519,7 @@ class TestBuild(unittest.TestCase):
                 with self.assertRaises(BuildError):
                     Builder(cfg).ensure_compile_commands()
 
-    def test_builder_build_asan_passes_configured_compiler(self):
+    def test_builder_run_build_asan_passes_configured_compiler(self):
         # cmake 命令行里的 -DCMAKE_CXX_COMPILER= 是 cmake 的对外调用契约。
         with temp_project() as root:
             _touch_executable(root / "build/asan/demo")
@@ -533,7 +533,7 @@ class TestBuild(unittest.TestCase):
 
             with mock.patch("cxx_tools.audit.build.run_command",
                             side_effect=fake_run):
-                Builder(cfg).build_asan()
+                Builder(cfg).run_build("asan")
         self.assertTrue(any("-DCMAKE_CXX_COMPILER=clang++" in cmd
                             for cmd in commands))
 
@@ -659,7 +659,6 @@ class TestBuild(unittest.TestCase):
     def test_ensure_compile_commands_qmake_generators_fail_raises(self):
         with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
-            build_dir = root / "build/audit"
             cfg = load_config_text(root, QMAKE_TIDY)
 
             def fake_run(command, **kwargs):

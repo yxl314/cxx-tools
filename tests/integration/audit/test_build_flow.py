@@ -91,7 +91,7 @@ class TestBuildFlow(unittest.TestCase):
             import os
             from unittest import mock
             with mock.patch.dict(os.environ, env, clear=clear):
-                found = Builder(cfg).build_debug()
+                found = Builder(cfg).run_build("debug")
             self.assertEqual(found.name, "demo_app")
             self.assertIn("TARGET=demo_app",
                           calls.read_text(encoding="utf-8"))
@@ -116,7 +116,7 @@ class TestBuildFlow(unittest.TestCase):
             import os
             from unittest import mock
             with mock.patch.dict(os.environ, env, clear=clear):
-                output = Builder(cfg).build_asan()
+                output = Builder(cfg).run_build("asan")
             self.assertEqual(output, root / "artifacts/asan-demo")
             self.assertTrue(output.is_file())
             self.assertTrue(output.stat().st_mode & 0o111)
@@ -141,7 +141,7 @@ class TestBuildFlow(unittest.TestCase):
             import os
             from unittest import mock
             with mock.patch.dict(os.environ, env, clear=clear):
-                output = Builder(cfg).build_ubsan()
+                output = Builder(cfg).run_build("ubsan")
             self.assertEqual(output, root / "artifacts/ubsan-demo")
             self.assertTrue(output.is_file())
             self.assertTrue(output.stat().st_mode & 0o111)

@@ -32,6 +32,19 @@ _TOML_ESCAPES = {
 }
 
 
+def dist_entries(root):
+    """返回 ``<root>/dist`` 下的条目名（目录不存在时为空列表）。
+
+    Args:
+        root (str): 临时根目录。
+
+    Returns:
+        list[str]: 排序后的条目名。
+    """
+    dist = os.path.join(root, "dist")
+    return sorted(os.listdir(dist)) if os.path.isdir(dist) else []
+
+
 def toml_quote(value):
     """把值转成合法的 TOML 基本字符串字面量（含两侧双引号）。
 

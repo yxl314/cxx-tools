@@ -1,23 +1,25 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.common.compile_db`` 原生数据库生成、命令构造与生成器编排的用例。"""
 
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from cxx_tools.common import host
-from cxx_tools.common.compile_db import (DatabaseGenerator,
-                                         GeneratorFailure, StepOutcome,
-                                         bear_command, cmake_configure_command,
-                                         compiledb_dry_run_command,
-                                         generate_native_database,
-                                         load_entries, make_tool_name,
-                                         qmake_configure_command,
-                                         run_database_generators,
-                                         validate_database)
+from cxx_tools.common.compile_db.database import (load_entries,
+                                                  validate_database)
+from cxx_tools.common.compile_db.generate import (DatabaseGenerator,
+                                                  GeneratorFailure,
+                                                  StepOutcome, bear_command,
+                                                  cmake_configure_command,
+                                                  compiledb_dry_run_command,
+                                                  generate_native_database,
+                                                  make_tool_name,
+                                                  qmake_configure_command,
+                                                  run_database_generators)
 from cxx_tools.common.process import CommandResult
 from tests.support.audit.project import temp_project
+from tests.support.common import TempRootCase, temp_root
 
 
 def _result(stdout="", returncode=0, stderr=""):
@@ -67,8 +69,7 @@ class TestGenerateNativeDatabase(unittest.TestCase):
         self.assertEqual(generated.entries[0]["file"], "src/a.cpp")
 
     def test_command_failure_is_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            build_dir = Path(tmp)
+        with temp_root() as build_dir:
             run, _calls = self._run(
                 build_dir, _result("make: *** No targets.\n", returncode=2,
                                    stderr="make: *** No targets.\n"))
@@ -77,8 +78,7 @@ class TestGenerateNativeDatabase(unittest.TestCase):
         self.assertEqual(generated.error, "command")
 
     def test_empty_output_is_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            build_dir = Path(tmp)
+        with temp_root() as build_dir:
             run, _calls = self._run(build_dir, _result(""))
             generated = generate_native_database("make", build_dir, run)
         self.assertFalse(generated.ok)
@@ -171,17 +171,14 @@ class TestCommandConstruction(unittest.TestCase):
                          ["bear", "--", "make"])
 
 
-class TestGeneratorSequence(unittest.TestCase):
+class TestGeneratorSequence(TempRootCase):
     """生成器序列：顺序、失败回退、校验、清理与执行参数。"""
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.build_dir = Path(self._tmp.name)
+        super().setUp()
+        self.build_dir = self.root
         self.database = self.build_dir / "compile_commands.json"
         self.calls = []
-
-    def tearDown(self):
-        self._tmp.cleanup()
 
     def _ok(self, command, **kwargs):
         """记录调用并返回成功结果。"""
@@ -196,6 +193,24 @@ class TestGeneratorSequence(unittest.TestCase):
     def _write(self, text="[]"):
         """写当前数据库。"""
         self.database.write_text(text, encoding="utf-8")
+
+    def _recording_run(self):
+        """返回"记录调用并写出数据库"的 run 桩。"""
+        def run(command, **kwargs):
+            self.calls.append((list(command), kwargs))
+            self._write()
+            return CommandResult(list(command), 0, "", "", 0.0)
+
+        return run
+
+    def _cmake_then_native(self):
+        """返回 cmake → native 两个命令式生成器。"""
+        return [
+            DatabaseGenerator(name="cmake", command=("cmake",),
+                              cwd=self.build_dir),
+            DatabaseGenerator(name="native", command=("make",),
+                              cwd=self.build_dir),
+        ]
 
     def test_stops_at_first_success(self):
         executed = []
@@ -270,10 +285,7 @@ class TestGeneratorSequence(unittest.TestCase):
             return self._ok(command, **kwargs)
 
         outcome = run_database_generators(
-            [DatabaseGenerator(name="cmake", command=("cmake",),
-                               cwd=self.build_dir),
-             DatabaseGenerator(name="native", command=("make",),
-                               cwd=self.build_dir)],
+            self._cmake_then_native(),
             self.build_dir, run, validate=validate_database)
         self.assertEqual(outcome.generator, "native")
         self.assertEqual(outcome.failures[0].generator, "cmake")
@@ -322,10 +334,7 @@ class TestGeneratorSequence(unittest.TestCase):
         self.assertTrue(self.database.exists())
 
     def test_command_cwd_env_timeout_are_passed(self):
-        def run(command, **kwargs):
-            self.calls.append((list(command), kwargs))
-            self._write()
-            return CommandResult(list(command), 0, "", "", 0.0)
+        run = self._recording_run()
 
         run_database_generators(
             [DatabaseGenerator(name="gen", command=("tool", "arg"),
@@ -338,10 +347,7 @@ class TestGeneratorSequence(unittest.TestCase):
                                         "timeout": 7})])
 
     def test_default_cwd_is_build_dir_and_optional_kwargs_omitted(self):
-        def run(command, **kwargs):
-            self.calls.append((list(command), kwargs))
-            self._write()
-            return CommandResult(list(command), 0, "", "", 0.0)
+        run = self._recording_run()
 
         run_database_generators(
             [DatabaseGenerator(name="gen", command=("tool",))],
@@ -384,26 +390,9 @@ class TestGeneratorSequence(unittest.TestCase):
 
         with self.assertRaises(Abort):
             run_database_generators(
-                [DatabaseGenerator(name="cmake", command=("cmake",),
-                                   cwd=self.build_dir),
-                 DatabaseGenerator(name="native", command=("make",),
-                                   cwd=self.build_dir)],
+                self._cmake_then_native(),
                 self.build_dir, run, on_failure=fail)
         self.assertEqual(calls, ["cmake"])
-
-    def test_custom_database_path(self):
-        database = self.build_dir / "custom" / "db.json"
-
-        def run(command, **kwargs):
-            database.parent.mkdir(parents=True, exist_ok=True)
-            database.write_text("[]", encoding="utf-8")
-            return CommandResult(list(command), 0, "", "", 0.0)
-
-        outcome = run_database_generators(
-            [DatabaseGenerator(name="gen", command=("tool",),
-                               cwd=self.build_dir)],
-            self.build_dir, run, database=database)
-        self.assertEqual(outcome.database, database)
 
     def test_no_generators_is_not_an_error(self):
         outcome = run_database_generators([], self.build_dir, self._ok)

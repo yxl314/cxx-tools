@@ -12,8 +12,6 @@ from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fs import write_bytes, write_text
 from tests.support.pkg.pe import build_pe, write_pe
 
-from tests.support.pkg.pe import write_pe
-
 from cxx_tools.pkg import PackError
 from cxx_tools.pkg.deps import pe
 
@@ -24,6 +22,21 @@ class TestPe(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-pe-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _corrupt_directory_rva(self, path, directory_index):
+        """把 PE 第 directory_index 个数据目录的 RVA 改成映射不到的地址。
+
+        Args:
+            path (str): PE 文件路径。
+            directory_index (int): 数据目录序号；0 是导入表，13 是延迟导入。
+        """
+        with open(path, "rb") as stream:
+            blob = bytearray(stream.read())
+        pe_offset = struct.unpack_from("<I", blob, 0x3C)[0]
+        offset = pe_offset + 24 + 112 + directory_index * 8
+        struct.pack_into("<I", blob, offset, 0x900000)
+        with open(path, "wb") as stream:
+            stream.write(blob)
 
     def test_is_pe_detects_pe32_and_pe32_plus(self):
         """PE32 与 PE32+ 都被识别。"""
@@ -76,13 +89,7 @@ class TestPe(unittest.TestCase):
         """导入目录 RVA 映射不到文件数据时不静默当作"无依赖"。"""
         path = write_pe(os.path.join(self.tmp, "badimports.exe"),
                         ["KERNEL32.dll"])
-        with open(path, "rb") as stream:
-            blob = bytearray(stream.read())
-        pe_offset = struct.unpack_from("<I", blob, 0x3C)[0]
-        optional = pe_offset + 24
-        struct.pack_into("<I", blob, optional + 112 + 8, 0x900000)
-        with open(path, "wb") as stream:
-            stream.write(blob)
+        self._corrupt_directory_rva(path, 1)
         self.assertEqual([], pe.read_imports(path))
 
     def test_unmappable_import_name_keeps_other_names(self):
@@ -105,15 +112,18 @@ class TestPe(unittest.TestCase):
                      "libstdc++-6.dll"):
             self.assertFalse(pe.is_system_dll(name), name)
 
-    def test_is_system_dll_detects_file_in_injected_system_root(self):
-        """白名单外的 DLL 在注入的 System32 下存在即视为系统 DLL。"""
+    def test_is_system_dll_detects_file_in_system_root(self):
+        """白名单外的 DLL 在 System32 下存在即视为系统 DLL。"""
         root = os.path.join(self.tmp, "winroot")
         system32 = os.path.join(root, "System32")
         os.makedirs(system32)
         write_text(os.path.join(system32, "customsystem.dll"), "")
-        self.assertTrue(pe.is_system_dll("CUSTOMSYSTEM.dll",
-                                         system_root=root))
-        self.assertFalse(pe.is_system_dll("Qt6Core.dll", system_root=root))
+        old_root = os.environ.get("SystemRoot")
+        self.addCleanup(self._restore_system_root, old_root)
+        os.environ["SystemRoot"] = root
+        with fake_host(True):
+            self.assertTrue(pe.is_system_dll("CUSTOMSYSTEM.dll"))
+            self.assertFalse(pe.is_system_dll("Qt6Core.dll"))
 
     def test_system_root_autodetected_only_on_windows(self):
         """未注入 system_root 时只在 Windows 上读取 SystemRoot。"""
@@ -177,13 +187,7 @@ class TestPe(unittest.TestCase):
         """延迟导入目录 RVA 映射不到数据时保留普通导入结果。"""
         path = write_pe(os.path.join(self.tmp, "baddelay.exe"),
                         ["KERNEL32.dll"], delay_imports=["delayed.dll"])
-        with open(path, "rb") as stream:
-            blob = bytearray(stream.read())
-        pe_offset = struct.unpack_from("<I", blob, 0x3C)[0]
-        optional = pe_offset + 24
-        struct.pack_into("<I", blob, optional + 112 + 13 * 8, 0x900000)
-        with open(path, "wb") as stream:
-            stream.write(blob)
+        self._corrupt_directory_rva(path, 13)
         self.assertEqual(["KERNEL32.dll"], pe.read_imports(path))
 
     def test_read_imports_truncated_delay_name_skipped(self):

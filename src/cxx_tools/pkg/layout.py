@@ -4,18 +4,38 @@
 这些是"纯计算 + 少量文件探测"，不涉及编排，可以单独测试。
 """
 
-import glob
 import os
 import shutil
 
+from ..common.buildtools import BUILD_SYSTEMS
 from ..common import host
-from .deps.elf import machine_arch
+from ..common.test_project import pro_files
+from .deps.elf import ARCH_TRIPLES, machine_arch
 from .deps.pe import machine_arch as pe_machine_arch
+from .deps.macho import macho_arch, macho_architectures
 from ..common.errors import ConfigError
 from .errors import PackError
 from ..common.paths import is_absolute_path, resolve
 from ..common.process import split_args
-from .support.run import run
+from ..common.tools import resolve_tool
+
+
+def install_path(stage_root, path):
+    """把 staging 中的路径转换为目标机上的绝对安装路径。
+
+    staging 根目录就是包的完整载荷，归档内路径、rpm 的 ``%files`` 条目、
+    ``package.files``/``package.dirs`` 的额外安装路径与 ``--list`` manifest
+    必须是同一套形式：以 ``/`` 开头、统一用正斜杠。三处各写一遍时，Windows
+    宿主上的分隔符或前缀稍有不同就会让清单与实际包内容不一致。
+
+    Args:
+        stage_root (str): staging 根目录。
+        path (str): staging 中的路径。
+
+    Returns:
+        str: 以 ``/`` 开头的安装路径。
+    """
+    return "/" + os.path.relpath(path, stage_root).replace(os.sep, "/")
 
 
 def package_name(fmt, name, version, arch):
@@ -66,22 +86,21 @@ def detect_system(config):
     """
     configured = config.get("build", "system").lower()
     if configured and configured != "auto":
-        if configured not in ("cmake", "qmake"):
+        if configured not in BUILD_SYSTEMS:
             raise ConfigError(
                 "unsupported build system: %s; choose cmake or qmake"
                 % configured)
         return configured
     source = config.path("build", "source", ".")
     has_cmake = os.path.isfile(os.path.join(source, "CMakeLists.txt"))
-    pro_files = [name for name in os.listdir(source)
-                 if name.endswith(".pro")] if os.path.isdir(source) else []
-    if has_cmake and pro_files:
+    projects = pro_files(source)
+    if has_cmake and projects:
         raise ConfigError(
             "both CMakeLists.txt and .pro found in %s; set [build] system"
             % source)
     if has_cmake:
         return "cmake"
-    if pro_files:
+    if projects:
         return "qmake"
     raise ConfigError("cannot detect build system; set [build] system")
 
@@ -159,15 +178,36 @@ def config_lib_dirs(config, section):
     return result
 
 
-def find_windeployqt(config):
+def unique_dirs(candidates):
+    """按出现顺序保留存在的目录并去重。
+
+    依赖收集（ELF 搜索目录、Windows DLL 搜索目录）都要做同一件事：候选目录
+    可能来自配置、构建目录推导或 Qt 前缀，重复项会让搜索结果顺序不确定。
+
+    Args:
+        candidates (Iterable[str]): 候选目录列表。
+
+    Returns:
+        list[str]: 去重且存在的目录列表。
+    """
+    result = []
+    for folder in candidates:
+        if folder and os.path.isdir(folder) and folder not in result:
+            result.append(folder)
+    return result
+
+
+def find_windeployqt(config, *, commands):
     """解析 windeployqt 命令（Windows Qt 部署用）。
 
     查找顺序：``[qt] windeployqt`` > ``[qt] prefix/bin`` > ``qmake -query
-    QT_INSTALL_BINS`` > PATH。只在候选真实存在/可执行时返回；
-    找不到时返回空字符串，由调用方给出可操作的错误信息。
+    QT_INSTALL_BINS`` > PATH（PATH 候选按顺序交给公共探测函数
+    :func:`cxx_tools.common.tools.resolve_tool`）。只在候选真实存在/
+    可执行时返回；找不到时返回空字符串，由调用方给出可操作的错误信息。
 
     Args:
         config (Config): 项目配置。
+        commands (CommandPort): 执行 ``qmake -query`` 的命令端口。
 
     Returns:
         str: 可用的 windeployqt 路径；找不到时返回空字符串。
@@ -186,17 +226,14 @@ def find_windeployqt(config):
             return candidate
     qmake = find_qmake(config)
     if qmake and shutil.which(qmake):
-        code, output = run([qmake, "-query", "QT_INSTALL_BINS"], check=False)
+        code, output = commands.run(
+            [qmake, "-query", "QT_INSTALL_BINS"], check=False)
         if code == 0 and output.strip():
             bindir = output.strip().splitlines()[0].strip()
             candidate = _first_file(bindir, names)
             if candidate:
                 return candidate
-    for name in names:
-        found = shutil.which(name)
-        if found:
-            return found
-    return ""
+    return resolve_tool(names) or ""
 
 
 def _first_file(directory, names):
@@ -218,13 +255,40 @@ def _first_file(directory, names):
     return ""
 
 
+def cmake_define_argument(arguments, name):
+    """返回 argv 里设置 ``name`` 的 CMake 定义参数；未设置时返回空串。
+
+    CMake 接受 ``-D<name>=<value>`` 与 ``-D <name>=<value>`` 两种写法。
+    返回原样匹配到的那个 argv 元素（分体写法返回 ``<name>=<value>``，连写
+    写法返回 ``-D<name>=<value>``），调用方既能判空，也能原样显示。
+
+    ``[build] cmake_args`` 的安装前缀检查与构建器的 ``CMAKE_PREFIX_PATH``
+    检查问的是同一个问题，只在一处解析，避免两套写法判断不一致。
+
+    Args:
+        arguments (list[str]): 已拆分的 CMake 参数。
+        name (str): 定义名，例如 ``CMAKE_INSTALL_PREFIX``。
+
+    Returns:
+        str: 匹配到的参数；未设置时返回空字符串。
+    """
+    prefix = name + "="
+    for index, item in enumerate(arguments):
+        if item.startswith("-D" + prefix):
+            return item
+        if (item == "-D" and index + 1 < len(arguments)
+                and arguments[index + 1].startswith(prefix)):
+            return arguments[index + 1]
+    return ""
+
+
 def cmake_install_prefix_override(config):
     """返回 ``[build] cmake_args`` 里显式设置的 ``CMAKE_INSTALL_PREFIX`` 参数。
 
     Windows 包是自包含 staging：安装前缀由工具决定（默认 ``/``）、再靠
     DESTDIR 收进 staging；用户覆盖前缀只会把包内布局改成嵌套目录、意图被
     静默改写。需要改前缀时用 ``[build] install_prefix``；预检用本函数提前
-    拒绝 cmake_args 里的覆盖，运行期不再重复判定，保证两边结论一致。
+    拒绝 cmake_args 里的覆盖，运行期不重复判定，保证两边结论一致。
 
     Args:
         config (Config): 项目配置。
@@ -232,14 +296,9 @@ def cmake_install_prefix_override(config):
     Returns:
         str: 形如 ``-DCMAKE_INSTALL_PREFIX=...`` 的参数；未设置时返回空字符串。
     """
-    args = split_args(config.get("build", "cmake_args"))
-    for index, item in enumerate(args):
-        if item.startswith("-DCMAKE_INSTALL_PREFIX="):
-            return item
-        if (item == "-D" and index + 1 < len(args)
-                and args[index + 1].startswith("CMAKE_INSTALL_PREFIX=")):
-            return args[index + 1]
-    return ""
+    return cmake_define_argument(
+        split_args(config.get("build", "cmake_args")),
+        "CMAKE_INSTALL_PREFIX")
 
 
 # ``[build] install`` 的合法取值。``auto`` 在构建后探测构建系统是否真的
@@ -372,7 +431,7 @@ def qmake_project_file(config, source):
         if not os.path.isfile(project):
             raise ConfigError("qmake project_file not found: %s" % project)
         return project
-    projects = sorted(glob.glob(os.path.join(source, "*.pro")))
+    projects = pro_files(source)
     if not projects:
         raise ConfigError("no .pro file in %s" % source)
     if len(projects) > 1:
@@ -383,7 +442,7 @@ def qmake_project_file(config, source):
     return projects[0]
 
 
-def configured_arch(config):
+def configured_arch(config) -> str | None:
     """返回显式配置的架构覆盖值。
 
     优先级：``[package] arch`` > ``[cross] arch``；取值为空或 ``auto`` 时返回
@@ -396,7 +455,7 @@ def configured_arch(config):
         config (Config): 项目配置。
 
     Returns:
-        str: 显式架构名；未配置时返回 None。
+        str | None: 显式架构名；未配置或为 ``auto`` 时返回 None。
     """
     override = config.get("package", "arch")
     if override and override != "auto":
@@ -406,15 +465,13 @@ def configured_arch(config):
     return None
 
 
+# 显式架构接受的输入名：canonical 名（三元组第 0 位，如 x86_64/armv7l/i686）
+# 与 deb 名（第 1 位，如 amd64/armhf/i386）。rpm 名（第 2 位）只用于输出，
+# 不作为输入。三元组本身来自 deps.elf.ARCH_TRIPLES，不在两边各写一份。
 _EXPLICIT_ARCH_ALIASES = {
-    "x86_64": ("x86_64", "amd64", "x86_64"),
-    "amd64": ("x86_64", "amd64", "x86_64"),
-    "aarch64": ("aarch64", "arm64", "aarch64"),
-    "arm64": ("aarch64", "arm64", "aarch64"),
-    "armv7l": ("armv7l", "armhf", "armv7hl"),
-    "armhf": ("armv7l", "armhf", "armv7hl"),
-    "i686": ("i686", "i386", "i686"),
-    "i386": ("i686", "i386", "i686"),
+    alias: triple
+    for triple in ARCH_TRIPLES.values()
+    for alias in triple[:2]
 }
 
 
@@ -435,7 +492,7 @@ def _explicit_arch_tuple(value):
         value.lower(), (value, value, value))
 
 
-def detect_arch(config, app_path):
+def detect_arch(config, app_path, *, commands):
     """确定 tar、deb、rpm、zip 使用的架构标识。
 
     Windows 上按 PE 头的 Machine 字段得出 ``win64``/``win32`` 等；POSIX 上按
@@ -444,11 +501,13 @@ def detect_arch(config, app_path):
     Args:
         config (Config): 项目配置。
         app_path (str): 已安装的可执行文件路径。
+        commands (CommandPort): 执行 readelf 的命令端口（POSIX）。
 
     Returns:
         tuple[str, str, str]: 依次为 tar、deb、rpm 架构名。
 
     Raises:
+        ConfigError: 未配置显式架构且缺少 readelf。
         PackError: 无法从 ELF/PE 探测架构，且没有配置显式覆盖。
     """
     explicit = configured_arch(config)
@@ -460,6 +519,16 @@ def detect_arch(config, app_path):
             raise PackError(
                 "cannot determine target architecture; set [package] arch")
         return (name, name, name)
+    if host.is_macos():
+        architectures = macho_architectures(app_path)
+        if {"x86_64", "arm64"} <= set(architectures):
+            name = "universal2"
+        else:
+            name = macho_arch(app_path)
+        if not name or name == "unknown":
+            raise PackError(
+                "cannot determine target architecture; set [package] arch")
+        return (name, name, name)
     readelf = readelf_command(config)
     if not shutil.which(readelf):
         # 静态产物若未配置显式架构，预检仍要求 readelf；这里给出可操作
@@ -467,7 +536,7 @@ def detect_arch(config, app_path):
         raise ConfigError(
             "readelf not found: %s; required to determine target architecture "
             "(set [package] arch to skip architecture detection)" % readelf)
-    arch = machine_arch(app_path, readelf)
+    arch = machine_arch(app_path, readelf, commands=commands)
     if "unknown" in arch:
         raise PackError(
             "cannot determine target architecture; set [package] arch")

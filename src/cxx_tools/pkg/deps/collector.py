@@ -10,12 +10,14 @@ import shutil
 
 from ...common import host
 from ...common.log import log
-from ..layout import config_lib_dirs, readelf_command
+from ..layout import config_lib_dirs, readelf_command, unique_dirs
 from .elf import has_dynamic_section, ldd_map, read_needed
 from ...common.paths import ensure_dir
 from ...common.errors import ConfigError
+from ...common.preflight import require_tool
 from ..errors import PackError
 from .windows import WindowsDependencyCollector
+from .macos import MachODependencyCollector
 
 
 _SYSTEM_PREFIXES = (
@@ -38,22 +40,6 @@ def is_system_library(name):
     return any(base.startswith(prefix) for prefix in _SYSTEM_PREFIXES)
 
 
-def _unique_dirs(candidates):
-    """按出现顺序保留存在的目录并去重。
-
-    Args:
-        candidates (iterable[str]): 候选目录列表。
-
-    Returns:
-        list[str]: 去重且存在的目录列表。
-    """
-    result = []
-    for folder in candidates:
-        if folder and os.path.isdir(folder) and folder not in result:
-            result.append(folder)
-    return result
-
-
 class DependencyCollector(object):
     """收集 native 或 cross ELF 对象的 DT_NEEDED 依赖闭包。
 
@@ -64,19 +50,22 @@ class DependencyCollector(object):
         config (Config): 项目配置。
         lib_dir (str): 暂存目录中的 lib 目录。
         app_path (str): 待分析的可执行文件路径。
+        commands (CommandPort): 执行 readelf/ldd 的命令端口。
     """
 
-    def __init__(self, config, lib_dir, app_path=""):
+    def __init__(self, config, lib_dir, app_path="", *, commands):
         """初始化依赖收集器。
 
         Args:
             config (Config): 项目配置。
             lib_dir (str): 暂存目录中的 lib 目录。
             app_path (str): 待分析的可执行文件路径。
+            commands (CommandPort): 执行 readelf/ldd 的命令端口。
         """
         self.config = config
         self.lib_dir = lib_dir
         self.app_path = app_path
+        self._commands = commands
         self.needed = set()
         self.readelf = readelf_command(config)
         self.cross = config.get_bool("cross", "enabled")
@@ -140,10 +129,9 @@ class DependencyCollector(object):
         Raises:
             ConfigError: readelf 或 ldd 不可用。
         """
-        if not shutil.which(self.readelf):
-            raise ConfigError("readelf not found: %s" % self.readelf)
-        if not self.cross and not shutil.which("ldd"):
-            raise ConfigError("ldd not found")
+        require_tool(self.readelf, "readelf", ConfigError)
+        if not self.cross:
+            require_tool("ldd", "ldd", ConfigError)
 
     def _native_library_paths(self):
         """返回 native 依赖解析使用的库搜索目录。
@@ -152,10 +140,10 @@ class DependencyCollector(object):
             list[str]: 去重后的库搜索目录列表。
         """
         dirs = self._build_lib_dirs()
-        dirs.extend(self._config_dirs("build"))
-        dirs.extend(self._config_dirs("package"))
+        dirs.extend(config_lib_dirs(self.config, "build"))
+        dirs.extend(config_lib_dirs(self.config, "package"))
         dirs.extend(self._qt_library_paths())
-        return _unique_dirs(dirs)
+        return unique_dirs(dirs)
 
     def _qt_library_paths(self):
         """返回 Qt 安装目录下的库搜索目录。
@@ -186,17 +174,6 @@ class DependencyCollector(object):
             if os.path.basename(base) in ("lib", "lib64"):
                 dirs.append(base)
         return dirs
-
-    def _config_dirs(self, section):
-        """读取配置中的 lib_dirs 并解析为绝对路径。
-
-        Args:
-            section (str): 配置段名。
-
-        Returns:
-            list[str]: 解析后的目录列表。
-        """
-        return config_lib_dirs(self.config, section)
 
     def _collect_native(self, start):
         """以 readelf/ldd 收集 native 依赖并复制到 lib 目录。
@@ -232,7 +209,8 @@ class DependencyCollector(object):
                 str: 解析到的库路径；解析不到时返回空字符串。
             """
             if current not in cache:
-                cache[current] = ldd_map(current, env=environment)
+                cache[current] = ldd_map(
+                    current, env=environment, commands=self._commands)
             return cache[current].get(name, "")
 
         self._collect_closure(start, resolve)
@@ -254,9 +232,9 @@ class DependencyCollector(object):
                 if name.endswith("-linux-gnu") or name.endswith("-linux-gnueabihf"):
                     dirs.append(os.path.join(sysroot, "lib", name))
                     dirs.append(os.path.join(sysroot, "usr", "lib", name))
-        dirs.extend(self._config_dirs("cross"))
+        dirs.extend(config_lib_dirs(self.config, "cross"))
         dirs.extend(self._qt_library_paths())
-        return _unique_dirs(dirs)
+        return unique_dirs(dirs)
 
     def _resolve_cross(self, name):
         """在 sysroot 和目标库目录中解析一个 soname。
@@ -306,7 +284,8 @@ class DependencyCollector(object):
             if current in seen:
                 continue
             seen.add(current)
-            for name in read_needed(current, self.readelf):
+            for name in read_needed(current, self.readelf,
+                                    commands=self._commands):
                 _validate_dependency_name(name, current)
                 if is_system_library(name):
                     continue
@@ -373,12 +352,15 @@ def _validate_dependency_name(name, owner):
             "without path separators: %r" % (owner, name))
 
 
-def make_collector(config, stager):
+def make_collector(config, stager, *, commands, lib_dir=None):
     """按宿主平台创建依赖收集器。
 
     Args:
         config (Config): 项目配置。
         stager (Stager): 已完成可执行文件定位的暂存管理器。
+        commands (CommandPort): 执行 readelf/ldd 的命令端口；Windows 的 PE
+            依赖闭包是纯 Python 解析，不需要它。
+        lib_dir (str | None): macOS 依赖目录；None 使用 stager.lib_dir。
 
     Returns:
         object: 具备 ``collect()`` 与 ``needed`` 的依赖收集器；POSIX 返回
@@ -388,4 +370,9 @@ def make_collector(config, stager):
     if host.is_windows():
         return WindowsDependencyCollector(
             config, stager.root, stager.app_path)
-    return DependencyCollector(config, stager.lib_dir, stager.app_path)
+    if host.is_macos():
+        return MachODependencyCollector(
+            config, lib_dir or stager.lib_dir, stager.app_path,
+            commands=commands)
+    return DependencyCollector(config, stager.lib_dir, stager.app_path,
+                               commands=commands)

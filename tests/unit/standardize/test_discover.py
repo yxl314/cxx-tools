@@ -142,6 +142,18 @@ class TestDiscover(unittest.TestCase):
         self.assertEqual(discover.discover_files(cfg),
                          [str(self.root / "src" / "a.cpp")])
 
+    def test_discover_files_matches_suffix_case_insensitively(self):
+        """Windows 风格的 .CPP/.HPP 也要被发现（与 audit 的源码枚举一致）。"""
+        self._write("src/UPPER.CPP")
+        self._write("src/Header.HPP")
+        cfg = {"root": str(self.root), "paths": [str(self.root / "src")],
+               "exclude": [], "build_dir": str(self.root / "build"),
+               "stage_dir": str(self.root / ".standardize")}
+        self.assertEqual(
+            sorted(discover.discover_files(cfg)),
+            [str(self.root / "src" / "Header.HPP"),
+             str(self.root / "src" / "UPPER.CPP")])
+
 
 if __name__ == "__main__":
     unittest.main()

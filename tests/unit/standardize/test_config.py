@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -150,14 +151,14 @@ class TestConfig(unittest.TestCase):
         def which(name):
             return "/fake/" + name if name == "c2" else None
 
-        with mock.patch("cxx_tools.standardize.config.shutil.which",
+        with mock.patch("cxx_tools.common.tools.which",
                         side_effect=which):
             self.assertEqual(config.resolve_clang_tidy(cfg), "/fake/c2")
 
     def test_resolve_clang_tidy_lists_tried_candidates(self):
         from unittest import mock
         cfg = {"clang_tidy_candidates": ["c1", "c2"]}
-        with mock.patch("cxx_tools.standardize.config.shutil.which",
+        with mock.patch("cxx_tools.common.tools.which",
                         return_value=None):
             with self.assertRaises(StandardizeError) as caught:
                 config.resolve_clang_tidy(cfg)
@@ -212,7 +213,7 @@ class TestConfig(unittest.TestCase):
         from unittest import mock
         path = self.root / "standardize.toml"
         path.write_text("[standardize]\n", encoding="utf-8")
-        with mock.patch("cxx_tools.common.config.load_file",
+        with mock.patch("builtins.open",
                         side_effect=OSError("denied")):
             with self.assertRaises(ConfigError):
                 config.load_config(str(path))
@@ -310,7 +311,7 @@ class TestConfig(unittest.TestCase):
             'source_dir = "tests"\n'
             'build_dir = "build/tests"\n'
             'project_file = "tests/tests.pro"\n'
-            'qmake_args = ["-after", "CONFIG+=debug"]\n'
+            'configure_args = ["-after", "CONFIG+=debug"]\n'
             "build = false\n")
         test = cfg["test_project"]
         self.assertEqual("qmake", test["build_system"])
@@ -318,7 +319,8 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(str(self.root / "build" / "tests"),
                          test["build_dir"])
         self.assertEqual(str(tests / "tests.pro"), test["project_file"])
-        self.assertEqual(["-after", "CONFIG+=debug"], test["qmake_args"])
+        self.assertEqual(["-after", "CONFIG+=debug"],
+                         test["configure_args"])
         self.assertFalse(test["build"])
 
     def test_load_config_rejects_test_project_without_entry(self):
@@ -378,7 +380,6 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(["--config", "Debug"], test["build_args"])
         self.assertEqual([str(self.root / "build" / "tests-scratch")],
                          test["clean_paths"])
-        self.assertEqual([], test["qmake_args"])
         self.assertTrue(test["build"])
 
     def test_load_config_auto_detects_cmake_test_project(self):
@@ -403,9 +404,9 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(str(tests / "tests.pro"), test["project_file"])
 
     def test_load_config_auto_detects_from_project_file_name(self):
-        # 兼容旧写法：没有 build_system 时按 project_file 后缀判断，
-        # 不依赖 source_dir 里还有没有其他入口。
-        tests = self._make_tests_dir(cmake=False, pro=True)
+        # build_system = auto 时先按 project_file 的文件名判断，
+        # 不依赖 source_dir 里是否还有其他入口。
+        self._make_tests_dir(cmake=False, pro=True)
         cfg = self._load(
             "[standardize]\n"
             "[test_project]\n"
@@ -459,7 +460,7 @@ class TestConfig(unittest.TestCase):
                 'source_dir = "tests"\n')
 
     def test_load_config_rejects_project_file_for_wrong_build_system(self):
-        tests = self._make_tests_dir(cmake=True, pro=True)
+        self._make_tests_dir(cmake=True, pro=True)
         with self.assertRaises(ConfigError):
             self._load(
                 "[standardize]\n"
@@ -495,19 +496,50 @@ class TestConfig(unittest.TestCase):
                 'source_dir = "tests"\n'
                 'clean_paths = ["."]\n')
 
-    def test_load_config_qmake_configure_args_are_kept_with_legacy_args(self):
-        self._make_tests_dir(cmake=False, pro=True)
+    def test_load_config_test_project_defaults_align_with_cxx_ci(self):
+        self._make_tests_dir(cmake=True, pro=False)
         cfg = self._load(
             "[standardize]\n"
             "[test_project]\n"
-            'build_system = "qmake"\n'
-            'source_dir = "tests"\n'
-            'qmake_args = ["-after", "CONFIG-=precompile_header"]\n'
-            'configure_args = ["CONFIG+=debug"]\n')
+            'source_dir = "tests"\n')
         test = cfg["test_project"]
-        self.assertEqual(["-after", "CONFIG-=precompile_header"],
-                         test["qmake_args"])
-        self.assertEqual(["CONFIG+=debug"], test["configure_args"])
+        # 默认构建目录 = <主工程 build_dir>-tests；source_dir 默认 tests；
+        # build_args 不继承主工程。
+        self.assertEqual(str(self.root / "build" / "standardize-tests"),
+                         test["build_dir"])
+        self.assertEqual([], test["build_args"])
+        self.assertEqual([], test["clean_paths"])
+        self.assertTrue(test["build"])
+
+    def test_load_config_rejects_test_project_source_outside_root(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside)
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n[test_project]\n"
+                'source_dir = "' + outside + '"\n')
+
+    def test_load_config_rejects_test_project_build_dir_outside_root(self):
+        self._make_tests_dir()
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n[test_project]\n"
+                'source_dir = "tests"\n'
+                'build_dir = "../outside"\n')
+
+    def test_load_config_rejects_test_project_project_file_outside_root(self):
+        self._make_tests_dir()
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside)
+        outside_lists = os.path.join(outside, "CMakeLists.txt")
+        with open(outside_lists, "w", encoding="utf-8") as stream:
+            stream.write("project(t)\n")
+        with self.assertRaises(ConfigError):
+            self._load(
+                "[standardize]\n[test_project]\n"
+                'build_system = "cmake"\n'
+                'source_dir = "tests"\n'
+                'project_file = "' + outside_lists + '"\n')
 
     def test_load_config_accepts_existing_project_file(self):
         (self.root / "app.pro").write_text("SOURCES += a.cpp\n",
@@ -549,7 +581,7 @@ class TestConfig(unittest.TestCase):
                          ["python3", "tools/check.py", "--apply"])
         self.assertEqual(cfg["extensions"][0]["timeout_sec"], 30)
         self.assertEqual(cfg["extensions"][1]["timeout_sec"], 300)
-        # 外部命令扩展不再有 kind/options 这类内置扩展字段。
+        # 外部命令扩展没有 kind/options 这类内置扩展字段。
         self.assertNotIn("kind", cfg["extensions"][0])
         self.assertNotIn("options", cfg["extensions"][0])
 

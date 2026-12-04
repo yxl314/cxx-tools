@@ -6,7 +6,6 @@ import os
 from cxx_tools.common.pathmatch import expand_glob, has_glob
 from cxx_tools.common.paths import is_within, resolve, same_path
 
-from ..common import host
 from ..common.errors import ConfigError
 
 
@@ -28,7 +27,7 @@ def _check_clean_path(path, real, root_real, source_dirs, allowed_dirs):
     if same_path(real, root_real):
         raise ConfigError('refusing to clean project root: {0}'.format(path))
     rel = os.path.relpath(real, root_real)
-    if ".git" in rel.split(host.path_sep()):
+    if ".git" in rel.split(os.sep):
         raise ConfigError('refusing to clean git metadata: {0}'.format(path))
     # 既不能清理源码目录的父目录，也不能清理源码目录内部的内容；否则
     # clean_paths 可以把 src/main.cpp 从源码树里删掉。构建目录通常位于

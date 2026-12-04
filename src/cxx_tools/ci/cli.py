@@ -13,6 +13,7 @@ from .config import load_config
 from .. import __version__
 from ..common.errors import ConfigError
 from .errors import StageError
+from .gate import run_gate
 from .hooks import run_post_hook
 from .preflight import check_config, print_header, print_plan
 from .stages import STAGE_NAMES, run_stage, skip_reason
@@ -102,6 +103,18 @@ def _run(argv=None):
     failed = False
     total_start = time.monotonic()
 
+    # 门禁是流水线的第一步：任一命令失败都不执行 clean/configure/build/test，
+    # 也不执行 post hook。所有门禁命令都跑完，便于一次看到全部失败项。
+    gate_ok = True
+    gate = cfg.get("gate")
+    if gate is not None:
+        start = time.monotonic()
+        gate_ok = run_gate(cfg, base_env)
+        elapsed = time.monotonic() - start
+        results.append(("gate", "ok" if gate_ok else "FAILED", elapsed))
+        if not gate_ok:
+            failed = True
+
     for name in STAGE_NAMES:
         if failed:
             results.append((name, "skipped (previous stage failed)", 0.0))
@@ -127,8 +140,9 @@ def _run(argv=None):
             failed = True
 
     # 项目扩展流水：只执行配置里的脚本 argv，脚本自己决定成功/失败策略；
-    # 它不替代任何构建/测试阶段，也不把已有的失败改写成成功。
-    if cfg.get("hooks") is not None:
+    # 它不替代任何构建/测试阶段，也不把已有的失败改写成成功。门禁失败时
+    # 流水线没有开始，post hook 也不执行。
+    if cfg.get("hooks") is not None and gate_ok:
         start = time.monotonic()
         returncode = run_post_hook(cfg, base_env, failed)
         elapsed = time.monotonic() - start

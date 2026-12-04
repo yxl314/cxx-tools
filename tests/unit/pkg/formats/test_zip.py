@@ -14,6 +14,8 @@ from tests.support.pkg.fs import write_text
 from tests.support.pkg.pe import write_pe
 from tests.support.pkg.platform import posix_only
 
+from tests.support.pkg.fake_command import FakeCommandRunner
+
 from cxx_tools.pkg.formats.context import PackageContext
 from cxx_tools.pkg.formats.zip import write_zip
 
@@ -35,7 +37,8 @@ class TestZip(unittest.TestCase):
         """构造打包上下文。"""
         return PackageContext(
             "zipfixture", "1.2.3", self.stage, self.tmp, out_dir or self.out,
-            "", ("win64", "win64", "win64"))
+            "", ("win64", "win64", "win64"),
+            commands=FakeCommandRunner())
 
     def test_write_zip_lists_sorted_entries(self):
         """zip 条目按相对路径排序。"""

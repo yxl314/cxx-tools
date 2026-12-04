@@ -118,7 +118,7 @@ def parse_doxygen_line(line, declaration=""):
             return base + "brief " + name, desc
         return base + "brief", rest
 
-    # 其它命令：命令与说明之间用统一列对齐，不再要求名称。
+    # 其它命令：命令与说明之间用统一列对齐，不要求名称。
     return base + tag, rest
 
 

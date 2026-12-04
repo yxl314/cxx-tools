@@ -1,0 +1,14 @@
+# macOS: package an existing Mach-O executable.
+[project]
+name = "demo"
+version = "1.0.0"
+root = "."
+
+[build]
+no_build = true
+binary = "dist/demo"
+lib_dirs = ["."]
+
+[package]
+formats = ["tar.gz"]
+install_dir = "/opt/demo"

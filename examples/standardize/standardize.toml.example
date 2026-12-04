@@ -17,6 +17,8 @@ exclude = ["third_party", "generated/**"]
 #   { name = "project-extra", check = ["python3", "scripts/format_extra.py", "--check"], apply = ["python3", "scripts/format_extra.py", "--apply"] },
 # ]
 # 可选：测试工程使用独立编译数据库（qmake 与 CMake 均支持）。
+# 字段/默认值/路径规则与 cxx-ci 共用：source_dir 默认 tests，
+# build_dir 默认 <主 build_dir>-tests，所有路径相对 [project].root。
 # [test_project]
 # build_system = "cmake"
 # source_dir = "tests"

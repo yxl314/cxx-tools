@@ -12,7 +12,6 @@ from ...common import host
 from ..deps.pe import is_pe, read_imports
 from ..layout import find_qmake, find_windeployqt
 from ...common.log import log, warn
-from ..support.run import run
 from ...common.fs import copy_file, copy_tree
 from ...common.paths import ensure_dir
 from ...common.errors import ConfigError
@@ -98,10 +97,11 @@ class QtDeployer(object):
         plugin_dir (str): 应用插件目录。
         collector (DependencyCollector): 插件依赖收集器；Windows 上不使用。
         app_path (str): 已安装的可执行文件路径。
+        commands (CommandPort): 执行 windeployqt 与 qmake 查询的命令端口。
     """
 
     def __init__(self, config, needed, app_dir, plugin_dir, collector,
-                 app_path=""):
+                 app_path="", *, commands):
         """初始化 Qt 部署器。
 
         Args:
@@ -111,6 +111,7 @@ class QtDeployer(object):
             plugin_dir (str): 应用插件目录。
             collector (DependencyCollector): 插件依赖收集器；Windows 上不使用。
             app_path (str): 已安装的可执行文件路径。
+            commands (CommandPort): 执行 windeployqt 与 qmake 查询的命令端口。
         """
         self.config = config
         self.needed = needed
@@ -118,6 +119,7 @@ class QtDeployer(object):
         self.plugin_dir = plugin_dir
         self.collector = collector
         self.app_path = app_path
+        self._commands = commands
         self.major = self._detect_major()
 
     def _detect_major(self):
@@ -192,7 +194,8 @@ class QtDeployer(object):
             ConfigError: 找不到 windeployqt。
             PackError: windeployqt 执行失败，或关键平台插件未部署。
         """
-        executable = find_windeployqt(self.config)
+        executable = find_windeployqt(self.config,
+                                       commands=self._commands)
         if not executable:
             raise ConfigError(
                 "windeployqt not found; set [qt] windeployqt or "
@@ -202,7 +205,7 @@ class QtDeployer(object):
         qml_source = self.config.path("qt", "qmldir", "")
         command = windeployqt_command(
             executable, deploy_dir, self.app_path, translations, qml_source)
-        run(command)
+        self._commands.run(command)
         # windeployqt 只给 GUI 程序部署平台插件：Qt 控制台程序（只链接
         # QtCore/QtNetwork 等）合法地没有 platforms/ 目录。只有确认程序链接
         # 了 QtGui（或无 GUI 时插件却不存在）才把缺失插件当失败。
@@ -245,7 +248,7 @@ class QtDeployer(object):
             deploy_dir (str): 可执行文件所在目录（插件部署到其 ``platforms/``
                 子目录）。
         """
-        root = self._windows_plugin_root()
+        root = self._plugin_root(windows=True)
         if not root:
             warn("Qt plugin root not found; qoffscreen/qminimal not deployed")
             return
@@ -257,38 +260,22 @@ class QtDeployer(object):
         if copied:
             log("Qt platform plugins added: %s" % ", ".join(sorted(copied)))
 
-    def _windows_plugin_root(self):
-        """解析 Windows 上的 Qt 插件根目录。
+    def _explicit_plugin_root(self):
+        """返回显式配置的 ``qt.plugins`` 目录。
 
         Returns:
-            str: 插件根目录（包含 ``platforms/``）；找不到时返回空字符串。
+            str | None: 配置了 ``qt.plugins`` 时返回其目录；未配置时返回 None。
 
         Raises:
             ConfigError: 显式配置的 ``qt.plugins`` 不是目录。
         """
-        explicit = self.config.get("qt", "plugins")
-        if explicit:
-            path = self.config.path("qt", "plugins", "")
-            if not os.path.isdir(path):
-                raise ConfigError(
-                    "qt.plugins is not a directory: %s" % path)
-            return path
-        prefix = self.config.path("qt", "prefix", "")
-        if prefix:
-            for relative in (os.path.join("share", "qt6", "plugins"),
-                             "plugins"):
-                candidate = os.path.join(prefix, relative)
-                if os.path.isdir(candidate):
-                    return candidate
-        return self._query("QT_INSTALL_PLUGINS")
+        if not self.config.get("qt", "plugins"):
+            return None
+        path = self.config.path("qt", "plugins", "")
+        if not os.path.isdir(path):
+            raise ConfigError("qt.plugins is not a directory: %s" % path)
+        return path
 
-    def _qmake(self):
-        """解析用于查询 Qt 路径的 qmake 命令。
-
-        Returns:
-            str: qmake 路径；找不到时返回空字符串。
-        """
-        return find_qmake(self.config)
 
     def _query(self, key):
         """执行 ``qmake -query`` 查询一个 Qt 路径。
@@ -299,16 +286,25 @@ class QtDeployer(object):
         Returns:
             str: 查询结果；qmake 不可用、执行失败或结果为空时返回空字符串。
         """
-        qmake = self._qmake()
+        qmake = find_qmake(self.config)
         if not qmake or not shutil.which(qmake):
             return ""
-        rc, output = run([qmake, "-query", key], check=False)
+        rc, output = self._commands.run(
+            [qmake, "-query", key], check=False)
         if rc != 0:
             return ""
         return output.strip().splitlines()[0].strip() if output.strip() else ""
 
-    def _plugin_root(self):
+    def _plugin_root(self, windows=False):
         """确定 Qt 插件根目录。
+
+        POSIX 与 Windows 的查找顺序相同（显式 ``qt.plugins`` → ``qt.prefix``
+        → ``qmake -query``），仅前缀下的候选子目录不同：Windows 的 Qt6 还
+        可能把插件放在 ``share/qt6/plugins``。查询结果在 POSIX 上要求真实是
+        目录；Windows 上原样返回，由后续复制步骤判断存在性。
+
+        Args:
+            windows (bool): True 时按 Windows 布局查找。
 
         Returns:
             str: 插件根目录；找不到时返回空字符串。
@@ -316,19 +312,20 @@ class QtDeployer(object):
         Raises:
             ConfigError: 显式配置的 ``qt.plugins`` 不是目录。
         """
-        explicit = self.config.get("qt", "plugins")
-        if explicit:
-            path = self.config.path("qt", "plugins", "")
-            if not os.path.isdir(path):
-                raise ConfigError(
-                    "qt.plugins is not a directory: %s" % path)
-            return path
+        explicit = self._explicit_plugin_root()
+        if explicit is not None:
+            return explicit
         prefix = self.config.path("qt", "prefix", "")
         if prefix:
-            candidate = os.path.join(prefix, "plugins")
-            if os.path.isdir(candidate):
-                return candidate
+            relatives = ((("share", "qt6", "plugins"), ("plugins",))
+                         if windows else (("plugins",),))
+            for relative in relatives:
+                candidate = os.path.join(prefix, *relative)
+                if os.path.isdir(candidate):
+                    return candidate
         queried = self._query("QT_INSTALL_PLUGINS")
+        if windows:
+            return queried
         return queried if queried and os.path.isdir(queried) else ""
 
     def _copy_categories(self, root, categories):

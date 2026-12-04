@@ -6,28 +6,12 @@
 一套规则判断。工具校验只有一份实现（:mod:`cxx_tools.audit.toolchain`）。
 """
 
-from __future__ import annotations
-
 from shutil import which
 
 from .config.model import Config
 from .config.validate import check_project_root
-from ..common.errors import ConfigError
 from ..common.preflight import require_tool
 from .registry import select_checks
-
-
-def _specs_for(cfg: Config, names: list[str] | None) -> list:
-    """返回本次要预检的检查。
-
-    Args:
-        cfg (Config): 已加载配置（保留参数以与运行期选择保持同一入口）。
-        names (list[str] | None): 检查名列表；None/空/``all`` 表示全部。
-
-    Returns:
-        list: 按注册顺序排列的 :class:`CheckSpec` 列表。
-    """
-    return select_checks(names)
 
 
 def check_config(cfg: Config, names: list[str] | None = None) -> None:
@@ -41,12 +25,12 @@ def check_config(cfg: Config, names: list[str] | None = None) -> None:
         ConfigError: 路径不合法、必需工具缺失，或某项检查的前置条件不满足。
     """
     check_project_root(cfg)
-    specs = _specs_for(cfg, names)
+    specs = select_checks(names)
     for spec in specs:
         reason = spec.unsupported(cfg)
         if reason is not None:
             # 本平台不会执行这一项（运行时返回 SKIPPED），预检就不能再拿它
-            # 本来用不到的构建环境把整条命令拦成退出 2。
+            # 用不到的构建环境把整条命令拦成退出 2。
             print("[note] {0} 在本平台将被跳过：{1}".format(spec.name, reason))
             continue
         skipped_by_tool = False
@@ -64,11 +48,6 @@ def check_config(cfg: Config, names: list[str] | None = None) -> None:
         spec.validate(cfg)
 
 
-def _print_check(label: str, detail: str) -> None:
-    """打印一行 dry-run 计划。"""
-    print("[dry-run] {0}: {1}".format(label, detail))
-
-
 def print_plan(cfg: Config, names: list[str] | None = None) -> None:
     """打印检查计划，不构建、不写报告。
 
@@ -80,11 +59,12 @@ def print_plan(cfg: Config, names: list[str] | None = None) -> None:
     print("[dry-run] root: {0}".format(cfg.project.root))
     print("[dry-run] build_system: {0}".format(cfg.project.build_system))
     print("[dry-run] build_dir: {0}".format(cfg.project.build_dir))
-    for spec in _specs_for(cfg, names):
+    for spec in select_checks(names):
         reason = spec.unsupported(cfg)
         if reason is not None:
-            _print_check(spec.name, "本平台不支持，将跳过（{0}）".format(reason))
+            print("[dry-run] {0}: 本平台不支持，将跳过（{1}）".format(
+                spec.name, reason))
             continue
         detail = spec.describe(cfg)
         if detail:
-            _print_check(spec.name, detail)
+            print("[dry-run] {0}: {1}".format(spec.name, detail))

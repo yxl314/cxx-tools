@@ -14,6 +14,7 @@ from tests.support.pkg.elf import (build_elf32, build_elf64_big_endian,
                                build_elf_with_program_headers,
                                build_elf_with_section_table, write_elf)
 from tests.support.pkg.fs import write_bytes
+from tests.support.pkg.platform import posix_only
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fs import write_text
 
@@ -63,38 +64,38 @@ class TestElf(unittest.TestCase):
             " 0x0000000000000001 (NEEDED)  Shared library: [libfoo.so.1]\n"
             " 0x0000000000000001 (NEEDED)  Shared library: [libbar.so.2]\n")
         self.assertEqual(["libfoo.so.1", "libbar.so.2"],
-                         elf.read_needed("app", "readelf"))
+                         elf.read_needed("app", "readelf", commands=self.chain.runner))
 
     def test_ldd_map_parses_soname_paths(self):
         """ldd 输出被解析为 soname → 宿主路径映射。"""
         self.chain.runner.ldd_output = (
             "\tlibfoo.so.1 => /usr/lib/libfoo.so.1 (0x00007f00)\n")
         self.assertEqual({"libfoo.so.1": "/usr/lib/libfoo.so.1"},
-                         elf.ldd_map("app"))
+                         elf.ldd_map("app", commands=self.chain.runner))
 
     def test_ldd_map_returns_empty_for_static_executable(self):
         """非动态可执行文件返回空映射。"""
         self.chain.runner.ldd_output = "not a dynamic executable\n"
-        self.assertEqual({}, elf.ldd_map("app"))
+        self.assertEqual({}, elf.ldd_map("app", commands=self.chain.runner))
 
     def test_ldd_map_raises_on_unresolved_dependency(self):
         """ldd 报告 not found 时收敛为 PackError。"""
         self.chain.runner.ldd_output = (
             "\tlibmissing.so => not found\n")
         with self.assertRaises(PackError):
-            elf.ldd_map("app")
+            elf.ldd_map("app", commands=self.chain.runner)
 
     def test_machine_arch_maps_aarch64(self):
         """readelf Machine 字段映射为三套架构名。"""
         self.chain.runner.machine = "AArch64"
         self.assertEqual(("aarch64", "arm64", "aarch64"),
-                         elf.machine_arch("app"))
+                         elf.machine_arch("app", commands=self.chain.runner))
 
     def test_machine_arch_unknown_machine_returns_unknown(self):
         """未识别 Machine 返回 unknown 三连。"""
         self.chain.runner.machine = "Some Future CPU"
         self.assertEqual(("unknown", "unknown", "unknown"),
-                         elf.machine_arch("app"))
+                         elf.machine_arch("app", commands=self.chain.runner))
 
 
     def test_has_dynamic_section_truncated_elf64_header_returns_false(self):
@@ -206,7 +207,7 @@ class TestElf(unittest.TestCase):
             " 0x000000000000001d (RUNPATH)  Library runpath: [/opt/lib]\n"
             " 0x0000000000000001 (NEEDED)  Shared library: libbroken.so\n"
             " 0x0000000000000001 (NEEDED)  Shared library: [libok.so.1]\n")
-        self.assertEqual(["libok.so.1"], elf.read_needed("app", "readelf"))
+        self.assertEqual(["libok.so.1"], elf.read_needed("app", "readelf", commands=self.chain.runner))
 
     def test_ldd_map_keeps_path_with_parentheses(self):
         """ldd 路径本身含 " (b)" 时不被地址后缀解析截断。"""
@@ -214,7 +215,7 @@ class TestElf(unittest.TestCase):
             "\tlibfoo.so.1 => /tmp/a (b)/libfoo.so.1 (0x00007f00)\n")
         self.assertEqual(
             {"libfoo.so.1": "/tmp/a (b)/libfoo.so.1"},
-            elf.ldd_map("app"))
+            elf.ldd_map("app", commands=self.chain.runner))
 
     def test_ldd_map_keeps_absolute_path_with_parentheses(self):
         """无 soname 的绝对路径行同样保留路径里的括号。"""
@@ -222,14 +223,14 @@ class TestElf(unittest.TestCase):
             "/opt/lib (x86)/libfoo.so.1 (0x00007f00)\n")
         self.assertEqual(
             {"libfoo.so.1": "/opt/lib (x86)/libfoo.so.1"},
-            elf.ldd_map("app"))
+            elf.ldd_map("app", commands=self.chain.runner))
 
     def test_ldd_map_not_found_with_extra_spaces(self):
         """not found 行带多余空白仍按未解析依赖报错。"""
         self.chain.runner.ldd_output = (
             "\tlibmissing.so  =>\tnot found\n")
         with self.assertRaises(PackError):
-            elf.ldd_map("app")
+            elf.ldd_map("app", commands=self.chain.runner)
 
     def test_ldd_map_accepts_absolute_and_unresolved_lines(self):
         """无 soname 的绝对路径行记入映射，右侧无法解析的条目被忽略。"""
@@ -239,7 +240,7 @@ class TestElf(unittest.TestCase):
             "/lib64/ld-linux-x86-64.so.2 (0x00007f01)\n")
         self.assertEqual(
             {"ld-linux-x86-64.so.2": "/lib64/ld-linux-x86-64.so.2"},
-            elf.ldd_map("app"))
+            elf.ldd_map("app", commands=self.chain.runner))
 
     def test_machine_arch_skips_lines_before_machine(self):
         """Machine 之前的无关行被跳过，仍能映射架构。"""
@@ -247,7 +248,7 @@ class TestElf(unittest.TestCase):
             lambda call: "-h" in call.command,
             output="ELF Header:\n  Type: EXEC\n  Machine: AArch64\n")
         self.assertEqual(("aarch64", "arm64", "aarch64"),
-                         elf.machine_arch("app"))
+                         elf.machine_arch("app", commands=self.chain.runner))
 
     def test_machine_arch_without_machine_line_returns_unknown(self):
         """输出里没有 Machine 行时返回 unknown 三连。"""
@@ -255,7 +256,62 @@ class TestElf(unittest.TestCase):
             lambda call: "-h" in call.command,
             output="ELF Header:\n  Type: EXEC\n")
         self.assertEqual(("unknown", "unknown", "unknown"),
-                         elf.machine_arch("app"))
+                         elf.machine_arch("app", commands=self.chain.runner))
+
+
+class TestIsElfExecutable(unittest.TestCase):
+    """可执行 ELF 判定：ET_EXEC / PIE(PT_INTERP) / 共享库 / 权限位。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-elf-exec-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _write(self, name, data):
+        """写入字节并补可执行位（权限分支由用例自己改）。"""
+        path = write_bytes(os.path.join(self.tmp, name), data)
+        os.chmod(path, 0o755)
+        return path
+
+    @staticmethod
+    def _et_dyn(interp):
+        """构造 ET_DYN，可选地把第一个程序头改成 PT_INTERP。"""
+        data = bytearray(build_elf_with_program_headers(dynamic=True))
+        data[16:18] = (3).to_bytes(2, "little")      # e_type = ET_DYN
+        data[64:68] = (3 if interp else 1).to_bytes(4, "little")
+        return bytes(data)
+
+    def test_et_exec_is_executable(self):
+        """ET_EXEC 是可执行程序。"""
+        self.assertTrue(elf.is_elf_executable(
+            write_elf(os.path.join(self.tmp, "app"))))
+
+    def test_pie_with_interp_is_executable(self):
+        """ET_DYN + PT_INTERP（PIE）是可执行程序。"""
+        self.assertTrue(elf.is_elf_executable(
+            self._write("pie", self._et_dyn(interp=True))))
+
+    def test_shared_library_without_interp_is_not_executable(self):
+        """ET_DYN 没有 PT_INTERP 是共享库，不能当主程序。"""
+        self.assertFalse(elf.is_elf_executable(
+            self._write("libapp.so", self._et_dyn(interp=False))))
+
+    @posix_only("Windows 没有 POSIX 可执行位语义")
+    def test_et_exec_without_exec_bit_is_not_executable(self):
+        """POSIX 上 ET_EXEC 但没有可执行位不是可执行程序（否则打出的包无法启动）。"""
+        path = write_elf(os.path.join(self.tmp, "app"))
+        os.chmod(path, 0o644)
+        self.assertFalse(elf.is_elf_executable(path))
+
+    def test_non_elf_returns_false(self):
+        """非 ELF 文件返回 False。"""
+        path = write_text(os.path.join(self.tmp, "script.sh"), "#!/bin/sh\n")
+        os.chmod(path, 0o755)
+        self.assertFalse(elf.is_elf_executable(path))
+
+    def test_missing_file_returns_false(self):
+        """文件不存在时返回 False 而不是抛异常。"""
+        self.assertFalse(elf.is_elf_executable(
+            os.path.join(self.tmp, "absent")))
 
 
 if __name__ == "__main__":

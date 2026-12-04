@@ -13,6 +13,7 @@ from tests.support.pkg.binaries import (default_install_dir, executable_name,
 from tests.support.pkg.fake_command import use_fake_toolchain, write_deb_effect
 from tests.support.pkg.platform import posix_only
 from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
+from tests.support.pkg.fake_host import use_linux_host
 
 from cxx_tools.pkg import Config, Packager
 from cxx_tools.common import host
@@ -22,6 +23,7 @@ class TestInstallLayout(unittest.TestCase):
     """可执行文件在 bin/、库在 lib/、额外文件在 etc/ 的布局。"""
 
     def setUp(self):
+        use_linux_host(self)
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-layout-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.chain = use_fake_toolchain(self, self.tmp)
@@ -74,7 +76,7 @@ class TestInstallLayout(unittest.TestCase):
                           os.path.basename(call.command[0]).lower().startswith(
                               "cmake")),
             effect=self._layout_effect())
-        outputs = Packager(self._config(["tar.gz", "run"]), quiet=True).run()
+        outputs = Packager(self._config(["tar.gz", "run"]), quiet=True, commands=self.chain.runner).run()
         self.assertEqual(2, len(outputs))
         with tarfile.open(outputs[0], "r:gz") as archive:
             names = archive.getnames()
@@ -90,7 +92,7 @@ class TestInstallLayout(unittest.TestCase):
                           os.path.basename(call.command[0]).lower().startswith(
                               "cmake")),
             effect=self._layout_effect())
-        outputs = Packager(self._config(["tar.gz"]), quiet=True).run()
+        outputs = Packager(self._config(["tar.gz"]), quiet=True, commands=self.chain.runner).run()
         self.assertEqual(1, len(outputs))
         with tarfile.open(outputs[0], "r:gz") as archive:
             names = archive.getnames()
@@ -111,7 +113,7 @@ class TestInstallLayout(unittest.TestCase):
             lambda call: any(os.path.basename(item) == "dpkg-deb"
                              for item in call.command),
             effect=write_deb_effect())
-        outputs = Packager(self._config(["deb"]), quiet=True).run()
+        outputs = Packager(self._config(["deb"]), quiet=True, commands=self.chain.runner).run()
         self.assertEqual(1, len(outputs))
         self.assertTrue(outputs[0].endswith(".deb"))
         self.assertTrue(os.path.isfile(outputs[0]))

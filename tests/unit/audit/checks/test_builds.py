@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cxx_tools.audit.checks.builds import (build_variant, run_build_check,
+from cxx_tools.audit.checks.builds import (run_build_check,
                                            unsupported_reason)
 from cxx_tools.audit.errors import BuildError
 from tests.support.audit.project import load_config_text, prepare_project
@@ -36,7 +36,7 @@ class TestBuilds(unittest.TestCase):
             cfg = load_config_text(root, BASE)
             artifact = root / "build" / "asan" / "demo"
             with mock.patch(
-                    "cxx_tools.audit.checks.builds.build_variant",
+                    "cxx_tools.audit.build.Builder.run_build",
                     return_value=artifact):
                 result = run_build_check(cfg, "asan")
         self.assertTrue(result.ok)
@@ -52,7 +52,7 @@ class TestBuilds(unittest.TestCase):
             prepare_project(root)
             cfg = load_config_text(root, BASE)
             with mock.patch(
-                    "cxx_tools.audit.checks.builds.build_variant",
+                    "cxx_tools.audit.build.Builder.run_build",
                     side_effect=BuildError("boom")):
                 result = run_build_check(cfg, "ubsan")
         self.assertFalse(result.ok)
@@ -71,19 +71,7 @@ class TestBuilds(unittest.TestCase):
 
     def test_windows_debug_build_is_not_skipped(self):
         with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
-            self.assertIsNone(unsupported_reason(None, "debug"))
-
-    def test_build_variant_uses_project_target(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prepare_project(root)
-            cfg = load_config_text(root, BASE)
-            artifact = root / "build" / "debug" / "demo"
-            with mock.patch(
-                    "cxx_tools.audit.checks.builds.Builder.build_debug",
-                    return_value=artifact) as build:
-                self.assertEqual(build_variant(cfg, "debug"), artifact)
-            build.assert_called_once_with("demo")
+            self.assertIsNone(unsupported_reason("debug"))
 
 
 if __name__ == "__main__":

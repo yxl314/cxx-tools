@@ -27,6 +27,11 @@
       确认，不能假设所有 class 都可安全重排。
     - 使用正则和文本启发式，不保证复杂模板、属性、宏、函数指针、lambda
       初始化器或非标准声明的分类完全正确。
+    - 独立宏按结构判定而不是按宏名（见 ``is_standalone_macro``）：宏名之后
+      仍有声明内容的（``Q_INVOKABLE void foo();``）按声明整体移动，即使被
+      clang-format 折成多行（``Q_INVOKABLE void`` 后换行接函数名）也不会丢
+      返回类型；宏名后为空或紧跟括号参数的（``Q_OBJECT``、``Q_PROPERTY(...)``）
+      才是独立宏。
     - 注释会随声明单元移动，但本步骤不负责注释对齐；对齐由 align_comments
       在重排之后完成。
 
@@ -38,8 +43,10 @@
 
 import re
 
+from cxx_tools.common.cpp import strip_cpp_literals
+
 from ._text import (apply_preserving_newlines, in_template_parameter_list,
-                    mask_comments_strings, strip_line_comment)
+                    strip_line_comment)
 
 # ---------------------------------------------------------------------------
 # 文本工具
@@ -85,7 +92,7 @@ CONDITIONAL_RE = re.compile(r'^\s*#\s*(?:if|ifdef|ifndef|elif|else|endif)\b')
 
 def has_conditional_directive(body):
     """类体内是否存在条件编译指令（忽略注释和字符串中的内容）。"""
-    masked = mask_comments_strings(body)
+    masked = strip_cpp_literals(body)
     return any(CONDITIONAL_RE.match(line) for line in masked.splitlines())
 
 # ---------------------------------------------------------------------------
@@ -133,7 +140,7 @@ def _scope_contexts(masked, position):
 
 def find_classes(text):
     """返回 [(start,end,kind)]：只处理类体外层，嵌套类不单独处理。"""
-    masked = mask_comments_strings(text)
+    masked = strip_cpp_literals(text)
     candidates = []
     for m in CLASS_RE.finditer(masked):
         kind = m.group(1)
@@ -179,7 +186,7 @@ def find_classes(text):
     result = []
     for start, body_start, body_end, kind in candidates:
         nested = False
-        for s2, b2, e2, k2 in result:
+        for s2, _b2, e2, _k2 in result:
             if s2 < start and body_end < e2:
                 nested = True
                 break
@@ -192,7 +199,7 @@ def find_classes(text):
     filtered = []
     for item in result:
         start, body_start, body_end, kind = item
-        if any(fs <= start and body_end <= fe for fs, fb, fe, fk in filtered):
+        if any(fs <= start and body_end <= fe for fs, _fb, fe, _fk in filtered):
             continue
         filtered.append(item)
     return filtered
@@ -242,7 +249,7 @@ def split_sections(body, default_access):
     sections = []
     cur_cat = default_access
     cur_lines = []
-    masked = mask_comments_strings(body)
+    masked = strip_cpp_literals(body)
     lines = body.splitlines()
     mlines = masked.splitlines()
     depth = 0
@@ -272,11 +279,51 @@ def split_sections(body, default_access):
 # 声明单元切分
 # ---------------------------------------------------------------------------
 
+_QT_MACRO_PREFIX_RE = re.compile(r'^(Q_[A-Za-z_0-9]+)(.*)$', re.S)
+
+def is_standalone_macro(code):
+    """判断一段代码是否是"独立宏单元"，而不是"宏前缀 + 声明"。
+
+    判定按结构而不是按宏名：以 ``Q_`` 开头的文本，只有在宏名之后**没有声明
+    内容**时才算独立宏，即宏名后为空（``Q_OBJECT``）、紧跟括号参数
+    （``Q_PROPERTY(...)`` / ``Q_ENUM(...)``）、紧跟 ``=`` 或访问标签
+    （``Q_SIGNALS:``）。
+
+    像 ``Q_INVOKABLE void foo();``、``Q_DECL_EXPORT void bar();`` 这类"说明符
+    宏 + 声明"一律按声明处理。否则一条声明会被劈成两半：``Q_INVOKABLE void``
+    成为单独单元，函数名那半丢掉返回类型，直接产生语法错误。这个规则不依赖
+    任何宏名清单，Qt 新增的说明符宏同样适用。
+
+    Args:
+        code (str): 声明单元（可含多行）或单行代码文本。
+
+    Returns:
+        bool: 是独立宏单元返回 True。
+    """
+    stripped = strip_line_comment(code).strip()
+    match = _QT_MACRO_PREFIX_RE.match(stripped)
+    if not match:
+        return False
+    rest = match.group(2).strip()
+    return rest == "" or rest[0] in "(=:"
+
 def _balances(line, state):
-    """更新并返回 (paren, bracket, brace, top_semicolon)。"""
-    s = mask_comments_strings(line)
+    """更新括号状态，并报告本行是否出现顶层函数体。
+
+    Args:
+        line (str): 源码行。
+        state (tuple[int, int, int]): 行首的 (圆括号, 方括号, 花括号) 计数。
+
+    Returns:
+        tuple[tuple[int, int, int], bool, bool]: 行末状态、是否有顶层分号、
+        本行是否出现顶层左花括号。第三项用来识别"单行内联函数体"
+        （如 ``int f() const { return 1; }``）：它的花括号在同一行内配平，
+        只看行末计数会漏判，导致把后面的成员吞进同一个单元。
+    """
+    s = strip_cpp_literals(line)
     paren, bracket, brace = state
     top_semi = False
+    body = False
     for ch in s:
         if ch == "(":
             paren += 1
@@ -288,11 +335,13 @@ def _balances(line, state):
             bracket = max(0, bracket - 1)
         elif ch == "{":
             brace += 1
+            if paren == 0 and bracket == 0:
+                body = True
         elif ch == "}":
             brace = max(0, brace - 1)
         elif ch == ";" and paren == 0 and bracket == 0 and brace == 0:
             top_semi = True
-    return (paren, bracket, brace), top_semi
+    return (paren, bracket, brace), top_semi, body
 
 def split_units(lines):
     """把 section 内容拆成 (comments+decl, kind) 列表。"""
@@ -327,12 +376,12 @@ def split_units(lines):
             units.append((lines[start:decl_start + 1], "other"))
             i = decl_start + 1
             continue
-        if re.match(r'^Q_[A-Z_]+', stripped):
+        if is_standalone_macro(stripped):
             # 宏可能跨行，按括号平衡收集
             state = (0, 0, 0)
             j = decl_start
             while j < n:
-                state, _ = _balances(lines[j], state)
+                state, _, _ = _balances(lines[j], state)
                 j += 1
                 if state[0] == 0 and state[1] == 0 and state[2] == 0:
                     break
@@ -346,8 +395,8 @@ def split_units(lines):
         j = decl_start
         while j < n:
             line = lines[j]
-            state, top_semi = _balances(line, state)
-            if state[2] > 0:
+            state, top_semi, body = _balances(line, state)
+            if state[2] > 0 or body:
                 seen_brace = True
             j += 1
             if top_semi:
@@ -393,7 +442,6 @@ def unit_code(unit_lines):
         code.append(s)
     return "\n".join(code).strip()
 
-MACRO_RE = re.compile(r'^Q_[A-Z_]+')
 TYPE_RE = re.compile(
     r"^(using|typedef|friend|static_assert|enum|class|struct|union|template)\b")
 
@@ -421,7 +469,7 @@ def classify_unit(unit_lines):
     if not code:
         return "comment"
     s = code.strip()
-    if MACRO_RE.match(s):
+    if is_standalone_macro(s):
         return "macro"
     if s.startswith("#"):
         return "other"
@@ -463,6 +511,50 @@ def add_section(out, label, units):
     for unit in units:
         out.extend(unit)
 
+def _unit_bucket(category, kind):
+    """返回声明单元应归入的输出桶名。
+
+    访问区（category）与单元类型（kind）的组合决定成员去哪个桶；返回 None
+    表示该单元不进入输出（例如未知访问区里的独立注释）。
+
+    Args:
+        category (str): 访问区类别，见 :func:`section_category`。
+        kind (str): :func:`classify_unit` 的单元类型。
+
+    Returns:
+        str | None: ``buckets`` 的键；不输出时返回 None。
+    """
+    if kind == "macro":
+        return "macros"
+    if kind == "data":
+        if category.startswith("public"):
+            return "public_data"
+        if category.startswith("protected"):
+            return "protected_data"
+        if category == "signals":
+            return "signals"
+        return "private_data"
+    if kind == "comment":
+        if category in ("public", "public_slots"):
+            return "public"
+        if category in ("protected", "protected_slots"):
+            return "protected"
+        if category == "signals":
+            return "signals"
+        if category in ("private", "private_slots"):
+            return "private"
+        return None
+    # function / other：signals 与 *_slots 的桶名与访问区同名。
+    if category in ("signals", "public_slots", "protected_slots",
+                    "private_slots"):
+        return category
+    if category.startswith("public"):
+        return "public"
+    if category.startswith("protected"):
+        return "protected"
+    return "private"
+
+
 def process_class_body(body, is_struct):
     """按访问区和成员类型重排类体。
 
@@ -486,46 +578,9 @@ def process_class_body(body, is_struct):
     }
     for cat, content in sections:
         for unit in split_units(content):
-            kind = classify_unit(unit[0])
-            if kind == "macro":
-                buckets["macros"].append(unit[0])
-                continue
-            if kind == "comment":
-                # 单独注释；按当前区保留（避免丢注释）
-                if cat in ("public", "public_slots"):
-                    buckets["public"].append(unit[0])
-                elif cat in ("protected", "protected_slots"):
-                    buckets["protected"].append(unit[0])
-                elif cat == "signals":
-                    buckets["signals"].append(unit[0])
-                elif cat in ("private", "private_slots"):
-                    buckets["private"].append(unit[0])
-                continue
-            if kind == "data":
-                if cat.startswith("public"):
-                    buckets["public_data"].append(unit[0])
-                elif cat.startswith("protected"):
-                    buckets["protected_data"].append(unit[0])
-                elif cat == "signals":
-                    buckets["signals"].append(unit[0])
-                else:
-                    buckets["private_data"].append(unit[0])
-                continue
-            # function / other
-            if cat == "signals":
-                buckets["signals"].append(unit[0])
-            elif cat == "public_slots":
-                buckets["public_slots"].append(unit[0])
-            elif cat == "protected_slots":
-                buckets["protected_slots"].append(unit[0])
-            elif cat == "private_slots":
-                buckets["private_slots"].append(unit[0])
-            elif cat.startswith("public"):
-                buckets["public"].append(unit[0])
-            elif cat.startswith("protected"):
-                buckets["protected"].append(unit[0])
-            else:
-                buckets["private"].append(unit[0])
+            bucket = _unit_bucket(cat, classify_unit(unit[0]))
+            if bucket is not None:
+                buckets[bucket].append(unit[0])
 
     out = []
     if buckets["macros"]:

@@ -48,9 +48,9 @@ class TestBuilder(unittest.TestCase):
         root = os.path.join(self.tmp, "stage")
         if not os.path.isdir(root):
             os.makedirs(root)
-        stager = Stager(root, install_dir)
+        stager = Stager(root, install_dir, commands=self.chain.runner)
         stager.prepare()
-        return Builder(config, stager, self.tmp, "demo", no_build, jobs)
+        return Builder(config, stager, "demo", no_build, jobs, commands=self.chain.runner)
 
     def _restrict_path_to_fake_bin(self):
         """把 PATH 收窄到假 bin 目录，用于模拟工具缺失。"""
@@ -65,11 +65,24 @@ class TestBuilder(unittest.TestCase):
             'source= "project"\ntarget= "demo"\n%s\n'
             '[package]\nformats= ["tar.gz"]\n' % extra)
 
-    def _write_build_files(self, ninja_text=None, makefile_text=None):
-        """在构建目录写生成器文件，供 ``install = auto`` 探测。"""
+    def _qmake_config(self, extra=""):
+        """写一份 qmake 构建模式配置（extra 追加在 [build] 段内）。"""
+        return self._config(
+            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\n'
+            'make= "make"\nsource= "project"\n'
+            'project_file= "project/app.pro"\ntarget= "demo"\n%s\n'
+            '[package]\nformats= ["tar.gz"]\n' % extra)
+
+    def _build_dir(self):
+        """返回并创建构建目录。"""
         build_dir = os.path.join(self.tmp, "build")
         if not os.path.isdir(build_dir):
             os.makedirs(build_dir)
+        return build_dir
+
+    def _write_build_files(self, ninja_text=None, makefile_text=None):
+        """在构建目录写生成器文件，供 ``install = auto`` 探测。"""
+        build_dir = self._build_dir()
         if ninja_text is not None:
             write_text(os.path.join(build_dir, "build.ninja"), ninja_text)
         if makefile_text is not None:
@@ -77,10 +90,49 @@ class TestBuilder(unittest.TestCase):
 
     def _expect_configure_build(self):
         """登记 configure 在构建目录产出可执行文件的副作用。"""
-        build_dir = os.path.join(self.tmp, "build")
+        build_dir = self._build_dir()
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call) and "-S" in call.command),
             effect=write_build_effect(build_dir, "demo"))
+
+    def _expect_cmake_install(self, prefix=None):
+        """登记 cmake --install：把安装产物写进 staging。"""
+        self.chain.runner.expect(
+            lambda call: (tool("cmake")(call) and "--install" in call.command),
+            effect=write_install_effect(prefix or default_install_dir(),
+                                        "demo"))
+
+    def _expect_make_build(self):
+        """登记 qmake 的 make 构建：在构建目录产出可执行文件（非 install）。"""
+        build_dir = self._build_dir()
+        self.chain.runner.expect(
+            lambda call: (tool("make")(call) and "install" not in call.command),
+            effect=write_build_effect(build_dir, "demo"))
+
+    def _expect_make_install(self):
+        """登记 qmake 的 make install：把安装产物写进 staging。"""
+        self.chain.runner.expect(
+            lambda call: (tool("make")(call) and "install" in call.command),
+            effect=write_install_effect(default_install_dir(), "demo"))
+
+    def _expect_install_data_only(self, cleanup_build_dir=False):
+        """登记 cmake --install 只往 staging 写数据文件（不产出主程序）。
+
+        Args:
+            cleanup_build_dir (bool): 副作用里顺带删掉构建目录，模拟回退失败。
+        """
+        build_dir = os.path.join(self.tmp, "build")
+
+        def install_effect(call):
+            relative = os.path.join(call.env["DESTDIR"], "share", "data.txt")
+            ensure_parent(relative)
+            write_text(relative, "data\n")
+            if cleanup_build_dir and os.path.isdir(build_dir):
+                shutil.rmtree(build_dir)
+
+        self.chain.runner.expect(
+            lambda call: (tool("cmake")(call) and "--install" in call.command),
+            effect=install_effect)
 
     def test_build_cmake_install_false_skips_install_and_prefix(self):
         """install = false：不传安装前缀、不执行安装，直接收构建产物。"""
@@ -109,9 +161,7 @@ class TestBuilder(unittest.TestCase):
         self._write_build_files(
             ninja_text="build install: phony CMakeFiles/install.util\n")
         self._expect_configure_build()
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=write_install_effect(default_install_dir(), "demo"))
+        self._expect_cmake_install()
         config = self._cmake_config('install= "auto"\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
@@ -128,9 +178,7 @@ class TestBuilder(unittest.TestCase):
         """Makefile 生成器通过 install: 规则判定存在安装目标。"""
         self._write_build_files(makefile_text="install: preinstall\n")
         self._expect_configure_build()
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=write_install_effect(default_install_dir(), "demo"))
+        self._expect_cmake_install()
         path = self._builder(self._cmake_config('install= "auto"\n')).build()
         self.assertTrue(os.path.isfile(path))
         self.assertTrue([call for call in self.chain.calls()
@@ -151,8 +199,11 @@ class TestBuilder(unittest.TestCase):
         self._expect_configure_build()
         path = self._builder(self._cmake_config('install= "auto"\n')).build()
         self.assertTrue(os.path.isfile(path))
-        self.assertTrue(any("cannot override the install prefix" in message
-                            for message in self.chain.warnings))
+        messages = " ".join(self.chain.warnings)
+        self.assertIn("cannot override the install prefix", messages)
+        # auto 模式退回构建产物；提示不能错写成 install = true 的要求。
+        self.assertIn("[build] install = auto", messages)
+        self.assertNotIn("[build] install = true", messages)
         self.assertFalse([call for call in self.chain.calls()
                           if "--install" in call.command])
 
@@ -160,15 +211,7 @@ class TestBuilder(unittest.TestCase):
         """auto 下安装只装数据文件时告警列出 staging 顶层条目并回退。"""
         self._write_build_files(ninja_text="build install: phony x\n")
         self._expect_configure_build()
-
-        def install_effect(call):
-            relative = os.path.join(call.env["DESTDIR"], "share", "data.txt")
-            ensure_parent(relative)
-            write_text(relative, "data\n")
-
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=install_effect)
+        self._expect_install_data_only()
         path = self._builder(
             self._cmake_config('install= "auto"\n')).build()
         self.assertTrue(os.path.isfile(path))
@@ -185,9 +228,7 @@ class TestBuilder(unittest.TestCase):
             % toml_quote(default_install_dir()))
         prefix = layout.resolve_install_prefix(
             config, default_install_dir())
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=write_install_effect(prefix, "demo"))
+        self._expect_cmake_install(prefix)
         self._builder(config).build()
         configure = [command for command in self.chain.runner.commands()
                      if "-S" in command][0]
@@ -250,13 +291,8 @@ class TestBuilder(unittest.TestCase):
 
     def test_build_cmake_runs_configure_build_install(self):
         """CMake 构建：配置、构建、安装依次执行，安装产物收进 staging。"""
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=write_install_effect(default_install_dir(), "demo"))
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'install= true\nsource= "project"\ntarget= "demo"\n\n'
-            '[package]\nformats= ["tar.gz"]\n')
+        self._expect_cmake_install()
+        config = self._cmake_config('install= true\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
         self.assertEqual(executable_name("demo"), os.path.basename(path))
@@ -268,13 +304,8 @@ class TestBuilder(unittest.TestCase):
 
     def test_build_cmake_install_env_points_at_staging(self):
         """CMake 安装用 DESTDIR 把安装结果收进 staging（外部契约）。"""
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=write_install_effect(default_install_dir(), "demo"))
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'install= true\nsource= "project"\ntarget= "demo"\n\n'
-            '[package]\nformats= ["tar.gz"]\n')
+        self._expect_cmake_install()
+        config = self._cmake_config('install= true\n')
         self._builder(config).build()
         install_calls = [call for call in self.chain.calls()
                          if "--install" in call.command]
@@ -283,13 +314,8 @@ class TestBuilder(unittest.TestCase):
 
     def test_build_cmake_jobs_use_parallel_argument(self):
         """jobs 通过 cmake --parallel N 传递（CMake >= 3.12 契约）。"""
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'install= true\nsource= "project"\ntarget= "demo"\n\n'
-            '[package]\nformats= ["tar.gz"]\n')
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=write_install_effect(default_install_dir(), "demo"))
+        config = self._cmake_config('install= true\n')
+        self._expect_cmake_install()
         self._builder(config, jobs=5).build()
         build = [command for command in self.chain.runner.commands()
                  if "--build" in command and "install" not in command][0]
@@ -312,10 +338,7 @@ class TestBuilder(unittest.TestCase):
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call) and "install" in call.command),
             effect=write_install_effect(default_install_dir(), "demo"))
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'install= true\nsource= "project"\ntarget= "demo"\n\n'
-            '[package]\nformats= ["tar.gz"]\n')
+        config = self._cmake_config('install= true\n')
         self._builder(config, jobs=2).build()
         build = [command for command in self.chain.runner.commands()
                  if "--build" in command and "install" not in command][0]
@@ -327,9 +350,7 @@ class TestBuilder(unittest.TestCase):
         self._write_build_files(ninja_text="build install: phony x\n")
         self._expect_configure_build()
         prefix = default_install_dir()
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=write_install_effect(prefix, "demo"))
+        self._expect_cmake_install(prefix)
         config = self._cmake_config('install= true\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
@@ -376,13 +397,8 @@ class TestBuilder(unittest.TestCase):
         os.makedirs(build_dir)
         write_text(os.path.join(build_dir, "CMakeCache.txt"),
                    "CMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n")
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'install= true\nsource= "project"\ntarget= "demo"\n\n'
-            '[package]\nformats= ["tar.gz"]\n')
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=write_install_effect(default_install_dir(), "demo"))
+        config = self._cmake_config('install= true\n')
+        self._expect_cmake_install()
         self._builder(config).build()
         for command in self.chain.runner.commands():
             if "--build" in command:
@@ -392,50 +408,29 @@ class TestBuilder(unittest.TestCase):
 
     def test_build_cmake_install_failure_under_auto_falls_back(self):
         """install=auto 时安装命令失败回退复制构建目录里的可执行文件。"""
-        build_dir = os.path.join(self.tmp, "build")
-        os.makedirs(build_dir)
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "-S" in call.command),
-            effect=write_build_effect(build_dir, "demo"))
+        self._expect_configure_build()
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call) and "--install" in call.command),
             returncode=1)
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'install= "auto"\nsource= "project"\ntarget= "demo"\n\n'
-            '[package]\nformats= ["tar.gz"]\n')
+        config = self._cmake_config('install= "auto"\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
         self.assertEqual(executable_name("demo"), os.path.basename(path))
 
     def test_build_cmake_install_failure_under_true_raises(self):
         """install=true 时安装失败必须报错，不回退。"""
-        build_dir = os.path.join(self.tmp, "build")
-        os.makedirs(build_dir)
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "-S" in call.command),
-            effect=write_build_effect(build_dir, "demo"))
+        self._expect_configure_build()
         self.chain.runner.expect(
             lambda call: (tool("cmake")(call) and "--install" in call.command),
             returncode=1)
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'install= true\nsource= "project"\ntarget= "demo"\n\n'
-            '[package]\nformats= ["tar.gz"]\n')
+        config = self._cmake_config('install= true\n')
         with self.assertRaises(PackError):
             self._builder(config).build()
 
     def test_build_qmake_install_false_skips_make_install(self):
         """qmake install=false 时不执行 make install，直接收构建产物。"""
-        build_dir = os.path.join(self.tmp, "build")
-        os.makedirs(build_dir)
-        self.chain.runner.expect(
-            lambda call: (tool("make")(call) and "install" not in call.command),
-            effect=write_build_effect(build_dir, "demo"))
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= false\nsource= "project"\nproject_file= "project/app.pro"\n'
-            'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
+        self._expect_make_build()
+        config = self._qmake_config('install= false\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
         self.assertFalse([call for call in self.chain.calls()
@@ -443,15 +438,8 @@ class TestBuilder(unittest.TestCase):
 
     def test_build_qmake_auto_without_install_target_skips_install(self):
         """qmake auto 且检测不到 install 目标时直接收构建产物。"""
-        build_dir = os.path.join(self.tmp, "build")
-        os.makedirs(build_dir)
-        self.chain.runner.expect(
-            lambda call: (tool("make")(call) and "install" not in call.command),
-            effect=write_build_effect(build_dir, "demo"))
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= "auto"\nsource= "project"\nproject_file= "project/app.pro"\n'
-            'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
+        self._expect_make_build()
+        config = self._qmake_config('install= "auto"\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
         self.assertFalse([call for call in self.chain.calls()
@@ -459,16 +447,10 @@ class TestBuilder(unittest.TestCase):
 
     def test_build_qmake_auto_empty_install_target_skips_install(self):
         """qmake 的空 install: 目标不算安装规则，直接收构建产物。"""
-        build_dir = os.path.join(self.tmp, "build")
-        os.makedirs(build_dir)
-        write_text(os.path.join(build_dir, "Makefile"), "install: FORCE\n")
-        self.chain.runner.expect(
-            lambda call: (tool("make")(call) and "install" not in call.command),
-            effect=write_build_effect(build_dir, "demo"))
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= "auto"\nsource= "project"\nproject_file= "project/app.pro"\n'
-            'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
+        self._expect_make_build()
+        write_text(os.path.join(self.tmp, "build", "Makefile"),
+                   "install: FORCE\n")
+        config = self._qmake_config('install= "auto"\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
         self.assertFalse([call for call in self.chain.calls()
@@ -476,22 +458,13 @@ class TestBuilder(unittest.TestCase):
 
     def test_build_qmake_auto_install_recipe_runs_install(self):
         """qmake install: 目标含 recipe 时按 auto 执行安装。"""
-        build_dir = os.path.join(self.tmp, "build")
-        os.makedirs(build_dir)
+        self._expect_make_build()
         write_text(
-            os.path.join(build_dir, "Makefile"),
+            os.path.join(self.tmp, "build", "Makefile"),
             "install_target: first FORCE\n\t@echo install\n\n"
             "install: install_target FORCE\n")
-        self.chain.runner.expect(
-            lambda call: (tool("make")(call) and "install" not in call.command),
-            effect=write_build_effect(build_dir, "demo"))
-        self.chain.runner.expect(
-            lambda call: (tool("make")(call) and "install" in call.command),
-            effect=write_install_effect(default_install_dir(), "demo"))
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= "auto"\nsource= "project"\nproject_file= "project/app.pro"\n'
-            'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
+        self._expect_make_install()
+        config = self._qmake_config('install= "auto"\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
         self.assertTrue([call for call in self.chain.calls()
@@ -502,10 +475,7 @@ class TestBuilder(unittest.TestCase):
         self.chain.runner.expect(
             lambda call: (tool("make")(call) and "install" in call.command),
             returncode=1)
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= true\nsource= "project"\nproject_file= "project/app.pro"\n'
-            'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
+        config = self._qmake_config('install= true\n')
         with self.assertRaises(PackError):
             self._builder(config).build()
 
@@ -520,22 +490,14 @@ class TestBuilder(unittest.TestCase):
         self.chain.runner.expect(
             lambda call: (tool("make")(call) and "install" in call.command),
             effect=install_effect)
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= true\nsource= "project"\nproject_file= "project/app.pro"\n'
-            'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
+        config = self._qmake_config('install= true\n')
         with self.assertRaises(PackError):
             self._builder(config).build()
 
     def test_build_qmake_runs_make_with_install_root(self):
         """qmake 流程：qmake 生成 Makefile，make 安装到 INSTALL_ROOT。"""
-        self.chain.runner.expect(
-            lambda call: (tool("make")(call) and "install" in call.command),
-            effect=write_install_effect(default_install_dir(), "demo"))
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\nmake= "make"\n'
-            'install= true\nsource= "project"\nproject_file= "project/app.pro"\n'
-            'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n')
+        self._expect_make_install()
+        config = self._qmake_config('install= true\n')
         path = self._builder(config).build()
         self.assertTrue(os.path.isfile(path))
         commands = self.chain.runner.commands()
@@ -550,10 +512,7 @@ class TestBuilder(unittest.TestCase):
         """构建模式缺 cmake 是配置错误。"""
         self._restrict_path_to_fake_bin()
         self.chain.bin.remove("cmake")
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'install= true\nsource= "project"\ntarget= "demo"\n\n'
-            '[package]\nformats= ["tar.gz"]\n')
+        config = self._cmake_config('install= true\n')
         with self.assertRaises(ConfigError):
             self._builder(config).build()
 
@@ -571,48 +530,20 @@ class TestBuilder(unittest.TestCase):
 
     def test_build_cmake_without_install_output_falls_back_to_build_dir(self):
         """安装只产出数据文件时回退到构建目录里的可执行文件。"""
-        build_dir = os.path.join(self.tmp, "build")
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'install= "auto"\nsource= "project"\ntarget= "demo"\n')
+        config = self._cmake_config('install= "auto"\n')
         builder = self._builder(config)
-
-        def install_effect(_call):
-            relative = os.path.join(self.tmp, "stage", "share", "data.txt")
-            ensure_parent(relative)
-            write_text(relative, "data\n")
-
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "-S" in call.command),
-            effect=write_build_effect(build_dir, "demo"))
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=install_effect)
+        self._expect_configure_build()
+        self._expect_install_data_only()
         path = builder.build()
         self.assertEqual(executable_name("demo"), os.path.basename(path))
 
     def test_build_cmake_fallback_without_build_dir_reraises(self):
         """回退时构建目录不存在则保留原始 PackError。"""
-        build_dir = os.path.join(self.tmp, "build")
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'install= "auto"\nsource= "project"\ntarget= "demo"\n')
+        config = self._cmake_config('install= "auto"\n')
         builder = self._builder(config)
         self._write_build_files(ninja_text="build install: phony x\n")
-
-        def install_effect(_call):
-            relative = os.path.join(self.tmp, "stage", "share", "data.txt")
-            ensure_parent(relative)
-            write_text(relative, "data\n")
-            if os.path.isdir(build_dir):
-                shutil.rmtree(build_dir)
-
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "-S" in call.command),
-            effect=write_build_effect(build_dir, "demo"))
-        self.chain.runner.expect(
-            lambda call: (tool("cmake")(call) and "--install" in call.command),
-            effect=install_effect)
+        self._expect_configure_build()
+        self._expect_install_data_only(cleanup_build_dir=True)
         with self.assertRaises(PackError):
             builder.build()
 

@@ -15,9 +15,10 @@ def order_header_sections(text):
     return _order_header_sections(text)[0]
 
 
-def align_comments(text, tab_width=DEFAULT_TAB_WIDTH, use_tabs=False):
+def align_comments(text, tab_width=DEFAULT_TAB_WIDTH, use_tabs=False,
+                   column_limit=0):
     """执行一次注释对齐，只返回文本（统计在这里不关心）。"""
-    return _align_comments(text, tab_width, use_tabs)[0]
+    return _align_comments(text, tab_width, use_tabs, column_limit)[0]
 
 
 class TestHeaderSteps(unittest.TestCase):
@@ -141,6 +142,30 @@ class TestHeaderSteps(unittest.TestCase):
             "private:\n  void (*callback_)(int);\n};\n")
         self.assertEqual(order_header_sections(source), expected)
 
+    def test_order_header_sections_keeps_specifier_macro_declaration(self):
+        source = (
+            "class Widget\n{\nprivate:\n  int count;\n"
+            "public:\n  Q_INVOKABLE bool run();\n"
+            "  Q_INVOKABLE QVariant value();\n};\n")
+        expected = (
+            "class Widget\n{\npublic:\n  Q_INVOKABLE bool run();\n"
+            "  Q_INVOKABLE QVariant value();\n\n"
+            "private:\n  int count;\n};\n")
+        self.assertEqual(order_header_sections(source), expected)
+
+    def test_order_header_sections_keeps_wrapped_specifier_declaration(self):
+        # clang-format 会在超长时把 Q_INVOKABLE void 与函数名拆到两行，
+        # 重排必须仍把两条物理行当成一个声明单元，否则丢返回类型。
+        source = (
+            "class Widget\n{\nprivate:\n  int count;\n"
+            "public:\n  Q_INVOKABLE void\n"
+            "  notify(const QString &path, int flags);\n};\n")
+        result = order_header_sections(source)
+        self.assertIn("Q_INVOKABLE void\n  notify(const QString &path, int flags);",
+                      result)
+        self.assertEqual(result.count("Q_INVOKABLE"), 1)
+        self.assertEqual(result.count("notify("), 1)
+
     def test_order_header_sections_handles_multiple_classes(self):
         source = (
             "class A\n{\nprivate:\n  int x;\npublic:\n  void f();\n};\n"
@@ -151,6 +176,37 @@ class TestHeaderSteps(unittest.TestCase):
         self.assertLess(result.index("public:\n  void g();"),
                         result.index("private:\n  int y;"))
         self.assertEqual(order_header_sections(result), result)
+
+    def test_order_header_sections_treats_unknown_macro_prefix_as_decl(self):
+        # 结构判定：宏名之后还有声明内容就不是独立宏，与宏名清单无关。
+        source = (
+            "class Widget\n{\nprivate:\n  int count;\n"
+            "public:\n  Q_DECL_EXPORT void run();\n"
+            "  Q_INVOKABLE bool ok();\n};\n")
+        result = order_header_sections(source)
+        self.assertIn("Q_DECL_EXPORT void run();", result)
+        self.assertIn("Q_INVOKABLE bool ok();", result)
+        self.assertEqual(result.count("Q_DECL_EXPORT"), 1)
+        self.assertEqual(result.count("Q_INVOKABLE"), 1)
+
+    def test_order_header_sections_keeps_standalone_macro_units(self):
+        source = (
+            "class Widget : public QObject\n{\npublic:\n  void run();\n"
+            "  Q_OBJECT\n  Q_PROPERTY(int value READ value)\n"
+            "private:\n  int count;\n};\n")
+        result = order_header_sections(source)
+        self.assertIn("Q_OBJECT", result)
+        self.assertIn("Q_PROPERTY(int value READ value)", result)
+
+    def test_align_comments_respects_column_limit(self):
+        source = (
+            "class Widget\n{\npublic:\n"
+            "    int a;                        // 这是一个相当长的中文行尾注释\n"
+            "    long long_value;              // 短注释\n"
+            "};\n")
+        result = align_comments(source, column_limit=60)
+        for line in result.splitlines():
+            self.assertLessEqual(len(line.encode("utf-8")), 60, line)
 
     def test_align_comments_aligns_doxygen_and_trailing_comments(self):
         source = (

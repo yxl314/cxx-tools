@@ -7,9 +7,9 @@ from pathlib import Path
 
 
 from cxx_tools.audit.config.model import (AsanConfig, CompatConfig, CpdConfig,
-                                    ProjectConfig, ReportConfig,
-                                    TidyConfig, ToolsConfig, UbsanConfig,
-                                    DebugConfig)
+                                    DebugConfig, ProjectConfig, ReportConfig,
+                                    TestConfig, TestProjectConfig, TidyConfig,
+                                    ToolsConfig, UbsanConfig)
 
 
 class TestModel(unittest.TestCase):
@@ -62,6 +62,19 @@ class TestModel(unittest.TestCase):
 
     def test_cpd_config_default_min_tokens(self):
         self.assertEqual(CpdConfig().min_tokens, 70)
+
+    def test_test_config_default_reports(self):
+        cfg = TestConfig()
+        self.assertFalse(cfg.configured)
+        self.assertEqual(cfg.report_asan, Path("reports/test-asan.txt"))
+        self.assertEqual(cfg.report_ubsan, Path("reports/test-ubsan.txt"))
+
+    def test_test_project_default_entry_is_derived_by_parser(self):
+        cfg = TestProjectConfig()
+        self.assertEqual(cfg.source_dir, Path("tests"))
+        self.assertEqual(cfg.build_dir, Path("build/audit-tests"))
+        # 入口文件由 parse 按项目根/构建系统推导；模型层不写死相对路径。
+        self.assertIsNone(cfg.project_file)
 
     def test_project_config_is_frozen(self):
         with self.assertRaises(dataclasses.FrozenInstanceError):

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from cxx_tools.audit.errors import BuildError
-from cxx_tools.audit.cli import (build_parser, cmd_all, cmd_checks, main)
+from cxx_tools.audit.cli import build_parser, cmd_checks, main
 from cxx_tools.audit.registry import CheckSpec
 from cxx_tools.audit.types import CheckResult
 from tests.support.audit.cli_flow import read_summary
@@ -192,15 +192,15 @@ class TestCli(unittest.TestCase):
 
         with temp_project() as root:
             cfg = load_config_text(root, MINIMAL)
-            with mock.patch("cxx_tools.audit.cli.select_checks",
-                            return_value=[skipped("a"), skipped("b")]), \
+            with mock.patch("cxx_tools.audit.registry.CHECKS",
+                            (skipped("a"), skipped("b"))), \
                  redirect_stdout(io.StringIO()):
                 code = cmd_checks(cfg, ["a", "b"])
             summary = read_summary(root)
         self.assertEqual(code, 2)
         self.assertTrue(summary["skipped_all"])
 
-    def test_cmd_all_runs_every_spec(self):
+    def test_main_all_runs_every_registered_spec(self):
         calls = []
 
         def fake_run(cfg):
@@ -212,10 +212,11 @@ class TestCli(unittest.TestCase):
             name="compat", run=fake_run, tools=lambda cfg: [],
             describe=lambda cfg: "compat")
         with temp_project() as root:
-            cfg = load_config_text(root, COMPAT_ONLY)
-            with mock.patch("cxx_tools.audit.cli.CHECKS", (spec,)), \
+            path = write_text(root / "audit.toml", COMPAT_ONLY)
+            with mock.patch("cxx_tools.audit.registry.CHECKS", (spec,)), \
+                 mock.patch("cxx_tools.audit.cli.check_config"), \
                  redirect_stdout(io.StringIO()):
-                code = cmd_all(cfg)
+                code = main(["-c", str(path), "all"])
         self.assertEqual(code, 0)
         self.assertEqual(calls, ["compat"])
 
@@ -248,7 +249,7 @@ class TestCli(unittest.TestCase):
             cfg = load_config_text(root, BUILD_OK)
             with mock.patch("cxx_tools.common.host.is_windows",
                             return_value=False), \
-                 mock.patch("cxx_tools.audit.checks.builds.build_variant",
+                 mock.patch("cxx_tools.audit.build.Builder.run_build",
                             side_effect=BuildError("compile failed")), \
                  redirect_stdout(io.StringIO()):
                 code = cmd_checks(cfg, ["asan"])
@@ -260,7 +261,7 @@ class TestCli(unittest.TestCase):
             target = root / "build" / "asan" / "demo"
             with mock.patch("cxx_tools.common.host.is_windows",
                             return_value=False), \
-                 mock.patch("cxx_tools.audit.checks.builds.build_variant",
+                 mock.patch("cxx_tools.audit.build.Builder.run_build",
                             return_value=target), \
                  redirect_stdout(io.StringIO()) as out:
                 code = cmd_checks(cfg, ["asan"])
@@ -285,7 +286,8 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(cmd_checks(cfg, ["compat", "cpd"]), 0)
 
     def test_main_invalid_toml_returns_2(self):
-        # TOML 语法错误由内置解析器抛 TomlError，CLI 统一按配置错误退出 2。
+        # TOML 语法错误由 tomllib 抛 TOMLDecodeError，common.config 统一包成
+        # ConfigError，CLI 按配置错误退出 2。
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = write_text(root / "audit.toml", "not valid toml = [\n")

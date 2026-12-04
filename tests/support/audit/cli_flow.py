@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """audit CLI 集成流程的公共夹具：静默调用入口、读取 summary。
 
-每个流程用例原来各写一遍"构造假工具环境 → mock.patch.dict → redirect_stdout
-→ main(...) → 读 summary"；这些步骤与检查内容无关，集中在这里。
+集中封装与检查内容无关的固定步骤：构造假工具环境 → mock.patch.dict →
+redirect_stdout → main(...) → 读 summary。
 """
 
 import io

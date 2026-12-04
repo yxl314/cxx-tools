@@ -73,6 +73,109 @@ class TestDeployer(unittest.TestCase):
         write_text(os.path.join(translations, "qt_zh.qm"), "qm")
         return prefix
 
+    def _stage(self):
+        """创建 staging 目录并返回路径。"""
+        stage = os.path.join(self.tmp, "stage")
+        os.makedirs(stage)
+        return stage
+
+    def _platform_plugin_root(self, *names):
+        """建一个含指定平台插件的 Qt 插件根目录。
+
+        Args:
+            *names (str): ``platforms/`` 下的插件文件名。
+
+        Returns:
+            str: 插件根目录。
+        """
+        plugin_root = os.path.join(self.tmp, "qtplugins")
+        platform_dir = os.path.join(plugin_root, "platforms")
+        os.makedirs(platform_dir)
+        for name in names:
+            write_text(os.path.join(platform_dir, name), "plugin")
+        return plugin_root
+
+    def _plugin_config(self, prefix, extra=""):
+        """写指向 prefix 的 [qt] 配置（plugins 固定为 <prefix>/plugins）。
+
+        Args:
+            prefix (str): Qt 安装前缀。
+            extra (str): 追加在 [qt] 段内的字段文本。
+
+        Returns:
+            Config: 已加载的配置。
+        """
+        return self._config('[qt]\nprefix= %s\nplugins= %s\n%s' % (
+            toml_quote(prefix), toml_quote(os.path.join(prefix, "plugins")),
+            extra))
+
+    def _posix_app(self):
+        """创建 POSIX 应用目录与占位主程序。
+
+        Returns:
+            tuple[str, str]: ``(app_dir, app)``。
+        """
+        app_dir = self._app_dir()
+        app = os.path.join(app_dir, "app")
+        write_text(app, "placeholder")
+        return app_dir, app
+
+    def _posix_deployer(self, config, app_dir, app,
+                        needed=("libQt5Core.so.5",), collector=None):
+        """构造 POSIX 场景的 QtDeployer（插件目录 <app_dir>/plugins）。
+
+        Args:
+            config (Config): 项目配置。
+            app_dir (str): 应用安装目录。
+            app (str): 已安装的主程序路径。
+            needed (tuple[str, ...]): 已收集的动态库 soname。
+            collector: 依赖收集器替身；None 时用 StubCollector。
+
+        Returns:
+            QtDeployer: 部署器。
+        """
+        return QtDeployer(
+            config, set(needed), app_dir, os.path.join(app_dir, "plugins"),
+            collector if collector is not None else StubCollector(), app, commands=self.chain.runner)
+
+    def _windows_app(self, imports):
+        """创建 Windows 应用目录与 PE 主程序。
+
+        Args:
+            imports (list[str]): PE 导入表里的 DLL 名。
+
+        Returns:
+            tuple[str, str]: ``(app_dir, app)``。
+        """
+        app_dir = self._app_dir()
+        app = write_pe(os.path.join(app_dir, "app.exe"), imports)
+        return app_dir, app
+
+    def _windows_deployer(self, config, app_dir, app):
+        """构造 Windows 场景的 QtDeployer（不需要依赖收集器）。"""
+        return QtDeployer(config, set(), app_dir,
+                          os.path.join(app_dir, "plugins"), None, app, commands=self.chain.runner)
+
+    def _windows_fixture(self, imports, create_plugin, gui, prefix=None):
+        """准备 Windows 应用：Qt 安装树、假 windeployqt、配置与 PE 主程序。
+
+        Args:
+            imports (list[str]): PE 导入表里的 DLL 名。
+            create_plugin (bool): 假 windeployqt 是否写 qwindows.dll。
+            gui (bool): 假 windeployqt 是否写 Qt GUI 依赖。
+            prefix (str): 复用已有的 Qt 安装树；None 时新建。
+
+        Returns:
+            tuple: ``(config, app_dir, app)``。
+        """
+        windeployqt = self._expect_windeployqt(create_plugin=create_plugin,
+                                              gui=gui)
+        prefix = prefix or self._qt_tree()
+        config = self._config('[qt]\nprefix= %s\nwindeployqt= %s\n' % (
+            toml_quote(prefix), toml_quote(windeployqt)))
+        app_dir, app = self._windows_app(imports)
+        return config, app_dir, app
+
     def test_windeployqt_command_default_disables_translations(self):
         """默认传 --no-translations 缩小包体（对外 argv 契约）。"""
         command = windeployqt_command(
@@ -89,26 +192,17 @@ class TestDeployer(unittest.TestCase):
 
     def test_supplement_platform_plugins_copies_default_plugins(self):
         """默认补齐 qoffscreen/qminimal 平台插件，已存在时不重复复制。"""
-        plugin_root = os.path.join(self.tmp, "qtplugins")
-        platform_dir = os.path.join(plugin_root, "platforms")
-        os.makedirs(platform_dir)
-        for name in ("qwindows.dll", "qoffscreen.dll", "qminimal.dll",
-                     "qdirect2d.dll"):
-            write_text(os.path.join(platform_dir, name), "plugin")
-        stage = os.path.join(self.tmp, "stage")
-        os.makedirs(stage)
+        plugin_root = self._platform_plugin_root(
+            "qwindows.dll", "qoffscreen.dll", "qminimal.dll", "qdirect2d.dll")
+        stage = self._stage()
         copied = supplement_platform_plugins(plugin_root, stage)
         self.assertEqual(["qoffscreen.dll", "qminimal.dll"], copied)
         self.assertEqual([], supplement_platform_plugins(plugin_root, stage))
 
     def test_supplement_platform_plugins_honours_custom_names(self):
         """显式名单只复制实际存在的插件。"""
-        plugin_root = os.path.join(self.tmp, "qtplugins")
-        platform_dir = os.path.join(plugin_root, "platforms")
-        os.makedirs(platform_dir)
-        write_text(os.path.join(platform_dir, "qwindows.dll"), "plugin")
-        stage = os.path.join(self.tmp, "stage")
-        os.makedirs(stage)
+        plugin_root = self._platform_plugin_root("qwindows.dll")
+        stage = self._stage()
         self.assertEqual(
             ["qwindows.dll"],
             supplement_platform_plugins(plugin_root, stage,
@@ -116,25 +210,19 @@ class TestDeployer(unittest.TestCase):
 
     def test_supplement_platform_plugins_empty_root_is_noop(self):
         """插件根目录为空时返回空列表。"""
-        stage = os.path.join(self.tmp, "stage")
-        os.makedirs(stage)
+        stage = self._stage()
         self.assertEqual([], supplement_platform_plugins("", stage))
 
     def test_deploy_posix_copies_plugins_conf_and_translations(self):
         """POSIX：复制插件/翻译并生成 qt.conf。"""
         prefix = self._qt_tree()
-        app_dir = self._app_dir()
-        app = os.path.join(app_dir, "app")
-        write_text(app, "placeholder")
-        config = self._config(
-            '[qt]\nprefix= %s\nplugins= %s\ntranslations= %s\n' % (
-                toml_quote(prefix),
-                toml_quote(os.path.join(prefix, "plugins")),
-                toml_quote(os.path.join(prefix, "translations"))))
+        config = self._plugin_config(
+            prefix,
+            'translations= %s\n'
+            % toml_quote(os.path.join(prefix, "translations")))
+        app_dir, app = self._posix_app()
         with fake_host(False):
-            deployer = QtDeployer(config, {"libQt5Core.so.5"}, app_dir,
-                                  os.path.join(app_dir, "plugins"),
-                                  StubCollector(), app)
+            deployer = self._posix_deployer(config, app_dir, app)
             self.assertEqual(5, deployer.major)
             self.assertTrue(deployer.deploy())
         self.assertTrue(os.path.isfile(os.path.join(
@@ -146,35 +234,19 @@ class TestDeployer(unittest.TestCase):
     def test_deploy_posix_empty_platform_plugins_deploys_none(self):
         """显式 platform_plugins=[] 表示不部署平台插件，而不是复制全部。"""
         prefix = self._qt_tree(platforms=("libqxcb.so", "libqoffscreen.so"))
-        app_dir = self._app_dir()
-        app = os.path.join(app_dir, "app")
-        write_text(app, "placeholder")
-        config = self._config(
-            '[qt]\nprefix= %s\nplugins= %s\nplatform_plugins= []\n' % (
-                toml_quote(prefix),
-                toml_quote(os.path.join(prefix, "plugins"))))
+        config = self._plugin_config(prefix, "platform_plugins= []\n")
+        app_dir, app = self._posix_app()
         with fake_host(False):
-            deployer = QtDeployer(config, {"libQt5Core.so.5"}, app_dir,
-                                  os.path.join(app_dir, "plugins"),
-                                  StubCollector(), app)
             with self.assertRaises(ConfigError):
-                deployer.deploy()
+                self._posix_deployer(config, app_dir, app).deploy()
 
     def test_qt_conf_uses_lf_and_forward_slashes(self):
         """qt.conf 统一 LF 行尾，Prefix 用 / 分隔（Windows 也如此）。"""
         prefix = self._qt_tree()
-        app_dir = self._app_dir()
-        app = os.path.join(app_dir, "app")
-        write_text(app, "placeholder")
-        config = self._config(
-            '[qt]\nprefix= %s\nplugins= %s\n' % (
-                toml_quote(prefix),
-                toml_quote(os.path.join(prefix, "plugins"))))
+        config = self._plugin_config(prefix)
+        app_dir, app = self._posix_app()
         with fake_host(False):
-            deployer = QtDeployer(config, {"libQt5Core.so.5"}, app_dir,
-                                  os.path.join(app_dir, "plugins"),
-                                  StubCollector(), app)
-            self.assertTrue(deployer.deploy())
+            self.assertTrue(self._posix_deployer(config, app_dir, app).deploy())
         conf = os.path.join(app_dir, "qt.conf")
         with open(conf, "rb") as stream:
             data = stream.read()
@@ -187,22 +259,18 @@ class TestDeployer(unittest.TestCase):
         """未链接 Qt 时不做部署。"""
         app_dir = self._app_dir()
         deployer = QtDeployer(self._config(), set(), app_dir,
-                              os.path.join(app_dir, "plugins"), None, "")
+                              os.path.join(app_dir, "plugins"), None, "", commands=self.chain.runner)
         self.assertEqual(0, deployer.major)
         self.assertFalse(deployer.deploy())
 
     def test_deploy_false_values_disable_deployment(self):
         """enabled = false 时关闭部署。"""
         prefix = self._qt_tree()
-        app_dir = self._app_dir()
-        app = os.path.join(app_dir, "app")
-        write_text(app, "placeholder")
+        app_dir, app = self._posix_app()
         config = self._config(
             '[qt]\nprefix= %s\nenabled= false\n' % toml_quote(prefix))
         with fake_host(False):
-            deployer = QtDeployer(config, {"libQt5Core.so.5"}, app_dir,
-                                  os.path.join(app_dir, "plugins"),
-                                  StubCollector(), app)
+            deployer = self._posix_deployer(config, app_dir, app)
             self.assertFalse(deployer.deploy())
         for value in ("off", "no", "0"):
             with self.assertRaises(ConfigError):
@@ -212,31 +280,21 @@ class TestDeployer(unittest.TestCase):
 
     def test_deploy_missing_qt_plugins_raises_config_error(self):
         """检测到 Qt 但找不到插件根目录是配置错误。"""
-        app_dir = self._app_dir()
-        app = os.path.join(app_dir, "app")
-        write_text(app, "placeholder")
+        app_dir, app = self._posix_app()
         with fake_host(False):
             with self.assertRaises(ConfigError):
-                QtDeployer(self._config(), {"libQt5Core.so.5"}, app_dir,
-                           os.path.join(app_dir, "plugins"), StubCollector(),
-                           app).deploy()
+                self._posix_deployer(self._config(), app_dir, app).deploy()
 
     def test_deploy_platform_plugin_dependency_error_raises(self):
         """必需平台插件（qxcb）依赖无法解析时报 PackError。"""
         prefix = self._qt_tree(platforms=("libqxcb.so",))
-        app_dir = self._app_dir()
-        app = os.path.join(app_dir, "app")
-        write_text(app, "placeholder")
-        config = self._config(
-            '[qt]\nprefix= %s\nplugins= %s\n' % (
-                toml_quote(prefix),
-                toml_quote(os.path.join(prefix, "plugins"))))
+        config = self._plugin_config(prefix)
+        app_dir, app = self._posix_app()
         collector = StubCollector(fail_on=["libqxcb"])
         with fake_host(False):
             with self.assertRaises(PackError):
-                QtDeployer(config, {"libQt5Core.so.5"}, app_dir,
-                           os.path.join(app_dir, "plugins"), collector,
-                           app).deploy()
+                self._posix_deployer(config, app_dir, app,
+                                     collector=collector).deploy()
 
     def test_deploy_windows_runs_windeployqt(self):
         """Windows：windeployqt 部署 GUI 运行时并补齐平台插件。"""
@@ -246,21 +304,12 @@ class TestDeployer(unittest.TestCase):
         os.makedirs(share_plugins)
         for name in ("qoffscreen.dll", "qminimal.dll"):
             write_text(os.path.join(share_plugins, name), "plugin")
-        app_dir = self._app_dir()
-        app = write_pe(os.path.join(app_dir, "app.exe"),
-                       ["Qt6Gui.dll", "Qt6Core.dll"])
-        windeployqt = os.path.join(self.tmp, "windeployqt.exe")
-        write_text(windeployqt, "placeholder\n")
-        self.chain.runner.expect(
-            lambda call: "windeployqt" in os.path.basename(call.command[0]),
-            effect=write_windeployqt_effect(create_plugin=True, gui=True))
-        config = self._config(
-            '[qt]\nprefix= %s\nwindeployqt= %s\n' % (
-                toml_quote(qt_prefix), toml_quote(windeployqt)))
+        config, app_dir, app = self._windows_fixture(
+            ["Qt6Gui.dll", "Qt6Core.dll"], create_plugin=True, gui=True,
+            prefix=qt_prefix)
         with fake_host(True):
-            self.assertTrue(QtDeployer(
-                config, set(), app_dir, os.path.join(app_dir, "plugins"),
-                None, app).deploy())
+            self.assertTrue(
+                self._windows_deployer(config, app_dir, app).deploy())
         self.assertTrue(os.path.isfile(os.path.join(
             app_dir, "platforms", "qwindows.dll")))
         self.assertTrue(os.path.isfile(os.path.join(
@@ -268,76 +317,44 @@ class TestDeployer(unittest.TestCase):
 
     def test_deploy_windows_console_program_needs_no_plugins(self):
         """只链接 QtCore 的控制台程序没有平台插件也不报错。"""
-        qt_prefix = self._qt_tree()
-        app_dir = self._app_dir()
-        app = write_pe(os.path.join(app_dir, "app.exe"), ["Qt6Core.dll"])
-        windeployqt = os.path.join(self.tmp, "windeployqt.exe")
-        write_text(windeployqt, "placeholder\n")
-        self.chain.runner.expect(
-            lambda call: "windeployqt" in os.path.basename(call.command[0]),
-            effect=write_windeployqt_effect(create_plugin=False, gui=False))
-        config = self._config(
-            '[qt]\nprefix= %s\nwindeployqt= %s\n' % (
-                toml_quote(qt_prefix), toml_quote(windeployqt)))
+        config, app_dir, app = self._windows_fixture(
+            ["Qt6Core.dll"], create_plugin=False, gui=False)
         with fake_host(True):
-            self.assertTrue(QtDeployer(
-                config, set(), app_dir, os.path.join(app_dir, "plugins"),
-                None, app).deploy())
+            self.assertTrue(
+                self._windows_deployer(config, app_dir, app).deploy())
 
     def test_deploy_windows_missing_platform_plugin_raises(self):
         """GUI 程序部署后没有 qwindows.dll 时报 PackError。"""
-        qt_prefix = self._qt_tree()
-        app_dir = self._app_dir()
-        app = write_pe(os.path.join(app_dir, "app.exe"),
-                       ["Qt6Gui.dll", "Qt6Core.dll"])
-        windeployqt = os.path.join(self.tmp, "windeployqt.exe")
-        write_text(windeployqt, "placeholder\n")
-        self.chain.runner.expect(
-            lambda call: "windeployqt" in os.path.basename(call.command[0]),
-            effect=write_windeployqt_effect(create_plugin=False, gui=True))
-        config = self._config(
-            '[qt]\nprefix= %s\nwindeployqt= %s\n' % (
-                toml_quote(qt_prefix), toml_quote(windeployqt)))
+        config, app_dir, app = self._windows_fixture(
+            ["Qt6Gui.dll", "Qt6Core.dll"], create_plugin=False, gui=True)
         with fake_host(True):
             with self.assertRaises(PackError):
-                QtDeployer(config, set(), app_dir,
-                           os.path.join(app_dir, "plugins"), None,
-                           app).deploy()
+                self._windows_deployer(config, app_dir, app).deploy()
 
     def test_deploy_missing_windeployqt_raises_config_error(self):
         """Windows 上找不到 windeployqt 是配置错误。"""
-        app_dir = self._app_dir()
-        app = write_pe(os.path.join(app_dir, "app.exe"),
-                       ["Qt6Gui.dll", "Qt6Core.dll"])
+        app_dir, app = self._windows_app(["Qt6Gui.dll", "Qt6Core.dll"])
         config = self._config(
             '[qt]\nwindeployqt= %s\n'
             % toml_quote(os.path.join(
                 self.tmp, "missing", "windeployqt.exe")))
         with fake_host(True):
             with self.assertRaises(ConfigError):
-                QtDeployer(config, set(), app_dir,
-                           os.path.join(app_dir, "plugins"), None,
-                           app).deploy()
+                self._windows_deployer(config, app_dir, app).deploy()
 
     def test_deploy_windows_detects_qt_major_from_pe(self):
         """Windows 上从 PE 导入表识别 Qt 主版本。"""
-        app_dir = self._app_dir()
-        app = write_pe(os.path.join(app_dir, "app.exe"),
-                       ["Qt6Core.dll", "Qt6Widgets.dll", "KERNEL32.dll"])
+        app_dir, app = self._windows_app(
+            ["Qt6Core.dll", "Qt6Widgets.dll", "KERNEL32.dll"])
         with fake_host(True):
-            deployer = QtDeployer(self._config(), set(), app_dir,
-                                  os.path.join(app_dir, "plugins"), None, app)
+            deployer = self._windows_deployer(self._config(), app_dir, app)
         self.assertEqual(6, deployer.major)
 
 
     def test_supplement_platform_plugins_ignores_blank_names(self):
         """名单里的空串被跳过，其余插件照常补齐。"""
-        plugin_root = os.path.join(self.tmp, "qtplugins")
-        platform_dir = os.path.join(plugin_root, "platforms")
-        os.makedirs(platform_dir)
-        write_text(os.path.join(platform_dir, "qwindows.dll"), "plugin")
-        stage = os.path.join(self.tmp, "stage")
-        os.makedirs(stage)
+        plugin_root = self._platform_plugin_root("qwindows.dll")
+        stage = self._stage()
         self.assertEqual(
             ["qwindows.dll"],
             supplement_platform_plugins(plugin_root, stage,
@@ -349,18 +366,12 @@ class TestDeployer(unittest.TestCase):
         sql_dir = os.path.join(prefix, "plugins", "sqldrivers")
         os.makedirs(sql_dir)
         write_text(os.path.join(sql_dir, "libqsqlite.so"), "plugin")
-        app_dir = self._app_dir()
-        app = os.path.join(app_dir, "app")
-        write_text(app, "placeholder")
-        config = self._config(
-            '[qt]\nprefix= %s\nplugins= %s\n' % (
-                toml_quote(prefix),
-                toml_quote(os.path.join(prefix, "plugins"))))
+        config = self._plugin_config(prefix)
+        app_dir, app = self._posix_app()
+        needed = ("libQt5Core.so.5", "libQt5Sql.so.5")
         with fake_host(False):
-            deployer = QtDeployer(config,
-                                  {"libQt5Core.so.5", "libQt5Sql.so.5"},
-                                  app_dir, os.path.join(app_dir, "plugins"),
-                                  StubCollector(), app)
+            deployer = self._posix_deployer(config, app_dir, app,
+                                            needed=needed)
             self.assertTrue(deployer.deploy())
         self.assertTrue(os.path.isfile(os.path.join(
             app_dir, "plugins", "sqldrivers", "libqsqlite.so")))

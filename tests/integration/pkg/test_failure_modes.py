@@ -60,7 +60,7 @@ class TestFailureModes(unittest.TestCase):
             returncode=7)
         with self.assertRaises(PackError):
             Packager(self._build_config(),
-                     quiet=True).run()
+                     quiet=True, commands=self.chain.runner).run()
         dist = os.path.join(self.tmp, "dist")
         self.assertEqual([], [name for name in os.listdir(dist)
                               if name.endswith(".tar.gz")])
@@ -74,7 +74,7 @@ class TestFailureModes(unittest.TestCase):
             '[project]\nname= "demo"\n\n[build]\nsystem= "auto"\n\n'
             '[package]\nformats= ["tar.gz"]\n'))
         with self.assertRaises(ConfigError):
-            Packager(config).run()
+            Packager(config, commands=self.chain.runner).run()
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "dist")))
 
     def test_extra_destination_escape_fails_before_dist(self):
@@ -85,9 +85,9 @@ class TestFailureModes(unittest.TestCase):
         config = self._prebuilt_config(
             'files= [%s]\n' % toml_quote(data + ":../outside"))
         with self.assertRaises(ConfigError):
-            Packager(config, quiet=True).check_config()
+            Packager(config, quiet=True, commands=self.chain.runner).check_config()
         with self.assertRaises(ConfigError):
-            Packager(config, quiet=True).run()
+            Packager(config, quiet=True, commands=self.chain.runner).run()
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "dist")))
 
     def test_non_elf_prebuilt_binary_is_config_error(self):
@@ -99,7 +99,7 @@ class TestFailureModes(unittest.TestCase):
             'binary= %s\n\n[package]\nformats= ["tar.gz"]\n'
             'install_dir= "/opt/demo"\n' % toml_quote(path)))
         with self.assertRaises(ConfigError):
-            Packager(config, quiet=True).run()
+            Packager(config, quiet=True, commands=self.chain.runner).run()
 
 
 if __name__ == "__main__":

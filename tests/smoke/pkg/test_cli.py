@@ -15,14 +15,16 @@ import unittest
 
 from tests.support.pkg.binaries import default_install_dir, write_binary
 from tests.support.pkg.fake_command import use_fake_toolchain
+from tests.support.pkg.platform import linux_only
 from tests.support.pkg.fs import toml_quote, write_text
 
-from cxx_tools.pkg import __version__
+from cxx_tools import __version__
 from cxx_tools.pkg.cli import main
 
 CLI = [sys.executable, "-m", "cxx_tools.pkg"]
 
 
+@linux_only("ELF 预编译 fixture")
 class TestCli(unittest.TestCase):
     """命令行冒烟：帮助/版本/错误路径与一条核心打包 happy path。"""
 

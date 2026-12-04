@@ -33,6 +33,34 @@ class TestReport(unittest.TestCase):
                           '[project]\nname= "demo"\n' + text)
         return Config(path)
 
+    def _stage(self):
+        """创建 staging 目录并返回路径。"""
+        stage = os.path.join(self.tmp, "stage")
+        if not os.path.isdir(stage):
+            os.makedirs(stage)
+        return stage
+
+    def _stage_with_elf(self, *names):
+        """在 staging 下写指定名字的最小 ELF，返回 staging 目录。
+
+        Args:
+            *names (str): staging 下的可执行文件名。
+
+        Returns:
+            str: staging 目录。
+        """
+        stage = self._stage()
+        for name in names:
+            write_elf(os.path.join(stage, name))
+        return stage
+
+    def _hide_readelf(self):
+        """把 PATH 收窄到假 bin 并移除 readelf，模拟工具缺失。"""
+        old_path = os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        os.environ["PATH"] = self.chain.bin.bindir
+        self.chain.bin.remove("readelf")
+
     def test_human_size_formats_bytes(self):
         """小于 1K 的值按字节显示。"""
         self.assertEqual("512B", report.human_size(512))
@@ -47,7 +75,7 @@ class TestReport(unittest.TestCase):
 
     def test_print_manifest_lists_stage_without_error(self):
         """manifest 打印 staging 内容并正常返回（输出格式不是断言重点）。"""
-        stage = os.path.join(self.tmp, "stage")
+        stage = self._stage()
         ensure_parent(os.path.join(stage, "app"))
         write_text(os.path.join(stage, "app"), "x")
         output = io.StringIO()
@@ -57,91 +85,73 @@ class TestReport(unittest.TestCase):
 
     def test_glibc_requirement_returns_none_without_metadata(self):
         """没有 GLIBC 版本需求时返回 (None, 0)。"""
-        stage = os.path.join(self.tmp, "stage")
-        write_elf(os.path.join(stage, "app"))
+        stage = self._stage_with_elf("app")
         self.assertEqual((None, 0),
-                         report.glibc_requirement(stage, "readelf"))
+                         report.glibc_requirement(stage, "readelf", commands=self.chain.runner))
 
     def test_glibc_requirement_skips_static_elf_without_readelf(self):
         """静态 ELF 没有动态段，不调用 readelf，缺 readelf 也不失败。"""
-        stage = os.path.join(self.tmp, "stage")
+        stage = self._stage()
         write_elf(os.path.join(stage, "app"), dynamic=False)
-        old_path = os.environ["PATH"]
-        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
-        os.environ["PATH"] = self.chain.bin.bindir
-        self.chain.bin.remove("readelf")
+        self._hide_readelf()
         self.assertEqual((None, 0),
-                         report.glibc_requirement(stage, "readelf"))
+                         report.glibc_requirement(stage, "readelf", commands=self.chain.runner))
         self.assertEqual([], self.chain.runner.calls)
 
     def test_glibc_requirement_missing_readelf_dynamic_raises(self):
         """有动态 ELF 但缺 readelf 时不能伪装成“没有 GLIBC 需求”。"""
-        stage = os.path.join(self.tmp, "stage")
-        write_elf(os.path.join(stage, "app"))
-        old_path = os.environ["PATH"]
-        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
-        os.environ["PATH"] = self.chain.bin.bindir
-        self.chain.bin.remove("readelf")
+        stage = self._stage_with_elf("app")
+        self._hide_readelf()
         with self.assertRaises(PackError):
-            report.glibc_requirement(stage, "readelf")
+            report.glibc_requirement(stage, "readelf", commands=self.chain.runner)
 
     def test_glibc_requirement_readelf_failure_raises(self):
         """readelf 执行失败时不能把空输出当成“没有 GLIBC 需求”。"""
-        stage = os.path.join(self.tmp, "stage")
-        write_elf(os.path.join(stage, "app"))
+        stage = self._stage_with_elf("app")
         self.chain.runner.expect(
             lambda call: "--version-info" in call.command,
             output="", returncode=1)
         with self.assertRaises(PackError):
-            report.glibc_requirement(stage, "readelf")
+            report.glibc_requirement(stage, "readelf", commands=self.chain.runner)
 
     def test_glibc_requirement_returns_max_and_file_count(self):
         """返回最高的 GLIBC 需求与参与统计的文件数。"""
-        stage = os.path.join(self.tmp, "stage")
-        write_elf(os.path.join(stage, "a"))
-        write_elf(os.path.join(stage, "b"))
+        stage = self._stage_with_elf("a", "b")
         self.chain.runner.version_info_output = (
             "Name: GLIBC_2.17\nName: GLIBC_2.28\n")
-        required, count = report.glibc_requirement(stage, "readelf")
+        required, count = report.glibc_requirement(stage, "readelf", commands=self.chain.runner)
         self.assertEqual((2, 28), required)
         self.assertEqual(2, count)
 
     def test_check_glibc_fails_when_limit_exceeded(self):
         """需求超过 max_glibc 时阻止写包。"""
-        stage = os.path.join(self.tmp, "stage")
-        write_elf(os.path.join(stage, "app"))
+        stage = self._stage_with_elf("app")
         self.chain.runner.version_info_output = "Name: GLIBC_2.34\n"
         config = self._config('[package]\nmax_glibc= "2.28"\n')
         with self.assertRaises(PackError):
-            report.check_glibc(config, stage)
+            report.check_glibc(config, stage, commands=self.chain.runner)
 
     def test_check_glibc_passes_when_limit_satisfied(self):
         """需求不超过 max_glibc 时正常返回。"""
-        stage = os.path.join(self.tmp, "stage")
-        write_elf(os.path.join(stage, "app"))
+        stage = self._stage_with_elf("app")
         self.chain.runner.version_info_output = "Name: GLIBC_2.17\n"
         config = self._config('[package]\nmax_glibc= "2.28"\n')
-        report.check_glibc(config, stage)
+        report.check_glibc(config, stage, commands=self.chain.runner)
 
     def test_check_glibc_reports_only_when_not_enforced(self):
         """enforce = False 时只报告，不因超限失败。"""
-        stage = os.path.join(self.tmp, "stage")
-        write_elf(os.path.join(stage, "app"))
+        stage = self._stage_with_elf("app")
         self.chain.runner.version_info_output = "Name: GLIBC_2.34\n"
         config = self._config('[package]\nmax_glibc= "2.28"\n')
-        report.check_glibc(config, stage, enforce=False)
+        report.check_glibc(config, stage, enforce=False, commands=self.chain.runner)
 
     def test_check_glibc_unavailable_with_limit_raises(self):
         """设置了 max_glibc 但无法审计时不能静默放行。"""
-        stage = os.path.join(self.tmp, "stage")
-        write_elf(os.path.join(stage, "app"))
-        old_path = os.environ["PATH"]
-        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
-        os.environ["PATH"] = self.chain.bin.bindir
-        self.chain.bin.remove("readelf")
+        stage = self._stage_with_elf("app")
+        self._hide_readelf()
         config = self._config('[package]\nmax_glibc= "2.28"\n')
         with self.assertRaises(PackError):
-            report.check_glibc(config, stage)
+            report.check_glibc(config, stage, commands=self.chain.runner)
 
     def test_write_checksums_writes_sha256sums(self):
         """默认生成 SHA256SUMS，内容含真实摘要与包名。"""
@@ -162,10 +172,9 @@ class TestReport(unittest.TestCase):
 
     def test_glibc_audit_uses_c_locale(self):
         """GLIBC 审计的 readelf 调用用 C locale 固定输出。"""
-        stage = os.path.join(self.tmp, "stage")
-        write_elf(os.path.join(stage, "app"))
+        stage = self._stage_with_elf("app")
         self.chain.runner.version_info_output = "Name: GLIBC_2.34\n"
-        report.glibc_requirement(stage, "readelf")
+        report.glibc_requirement(stage, "readelf", commands=self.chain.runner)
         calls = [call for call in self.chain.calls()
                  if "--version-info" in call.command]
         self.assertTrue(calls)
@@ -197,8 +206,7 @@ class TestReport(unittest.TestCase):
     @posix_only("符号链接是 POSIX 语义")
     def test_print_manifest_handles_symlink_entry(self):
         """staging 里的符号链接按链接类型输出，不跟随目标。"""
-        stage = os.path.join(self.tmp, "stage")
-        os.makedirs(stage)
+        stage = self._stage()
         write_text(os.path.join(stage, "real.txt"), "content\n")
         os.symlink("real.txt", os.path.join(stage, "link.txt"))
         output = io.StringIO()
@@ -208,13 +216,13 @@ class TestReport(unittest.TestCase):
 
     def test_glibc_requirement_skips_non_elf_entries(self):
         """非普通文件与非 ELF 文件被跳过，只统计 ELF。"""
-        stage = os.path.join(self.tmp, "stage")
+        stage = self._stage()
         os.makedirs(os.path.join(stage, "sub"))
         write_text(os.path.join(stage, "readme.txt"), "text\n")
         write_elf(os.path.join(stage, "app"))
         self.chain.runner.version_info_output = "Name: GLIBC_2.28\n"
         self.assertEqual(((2, 28), 1),
-                         report.glibc_requirement(stage, "readelf"))
+                         report.glibc_requirement(stage, "readelf", commands=self.chain.runner))
 
 
 if __name__ == "__main__":

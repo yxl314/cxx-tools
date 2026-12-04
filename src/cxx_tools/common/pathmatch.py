@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """排除路径的模式匹配与通配展开。"""
 
-from __future__ import annotations
-
 import fnmatch
 import glob
 import os
 from typing import Iterable
+
+from . import host
 
 
 GLOB_CHARS = "*?["
@@ -43,7 +43,7 @@ def _to_posix(value: str) -> str:
 
 def _fold(value: str) -> str:
     """按文件系统大小写语义折叠字符串。"""
-    return value.lower() if os.name == "nt" else value
+    return value.lower() if host.is_windows() else value
 
 
 def _is_under(absolute: str, pattern: str) -> bool:
@@ -52,6 +52,28 @@ def _is_under(absolute: str, pattern: str) -> bool:
     folded_pattern = _fold(os.path.abspath(pattern))
     return (folded == folded_pattern
             or folded.startswith(folded_pattern + os.sep))
+
+
+def _matches_glob(folded: str, folded_pattern: str) -> bool:
+    """判断已折叠路径是否命中 glob 模式或其祖先目录。
+
+    ``folded`` 与 ``folded_pattern`` 都应是已经按文件系统大小写语义折叠、
+    并用 ``/`` 分隔的字符串。
+
+    Args:
+        folded (str): 已折叠的路径。
+        folded_pattern (str): 已折叠的 glob 模式。
+
+    Returns:
+        bool: 路径本身或它的某个祖先目录命中模式时返回 True。
+    """
+    if fnmatch.fnmatchcase(folded, folded_pattern):
+        return True
+    parts = folded.split("/")
+    for index in range(1, len(parts)):
+        if fnmatch.fnmatchcase("/".join(parts[:index]), folded_pattern):
+            return True
+    return False
 
 
 class ExcludeMatcher:
@@ -105,15 +127,8 @@ class ExcludeMatcher:
             text = _to_posix(raw)
             if os.path.isabs(raw):
                 if has_glob(text):
-                    folded = _fold(_to_posix(absolute))
-                    folded_pattern = _fold(text)
-                    if fnmatch.fnmatchcase(folded, folded_pattern):
+                    if _matches_glob(_fold(_to_posix(absolute)), _fold(text)):
                         return True
-                    parts = folded.split("/")
-                    for index in range(1, len(parts)):
-                        if fnmatch.fnmatchcase("/".join(parts[:index]),
-                                               folded_pattern):
-                            return True
                 elif _is_under(absolute, raw):
                     return True
                 continue
@@ -136,14 +151,7 @@ class ExcludeMatcher:
         folded = _fold(relative)
         folded_pattern = _fold(pattern)
         if has_glob(pattern):
-            if fnmatch.fnmatchcase(folded, folded_pattern):
-                return True
-            parts = folded.split("/")
-            for index in range(1, len(parts)):
-                if fnmatch.fnmatchcase("/".join(parts[:index]),
-                                       folded_pattern):
-                    return True
-            return False
+            return _matches_glob(folded, folded_pattern)
         if path_like or "/" in pattern:
             return (folded == folded_pattern
                     or folded.startswith(folded_pattern + "/"))
@@ -153,7 +161,11 @@ class ExcludeMatcher:
                 or folded.startswith(folded_pattern + "/"))
 
     def expand(self) -> list[str]:
-        """把排除模式展开为已存在的绝对路径。
+        """把排除模式展开为绝对路径。
+
+        字面模式（不含 glob）即使当前不存在也会返回，因为调用方要把它原样
+        交给外部工具（例如 pmd 的 ``--exclude``）做匹配；glob 模式只返回
+        实际命中的路径。
 
         Returns:
             list[str]: 排序后的绝对路径列表。

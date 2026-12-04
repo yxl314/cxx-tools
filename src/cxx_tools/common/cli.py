@@ -11,7 +11,7 @@ import sys
 from . import host
 from .exit_codes import EXIT_INTERRUPTED
 
-# 并行度不再有 CLI 参数；各工具的配置默认值统一从这里取，避免同一个
+# 并行度没有 CLI 参数；各工具的配置默认值统一从这里取，避免同一个
 # 数字在审计/CI/打包/标准化四处各写一份。
 DEFAULT_JOBS = 4
 
@@ -57,20 +57,19 @@ def add_mode_arguments(parser, check_help, dry_help, exclusive=False):
     target.add_argument("--dry-run", action="store_true", help=dry_help)
 
 
-def validate_mode(parser, args,
-                  message="--check-config and --dry-run cannot be used together"):
+def validate_mode(parser, args):
     """校验 ``--check-config`` 与 ``--dry-run`` 不冲突。
 
     Args:
         parser (argparse.ArgumentParser): 解析器。
         args (argparse.Namespace): 解析结果。
-        message (str): 用法错误文案。
 
     Raises:
         SystemExit: 两个模式同时给出。
     """
-    if getattr(args, "check_config", False) and getattr(args, "dry_run", False):
-        parser.error(message)
+    if args.check_config and args.dry_run:
+        parser.error(
+            "--check-config and --dry-run cannot be used together")
 
 
 def run_main(entry, argv=None, prefix="[cxx-tools]"):

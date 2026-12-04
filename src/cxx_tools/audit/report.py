@@ -5,14 +5,13 @@
 summary 文件、失败/跳过结果。
 """
 
-from __future__ import annotations
-
 from dataclasses import asdict, replace
 from pathlib import Path
 import json
 
 from .types import CheckResult, is_failure, result_label
 from ..common.paths import ensure_dir
+from ..common.text import truncate
 
 __all__ = [
     "error_result",
@@ -21,9 +20,9 @@ __all__ = [
     "write_text_summary",
 ]
 
-# 摘要一行最多多少字符。报告要能一屏看完，但也不该被一条超长错误撑爆。
+# 摘要一行最多多少字符。报告要能一屏看完，但也不该被一条超长错误撑爆；
+# 省略号占位由 :func:`cxx_tools.common.text.truncate` 统一计算。
 SUMMARY_LIMIT = 160
-SUMMARY_KEEP = 157          # 留三个字符给 "..."
 
 
 def write_summary(reports_dir: Path, entries: list[CheckResult]) -> Path:
@@ -46,9 +45,7 @@ def write_summary(reports_dir: Path, entries: list[CheckResult]) -> Path:
     data = {
         "ok": bool(executed) and all(not is_failure(e) for e in entries),
         "skipped_all": not executed,
-        # dict 合并用 dict(mapping, **kwargs) 而不是 3.9+ 的 ``|``，保持
-        # Python 3.8 可运行。
-        "checks": [dict(asdict(e), report=str(e.report)) for e in entries],
+        "checks": [{**asdict(e), "report": str(e.report)} for e in entries],
     }
     if not executed:
         data["reason"] = "all requested checks were skipped"
@@ -100,8 +97,7 @@ def error_result(path: Path, name: str, title: str, message: str) -> CheckResult
     path.write_text(f"# {title}\n\n{message}\n", encoding="utf-8")
     lines = [line.strip() for line in message.splitlines() if line.strip()]
     summary = lines[0] if lines else title
-    if len(summary) > SUMMARY_LIMIT:
-        summary = summary[:SUMMARY_KEEP] + "..."
+    summary = truncate(summary, SUMMARY_LIMIT)
     return CheckResult(
         name=name, report=path, ok=False, summary=summary + "（详见报告）",
         details=message)

@@ -29,6 +29,12 @@ class TestLayout(unittest.TestCase):
             self, self.tmp,
             tools=("cmake", "qmake", "make", "windeployqt", "readelf"))
 
+    def _restrict_path_to_fake_bin(self):
+        """把 PATH 收窄到假 bin 目录，用于模拟工具缺失。"""
+        old_path = os.environ.get("PATH", "")
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        os.environ["PATH"] = self.chain.bin.bindir
+
     def _config(self, text):
         """写一份配置并加载。"""
         path = write_text(os.path.join(self.tmp, "cxx_pkg.toml"),
@@ -168,12 +174,12 @@ class TestLayout(unittest.TestCase):
         exe = os.path.join(prefix, "bin", "windeployqt.exe")
         write_text(exe, "placeholder\n")
         config = self._config('[qt]\nprefix= "qt"\n')
-        self.assertEqual(exe, layout.find_windeployqt(config))
+        self.assertEqual(exe, layout.find_windeployqt(config, commands=self.chain.runner))
 
     def test_find_windeployqt_missing_returns_empty(self):
         """找不到 windeployqt 时返回空字符串。"""
         config = self._config('[qt]\nwindeployqt= "/definitely/missing"\n')
-        self.assertEqual("", layout.find_windeployqt(config))
+        self.assertEqual("", layout.find_windeployqt(config, commands=self.chain.runner))
 
     def test_cmake_install_prefix_override_detects_joined_form(self):
         """-DCMAKE_INSTALL_PREFIX=... 连写形式被识别。"""
@@ -274,16 +280,16 @@ class TestLayout(unittest.TestCase):
         """显式架构不调用 readelf。"""
         config = self._config('[package]\narch= "riscv64"\n')
         self.assertEqual(("riscv64", "riscv64", "riscv64"),
-                         layout.detect_arch(config, "ignored"))
+                         layout.detect_arch(config, "ignored", commands=self.chain.runner))
 
     def test_detect_arch_maps_explicit_aliases_per_format(self):
         """显式 x86_64/armhf 要落成各格式自己的架构名。"""
         config = self._config('[package]\narch= "x86_64"\n')
         self.assertEqual(("x86_64", "amd64", "x86_64"),
-                         layout.detect_arch(config, "ignored"))
+                         layout.detect_arch(config, "ignored", commands=self.chain.runner))
         config = self._config('[package]\narch= "armhf"\n')
         self.assertEqual(("armv7l", "armhf", "armv7hl"),
-                         layout.detect_arch(config, "ignored"))
+                         layout.detect_arch(config, "ignored", commands=self.chain.runner))
 
     def test_detect_arch_uses_readelf_machine_on_posix(self):
         """POSIX 上按 readelf Machine 映射三套架构名。"""
@@ -291,7 +297,7 @@ class TestLayout(unittest.TestCase):
         config = self._config("")
         with fake_host(False):
             self.assertEqual(("aarch64", "arm64", "aarch64"),
-                             layout.detect_arch(config, "app"))
+                             layout.detect_arch(config, "app", commands=self.chain.runner))
 
     def test_detect_arch_unknown_machine_raises(self):
         """readelf 输出无法识别时报 PackError，提示配置显式架构。"""
@@ -299,7 +305,7 @@ class TestLayout(unittest.TestCase):
         config = self._config("")
         with fake_host(False):
             with self.assertRaises(PackError):
-                layout.detect_arch(config, "app")
+                layout.detect_arch(config, "app", commands=self.chain.runner)
 
     def test_detect_arch_missing_readelf_raises_config_error(self):
         """缺 readelf 且未配置显式架构时报可操作的配置错误。"""
@@ -309,7 +315,7 @@ class TestLayout(unittest.TestCase):
         self.chain.bin.remove("readelf")
         with fake_host(False):
             with self.assertRaises(ConfigError) as caught:
-                layout.detect_arch(self._config(""), "app")
+                layout.detect_arch(self._config(""), "app", commands=self.chain.runner)
         self.assertIn("readelf", str(caught.exception))
         self.assertIn("[package] arch", str(caught.exception))
 
@@ -319,7 +325,7 @@ class TestLayout(unittest.TestCase):
         config = self._config("")
         with fake_host(True):
             self.assertEqual(("win64", "win64", "win64"),
-                             layout.detect_arch(config, app))
+                             layout.detect_arch(config, app, commands=self.chain.runner))
 
 
     def test_find_windeployqt_prefers_explicit_name_on_path(self):
@@ -327,7 +333,7 @@ class TestLayout(unittest.TestCase):
         config = self._config('[qt]\nwindeployqt= "windeployqt"\n')
         self.assertEqual(
             os.path.normcase(self.chain.bin.tool_path("windeployqt")),
-            os.path.normcase(layout.find_windeployqt(config)))
+            os.path.normcase(layout.find_windeployqt(config, commands=self.chain.runner)))
 
     def test_find_windeployqt_uses_qt_prefix_bin(self):
         """prefix/bin 里有候选时直接返回，不再查 PATH。"""
@@ -336,7 +342,7 @@ class TestLayout(unittest.TestCase):
         candidate = write_fake_executable(
             os.path.join(prefix, "bin", "windeployqt"))
         config = self._config('[qt]\nprefix= %s\n' % toml_quote(prefix))
-        self.assertEqual(candidate, layout.find_windeployqt(config))
+        self.assertEqual(candidate, layout.find_windeployqt(config, commands=self.chain.runner))
 
     def test_find_windeployqt_uses_qmake_query_bindir(self):
         """prefix 为空时用 qmake -query 的 QT_INSTALL_BINS 找候选。"""
@@ -347,7 +353,7 @@ class TestLayout(unittest.TestCase):
         self.chain.runner.expect(lambda call: "-query" in call.command,
                                  output=bindir + "\n")
         config = self._config("")
-        self.assertEqual(candidate, layout.find_windeployqt(config))
+        self.assertEqual(candidate, layout.find_windeployqt(config, commands=self.chain.runner))
 
     def test_find_windeployqt_falls_back_to_path_when_bindir_empty(self):
         """qmake 查到的 bindir 没有候选时回退到 PATH。"""
@@ -358,28 +364,24 @@ class TestLayout(unittest.TestCase):
         config = self._config("")
         self.assertEqual(
             os.path.normcase(self.chain.bin.tool_path("windeployqt")),
-            os.path.normcase(layout.find_windeployqt(config)))
+            os.path.normcase(layout.find_windeployqt(config, commands=self.chain.runner)))
 
     def test_find_windeployqt_skips_query_without_qmake(self):
         """qmake 不可用时跳过 query，直接按 PATH 查找。"""
         self.chain.bin.remove("qmake")
-        old_path = os.environ.get("PATH", "")
-        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
-        os.environ["PATH"] = self.chain.bin.bindir
+        self._restrict_path_to_fake_bin()
         config = self._config("")
         self.assertEqual(
             os.path.normcase(self.chain.bin.tool_path("windeployqt")),
-            os.path.normcase(layout.find_windeployqt(config)))
+            os.path.normcase(layout.find_windeployqt(config, commands=self.chain.runner)))
 
     def test_find_windeployqt_returns_empty_when_absent_everywhere(self):
         """所有来源都没有候选时返回空字符串。"""
         self.chain.bin.remove("windeployqt")
         self.chain.bin.remove("qmake")
-        old_path = os.environ.get("PATH", "")
-        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
-        os.environ["PATH"] = self.chain.bin.bindir
+        self._restrict_path_to_fake_bin()
         config = self._config("")
-        self.assertEqual("", layout.find_windeployqt(config))
+        self.assertEqual("", layout.find_windeployqt(config, commands=self.chain.runner))
 
     def test_qmake_project_file_accepts_absolute_existing_path(self):
         """project_file 是绝对路径时直接校验存在性并返回。"""
@@ -403,7 +405,7 @@ class TestLayout(unittest.TestCase):
         config = self._config("")
         with fake_host(True):
             with self.assertRaises(PackError):
-                layout.detect_arch(config, path)
+                layout.detect_arch(config, path, commands=self.chain.runner)
 
 
     def test_find_windeployqt_skips_prefix_without_candidate(self):
@@ -413,7 +415,7 @@ class TestLayout(unittest.TestCase):
         config = self._config('[qt]\nprefix= %s\n' % toml_quote(prefix))
         self.assertEqual(
             os.path.normcase(self.chain.bin.tool_path("windeployqt")),
-            os.path.normcase(layout.find_windeployqt(config)))
+            os.path.normcase(layout.find_windeployqt(config, commands=self.chain.runner)))
 
     def test_install_mode_defaults_to_auto(self):
         """未配置 [build] install 时默认 auto，探测安装目标。"""

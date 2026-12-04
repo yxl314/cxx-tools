@@ -13,9 +13,11 @@ import unittest.mock as mock
 from tests.support.pkg.binaries import default_install_dir, write_binary
 from tests.support.pkg.pe import write_pe
 from tests.support.pkg.fake_command import use_fake_toolchain
-from tests.support.pkg.fs import toml_quote, write_text
+from tests.support.pkg.fake_host import use_linux_host
+from tests.support.pkg.fs import dist_entries, toml_quote, write_text
 
-from cxx_tools.pkg import __version__, cli
+from cxx_tools import __version__
+from cxx_tools.pkg import cli
 from cxx_tools.common import host
 from tests.support.pkg.platform import posix_only
 from cxx_tools.pkg.cli import main
@@ -26,6 +28,7 @@ class TestCli(unittest.TestCase):
     """main() 的退出码、模式互斥与保留工作目录选项。"""
 
     def setUp(self):
+        use_linux_host(self)
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-cli-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         set_quiet(False)
@@ -107,8 +110,7 @@ class TestCli(unittest.TestCase):
         status, out, _err = self._main(["--config", self.config, "--list"])
         self.assertEqual(0, status)
         self.assertNotEqual("", out)
-        dist = os.path.join(self.tmp, "dist")
-        names = sorted(os.listdir(dist)) if os.path.isdir(dist) else []
+        names = dist_entries(self.tmp)
         self.assertFalse([name for name in names
                           if name.endswith((".tar.gz", ".zip"))])
 

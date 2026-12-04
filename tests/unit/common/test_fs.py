@@ -5,7 +5,6 @@ import os
 import shutil
 import tempfile
 import unittest
-from unittest import mock
 
 
 from tests.support.pkg.fake_host import fake_host
@@ -175,6 +174,16 @@ class TestFs(unittest.TestCase):
                    os.path.join(self.tmp, "broken"))
         library = write_text(os.path.join(self.tmp, "libdemo.so"), "lib\n")
         os.chmod(library, 0o755)
+        app = write_text(os.path.join(self.tmp, "app"), "app\n")
+        os.chmod(app, 0o755)
+        self.assertEqual([app], fs.find_executables(self.tmp))
+
+    @posix_only("可执行位是 POSIX 语义")
+    def test_find_executables_skips_versioned_shared_libraries(self):
+        """带版本后缀的共享库（libfoo.so.1）也带可执行位，但仍是库。"""
+        for name in ("libdemo.so.1", "libdemo.so.1.2.3", "libdemo.a"):
+            path = write_text(os.path.join(self.tmp, name), "lib\n")
+            os.chmod(path, 0o755)
         app = write_text(os.path.join(self.tmp, "app"), "app\n")
         os.chmod(app, 0o755)
         self.assertEqual([app], fs.find_executables(self.tmp))

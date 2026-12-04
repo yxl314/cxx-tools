@@ -14,9 +14,9 @@ standardize 共用的唯一实现：只在能确定是 MinGW/GCC 编译器时补
 本模块只处理条目/参数，不执行 clang-tidy。
 """
 
-from __future__ import annotations
-
 import os
+import posixpath
+import re
 from pathlib import Path
 
 from .. import host
@@ -38,6 +38,14 @@ _GCC_ONLY_PREFIXES = ("-Wa,",)
 
 # qmake 的 gcc PCH 产物后缀；clang 不能直接 -include 它们。
 _PCH_OUTPUT_SUFFIXES = (".gch", ".pch")
+
+# clang-tidy 无法解析 TU 时输出的标记（编译错误、PCH 不兼容等）。导出与
+# 判卷都据此判定"该 TU 的补丁不完整"。
+TIDY_PARSE_FAILURE_MARKERS = (
+    "Error while processing",
+    "error: found compiler error",
+    "clang-diagnostic-error",
+)
 
 # 缺失文件的基名里出现这些预编译头常见标记时按 PCH 引用剔除。
 _PCH_NAME_HINTS = ("pch", "precompiled", "precomp", "stdafx")
@@ -335,3 +343,242 @@ def tidy_target_arguments(compiler: str, extra_args) -> list[str]:
         extra.append("--extra-arg=--gcc-toolchain=" + toolchain)
     return extra
 
+
+
+# ---- clang-tidy 诊断解析与框架头不兼容建议 ----
+#
+# audit 与 standardize 都要在 clang-tidy 失败时判断"错误是否集中在系统/框架
+# 头文件、且属于 parse/undeclared 类"，以提示 clang 版本与老框架不兼容。
+# 诊断行解析、框架路径特征、项目内路径判定与建议文案只有这一份实现；两个
+# 工具只在门槛（最少 error 数、框架占比）与输出形态上不同。
+
+# clang-tidy 的带位置诊断行：``<file>:<line>:<col>: error: ...``；也接受
+# 无列号的 ``<file>:<line>: error: ...``。路径从行首或空白之后的 token 开始
+# 匹配（包装消息会把诊断行接在 "clang-tidy failed for <file>: " 之后），
+# 路径部分不允许出现冒号（Windows 盘符单独处理），因此前缀里的冒号不会
+# 被误当成路径的一部分。
+_DIAGNOSTIC_RE = re.compile(
+    r"(?<!\S)(?P<path>(?:[A-Za-z]:)?[^:\n]+?):(?P<line>\d+):"
+    r"(?:(?P<column>\d+):)?\s*"
+    r"(?P<severity>fatal error|error|warning|note):\s*(?P<message>.*)$")
+
+# 系统/框架头文件路径特征（统一小写、反斜杠转正斜杠后判断）。覆盖 POSIX
+# 系统头、Qt include、MSYS2/MinGW、MSVC/Windows SDK。
+_FRAMEWORK_PATH_MARKERS = (
+    "/usr/include", "/usr/local/include", "/usr/lib/gcc", "/lib/clang/",
+    "/include/qt", "/qtcore/", "/qtgui/", "/qtwidgets/", "/qtnetwork/",
+    "/qtqml/", "/qtquick/", "/qml/",
+    "/msys64/", "/mingw64/include", "/mingw32/include",
+    "/ucrt64/include", "/clang64/include",
+    "/vc/tools/msvc/", "/microsoft visual studio/", "/windows kits/",
+    "/microsoft sdks/",
+)
+
+# parse/undeclared 类诊断的特征子串：老框架宏（如 Qt5.6 QFlags）在新版 clang
+# 两阶段名字查找下会成片报这类错误，而真正的源码逻辑错误通常不是这些形态。
+# "multiple overloads"/"same signature" 是 clang>=16 解析 Qt5.6 QFlags 时
+# 实际出现的 redeclaration 类错误（实测 qflags.h 两处 overload 冲突）。
+_PARSE_LIKE_MARKERS = (
+    "expected", "undeclared", "unknown type name", "no type named",
+    "not declared", "invalid operands", "invalid use of",
+    "does not name a type", "redefinition of", "no member named",
+    "cannot be used", "unknown type", "multiple overloads",
+    "same signature",
+)
+
+# 判定默认阈值：error 至少 2 条（实测最小 Qt5.6 工程在 qflags.h 报 2 条）、
+# 框架头错误占比 >= 60%、且框架头错误中 parse/undeclared 类 >= 80% 才给出
+# "版本/框架不兼容"建议，避免误判普通错误。standardize 只看单次输出，用
+# ``min_errors=1``。
+FRAMEWORK_ERROR_MIN = 2
+FRAMEWORK_HEADER_RATIO = 0.6
+PARSE_LIKE_RATIO = 0.8
+
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def iter_error_diagnostics(output):
+    """遍历 clang-tidy 输出里的 error/fatal error 诊断。
+
+    Args:
+        output (str): clang-tidy 进程的输出文本。
+
+    Yields:
+        re.Match: 匹配到的诊断行（含 path/severity/message 分组）。
+    """
+    if not isinstance(output, str):
+        return
+    for line in output.splitlines():
+        match = _DIAGNOSTIC_RE.search(line.strip())
+        if match and match.group("severity") in ("error", "fatal error"):
+            yield match
+
+
+def is_framework_header(path: str) -> bool:
+    """判断诊断位置是否落在系统/框架头文件。
+
+    Args:
+        path (str): 诊断行的文件路径（POSIX 或 Windows 风格）。
+
+    Returns:
+        bool: 命中系统/框架头特征时返回 True。
+    """
+    candidate = str(path).replace("\\", "/").lower()
+    return any(marker in candidate for marker in _FRAMEWORK_PATH_MARKERS)
+
+
+def _normalize_mixed_path(path: str):
+    """把 POSIX/Windows 混合风格的路径归一化成 POSIX 形式。
+
+    不依赖 ``os.path.abspath``/``os.path.commonpath`` 的平台语义：POSIX 上
+    这两个函数会把 ``C:\\proj\\...`` 当成相对路径拼到当前目录，导致同一份
+    Windows 风格输入在 Linux 与 Windows 上判断结果不同。这里只做纯字符串
+    归一化：反斜杠转正斜杠、合并 ``.``/``..``、单独保留盘符。
+
+    Args:
+        path (str): 原始路径（POSIX、Windows 或混合分隔符）。
+
+    Returns:
+        tuple[bool, str]: ``(是否绝对路径, 归一化路径)``。Windows 盘符保留为
+        ``C:`` 前缀，UNC 路径保留开头的 ``//``。
+    """
+    text = str(path).strip().replace("\\", "/")
+    match = _DRIVE_RE.match(text)
+    if match:
+        drive = text[:2]
+        rest = text[2:]
+        if not rest.startswith("/"):
+            rest = "/" + rest
+        return True, drive + posixpath.normpath(rest)
+    if text.startswith("//"):
+        # UNC 路径：posixpath.normpath 会保留开头的双斜杠。
+        return True, posixpath.normpath(text)
+    if text.startswith("/"):
+        return True, posixpath.normpath(text)
+    return False, posixpath.normpath(text)
+
+
+def _is_path_prefix(candidate: str, project: str) -> bool:
+    """比较两个已归一化路径的前缀关系。
+
+    Windows 盘符路径按大小写不敏感比较（``C:/Proj`` 与 ``c:\\proj`` 相同），
+    POSIX 路径按大小写敏感比较（``/Proj`` 不在 ``/proj`` 内）。
+
+    Args:
+        candidate (str): 已归一化的候选路径。
+        project (str): 已归一化的项目根路径。
+
+    Returns:
+        bool: 候选路径等于项目根或位于其下时返回 True。
+    """
+    if not candidate or not project:
+        return False
+    windows = bool(_DRIVE_RE.match(candidate) or _DRIVE_RE.match(project))
+    left = candidate.casefold() if windows else candidate
+    right = project.casefold() if windows else project
+    right = right.rstrip("/") or "/"
+    return left == right or left.startswith(right.rstrip("/") + "/")
+
+
+def is_inside_project(path: str, root) -> bool:
+    """判断诊断路径是否在项目根目录内（与平台无关）。
+
+    框架兼容建议只应针对项目之外的系统/框架头文件。项目自己的目录名也可能
+    命中 ``/qml/`` 之类的特征（例如 ``src/qml/Generated.cpp``），必须先用
+    项目根排除，否则会把项目源码错误误判成框架头不兼容。
+
+    输入可能是 POSIX 路径、Windows 路径或混合分隔符（clang-tidy 的诊断路径
+    风格随平台/驱动方式变化）；判断只做字符串归一化，因此在 POSIX 上也能
+    正确识别 Windows 风格的项目内/外路径。
+
+    Args:
+        path (str): 诊断行的文件路径（POSIX 或 Windows 风格）。
+        root (str | Path): 项目根目录。
+
+    Returns:
+        bool: 路径在项目内（相对路径按相对项目根处理）时返回 True。
+    """
+    candidate_absolute, candidate = _normalize_mixed_path(path)
+    root_absolute, project = _normalize_mixed_path(str(root))
+    if not root_absolute:
+        if project in ("", "."):
+            # 相对 root（"."/空）：相对诊断路径按项目内处理，但 ".." 逃逸
+            # 视为项目外；绝对路径没有可比较的基准，保守判项目外。
+            if candidate_absolute:
+                return False
+            return not (candidate == ".." or candidate.startswith("../"))
+        if candidate_absolute:
+            return False
+        combined = posixpath.normpath(posixpath.join(project, candidate))
+        return _is_path_prefix(combined, project)
+    if not candidate_absolute:
+        combined = posixpath.normpath(posixpath.join(project, candidate))
+    else:
+        combined = candidate
+    return _is_path_prefix(combined, project)
+
+
+def is_parse_like(message: str) -> bool:
+    """判断诊断信息是否属于 parse/undeclared 类。
+
+    Args:
+        message (str): 诊断信息正文。
+
+    Returns:
+        bool: 属于 parse/undeclared 类时返回 True。
+    """
+    lowered = str(message).lower()
+    return any(marker in lowered for marker in _PARSE_LIKE_MARKERS)
+
+
+def framework_header_advice(outputs, root, *, min_errors=FRAMEWORK_ERROR_MIN,
+                            framework_ratio=FRAMEWORK_HEADER_RATIO,
+                            parse_like_ratio=PARSE_LIKE_RATIO):
+    """诊断集中在框架头且为 parse/undeclared 类时给出定向建议。
+
+    clang 版本过新时（如 clang >= 16 对 Qt 5.6 的 QFlags/Q_DECLARE_FLAGS），
+    两阶段名字查找等行为变化会让老框架宏展开失败，错误位置全在 Qt/系统头
+    文件里，文本看起来像项目不兼容。判定按三条门槛：
+
+    1. error 诊断总数 >= ``min_errors``；
+    2. 位于系统/框架头文件的 error 占比 >= ``framework_ratio``；
+    3. 这些框架头 error 里 parse/undeclared 类占比 >= ``parse_like_ratio``。
+
+    普通源码错误（位置在项目内、或诊断类型不是 parse/undeclared）不会命中。
+
+    Args:
+        outputs (Iterable[str]): 每段 clang-tidy 输出文本（单文件一段）。
+        root (str | Path): 项目根目录；项目内的文件即使路径里含 ``/qml/``
+            等框架特征也不计入框架头。
+        min_errors (int): 触发建议所需的最少 error 数。
+        framework_ratio (float): 框架头 error 占全部 error 的最低比例。
+        parse_like_ratio (float): 框架头 error 中 parse/undeclared 类的最低比例。
+
+    Returns:
+        str | None: 定向建议；不满足判定条件时返回 None。
+    """
+    total = 0
+    framework = 0
+    parse_like = 0
+    for output in outputs:
+        for match in iter_error_diagnostics(output):
+            total += 1
+            path = match.group("path")
+            if is_framework_header(path) and not is_inside_project(path, root):
+                framework += 1
+                if is_parse_like(match.group("message")):
+                    parse_like += 1
+    if total < min_errors:
+        return None
+    if framework / total < framework_ratio:
+        return None
+    if framework == 0 or parse_like / framework < parse_like_ratio:
+        return None
+    return (
+        "疑似 clang-tidy 版本与框架头文件不兼容：{0}/{1} 条 error 诊断位于"
+        "系统/框架头文件（/usr/include、Qt、MSYS2、MSVC 等），且以 "
+        "parse/undeclared 类为主。This usually means the clang-tidy version "
+        "is incompatible with the framework headers (e.g. clang >= 16 vs "
+        "Qt 5.6 QFlags); 建议固定旧版 clang-tidy，例如 "
+        "[tidy].clang_tidy = [\"clang-tidy-17\", \"clang-tidy\"] 按序探测。"
+        .format(framework, total))

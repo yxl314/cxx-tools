@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
-"""项目构建系统、构建模式、工具和输出配置解析。"""
+"""主工程的构建系统、构建模式、工具和输出配置解析。
 
-import glob
+构建系统检测、入口文件解析与构建目录校验在 :mod:`cxx_tools.common.test_project`，
+调用方直接使用那里的实现；本模块只保留主工程需要的读取逻辑。
+"""
+
 import os
 
-from cxx_tools.common.paths import is_within, resolve, same_path
+from cxx_tools.common.paths import resolve
 
 from ..common import host
 from .constants import (BUILD_KEYS, BUILD_MODES, OUTPUT_BUILD_MODES,
@@ -13,142 +16,9 @@ from ..common.config import Reader
 from ..common.errors import ConfigError
 
 
-def _pro_files(source):
-    """返回目录下所有 .pro 文件。
-
-    Args:
-        source (str): 要扫描的源码目录。
-
-    Returns:
-        list[str]: 排序后的 ``.pro`` 文件路径。
-    """
-    return sorted(
-        item for item in glob.glob(os.path.join(source, "*.pro"))
-        if os.path.isfile(item))
-
-
-def detect_build_system(source):
-    """根据目录内容自动检测构建系统。
-
-    Args:
-        source (str): 源码目录。
-
-    Returns:
-        str: ``cmake`` 或 ``qmake``。
-
-    Raises:
-        ConfigError: 无法检测或同时存在两种入口。
-    """
-    pro_files = _pro_files(source)
-    has_cmake = os.path.isfile(os.path.join(source, "CMakeLists.txt"))
-    if has_cmake and pro_files:
-        raise ConfigError(
-            'both CMakeLists.txt and .pro found in {0}; set build_system'.format(source))
-    if has_cmake:
-        return "cmake"
-    if pro_files:
-        return "qmake"
-    raise ConfigError(
-        'cannot detect build system in {0}; set build_system'.format(source))
-
-
-def _find_project_file(source):
-    """查找目录下唯一的 .pro 文件。
-
-    Args:
-        source (str): 源码目录。
-
-    Returns:
-        str: ``.pro`` 文件路径。
-
-    Raises:
-        ConfigError: 没有 .pro 或存在多个 .pro。
-    """
-    candidates = _pro_files(source)
-    if not candidates:
-        raise ConfigError(
-            'no .pro file found in source_dir {0}; set project_file'.format(source))
-    if len(candidates) > 1:
-        names = ", ".join(os.path.basename(item) for item in candidates)
-        raise ConfigError(
-            'multiple .pro files found; set project_file: {0}'.format(names))
-    return candidates[0]
-
-
-def resolve_project_file(table, root, source, build_system):
-    """解析 CMake/qmake 的构建入口文件。
-
-    Args:
-        table (Reader): 当前配置表。
-        root (str): 项目根目录。
-        source (str): 源码目录。
-        build_system (str): ``cmake`` 或 ``qmake``。
-
-    Returns:
-        str: 构建入口文件绝对路径。
-
-    Raises:
-        ConfigError: 入口文件缺失或配置为空。
-    """
-    if table.has("project_file"):
-        raw = table.string("project_file", "")
-        if not raw:
-            raise ConfigError(
-                '{0}.project_file must not be empty'.format(table.where))
-        path = resolve(root, raw)
-        if not os.path.isfile(path):
-            raise ConfigError(
-                '{0}.project_file not found: {1}'.format(table.where, path))
-        name = os.path.basename(path).lower()
-        if build_system == "cmake" and name != "cmakelists.txt":
-            raise ConfigError(
-                '{0}.project_file must be CMakeLists.txt for cmake, got: {1}'
-                .format(table.where, path))
-        if build_system == "qmake" and not name.endswith(".pro"):
-            raise ConfigError(
-                '{0}.project_file must be a .pro file for qmake, got: {1}'
-                .format(table.where, path))
-        return path
-    if build_system == "cmake":
-        path = os.path.join(source, "CMakeLists.txt")
-        if not os.path.isfile(path):
-            raise ConfigError(
-                'CMakeLists.txt not found in source_dir: {0}'.format(source))
-        return path
-    return _find_project_file(source)
-
-
-def checked_build_dir(raw_value, root, root_real, label, protected):
-    """解析并校验构建目录，返回绝对路径。
-
-    主项目和独立测试工程的构建目录共用同一套边界规则：必须在项目根内、
-    不能等于受保护的目录，已存在的路径必须是目录。
-
-    Args:
-        raw_value (str): 配置中的构建目录，相对项目根解析。
-        root (str): 项目根目录。
-        root_real (str): 项目根目录的真实路径。
-        label (str): 错误信息中的配置项名。
-        protected (list[tuple[str, str]]): 不允许等于的 ``(真实路径, 说明)``。
-
-    Returns:
-        str: 构建目录绝对路径。
-
-    Raises:
-        ConfigError: 路径越界、等于受保护目录或已存在但不是目录。
-    """
-    build = resolve(root, raw_value)
-    build_real = os.path.realpath(build)
-    if not is_within(root_real, build_real):
-        raise ConfigError(
-            '{0} must be inside project root: {1}'.format(label, build))
-    for real, description in protected:
-        if same_path(build_real, real):
-            raise ConfigError(
-                '{0} must not be {1}'.format(label, description))
-    if os.path.lexists(build) and not os.path.isdir(build):
-        raise ConfigError('{0} is not a directory: {1}'.format(label, build))
-    return build
+# 构建系统检测与入口文件解析统一在 common.test_project，本模块不提供同名
+# 转发别名；ci 内部与测试都直接使用 common.test_project 的实现。
+__all__ = ["parse_build", "parse_tools", "parse_output"]
 
 
 def parse_tools(data):

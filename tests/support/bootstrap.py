@@ -8,6 +8,7 @@ import ``REPO_ROOT``。
 
 import os
 import sys
+import tempfile
 
 REPO_ROOT = os.path.dirname(os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))))
@@ -24,6 +25,11 @@ def setup():
     for path in (REPO_ROOT, SRC_DIR):
         if path not in sys.path:
             sys.path.insert(0, path)
+    if sys.platform == "darwin":
+        # macOS 的 /var 是 /private/var 的符号链接；临时目录默认给出 /var/...，
+        # 与被测代码 realpath 后的 /private/var/... 混用会让测试测到假差异。
+        # 测试统一使用真实临时目录，生产侧的路径解析也走 realpath。
+        tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
     return REPO_ROOT
 
 

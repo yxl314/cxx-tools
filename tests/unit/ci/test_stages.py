@@ -75,7 +75,7 @@ class _StageTestCase(unittest.TestCase):
         return {
             "build_system": build_system,
             "project_file": self._project_file(build_system),
-            "build": str(self.root / "build-tests"),
+            "build_dir": str(self.root / "build-tests"),
             "configure_args": [],
             "build_args": [],
         }
@@ -123,29 +123,29 @@ class TestPlanClean(_StageTestCase):
     """clean 不执行命令，计划恒为空。"""
 
     def test_plan_is_empty(self):
-        self.assertEqual(stages.plan_clean(self._auto_cfg(), 1), [])
+        self.assertEqual(stages.plan_clean(), [])
 
     def test_plan_does_not_require_config_keys(self):
-        self.assertEqual(stages.plan_clean({}, 4), [])
+        self.assertEqual(stages.plan_clean(), [])
 
 
 class TestPlanConfigure(_StageTestCase):
     """configure 计划命令（dry-run 展示的对外契约）。"""
 
     def test_plan_cmake_uses_cmake_with_source_dir(self):
-        steps = stages.plan_configure(self._auto_cfg(), 1)
+        steps = stages.plan_configure(self._auto_cfg())
         self.assertEqual(steps[0].command, ("cmake", str(self.root)))
 
     def test_plan_qmake_uses_project_file(self):
         cfg = self._auto_cfg("qmake")
-        steps = stages.plan_configure(cfg, 1)
+        steps = stages.plan_configure(cfg)
         self.assertEqual(steps[0].command[0], "qmake")
         self.assertEqual(steps[0].command[1], str(self.root / "app.pro"))
 
     def test_plan_appends_configure_args(self):
         cfg = self._auto_cfg()
         cfg["configure_args"] = ["-DCMAKE_BUILD_TYPE=Release"]
-        steps = stages.plan_configure(cfg, 1)
+        steps = stages.plan_configure(cfg)
         self.assertEqual(steps[0].command,
                          ("cmake", str(self.root),
                           "-DCMAKE_BUILD_TYPE=Release"))
@@ -153,7 +153,7 @@ class TestPlanConfigure(_StageTestCase):
     def test_plan_includes_test_project_with_own_log_name(self):
         cfg = self._auto_cfg()
         cfg["test_project"] = self._test_project_unit()
-        steps = stages.plan_configure(cfg, 1)
+        steps = stages.plan_configure(cfg)
         self.assertEqual([step.label for step in steps],
                          ["main:configure", "test_project:configure"])
         self.assertEqual([step.log_name for step in steps],
@@ -450,6 +450,26 @@ class TestExecuteConfigure(_StageTestCase):
             self.assertTrue(self._run("configure", cfg))
         self.assertEqual(len(stub.calls), 1)
 
+    def test_run_stage_tolerates_build_dir_created_concurrently(self):
+        """目录在校验之后、创建之前被并发建好时不能误报"建目录失败"。"""
+        cfg = self._auto_cfg()
+        os.makedirs(cfg["build"])
+        real_makedirs = os.makedirs
+
+        def racing_makedirs(path, *args, **kwargs):
+            # 模拟"检查时不存在、真正 mkdir 时已被别人建好"：不带
+            # exist_ok 的旧调用会收到 FileExistsError。
+            if not kwargs.get("exist_ok"):
+                raise FileExistsError(17, "File exists", str(path))
+            return real_makedirs(path, *args, **kwargs)
+
+        stub = StubCommand(True)
+        with mock.patch("cxx_tools.ci.stages.os.makedirs",
+                        side_effect=racing_makedirs), \
+                mock.patch("cxx_tools.ci.stages.run_command", stub):
+            self.assertTrue(self._run("configure", cfg))
+        self.assertEqual(len(stub.calls), 1)
+
     def test_run_stage_stops_after_first_failed_unit(self):
         cfg = self._auto_cfg()
         cfg["test_project"] = self._test_project_unit()
@@ -490,7 +510,7 @@ class TestExecuteBuild(_StageTestCase):
         cfg = self._auto_cfg()
         cfg["test_project"] = self._test_project_unit()
         os.makedirs(cfg["build"])
-        os.makedirs(cfg["test_project"]["build"])
+        os.makedirs(cfg["test_project"]["build_dir"])
         runner = mock.Mock(side_effect=[False, True])
         with mock.patch("cxx_tools.ci.stages.run_command", runner):
             self.assertFalse(self._run("build", cfg))
@@ -500,7 +520,7 @@ class TestExecuteBuild(_StageTestCase):
         cfg = self._auto_cfg()
         cfg["test_project"] = self._test_project_unit()
         os.makedirs(cfg["build"])
-        os.makedirs(cfg["test_project"]["build"])
+        os.makedirs(cfg["test_project"]["build_dir"])
         stub = StubCommand(True)
         with mock.patch("cxx_tools.ci.stages.run_command", stub):
             self.assertTrue(self._run("build", cfg))

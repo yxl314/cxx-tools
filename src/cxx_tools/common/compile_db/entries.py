@@ -10,8 +10,6 @@
 不主动读写文件、不执行命令。
 """
 
-from __future__ import annotations
-
 import os
 from pathlib import Path
 
@@ -40,7 +38,7 @@ def looks_like_mojibake(text: str) -> bool:
     C1 控制字符与连续的 0xA0-0xBF 续字节字符，正常路径几乎不会出现。
 
     Args:
-        text (object): 待检查的值；非字符串返回 False。
+        text (str): 待检查的值；传入非字符串时返回 False。
 
     Returns:
         bool: 疑似乱码时返回 True。

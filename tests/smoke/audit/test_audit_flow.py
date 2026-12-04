@@ -41,15 +41,18 @@ class TestAuditFlow(unittest.TestCase):
             write_text(root / "audit.toml", BODY)
             bin_dir = root / "bin"
             bin_dir.mkdir()
-            write_fake_tool(bin_dir, "pmd",
-                            'echo "No duplicates found"\nexit 0\n')
+            write_fake_tool(
+                bin_dir, "pmd",
+                "printf '<pmd-cpd></pmd-cpd>\\n'\nexit 0\n",
+                "echo ^<pmd-cpd^>^</pmd-cpd^>\r\nexit /b 0\r\n")
             env = subprocess_env()
             env["PATH"] = str(bin_dir)
             proc = subprocess.Popen(
                 [sys.executable, "-m", "cxx_tools.audit", "-c", "audit.toml",
                  "compat", "cpd"],
                 cwd=str(root), env=env, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True)
+                stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                errors="replace")
             stdout, stderr = proc.communicate(timeout=60)
             self.assertEqual(proc.returncode, 0, stderr)
             summary = read_summary(root)

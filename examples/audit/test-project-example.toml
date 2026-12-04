@@ -19,12 +19,18 @@ args = ["-v1"]
 # 覆盖默认 sanitizer 环境（可选）；不覆盖时 asan-test 设 ASAN_OPTIONS、
 # ubsan-test 设 UBSAN_OPTIONS，qtest 另设 QT_QPA_PLATFORM=offscreen。
 # env = { ASAN_OPTIONS = "detect_leaks=0" }
+# 测试运行报告路径（可选，相对项目根）；缺省为 [reports].dir/test-asan.txt、
+# test-ubsan.txt。父目录不存在时自动创建，路径不能是已有目录。
+# report_asan = "logs/test-asan.txt"
+# report_ubsan = "logs/test-ubsan.txt"
 
 [test_project]
 # 测试工程根目录（相对项目根），必须存在且在项目根内。
 source_dir = "tests"
 build_system = "cmake"
-project_file = "CMakeLists.txt"
+# 入口文件相对项目根，与 project.project_file 一致；不写时 cmake 取
+# tests/CMakeLists.txt，qmake 自动探测 tests/ 下唯一的 *.pro。
+project_file = "tests/CMakeLists.txt"
 # ASan/UBSan 两个变体分别构建到 build/audit-tests/asan、build/audit-tests/ubsan。
 build_dir = "build/audit-tests"
 configure_args = ["-DBUILD_TESTING=ON"]

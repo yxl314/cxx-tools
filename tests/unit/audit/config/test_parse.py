@@ -262,7 +262,8 @@ class TestParse(unittest.TestCase):
                     load_config_text(Path(tmp), BASE + "[tidy]\n" + body)
 
     def test_load_config_accepts_utf8_bom(self):
-        # Windows 编辑器常给 TOML 加 BOM；load_file 用 utf-8-sig 读取。
+        # Windows 编辑器常给 TOML 加 BOM；common.config.load_toml 用
+        # utf-8-sig 解码。
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "audit.toml"
             path.write_bytes(b"\xef\xbb\xbf" + BASE.encode("utf-8"))
@@ -290,9 +291,6 @@ class TestParse(unittest.TestCase):
                     load_config_text(Path(tmp), BASE + body)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class TestConfigTomlStrictness(unittest.TestCase):
     """重复表头等非法 TOML 不能被静默合并。"""
 
@@ -304,4 +302,74 @@ class TestConfigTomlStrictness(unittest.TestCase):
                     '[project]\nname = "demo"\nroot = "."\n'
                     '[tidy]\n'
                     '[tidy]\n')
-            self.assertIn("duplicate table definition", str(ctx.exception))
+            self.assertIn("invalid TOML in", str(ctx.exception))
+            self.assertIn("line 5", str(ctx.exception))
+
+
+class TestBuildSectionCommonOptions(unittest.TestCase):
+    """[asan]/[ubsan]/[debug] 共有的 build_dir/output/compiler/cxxflags 解析。"""
+
+    COMMON = """
+[asan]
+build_dir = "build/a"
+output = "out/asan-bin"
+compiler = "g++"
+cxxflags = ["-g", "-O1"]
+ldflags = ["-lfoo"]
+
+[ubsan]
+build_dir = "build/u"
+output = "out/ubsan-bin"
+compiler = "g++"
+cxxflags = ["-O2"]
+ldflags = ["-lbar"]
+
+[debug]
+build_dir = "build/d"
+output = "out/debug-bin"
+compiler = "clang++"
+cxxflags = ["-g3"]
+"""
+
+    def test_common_options_are_parsed_the_same_way(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, BASE + self.COMMON)
+        for spec, build_dir, output, compiler, flag in (
+                (cfg.asan, "build/a", "out/asan-bin", "g++", "-O1"),
+                (cfg.ubsan, "build/u", "out/ubsan-bin", "g++", "-O2"),
+                (cfg.debug, "build/d", "out/debug-bin", "clang++", "-g3")):
+            self.assertEqual(spec.build_dir, (root / build_dir).resolve())
+            self.assertEqual(spec.output, (root / output).resolve())
+            self.assertEqual(spec.compiler, compiler)
+            self.assertIn(flag, spec.cxxflags)
+        self.assertEqual(cfg.asan.ldflags, ["-lfoo"])
+        self.assertEqual(cfg.ubsan.ldflags, ["-lbar"])
+
+    def test_defaults_are_still_distinct_per_variant(self):
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, BASE + "[asan]\n[ubsan]\n[debug]\n")
+        self.assertEqual(cfg.asan.build_dir, (root / "build/asan").resolve())
+        self.assertEqual(cfg.ubsan.build_dir, (root / "build/ubsan").resolve())
+        self.assertEqual(cfg.debug.build_dir, (root / "build/debug").resolve())
+        self.assertIsNone(cfg.asan.output)
+        self.assertIsNone(cfg.debug.output)
+
+    def test_empty_build_dir_is_rejected_for_every_variant(self):
+        for section in ("asan", "ubsan", "debug"):
+            with temp_project() as root:
+                with self.assertRaises(ConfigError):
+                    load_config_text(
+                        root, BASE + '[{0}]\nbuild_dir = ""\n'.format(section))
+
+    def test_section_specific_keys_are_not_shared(self):
+        for body in ('[debug]\nldflags = ["-lfoo"]\n',
+                     '[debug]\nchecks = ["undefined"]\n',
+                     '[asan]\nchecks = ["undefined"]\n'):
+            with temp_project() as root:
+                with self.assertRaises(ConfigError):
+                    load_config_text(root, BASE + body)
+
+
+if __name__ == "__main__":
+    unittest.main()

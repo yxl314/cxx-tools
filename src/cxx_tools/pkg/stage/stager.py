@@ -6,8 +6,8 @@ import shutil
 
 from ...common import host
 from ..deps.elf import has_dynamic_section, is_elf
+from ..layout import install_path
 from ...common.log import log, warn
-from ..support.run import run
 from ...common.fs import (copy_file, copy_tree, find_executables,
                           remove_tree)
 from ...common.paths import ensure_dir, resolve
@@ -15,19 +15,6 @@ from ...common.errors import ConfigError
 from ..errors import PackError
 
 _EXTRA_LABELS = ("files", "dirs")
-
-
-def _extra_source_path(config, source):
-    """把 ``源:目标`` 里的源解析为绝对路径。
-
-    Args:
-        config (Config): 项目配置。
-        source (str): 源路径；相对路径按项目根目录解析。
-
-    Returns:
-        str: 绝对源路径。
-    """
-    return resolve(config.root, source)
 
 
 def _split_extra_item(item, source_exists):
@@ -74,7 +61,7 @@ def _parse_extra_item(config, item, label):
     if ":" not in item:
         raise ConfigError("%s must be src:dest: %s" % (label, item))
     source, destination = _split_extra_item(
-        item, lambda value: os.path.exists(_extra_source_path(config, value)))
+        item, lambda value: os.path.exists(resolve(config.root, value)))
     if host.is_windows():
         # 目标里的反斜杠统一成 / 便于校验。
         destination = destination.replace("\\", "/")
@@ -86,7 +73,7 @@ def _parse_extra_item(config, item, label):
     if ".." in parts:
         raise ConfigError("%s destination escapes staging root: %s" % (
             label, destination))
-    source_path = _extra_source_path(config, source)
+    source_path = resolve(config.root, source)
     if not os.path.exists(source_path):
         raise ConfigError("%s source not found: %s" % (label, source_path))
     return source_path, destination
@@ -115,20 +102,23 @@ class Stager(object):
     Args:
         root (str): staging 根目录。
         install_dir (str): 应用在目标系统中的安装目录。
+        commands (CommandPort): 执行 patchelf 的命令端口。
     """
 
-    def __init__(self, root, install_dir):
+    def __init__(self, root, install_dir, *, commands):
         """初始化暂存目录管理器。
 
         Args:
             root (str): staging 根目录。
             install_dir (str): 应用安装目录。
+            commands (CommandPort): 执行 patchelf 的命令端口。
 
         Raises:
             ConfigError: 安装目录解析后逃出 staging 根目录。
         """
         self.root = root
         self.install_dir = install_dir
+        self._commands = commands
         if host.is_windows() and install_dir in ("", ".", "./"):
             # Windows 包是自包含目录：空 install_dir 表示 staging 根目录。
             self.app_dir = root
@@ -216,7 +206,7 @@ class Stager(object):
                 if os.path.basename(path) == name:
                     self.app_path = path
                     return path
-        # 不再用“staging 里唯一的可执行文件”兜底：target 名字不匹配时
+        # 不用“staging 里唯一的可执行文件”兜底：target 名字不匹配时
         # 静默打包另一个程序，产物看起来成功但装错程序。
         raise PackError(
             "no installed executable named %s found in staging; "
@@ -265,16 +255,14 @@ class Stager(object):
             if destination.endswith("/"):
                 target = os.path.join(target, os.path.basename(source_path))
             copy_file(source_path, target)
-        relative = os.path.relpath(target, self.root).replace(os.sep, "/")
-        install_path = "/" + relative
-        if install_path not in self.extra_paths:
-            self.extra_paths.append(install_path)
+        installed = install_path(self.root, target)
+        if installed not in self.extra_paths:
+            self.extra_paths.append(installed)
 
-    def fix_rpath(self, patchelf_name="patchelf"):
+    def fix_rpath(self):
         """重写 RPATH，使移动后的包能找到自带动态库。
 
-        Args:
-            patchelf_name (str): patchelf 命令名或路径。
+        patchelf 固定从 PATH 里按 ``patchelf`` 名探测；没有其它来源。
 
         Raises:
             PackError: 未找到可执行文件，或 patchelf 处理失败。
@@ -286,21 +274,37 @@ class Stager(object):
             return
         if not self.app_path:
             raise PackError("cannot fix RPATH before locating the executable")
-        patchelf = shutil.which(patchelf_name)
+        patchelf = shutil.which("patchelf")
         if not patchelf:
-            has_bundled_elf = bool(os.path.isdir(self.lib_dir) and
-                                   os.listdir(self.lib_dir))
-            if os.path.isdir(self.plugin_dir):
-                for base, dirs, files in os.walk(self.plugin_dir):
-                    if any(name.endswith(".so") for name in files):
-                        has_bundled_elf = True
-                        break
-            if has_bundled_elf:
+            if self._bundles_elf():
                 raise ConfigError(
                     "patchelf is required to package bundled ELF files")
             warn("patchelf not found; no bundled ELF files need RPATH")
             return
         self._rewrite_rpaths(patchelf)
+
+    def _bundles_elf(self):
+        """返回 staging 中主程序之外是否还有需要 RPATH 的动态 ELF。
+
+        缺 patchelf 时用它决定"可以跳过"还是报配置错误。只检查 lib/ 与
+        plugins/ 会漏掉 ``package.files``/``package.dirs`` 带进包、安装在
+        安装目录之外的辅助 ELF；漏掉时工具会打印"没有需要 RPATH 的 ELF"并
+        产出 RPATH 指向构建机路径的包。
+
+        静态 ELF 没有 ``.dynamic``，不需要也写不了 RPATH；主程序由调用方
+        单独判断，两者都不计入。
+
+        Returns:
+            bool: 存在主程序之外的动态 ELF 时返回 True。
+        """
+        for base, _dirs, files in os.walk(self.root):
+            for name in files:
+                path = os.path.join(base, name)
+                if path == self.app_path or not os.path.isfile(path):
+                    continue
+                if is_elf(path) and has_dynamic_section(path):
+                    return True
+        return False
 
     def _rewrite_rpaths(self, patchelf):
         """给暂存目录里所有 ELF 重写 RPATH。
@@ -332,6 +336,9 @@ class Stager(object):
             raise PackError(
                 "executable is statically linked but the package bundles "
                 "libraries; it cannot use them: %s" % self.app_path)
+        # 三个目录的真实路径在下面两轮遍历里都要用：只解析一次，避免轮流
+        # 重新 realpath 时改了一处忘了另一处。
+        app_root = os.path.realpath(app_dir)
         plugin_root = os.path.realpath(self.plugin_dir)
         lib_root = os.path.realpath(self.lib_dir)
         for base, dirs, files in os.walk(app_dir):
@@ -366,9 +373,6 @@ class Stager(object):
                                         self._origin_rpath(base))
         # 安装目录之外的额外 ELF（package.files/dirs）也要能找自带库；
         # 它们不在上面任何固定目录里。
-        app_root = os.path.realpath(os.path.dirname(self.app_path))
-        plugin_root = os.path.realpath(self.plugin_dir)
-        lib_root = os.path.realpath(self.lib_dir)
         for base, dirs, files in os.walk(self.root):
             real_base = os.path.realpath(base)
             if (real_base == app_root
@@ -409,4 +413,4 @@ class Stager(object):
         Raises:
             PackError: patchelf 执行失败。
         """
-        run([patchelf, "--set-rpath", value, path], check=True)
+        self._commands.run([patchelf, "--set-rpath", value, path], check=True)

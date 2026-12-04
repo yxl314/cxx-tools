@@ -9,9 +9,11 @@
 import os
 
 from ..common import host
+from ..common.test_config import DIRECT_TEST_FRAMEWORKS
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
 from cxx_tools.common.paths import display_path
+from .command import display_command
 from .stages import (STAGE_NAMES, run_stage, skip_reason,
                      tools_for_stage)
 from .steps import command_executable
@@ -36,7 +38,7 @@ def print_header(cfg, prefix="[cxx-ci]"):
     if cfg["test_project"] is not None:
         print('{0} tests: {1} ({2})'.format(
             prefix, cfg["test_project"]["build_system"],
-            display_path(cfg["test_project"]["build"], cfg["root"])))
+            display_path(cfg["test_project"]["build_dir"], cfg["root"])))
 
 
 def _check_argv_command(command, cwd, label):
@@ -75,6 +77,15 @@ def check_config(cfg):
     if os.path.exists(log_dir) and not os.path.isdir(log_dir):
         raise ConfigError(
             "output.dir is not a directory: {0}".format(log_dir))
+    gate = cfg.get("gate")
+    if gate is not None:
+        for index, command in enumerate(gate["commands"], 1):
+            executable = command_executable(command)
+            if executable:
+                require_tool(executable, "gate[{0}] tool".format(index))
+            else:
+                _check_argv_command(
+                    command, cfg["root"], "gate[{0}]".format(index))
     test = cfg.get("test")
     if (test is not None
             and skip_reason("test", cfg) is None
@@ -91,7 +102,8 @@ def check_config(cfg):
     build_config = cfg.get("build_config") or {}
     if build_config.get("mode") == "command":
         _check_argv_command(build_config["command"], cfg["root"], "build")
-    test = cfg.get("test")
+    # test 已在上面取过一次并用于 test.cwd 检查，这里不要重复赋值：两处
+    # 取值不同步时会让人以为检查的是不同的配置。
     if (test is not None
             and skip_reason("test", cfg) is None
             and test["framework"] == "custom"):
@@ -112,6 +124,14 @@ def print_plan(cfg):
     """
     print_header(cfg, prefix="[dry-run]")
 
+    gate = cfg.get("gate")
+    if gate is not None:
+        total = len(gate["commands"])
+        for index, command in enumerate(gate["commands"], 1):
+            print("[dry-run] gate {0}/{1}: {2}".format(
+                index, total, display_command(command)))
+        print("[dry-run] gate timeout: {0}s".format(gate["timeout_sec"]))
+
     for name in STAGE_NAMES:
         reason = skip_reason(name, cfg)
         if reason is not None:
@@ -126,6 +146,6 @@ def print_plan(cfg):
 
     test = cfg.get("test")
     if (test is not None
-            and test["framework"] in ("gtest", "qtest")):
+            and test["framework"] in DIRECT_TEST_FRAMEWORKS):
         print("[dry-run] test executable patterns: not verified until build")
     print("[dry-run] result: plan valid")

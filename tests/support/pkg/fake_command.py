@@ -1,16 +1,19 @@
 # -*- coding: utf-8 -*-
-"""假的外部命令端口：替身产品模块里的 ``run``，记录调用并返回受控结果。
+"""假的外部命令端口：记录调用并返回受控结果。
 
-产品代码用 ``from ..support.run import run`` 取到模块级名字，因此测试按
-模块替换 ``run`` 属性即可把外部边界换成替身（不启动任何真实外部工具）。
-副作用（写安装产物、构建产物、包文件、Qt 插件）由本模块提供的 effect 编排；
-unit / integration 测试统一通过 :class:`FakeToolchain` 注入，并在清理阶段恢复。
+产品代码把 :class:`~cxx_tools.pkg.support.run.CommandPort` 作为显式依赖
+接收，因此测试把 :class:`FakeCommandRunner` 传给被测对象（``Packager`` 的
+``commands`` 参数，或各函数的关键字参数）即可把外部边界换成替身，不启动
+任何真实外部工具，也不替换产品模块的全局名字。副作用（写安装产物、构建
+产物、包文件、Qt 插件）由本模块提供的 effect 编排；unit / integration 测试
+统一通过 :class:`FakeToolchain` 取得替身，并在清理阶段恢复 PATH 与警告收集。
 """
 
 import importlib
 import os
 
 from cxx_tools.common import host
+from cxx_tools.pkg import core as core_module
 from cxx_tools.pkg.errors import PackError
 from tests.support.pkg.binaries import executable_name, write_binary
 from tests.support.pkg.fake_bin import FakeBin
@@ -20,17 +23,6 @@ DEFAULT_TOOLS = ("cmake", "make", "readelf", "ldd", "patchelf", "dpkg-deb",
                  "rpmbuild")
 
 DEFAULT_MACHINE = "Advanced Micro Devices X86-64"
-
-PRODUCT_RUN_MODULES = (
-    "cxx_tools.pkg.deps.elf",
-    "cxx_tools.pkg.build.builder",
-    "cxx_tools.pkg.stage.stager",
-    "cxx_tools.pkg.qt.deployer",
-    "cxx_tools.pkg.layout",
-    "cxx_tools.pkg.report",
-    "cxx_tools.pkg.formats.deb",
-    "cxx_tools.pkg.formats.rpm",
-)
 
 PRODUCT_WARN_MODULES = (
     "cxx_tools.pkg.deps.pe",
@@ -126,8 +118,8 @@ class FakeCommandRunner(object):
         self.handlers.append((matcher, returncode, output, effect))
         return self
 
-    def __call__(self, command, cwd=None, env=None, check=True):
-        """记录调用并返回受控结果（签名同产品 ``run``）。
+    def run(self, command, cwd=None, env=None, check=True):
+        """记录调用并返回受控结果（签名同 ``CommandPort.run``）。
 
         Args:
             command (list[str]): 命令与参数。
@@ -150,6 +142,10 @@ class FakeCommandRunner(object):
             raise PackError("command failed (%s): %s" % (
                 returncode, " ".join(call.command)))
         return returncode, output
+
+    # 与 CommandPort.run 同签名，测试里直接当端口用；``runner(...)`` 的
+    # 写法也保留，便于在断言里直接调用。
+    __call__ = run
 
     def _respond(self, call):
         """按登记顺序匹配期望，未命中时使用默认语义。"""
@@ -289,7 +285,13 @@ def write_windeployqt_effect(create_plugin=True, gui=True, major=6):
 
 
 class FakeToolchain(object):
-    """一次测试用的假工具链：假 PATH + 各产品模块的 run/warn 替换。
+    """一次测试用的假工具链：假 PATH、命令替身与警告收集。
+
+    命令替身通过 ``self.runner`` 显式传给被测对象（``Packager(commands=...)``
+    或函数的关键字参数）；只有经 ``main()`` 构造 ``Packager`` 的 CLI 级用例
+    没有参数可传，此时替换默认端口的唯一构造点（``core.CommandPort``），
+    等价于"进程启动时装配真实端口"。``warn`` 仍是公共日志设施，按模块名
+    替换后收集到 ``self.warnings``。
 
     Args:
         root (str): 临时根目录。
@@ -306,13 +308,14 @@ class FakeToolchain(object):
         self._old_path = None
 
     def __enter__(self):
-        """安装 PATH 与模块级替身。"""
+        """安装假 PATH、警告收集与命令行级端口。"""
         self._old_path = os.environ.get("PATH", "")
         os.environ["PATH"] = self.bin.path_env()
-        for name in PRODUCT_RUN_MODULES:
-            module = importlib.import_module(name)
-            self._patched.append((module, "run", module.run))
-            module.run = self.runner
+        # CLI 级用例经 main() 构造 Packager，没有参数可传：替换"默认端口"
+        # 的唯一构造点即可。直接构造 Packager 的用例显式传 self.runner。
+        self._patched.append(
+            (core_module, "CommandPort", core_module.CommandPort))
+        core_module.CommandPort = lambda: self.runner
         for name in PRODUCT_WARN_MODULES:
             module = importlib.import_module(name)
             original = getattr(module, "warn", None)
@@ -322,7 +325,7 @@ class FakeToolchain(object):
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
-        """恢复 PATH 与模块级替身。"""
+        """恢复 PATH 与模块级警告替换。"""
         for module, attribute, original in reversed(self._patched):
             setattr(module, attribute, original)
         self._patched = []

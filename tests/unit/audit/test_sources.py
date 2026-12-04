@@ -4,11 +4,12 @@
 from pathlib import Path
 import tempfile
 import unittest
-from unittest import mock
 
 
 from cxx_tools.common import host
-from cxx_tools.audit.sources import iter_sources, strip_cpp_literals
+from cxx_tools.audit.sources import iter_sources
+from cxx_tools.common.cpp import strip_cpp_literals
+from tests.support.pkg.fake_host import fake_host
 
 
 class TestSources(unittest.TestCase):
@@ -114,34 +115,28 @@ class TestSources(unittest.TestCase):
 class TestExcludesCaseSensitivity(unittest.TestCase):
     """excludes 比较随文件系统大小写语义变化（bug-hunt task-18）。"""
 
-    def _collect(self, normcase):
+    def _collect(self, windows):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "Build").mkdir()
             (root / "Build" / "a.cpp").write_text("int a;\n", encoding="utf-8")
             (root / "src").mkdir()
             (root / "src" / "b.cpp").write_text("int b;\n", encoding="utf-8")
-            with mock.patch("cxx_tools.common.pathmatch._fold",
-                            side_effect=normcase):
+            with fake_host(windows):
                 found = iter_sources(root, ["."], ["build"])
         return sorted(path.relative_to(root).as_posix() for path in found)
 
     def test_case_folding_filesystem_excludes_differently_cased_dir(self):
         # 模拟 Windows：路径折叠为小写，excludes 写 "build" 也要排除 "Build"。
-        self.assertEqual(
-            self._collect(lambda value: str(value).lower()), ["src/b.cpp"])
+        self.assertEqual(self._collect(True), ["src/b.cpp"])
 
     @unittest.skipIf(host.is_windows(),
                      "Windows 的 Path.resolve 会按文件系统真实大小写归一，"
                      "无法在 Windows 上模拟 POSIX 大小写敏感语义")
     def test_case_sensitive_filesystem_keeps_other_case(self):
         # 模拟 POSIX：路径不折叠，大小写不同不视为同一路径。
-        self.assertEqual(
-            self._collect(lambda value: str(value)),
-            ["Build/a.cpp", "src/b.cpp"])
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual(self._collect(False),
+                         ["Build/a.cpp", "src/b.cpp"])
 
 
 class TestStripRawStrings(unittest.TestCase):
@@ -160,3 +155,7 @@ class TestStripRawStrings(unittest.TestCase):
         self.assertNotIn("beta", out)
         self.assertIn("int x;", out)
         self.assertEqual(len(out), len(text))
+
+
+if __name__ == "__main__":
+    unittest.main()

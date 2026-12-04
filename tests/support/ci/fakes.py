@@ -48,7 +48,7 @@ class FakeProcess(object):
 
 
 class StubCommand(object):
-    """``run_command`` / ``run_tool`` 的桩：记录调用并返回受控结果。"""
+    """``run_command`` 的桩：记录调用并返回受控结果。"""
 
     def __init__(self, result=True):
         self.result = result
@@ -70,7 +70,7 @@ class FakeTool(object):
                  stdout="", stderr="", sleep=0.0, env_name=None,
                  create_dir=None, create_file=None, create_text="",
                  read_stdin=False, echo_stdin=False, replace=None,
-                 fixes_yaml=None, fixes_dir=False):
+                 fixes_yaml=None, fixes_dir=False, apply_fixes=False):
         self.directory = directory
         self.name = name
         self.exit_code = exit_code
@@ -86,6 +86,9 @@ class FakeTool(object):
         self.replace = replace or []
         self.fixes_yaml = fixes_yaml
         self.fixes_dir = fixes_dir
+        self.apply_fixes = apply_fixes
+        # clang_tidy 会把配套的假 clang-apply-replacements 挂在这里。
+        self.apply_tool = None
         self.calls_path = os.path.join(directory, name + ".calls.jsonl")
         self.path = self._install()
 
@@ -107,10 +110,19 @@ class FakeTool(object):
                    replace=replace)
 
     @classmethod
-    def clang_tidy(cls, directory, fixes_yaml, exit_code=0, stderr=""):
-        """构造假 clang-tidy：按 --export-fixes 写出受控 fix YAML。"""
-        return cls(directory, "clang-tidy", exit_code=exit_code,
+    def clang_tidy(cls, directory, fixes_yaml, exit_code=0, stderr="",
+                   apply_exit_code=0, apply_stderr=""):
+        """构造假 clang-tidy，并在同目录装上配套的假合并工具。
+
+        产品用官方 ``clang-apply-replacements`` 合并导出的 fix；假合并工具
+        按测试写出的简单 YAML 应用 replacement，让整条链路可以被断言。
+        """
+        tool = cls(directory, "clang-tidy", exit_code=exit_code,
                    stderr=stderr, fixes_yaml=fixes_yaml)
+        tool.apply_tool = cls(
+            directory, "clang-apply-replacements", apply_fixes=True,
+            exit_code=apply_exit_code, stderr=apply_stderr)
+        return tool
 
     @classmethod
     def make(cls, directory, echo="", exit_code=0):
@@ -137,10 +149,14 @@ class FakeTool(object):
                 "replace": self.replace,
                 "fixes_yaml": self.fixes_yaml,
                 "fixes_dir": self.fixes_dir,
+                "apply_fixes": self.apply_fixes,
             }, stream)
         with io.open(script, "w", encoding="utf-8") as stream:
             stream.write("#!{0}\n".format(sys.executable))
-            stream.write(_TOOL_SOURCE.format(spec=spec))
+            if self.apply_fixes:
+                stream.write(_APPLY_TOOL_SOURCE.replace("@SPEC@", repr(spec)))
+            else:
+                stream.write(_TOOL_SOURCE.format(spec=spec))
         if os.name == "nt":
             wrapper = os.path.join(self.directory, self.name + ".cmd")
             with io.open(wrapper, "w", encoding="utf-8", newline="") as stream:
@@ -196,4 +212,71 @@ if SPEC.get("echo_stdin"):
 if SPEC.get("stderr"):
     sys.stderr.write(SPEC["stderr"])
 sys.exit(SPEC.get("exit_code", 0))
+"""
+
+
+_APPLY_TOOL_SOURCE = """# -*- coding: utf-8 -*-
+import io
+import json
+import os
+import sys
+
+SPEC = json.loads(io.open(@SPEC@, encoding="utf-8").read())
+with io.open(SPEC["calls"], "a", encoding="utf-8") as stream:
+    stream.write(json.dumps(sys.argv[1:]) + "\\n")
+if SPEC.get("stderr"):
+    sys.stderr.write(SPEC["stderr"])
+if SPEC.get("stdout"):
+    sys.stdout.write(SPEC["stdout"])
+if SPEC.get("exit_code"):
+    sys.exit(SPEC.get("exit_code"))
+
+
+def _scalar(text):
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        return text[1:-1].replace("''", "'")
+    return text
+
+
+def _replacements(fix_file):
+    items = []
+    current = None
+    for line in io.open(fix_file, encoding="utf-8"):
+        stripped = line.lstrip()
+        if stripped.startswith("- FilePath:"):
+            current = {"path": _scalar(stripped.split(":", 1)[1])}
+            items.append(current)
+        elif current is None:
+            continue
+        elif stripped.startswith("Offset:"):
+            current["offset"] = int(stripped.split(":", 1)[1])
+        elif stripped.startswith("Length:"):
+            current["length"] = int(stripped.split(":", 1)[1])
+        elif stripped.startswith("ReplacementText:"):
+            current["text"] = _scalar(line.split(":", 1)[1])
+    return [item for item in items
+            if "offset" in item and "length" in item and "text" in item]
+
+
+def _apply(items):
+    grouped = {}
+    for item in items:
+        grouped.setdefault(item["path"], []).append(item)
+    for path, entries in grouped.items():
+        if not os.path.isfile(path):
+            continue
+        with io.open(path, encoding="utf-8", newline="") as stream:
+            text = stream.read()
+        for item in sorted(entries, key=lambda entry: entry["offset"],
+                           reverse=True):
+            start = item["offset"]
+            text = text[:start] + item["text"] + text[start + item["length"]:]
+        with io.open(path, "w", encoding="utf-8", newline="") as stream:
+            stream.write(text)
+
+
+for name in sorted(os.listdir(sys.argv[1])):
+    if name.endswith(".yaml"):
+        _apply(_replacements(os.path.join(sys.argv[1], name)))
 """

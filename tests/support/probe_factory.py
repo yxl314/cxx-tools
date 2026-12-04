@@ -9,6 +9,7 @@
 
 import os
 import shutil
+import sys
 import unittest
 
 from cxx_tools.common.process import run_command
@@ -73,6 +74,10 @@ def make_probe_case(spec):
     elif platform == "windows":
         case = unittest.skipUnless(
             os.name == "nt", spec.get("reason", "平台不适用: 仅 Windows"))(case)
+    elif platform == "linux":
+        case = unittest.skipUnless(
+            sys.platform.startswith("linux"),
+            spec.get("reason", "平台不适用: 仅 Linux"))(case)
     return case
 
 

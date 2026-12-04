@@ -6,19 +6,17 @@
 - :func:`load_toml` 是唯一的"读文件 + TOML 解析"入口；文件不存在、读不出来
   或 TOML 语法错误都转成 :class:`ConfigError`，文案统一。
 - :class:`Reader` 是带位置的配置表视图；``table``/``check_keys``/``required``
-  与各字段读取方法都以 ``where.key`` 的形式报错，调用方不再自己拼错误信息。
+  与各字段读取方法都以 ``where.key`` 的形式报错，调用方不必自己拼错误信息。
 - 字段口径统一（详见根 README 的"配置约定"）：列表字段只接受 TOML 数组；
   布尔/整数只接受 TOML 原生类型；未知键一律报错；列表元素不允许空字符串。
   唯一保留"字符串或数组"两种写法的是值本身可以是单个命令的字段（如
   ``clang_tidy``、``command``）：字符串等价于单元素列表。
 """
 
-from __future__ import annotations
-
 import os
+import tomllib
 
 from .errors import ConfigError
-from .toml import TomlError, load_file
 
 
 def load_toml(path):
@@ -26,6 +24,7 @@ def load_toml(path):
 
     文件不存在、无法读取、非 UTF-8 或 TOML 语法错误都在这里收敛；相对
     路径按当前进程工作目录解析（调用方通常先自己 ``abspath`` 再传入）。
+    解析交给标准库 :mod:`tomllib`，语法错误的行列信息保留在异常文案里。
 
     Args:
         path (str | os.PathLike): 配置文件路径。
@@ -40,11 +39,50 @@ def load_toml(path):
     if not os.path.isfile(absolute):
         raise ConfigError("config file not found: {0}".format(absolute))
     try:
-        return load_file(absolute)
-    except TomlError as exc:
-        raise ConfigError("invalid TOML in {0}: {1}".format(absolute, exc))
+        # tomllib 只接受二进制文件对象；utf-8-sig 保持 BOM 容忍。
+        with open(absolute, "rb") as handle:
+            raw = handle.read()
     except OSError as exc:
         raise ConfigError("cannot read config {0}: {1}".format(absolute, exc))
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(
+            "invalid TOML in {0}: invalid UTF-8: {1}".format(absolute, exc))
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError("invalid TOML in {0}: {1}".format(absolute, exc))
+
+
+def require_file_target(path, label):
+    """要求路径是"可写出的文件路径"，不创建任何目录。
+
+    报告/日志/补丁等配置项指向工具主动写出的文件：路径本身不能已经是目录；
+    父目录允许不存在（写方会创建），但最近的已存在祖先必须是目录，否则父目录
+    根本创建不出来。``--check-config`` 只校验，不产生副作用。
+
+    Args:
+        path (str | os.PathLike): 目标路径。
+        label (str): 错误信息里的配置项名。
+
+    Raises:
+        ConfigError: 路径是已有目录，或最近的已存在祖先不是目录。
+    """
+    target = os.path.abspath(str(path))
+    if os.path.isdir(target):
+        raise ConfigError(
+            "{0} must be a file path, not a directory: {1}".format(
+                label, path))
+    ancestor = os.path.dirname(target)
+    while ancestor and not os.path.exists(ancestor):
+        parent = os.path.dirname(ancestor)
+        if parent == ancestor:
+            break
+        ancestor = parent
+    if ancestor and os.path.exists(ancestor) and not os.path.isdir(ancestor):
+        raise ConfigError(
+            "{0} parent is not a directory: {1}".format(label, ancestor))
 
 
 class Reader(object):
@@ -194,6 +232,13 @@ class Reader(object):
             raise ConfigError("{0} must not be empty".format(label))
         return value
 
+    def _string_list(self, key, default, allow_empty, allow_string):
+        """读取字符串列表字段；两种列表口径共用同一套校验。"""
+        if key not in self.data:
+            return self._checked_default(key, default, allow_empty)
+        return _string_list_value(self.data[key], self._label(key),
+                                  allow_empty, allow_string)
+
     def string_list(self, key, default=(), allow_empty=True):
         """读取字符串列表字段。
 
@@ -210,25 +255,7 @@ class Reader(object):
         Raises:
             ConfigError: 不是字符串数组、含非字符串/空元素，或不允许空却为空。
         """
-        if key not in self.data:
-            return self._checked_default(key, default, allow_empty)
-        label = self._label(key)
-        value = self.data[key]
-        if not isinstance(value, list):
-            raise ConfigError(
-                "{0} must be a list of strings".format(label))
-        result = []
-        for index, item in enumerate(value):
-            if not isinstance(item, str):
-                raise ConfigError(
-                    "{0}[{1}] must be a string".format(label, index))
-            if not item.strip():
-                raise ConfigError(
-                    "{0}[{1}] must not be empty".format(label, index))
-            result.append(item)
-        if not allow_empty and not result:
-            raise ConfigError("{0} must not be empty".format(label))
-        return result
+        return self._string_list(key, default, allow_empty, False)
 
     def string_or_list(self, key, default=(), allow_empty=True):
         """读取"单个字符串或字符串数组"字段。
@@ -248,29 +275,7 @@ class Reader(object):
         Raises:
             ConfigError: 类型非法、元素不是非空字符串，或不允许空却为空。
         """
-        if key not in self.data:
-            return self._checked_default(key, default, allow_empty)
-        label = self._label(key)
-        value = self.data[key]
-        if isinstance(value, str):
-            if not value.strip():
-                raise ConfigError("{0} must not be empty".format(label))
-            return [value]
-        if not isinstance(value, list):
-            raise ConfigError(
-                "{0} must be a string or a list of strings".format(label))
-        result = []
-        for index, item in enumerate(value):
-            if not isinstance(item, str):
-                raise ConfigError(
-                    "{0}[{1}] must be a string".format(label, index))
-            if not item.strip():
-                raise ConfigError(
-                    "{0}[{1}] must not be empty".format(label, index))
-            result.append(item)
-        if not allow_empty and not result:
-            raise ConfigError("{0} must not be empty".format(label))
-        return result
+        return self._string_list(key, default, allow_empty, True)
 
     def boolean(self, key, default):
         """读取布尔字段；只接受 TOML 布尔值。
@@ -344,23 +349,20 @@ class Reader(object):
             result[name] = item
         return result
 
-    def command(self, key, default=None):
+    def command(self, key):
         """读取单个命令：非空字符串，或非空字符串数组（argv）。
 
         Args:
             key (str): 字段名。
-            default: 字段缺失时的默认值；默认 ``None`` 表示必填。
 
         Returns:
             str | list[str]: 可执行命令。
 
         Raises:
-            ConfigError: 字段缺失且无默认值、命令为空或元素类型非法。
+            ConfigError: 字段缺失、命令为空或元素类型非法。
         """
         if key not in self.data:
-            if default is None:
-                return self.required(key)
-            return default
+            return self.required(key)
         return _command_value(self.data[key], self._label(key))
 
     def commands(self, key):
@@ -380,11 +382,52 @@ class Reader(object):
         return _command_values(self.data[key], self._label(key))
 
 
+def _string_list_value(value, where, allow_empty, allow_string=False):
+    """校验字符串列表值。
+
+    列表元素必须是非空字符串；``allow_string`` 为 True 时，单个字符串等价
+    于单元素列表（供"单个命令或候选列表"字段使用）。
+
+    Args:
+        value (object): 配置值。
+        where (str): 错误信息里的配置位置。
+        allow_empty (bool): 是否允许空列表。
+        allow_string (bool): 是否接受单个字符串形式。
+
+    Returns:
+        list[str]: 校验后的列表。
+
+    Raises:
+        ConfigError: 类型非法、元素不是非空字符串，或不允许空却为空。
+    """
+    if allow_string and isinstance(value, str):
+        if not value.strip():
+            raise ConfigError("{0} must not be empty".format(where))
+        return [value]
+    if not isinstance(value, list):
+        expected = ("a string or a list of strings" if allow_string
+                    else "a list of strings")
+        raise ConfigError("{0} must be {1}".format(where, expected))
+    result = []
+    for index, item in enumerate(value):
+        if not isinstance(item, str):
+            raise ConfigError(
+                "{0}[{1}] must be a string".format(where, index))
+        if not item.strip():
+            raise ConfigError(
+                "{0}[{1}] must not be empty".format(where, index))
+        result.append(item)
+    if not allow_empty and not result:
+        raise ConfigError("{0} must not be empty".format(where))
+    return result
+
+
 def _command_value(value, where):
     """校验单个命令值。
 
     命令不是"列表字段"：字符串表示交给 shell 的整条命令，数组表示直接
-    执行的 argv；两种形式都必须是字符串且非空。
+    执行的 argv；两种形式都必须是字符串且非空，argv 的每个元素也不能是
+    空字符串（空元素会让子进程拿到空参数）。
 
     Args:
         value (object): 字符串命令或 argv 数组。
@@ -408,6 +451,11 @@ def _command_value(value, where):
             if not isinstance(item, str):
                 raise ConfigError(
                     "{0}[{1}] must be a string".format(where, index))
+            if not item:
+                # 空字符串不是合法的 argv 元素：它会让 exec 得到一个空参数，
+                # 报错位置离配置项很远；在加载期按"命令为空"报出来。
+                raise ConfigError(
+                    "{0}[{1}] must not be empty".format(where, index))
             argv.append(item)
         return argv
     raise ConfigError(

@@ -7,13 +7,14 @@
 """
 
 import os
-import shutil
+import re
 
 from cxx_tools.common.cli import DEFAULT_JOBS
-from cxx_tools.common.config import Reader, load_toml
-from cxx_tools.common.paths import is_within_real, resolve, same_path
+from cxx_tools.common.config import Reader, load_toml, require_file_target
+from cxx_tools.common.paths import resolve
+from cxx_tools.common.tools import require_tool_candidates
 
-from ..common import host
+from ..common import host, test_project as common_test_project
 from ..common.errors import ConfigError
 from .errors import StandardizeError
 
@@ -47,15 +48,15 @@ _DEFAULTS = {
     "format": True,
     "header_steps": False,
     "extensions": [],
+    "rename_swaps": [],
+    "rename_compile": [],
 }
 
 _KEYS = frozenset(_DEFAULTS) | frozenset(("qmake",))
-# 字段与 cxx-ci 的 [test_project] 对齐；qmake_args 是历史字段，等价于
-# configure_args 的 qmake 前缀写法，保留以兼容已有配置。
-_TEST_PROJECT_KEYS = frozenset((
-    "build_system", "source_dir", "build_dir", "project_file",
-    "configure_args", "build_args", "clean_paths", "qmake_args", "build"))
-_TEST_PROJECT_BUILD_SYSTEMS = ("auto", "qmake", "cmake")
+# [test_project] 字段与 cxx-ci 共用公共定义；build 是 standardize 私有开关
+# （生成数据库后是否构建测试工程以产出 moc/rcc 等文件）。
+_TEST_PROJECT_KEYS = (
+    common_test_project.TEST_PROJECT_KEYS | frozenset(("build",)))
 _EXTENSION_KEYS = frozenset(("name", "check", "apply", "timeout_sec"))
 
 
@@ -73,33 +74,12 @@ def _require_directory(path, label):
         raise ConfigError("{0} is not a directory: {1}".format(label, path))
 
 
-def _require_file_target(path, label):
-    """要求配置路径可作为文件写入目标。
-
-    路径本身或父目录若已被目录占用，后续 open() 会抛 OSError；在加载阶段
-    拦住，调用方拿到的仍是统一的 ConfigError，而不是 traceback。
-
-    Args:
-        path (str): 已解析的绝对路径。
-        label (str): 错误信息里的配置项名。
-
-    Raises:
-        ConfigError: 路径是目录，或父路径不是目录。
-    """
-    if os.path.isdir(path):
-        raise ConfigError("{0} is a directory: {1}".format(label, path))
-    parent = os.path.dirname(path)
-    if parent and os.path.lexists(parent) and not os.path.isdir(parent):
-        raise ConfigError(
-            "{0} parent is not a directory: {1}".format(label, parent))
-
-
 def _clang_tidy_config(table):
     """解析 clang_tidy 配置：单个命令名，或按序探测的候选列表。
 
-    字符串等价于单元素列表；数组形式按顺序交给 ``shutil.which`` 探测，
-    第一个存在的候选生效，全部不存在时由 :func:`resolve_clang_tidy` 报错
-    并列出已试候选。
+    字符串等价于单元素列表；数组形式按顺序交给公共探测函数
+    :func:`cxx_tools.common.tools.resolve_tool`，第一个存在的候选生效，
+    全部不存在时由 :func:`resolve_clang_tidy` 报错并列出已试候选。
 
     Args:
         table (Reader): ``[standardize]`` 表。
@@ -117,15 +97,16 @@ def _clang_tidy_config(table):
 def resolve_clang_tidy(cfg):
     """按候选顺序探测 clang-tidy，返回可执行文件路径。
 
-    候选列表来自配置解析（``clang_tidy_candidates``）的唯一形态；全部候选
-    都不在 PATH 中时抛出统一错误，错误信息列出所有已试候选，便于定位版本化
-    命令名写错的问题。
+    候选列表来自配置解析（``clang_tidy_candidates``）的唯一形态；探测复用
+    :func:`cxx_tools.common.tools.resolve_tool`，全部候选都不在 PATH 中时在
+    这里抛出 standardize 的统一错误，错误信息列出所有已试候选，便于定位
+    版本化命令名写错的问题。
 
     Args:
         cfg (dict): 完整配置。
 
     Returns:
-        str: ``shutil.which`` 解析到的可执行文件路径。
+        str: 第一个命中的可执行文件路径。
 
     Raises:
         StandardizeError: 候选列表为空，或所有候选都不在 PATH 中。
@@ -133,13 +114,7 @@ def resolve_clang_tidy(cfg):
     candidates = cfg["clang_tidy_candidates"]
     if not candidates:
         raise StandardizeError("standardize.clang_tidy must not be empty")
-    for candidate in candidates:
-        executable = shutil.which(candidate)
-        if executable is not None:
-            return executable
-    raise StandardizeError(
-        "clang-tidy not found; checked candidates: {0}".format(
-            ", ".join(candidates)))
+    return require_tool_candidates(candidates, "clang-tidy", StandardizeError)
 
 
 def _optional_config_file(table, key, root):
@@ -236,6 +211,69 @@ def _extensions(table):
     return result
 
 
+# 命名 kind 名就是 CheckOption 的前缀名（Member、LocalVariable、MacroDefinition
+# ……）。这里只做形状校验，不固化 clang-tidy 的完整 kind 列表：新版本新增的
+# kind 也要能用，拼错会在派生配置阶段暴露成 clang-tidy 的未知选项告警。
+_RENAME_KIND_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
+
+# 标记前缀由实现保留，配置里不允许自己占用。
+_RENAME_MARKER = "__cxx_rn_"
+
+
+def _rename_swaps(table):
+    """解析 ``rename_swaps``：``[kind, 旧前缀, 新前缀]`` 数组。
+
+    去前缀用新前缀空串表示（``["LocalVariable", "v_", ""]``）。旧前缀为空
+    等价于"只加新前缀"，与不声明该项的区别仅是前者要求对应 kind 的
+    ``Prefix`` 被显式覆盖。
+
+    Args:
+        table (Reader): ``[standardize]`` 表。
+
+    Returns:
+        list[tuple[str, str, str]]: ``(kind, 旧前缀, 新前缀)`` 列表。
+
+    Raises:
+        ConfigError: 形状、类型或 kind 名非法，或同一 kind 重复声明。
+    """
+    value = table.data.get("rename_swaps", [])
+    if not isinstance(value, list):
+        raise ConfigError(
+            "{0}.rename_swaps must be an array of "
+            "[kind, old_prefix, new_prefix]".format(table.where))
+    result = []
+    seen = set()
+    for index, item in enumerate(value):
+        where = "{0}.rename_swaps[{1}]".format(table.where, index)
+        if not isinstance(item, list) or len(item) != 3:
+            raise ConfigError(
+                "{0} must be [kind, old_prefix, new_prefix]".format(where))
+        kind, old_prefix, new_prefix = item
+        for part in (kind, old_prefix, new_prefix):
+            if not isinstance(part, str):
+                raise ConfigError(
+                    "{0} entries must be strings".format(where))
+        if not _RENAME_KIND_RE.match(kind):
+            raise ConfigError(
+                "{0}: invalid naming kind {1!r}".format(where, kind))
+        if kind in seen:
+            raise ConfigError(
+                "duplicate naming kind {0!r} in {1}".format(
+                    kind, table.where))
+        seen.add(kind)
+        if old_prefix == new_prefix:
+            raise ConfigError(
+                "{0}: old and new prefix are identical ({1!r})".format(
+                    where, old_prefix))
+        for prefix in (old_prefix, new_prefix):
+            if _RENAME_MARKER in prefix:
+                raise ConfigError(
+                    "{0}: {1!r} is reserved for the rename marker".format(
+                        where, _RENAME_MARKER))
+        result.append((kind, old_prefix, new_prefix))
+    return result
+
+
 def _read_standardize_table(path):
     """读取一个 TOML 配置文件并返回 ``[standardize]`` 表。
 
@@ -288,10 +326,13 @@ def _read_test_project(path):
         path (str): 主配置文件路径。
 
     Returns:
-        dict: 原始测试工程配置；未配置时为空字典。
+        dict | None: 原始测试工程配置；未配置时返回 None。
     """
     data = load_toml(path)
-    table = Reader(data, "").table("test_project")
+    reader = Reader(data, "")
+    if not reader.has("test_project"):
+        return None
+    table = reader.table("test_project")
     table.check_keys(_TEST_PROJECT_KEYS)
     return dict(table.data)
 
@@ -363,204 +404,35 @@ def _load_standardize_raw(path, depth=1, stack=None):
     return merged
 
 
-def _test_project_pro_files(source_dir):
-    """返回测试源码目录下所有 ``.pro`` 文件。
+def _test_project_config(raw, root, main_build_dir):
+    """解析 ``[test_project]`` 并补充 standardize 私有开关。
+
+    字段、默认值、路径解析与根内校验全部复用
+    :func:`cxx_tools.common.test_project.parse_test_project`，因此与 cxx-ci
+    对同一份配置得到相同的规范化结果。standardize 只准备编译数据库/生成物，
+    不执行测试；``build`` 决定生成数据库后是否构建测试工程。
 
     Args:
-        source_dir (str): 已解析的测试源码目录。
-
-    Returns:
-        list[str]: 排序后的 ``.pro`` 文件绝对路径。
-    """
-    try:
-        names = sorted(os.listdir(source_dir))
-    except OSError:
-        return []
-    return [os.path.join(source_dir, name) for name in names
-            if name.endswith(".pro")
-            and os.path.isfile(os.path.join(source_dir, name))]
-
-
-def _detect_test_build_system(source_dir):
-    """按源码目录内容自动检测测试工程构建系统。
-
-    Args:
-        source_dir (str): 已解析的测试源码目录。
-
-    Returns:
-        str: ``cmake`` 或 ``qmake``。
-
-    Raises:
-        ConfigError: 目录里没有构建入口，或两种入口同时存在。
-    """
-    pro_files = _test_project_pro_files(source_dir)
-    has_cmake = os.path.isfile(os.path.join(source_dir, "CMakeLists.txt"))
-    if has_cmake and pro_files:
-        raise ConfigError(
-            "test_project: both CMakeLists.txt and .pro found in "
-            "test_project.source_dir {0}; set test_project.build_system"
-            .format(source_dir))
-    if has_cmake:
-        return "cmake"
-    if pro_files:
-        return "qmake"
-    raise ConfigError(
-        "test_project: cannot detect build system in test_project.source_dir "
-        "{0}; set test_project.build_system".format(source_dir))
-
-
-def _test_project_file(raw, root, source_dir, build_system):
-    """解析并校验测试工程的构建入口文件。
-
-    不配置 ``project_file`` 时按 ``build_system`` 从 ``source_dir`` 推断：
-    CMake 用 ``CMakeLists.txt``，qmake 用唯一的 ``.pro``。
-
-    Args:
-        raw (dict): ``[test_project]`` 原始表。
+        raw (dict | None): ``[test_project]`` 原始表；未配置时为 None。
         root (str): 项目根绝对路径。
-        source_dir (str): 已解析的测试源码目录。
-        build_system (str): ``cmake`` 或 ``qmake``。
+        main_build_dir (str): 主工程构建目录，用于推导默认测试构建目录。
 
     Returns:
-        str: 构建入口文件的绝对路径。
+        dict | None: 测试工程配置；未配置时为 None。
 
     Raises:
-        ConfigError: 入口文件缺失、类型与构建系统不匹配，或 .pro 不唯一。
+        ConfigError: 字段、路径或构建入口非法。
     """
-    table = Reader(raw, "test_project")
-    if table.has("project_file"):
-        value = table.string("project_file", "", empty=False)
-        path = resolve(root, value)
-        if not os.path.isfile(path):
-            raise ConfigError(
-                "test_project.project_file not found: {0}".format(path))
-        name = os.path.basename(path).lower()
-        if build_system == "cmake" and name != "cmakelists.txt":
-            raise ConfigError(
-                "test_project.project_file must be CMakeLists.txt for cmake, "
-                "got: {0}".format(path))
-        if build_system == "qmake" and not name.endswith(".pro"):
-            raise ConfigError(
-                "test_project.project_file must be a .pro file for qmake, "
-                "got: {0}".format(path))
-        return path
-    if build_system == "cmake":
-        path = os.path.join(source_dir, "CMakeLists.txt")
-        if not os.path.isfile(path):
-            raise ConfigError(
-                "test_project: CMakeLists.txt not found in source_dir: {0}"
-                .format(source_dir))
-        return path
-    pro_files = _test_project_pro_files(source_dir)
-    if not pro_files:
-        raise ConfigError(
-            "test_project: no .pro file found in source_dir {0}; set "
-            "test_project.project_file".format(source_dir))
-    if len(pro_files) > 1:
-        names = ", ".join(os.path.basename(item) for item in pro_files)
-        raise ConfigError(
-            "test_project: multiple .pro files found; set "
-            "test_project.project_file: {0}".format(names))
-    return pro_files[0]
-
-
-def _test_clean_paths(table, root):
-    """解析测试工程的 ``clean_paths``。
-
-    standardize 没有 clean 阶段，这里只做配置校验，保留字段是为了与 cxx-ci
-    的 ``[test_project]`` 配置对齐。路径必须位于项目根内且不能是项目根本身，
-    校验通过也不会删除任何文件。
-
-    Args:
-        table (Reader): ``[test_project]`` 表。
-        root (str): 项目根绝对路径。
-
-    Returns:
-        list[str]: 已解析的绝对路径列表。
-
-    Raises:
-        ConfigError: 路径越过项目根，或等于项目根。
-    """
-    result = []
-    for index, raw in enumerate(table.string_list("clean_paths", [])):
-        path = resolve(root, raw)
-        real = os.path.realpath(path)
-        label = "test_project.clean_paths[{0}]".format(index)
-        if same_path(real, os.path.realpath(root)):
-            raise ConfigError(
-                "{0} must not be the project root: {1}".format(label, path))
-        if not is_within_real(root, path):
-            raise ConfigError(
-                "{0} must be inside project root: {1}".format(label, path))
-        result.append(path)
-    return result
-
-
-def _test_project_config(raw, root):
-    """解析可选的测试工程配置（qmake + CMake）。
-
-    字段与 cxx-ci 的 ``[test_project]`` 对齐：``build_system`` 支持
-    auto/qmake/cmake，入口文件可省略（按构建系统从 ``source_dir`` 推断），
-    ``configure_args``/``build_args`` 分别传给 configure 与 build 阶段。
-    ``qmake_args`` 是历史字段，继续生效并排在 ``configure_args`` 之前。
-
-    Args:
-        raw (dict): ``[test_project]`` 原始表。
-        root (str): 项目根绝对路径。
-
-    Returns:
-        dict | None: 测试工程配置；未配置时返回 None。
-
-    Raises:
-        ConfigError: 字段缺失、类型非法或入口文件不存在。
-    """
-    if not raw:
+    if raw is None:
         return None
     table = Reader(raw, "test_project")
-    table.check_keys(_TEST_PROJECT_KEYS)
-    source_dir = table.string("source_dir", ".")
-    if not source_dir.strip():
-        source_dir = "."
-    source_dir = resolve(root, source_dir)
-    if not os.path.isdir(source_dir):
-        raise ConfigError(
-            "test_project.source_dir is not a directory: {0}".format(
-                source_dir))
-    build_system = table.string("build_system", "auto")
-    if not build_system.strip():
-        build_system = "auto"
-    build_system = build_system.strip().lower()
-    if build_system not in _TEST_PROJECT_BUILD_SYSTEMS:
-        raise ConfigError(
-            "test_project.build_system must be one of: {0}".format(
-                ", ".join(_TEST_PROJECT_BUILD_SYSTEMS)))
-    if build_system == "auto":
-        configured = table.string("project_file", "")
-        name = os.path.basename(configured.strip()).lower()
-        if name == "cmakelists.txt":
-            build_system = "cmake"
-        elif name.endswith(".pro"):
-            build_system = "qmake"
-        else:
-            build_system = _detect_test_build_system(source_dir)
-    project_file = _test_project_file(
-        raw, root, source_dir, build_system)
-    build_dir = table.string("build_dir", "build/standardize-tests")
-    if not build_dir.strip():
-        build_dir = "build/standardize-tests"
-    build_dir = resolve(root, build_dir)
-    _require_directory(build_dir, "test_project.build_dir")
-    return {
-        "build_system": build_system,
-        "source_dir": source_dir,
-        "build_dir": build_dir,
-        "project_file": project_file,
-        "configure_args": table.string_list("configure_args", []),
-        "build_args": table.string_list("build_args", []),
-        "clean_paths": _test_clean_paths(table, root),
-        "qmake_args": table.string_list("qmake_args", []),
-        "build": table.boolean("build", True),
-    }
+    build = table.boolean("build", True)
+    data = {key: value for key, value in raw.items() if key != "build"}
+    parsed = common_test_project.parse_test_project(
+        {"test_project": data}, root, main_build_dir)
+    result = parsed.as_dict()
+    result["build"] = build
+    return result
 
 
 def load_config(path, require_paths=True):
@@ -594,7 +466,8 @@ def load_config(path, require_paths=True):
         root = resolve(os.path.dirname(os.path.abspath(path)), config_root)
     else:
         root = os.getcwd()
-    root = os.path.abspath(root)
+    root = (os.path.realpath(os.path.abspath(root))
+            if host.is_macos() else os.path.abspath(root))
     if not os.path.isdir(root):
         raise ConfigError("root is not a directory: {0}".format(root))
 
@@ -630,7 +503,7 @@ def load_config(path, require_paths=True):
         "make": table.string("make", _DEFAULTS["make"], empty=False),
         "project_file": table.string(
             "project_file", _DEFAULTS["project_file"]),
-        "test_project": _test_project_config(test_project, root),
+        "test_project": None,
         "auto_compile_commands": table.boolean(
             "auto_compile_commands", _DEFAULTS["auto_compile_commands"]),
         "tidy": table.boolean("tidy", _DEFAULTS["tidy"]),
@@ -640,7 +513,13 @@ def load_config(path, require_paths=True):
         "header_steps": table.boolean(
             "header_steps", _DEFAULTS["header_steps"]),
         "extensions": _extensions(table),
+        "rename_swaps": _rename_swaps(table),
+        "rename_compile": table.string_list(
+            "rename_compile", _DEFAULTS["rename_compile"]),
     }
+    # 测试工程默认构建目录依赖主工程 build_dir，只能在 result 建好后再解析。
+    result["test_project"] = _test_project_config(
+        test_project, root, result["build_dir"])
     if result["header_steps"] and not result["format"]:
         raise ConfigError(
             "standardize.header_steps requires format = true")
@@ -655,7 +534,7 @@ def load_config(path, require_paths=True):
 
     _require_directory(result["build_dir"], "standardize.build_dir")
     _require_directory(result["stage_dir"], "standardize.stage_dir")
-    _require_file_target(result["diff"], "standardize.diff")
+    require_file_target(result["diff"], "standardize.diff")
 
     if not result["paths"]:
         raise ConfigError("standardize.paths must not be empty")

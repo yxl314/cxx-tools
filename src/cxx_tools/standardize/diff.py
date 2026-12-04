@@ -4,8 +4,6 @@
 import difflib
 import os
 
-from ..common import host
-
 
 def make_diff(relative_path, original, result):
     """生成单个文件的 unified diff。
@@ -22,7 +20,7 @@ def make_diff(relative_path, original, result):
     Returns:
         str: unified diff；内容无变化时返回空字符串。
     """
-    name = relative_path.replace(host.path_sep(), "/")
+    name = relative_path.replace(os.sep, "/")
     old_lines = original.splitlines(True)
     new_lines = result.splitlines(True)
     lines = list(difflib.unified_diff(

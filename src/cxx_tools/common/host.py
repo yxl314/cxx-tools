@@ -5,10 +5,8 @@
 不直接判断 ``os.name``、不直接操作 ``os.chmod``、不自行解码子进程输出。
 四个工具包共用这一份实现。
 
-本模块只依赖标准库，兼容 Python 3.8+。
+本模块只依赖标准库，要求 Python 3.11+。
 """
-
-from __future__ import annotations
 
 import codecs
 import locale
@@ -19,9 +17,26 @@ import sys
 # Windows 上没有统一的 make。按这个顺序探测 PATH，都找不到时退回 nmake。
 WINDOWS_MAKE_CANDIDATES = ("mingw32-make", "make", "jom", "nmake")
 
-# Windows 上 Qt6 与 Qt5 的 qmake 名字并不统一：Qt6 是 qmake6，Qt5 是
-# qmake-qt5（没有 qmake5）。按这个顺序探测 PATH，取第一个存在的名字。
+# Windows 上 Qt6 与 Qt5 的 qmake 名字并不统一：Qt6 是 qmake6，Qt5 多为
+# qmake-qt5（部分发行版还提供 qmake5）。按这个顺序探测 PATH，取第一个
+# 存在的名字。
 WINDOWS_QMAKE_CANDIDATES = ("qmake6", "qmake", "qmake-qt5", "qmake5")
+
+def is_macos() -> bool:
+    """判断当前解释器是否运行在 macOS 上。
+
+    Returns:
+        bool: macOS（Darwin）返回 True。
+    """
+    return sys.platform == "darwin"
+
+def is_linux() -> bool:
+    """判断当前解释器是否运行在 Linux 上。
+
+    Returns:
+        bool: Linux 返回 True。
+    """
+    return sys.platform.startswith("linux")
 
 def is_windows() -> bool:
     """判断当前解释器是否运行在 Windows 上。
@@ -43,6 +58,29 @@ def exe_suffix() -> str:
     """
     return ".exe" if is_windows() else ""
 
+def _default_tool(candidates, posix_name, fallback):
+    """返回本平台默认的外部工具名。
+
+    POSIX 上固定 ``posix_name``；Windows 上按 ``candidates`` 顺序探测 PATH，
+    都找不到时使用 ``fallback``。make 与 qmake 的默认值规则只差这三个参数，
+    探测循环因此只有这一份。
+
+    Args:
+        candidates (tuple[str, ...]): Windows 上按优先级探测的候选名。
+        posix_name (str): POSIX 上直接使用的名字。
+        fallback (str): Windows 上都不存在时返回的名字。
+
+    Returns:
+        str: 工具名。
+    """
+    if not is_windows():
+        return posix_name
+    for name in candidates:
+        if shutil.which(name) is not None:
+            return name
+    return fallback
+
+
 def default_make() -> str:
     """返回本平台默认的 make 工具名。
 
@@ -55,12 +93,7 @@ def default_make() -> str:
     Returns:
         str: 工具名。
     """
-    if not is_windows():
-        return "make"
-    for name in WINDOWS_MAKE_CANDIDATES:
-        if shutil.which(name) is not None:
-            return name
-    return "nmake"
+    return _default_tool(WINDOWS_MAKE_CANDIDATES, "make", "nmake")
 
 def merge_env(base, extra) -> dict[str, str]:
     """合并环境变量，Windows 上按大小写不敏感替换同名变量。
@@ -102,17 +135,6 @@ def taskkill_command(pid: int) -> list[str]:
     """
     return ["taskkill", "/T", "/F", "/PID", str(pid)]
 
-def path_sep():
-    """返回本平台的主路径分隔符。
-
-    与 :data:`os.sep` 取值一致；单独暴露是为了让"按分隔符拆分/替换"这类
-    代码显式依赖平台层，测试可以替换它来覆盖两条分支。
-
-    Returns:
-        str: Windows 返回 ``\\``，POSIX 返回 ``/``。
-    """
-    return "\\" if is_windows() else "/"
-
 def default_qmake():
     """返回本平台默认的 qmake 命令名。
 
@@ -123,12 +145,8 @@ def default_qmake():
     Returns:
         str: qmake 命令名。
     """
-    if not is_windows():
-        return "qmake"
-    for name in WINDOWS_QMAKE_CANDIDATES:
-        if shutil.which(name) is not None:
-            return name
-    return WINDOWS_QMAKE_CANDIDATES[0]
+    return _default_tool(
+        WINDOWS_QMAKE_CANDIDATES, "qmake", WINDOWS_QMAKE_CANDIDATES[0])
 
 def is_executable(path):
     """判断文件是否可作为可执行文件。
@@ -179,9 +197,9 @@ def decode_output(raw: bytes) -> str:
     2. Windows 上再按系统首选编码（中文 Windows 常见 cp936/GBK）做**逐行**
        回退：只有"坏字节占多数"的行才按本地编码解，合法 UTF-8 中文 + 个别
        坏字节只把坏字节换成替换符；避免整缓冲区二选一把合法中文连带解坏；
-    3. 其余情况保持原来的 UTF-8 + replace。
+    3. 其余情况保持 UTF-8 + replace。
 
-    POSIX 上不启回退，行为与改动前逐字节一致。
+    POSIX 上不启用逐行回退。
 
     Args:
         raw (bytes): 子进程原始输出。
@@ -241,7 +259,7 @@ def _decode_line(line: bytes, encoding: str) -> str:
     * 本地编码解出的非 ASCII 字符是否几乎全是汉字，而 UTF-8 候选里反而是
       生僻符号/欧文——GBK 字节里偶然拼出的合法 UTF-8 序列会落在这些区间。
 
-    两种信号都不满足时保守地保留 UTF-8 + replace，即改动前的行为。
+    两种信号都不满足时保守地保留 UTF-8 + replace。
     """
     try:
         return line.decode("utf-8")

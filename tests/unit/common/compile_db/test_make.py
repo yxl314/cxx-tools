@@ -8,12 +8,13 @@ from pathlib import Path
 from unittest import mock
 
 from cxx_tools.common import host
-from cxx_tools.common.compile_db import (parse_make_compile_commands,
-                                         parse_make_dry_run)
+from cxx_tools.common.compile_db.make import (parse_make_compile_commands,
+                                              parse_make_dry_run)
 from cxx_tools.common.compile_db import make as compile_db_make
 from cxx_tools.common.compile_db.make import (_compile_command_tokens,
                                               _recipe_tokens)
 from tests.support.audit.project import temp_project
+from tests.support.common import temp_root
 
 
 class TestParseMakeDryRun(unittest.TestCase):
@@ -235,8 +236,7 @@ class TestRecipeTokenizationPlatform(unittest.TestCase):
         self.assertIn("-I/path with space", tokens)
 
     def test_cd_prefix_with_windows_drive_flag(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temp_root() as root:
             (root / "build").mkdir()
             (root / "src").mkdir()
             (root / "src" / "a.cpp").write_text("int a;\n", encoding="utf-8")

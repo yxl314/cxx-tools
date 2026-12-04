@@ -2,16 +2,18 @@
 """``cxx_tools.common.compile_db`` 数据库读写与校验的用例。"""
 
 import json
-import tempfile
 import unittest
 from pathlib import Path
 
-from cxx_tools.common.compile_db import (database_path,
-                                         database_source_files,
-                                         describe_db_problems,
-                                         inspect_database, load_entries,
-                                         validate_database, write_database)
+from cxx_tools.common.compile_db.database import (database_path,
+                                                  database_source_files,
+                                                  describe_db_problems,
+                                                  inspect_database,
+                                                  load_entries,
+                                                  validate_database,
+                                                  write_database)
 from tests.support.audit.project import temp_project, write_text
+from tests.support.common import TempRootCase, temp_root
 
 
 class TestValidateCompileDb(unittest.TestCase):
@@ -35,8 +37,7 @@ class TestValidateCompileDb(unittest.TestCase):
             self.assertEqual(validate_database(path), [])
 
     def test_missing_file_is_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temp_root() as root:
             path = self._write_db(root, [{
                 "directory": str(root),
                 "file": str(root / "missing.cpp"),
@@ -69,23 +70,22 @@ class TestValidateCompileDb(unittest.TestCase):
         self.assertTrue(any("编码损坏" in item for item in problems))
 
     def test_invalid_json_is_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = write_text(Path(tmp) / "compile_commands.json", "not json")
+        with temp_root() as root:
+            path = write_text(root / "compile_commands.json", "not json")
             problems = validate_database(path)
         self.assertTrue(any("无法按 UTF-8 读取或解析" in item
                             for item in problems))
 
     def test_non_object_and_missing_file_entries_are_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temp_root() as root:
             path = self._write_db(root, ["not-a-dict", {}])
             problems = validate_database(path)
         self.assertTrue(any("不是 JSON 对象" in item for item in problems))
         self.assertTrue(any("缺少 file 字段" in item for item in problems))
 
     def test_empty_database_is_not_a_corruption(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = self._write_db(Path(tmp), [])
+        with temp_root() as root:
+            path = self._write_db(root, [])
             self.assertEqual(validate_database(path), [])
 
     def test_latin1_paths_in_complete_database_are_not_reported(self):
@@ -110,13 +110,13 @@ class TestValidateCompileDb(unittest.TestCase):
         self.assertIn("make -n", message)
 
     def test_load_entries_returns_none_for_invalid_json(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = write_text(Path(tmp) / "compile_commands.json", "[]x")
+        with temp_root() as root:
+            path = write_text(root / "compile_commands.json", "[]x")
             self.assertIsNone(load_entries(path))
 
     def test_write_compile_db_round_trips_utf8(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "db" / "compile_commands.json"
+        with temp_root() as root:
+            path = root / "db" / "compile_commands.json"
             entries = [{"directory": "/tmp", "file": "/tmp/中文.cpp",
                         "command": "c++ -c 中文.cpp"}]
             write_database(path, entries)
@@ -125,8 +125,7 @@ class TestValidateCompileDb(unittest.TestCase):
             self.assertIn("中文", path.read_text(encoding="utf-8"))
 
     def test_validate_mentions_no_missing_dir_for_quoted_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temp_root() as root:
             include = root / "include dir"
             include.mkdir()
             source = root / "src" / "a.cpp"
@@ -140,8 +139,7 @@ class TestValidateCompileDb(unittest.TestCase):
             self.assertEqual(validate_database(path), [])
 
     def test_entry_without_command_or_arguments_is_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temp_root() as root:
             source = root / "src" / "a.cpp"
             write_text(source, "int a;\n")
             path = root / "compile_commands.json"
@@ -170,18 +168,17 @@ class TestCompileDbBom(unittest.TestCase):
         return db
 
     def test_load_entries_accepts_utf8_bom(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            entries = load_entries(self._write_bom_db(Path(tmp)))
+        with temp_root() as root:
+            entries = load_entries(self._write_bom_db(root))
         self.assertEqual(len(entries), 1)
 
     def test_validate_compile_db_accepts_utf8_bom(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_root() as root:
             self.assertEqual(
-                validate_database(self._write_bom_db(Path(tmp))), [])
+                validate_database(self._write_bom_db(root)), [])
 
     def test_database_source_files_accepts_utf8_bom(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temp_root() as root:
             source = root / "src" / "a.cpp"
             write_text(source, "int a;\n")
             files = database_source_files(self._write_bom_db(root))
@@ -189,15 +186,8 @@ class TestCompileDbBom(unittest.TestCase):
         self.assertIn(source.resolve(), files)
 
 
-class TestInspectDatabase(unittest.TestCase):
+class TestInspectDatabase(TempRootCase):
     """``inspect_database`` 的结构化校验报告。"""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name)
-
-    def tearDown(self):
-        self._tmp.cleanup()
 
     def _write_database(self, entries):
         path = self.root / "compile_commands.json"

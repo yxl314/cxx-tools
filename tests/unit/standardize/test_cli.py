@@ -36,6 +36,16 @@ class TestCli(unittest.TestCase):
             cli.main(["--keep-stage"])
         self.assertEqual(caught.exception.code, 2)
 
+    def test_main_rename_with_check_is_usage_error(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main(["--rename", "--check"])
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_main_rename_rejects_paths(self):
+        with self.assertRaises(SystemExit) as caught:
+            cli.main(["--rename", "src"])
+        self.assertEqual(caught.exception.code, 2)
+
     def test_main_apply_rejects_processing_flags(self):
         with self.assertRaises(SystemExit) as caught:
             cli.main(["--apply", "--diff", "x.diff"])
@@ -316,9 +326,13 @@ class TestCli(unittest.TestCase):
         from tests.support.ci.fakes import FakeTool
         self._write_project()
         formatter = FakeTool.clang_format(str(self.root))
+        out = io_module.StringIO()
         with mock.patch("cxx_tools.standardize.cli.process_file",
-                        side_effect=RuntimeError("boom")):
+                        side_effect=RuntimeError("boom")), \
+                contextlib.redirect_stdout(out):
             self.assertEqual(cli.run(self._run_cfg(formatter)), 2)
+        # 只留 str(exc) 会丢掉异常类型；报告里要能看出是未预期的异常。
+        self.assertIn("RuntimeError: boom", out.getvalue())
 
     def test_run_tidy_uses_compile_database(self):
         from tests.support.ci.fakes import FakeTool
@@ -465,6 +479,50 @@ class TestCli(unittest.TestCase):
                     cli, "finalize_header_steps") as finalize:
             self.assertEqual(cli.apply(cfg, False), 0)
         finalize.assert_not_called()
+
+    def test_has_processing_follows_configured_rule_files(self):
+        """只有真正配置了规则文件的 format/tidy 才触发源码处理。"""
+        cfg = {"root": str(self.root), "format": True, "tidy": True}
+        self.assertFalse(cli._has_processing(cfg))
+        (self.root / ".clang-format").write_text(
+            "BasedOnStyle: LLVM\n", encoding="utf-8")
+        self.assertTrue(cli._has_processing(cfg))
+        (self.root / ".clang-format").unlink()
+        (self.root / ".clang-tidy").write_text("Checks: '-*'\n",
+                                              encoding="utf-8")
+        self.assertTrue(cli._has_processing(cfg))
+        cfg["format"] = False
+        cfg["tidy"] = False
+        self.assertFalse(cli._has_processing(cfg))
+        # 显式配置的规则文件不要求位于项目根。
+        cfg["format"] = True
+        cfg["clang_format_config"] = str(self.root / "tools" / "style.yaml")
+        self.assertTrue(cli._has_processing(cfg))
+
+    def test_apply_after_extension_only_run_does_not_require_stage(self):
+        """只配了外部扩展时：run 不产生暂存区，--apply 也不能报 no staged result。"""
+        import sys
+        from tests.support.pkg.fs import toml_quote
+
+        # 只建源码、不建 .clang-format/.clang-tidy：format/tidy 会被关闭，
+        # 本次运行只剩外部命令扩展。
+        (self.root / "src").mkdir()
+        (self.root / "src" / "main.cpp").write_text(
+            "int main(){return 0;}\n", encoding="utf-8")
+        config_path = self.root / "standardize.toml"
+        python = toml_quote(sys.executable)
+        config_path.write_text(
+            '[standardize]\npaths = ["src"]\n'
+            'extensions = [{ name = "ext", check = [' + python + ', "-c", '
+            '"pass"], apply = [' + python + ', "-c", "pass"] }]\n',
+            encoding="utf-8")
+        out = io_module.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["-c", str(config_path)]), 0)
+            self.assertEqual(
+                cli.main(["-c", str(config_path), "--apply"]), 0)
+        self.assertIn("applied: 0", out.getvalue())
+        self.assertIn("extension ext apply", out.getvalue())
 
     def test_main_apply_rejects_paths(self):
         with self.assertRaises(SystemExit) as caught:

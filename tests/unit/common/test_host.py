@@ -37,18 +37,22 @@ def _which(*names):
     return fake
 
 
+class _RecordingStream(object):
+    """记录 reconfigure 调用的假文本流。"""
+
+    def __init__(self):
+        self.calls = []
+
+    def reconfigure(self, **kwargs):
+        self.calls.append(kwargs)
+
+
 class TestPlatformFacade(unittest.TestCase):
     """平台门面：判定、后缀、分隔符、默认工具、并行度与 stdio。"""
 
     def test_is_windows_matches_os_name(self):
         self.assertEqual(os.name == "nt", host.is_windows())
         self.assertIsInstance(host.is_windows(), bool)
-
-    def test_path_sep(self):
-        with _windows_only():
-            self.assertEqual(host.path_sep(), "\\")
-        with _posix_only():
-            self.assertEqual(host.path_sep(), "/")
 
     def test_exe_suffix(self):
         with _windows_only():
@@ -99,16 +103,7 @@ class TestPlatformFacade(unittest.TestCase):
                 self.assertTrue(host.is_executable(str(path)))
 
     def test_configure_stdio_windows_reconfigures_utf8(self):
-        class Stream(object):
-            """记录 reconfigure 调用的假文本流。"""
-
-            def __init__(self):
-                self.calls = []
-
-            def reconfigure(self, **kwargs):
-                self.calls.append(kwargs)
-
-        out, err = Stream(), Stream()
+        out, err = _RecordingStream(), _RecordingStream()
         with _windows_only(), \
                 mock.patch.object(host.sys, "stdout", out), \
                 mock.patch.object(host.sys, "stderr", err):
@@ -118,16 +113,7 @@ class TestPlatformFacade(unittest.TestCase):
                 stream.calls, [{"encoding": "utf-8", "errors": "replace"}])
 
     def test_configure_stdio_posix_keeps_original_streams(self):
-        class Stream(object):
-            """记录 reconfigure 调用的假文本流。"""
-
-            def __init__(self):
-                self.calls = []
-
-            def reconfigure(self, **kwargs):
-                self.calls.append(kwargs)
-
-        out, err = Stream(), Stream()
+        out, err = _RecordingStream(), _RecordingStream()
         with _posix_only(), \
                 mock.patch.object(host.sys, "stdout", out), \
                 mock.patch.object(host.sys, "stderr", err):

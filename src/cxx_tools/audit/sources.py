@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
-"""源码文件枚举与 C++ 词法处理。"""
-
-from __future__ import annotations
+"""源码文件枚举。C/C++ 词法处理（屏蔽注释/字面量）在 common.cpp。"""
 
 from pathlib import Path
 from typing import Iterable
 
-from ..common.compile_db import SOURCE_SUFFIXES
+from ..common.compile_db.constants import SOURCE_SUFFIXES
 from ..common.pathmatch import ExcludeMatcher
 
 
@@ -42,125 +40,3 @@ def iter_sources(root: Path, dirs: Iterable[str],
                 continue
             found.append(p)
     return sorted(set(found))
-
-
-def _raw_string_end(text: str, start: int) -> int | None:
-    """返回 C++ 原始字符串字面量的结束位置。
-
-    原始字符串形态为 ``R"delimiter(...)delimiter"``（``u8``/``u``/``U``/``L``
-    前缀与 ``R`` 紧邻时不单独处理，调用方从 ``R`` 处开始屏蔽即可）。定界符
-    最多 16 个字符且不能含空格、括号、反斜杠；找不到合法定界符时返回 None，
-    调用方按普通代码字符处理。
-
-    Args:
-        text (str): 源码文本。
-        start (int): ``R`` 字符的下标。
-
-    Returns:
-        int | None: 字面量结束后的下标（未闭合时返回文本长度）；不是合法原始
-        字符串时为 None。
-    """
-    index = start + 2
-    delimiter_start = index
-    while index < len(text):
-        char = text[index]
-        if char == "(":
-            delimiter = text[delimiter_start:index]
-            if (len(delimiter) > 16
-                    or any(item in " \\\t\r\n()" for item in delimiter)):
-                return None
-            closing = ")" + delimiter + '"'
-            found = text.find(closing, index + 1)
-            if found < 0:
-                return len(text)
-            return found + len(closing)
-        if char in " \\\t\r\n()":
-            return None
-        index += 1
-    return None
-
-
-def strip_cpp_literals(text: str) -> str:
-    """移除 C/C++ 注释与字符串/字符字面量，保留换行以维持行号。
-
-    注释和字符串里的关键字（例如注释中的 ``std::move``）不是代码，规则扫描
-    前先剥掉；保留换行与字符宽度，这样报告里的行列号仍对得上原文。
-
-    Args:
-        text (str): 原始源码文本。
-
-    Returns:
-        str: 与原文等长的文本，注释和字面量被替换为空格（换行保留）。
-    """
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    state = "code"
-    while i < n:
-        c = text[i]
-        if state == "code":
-            if c == "R" and i + 1 < n and text[i + 1] == '"':
-                # C++11 原始字符串可以包含未转义的引号（R"x(a "b")x"），
-                # 按普通字符串状态机会在内层引号处提前退出，把字面量内容当成
-                # 代码扫描（误报 std::move/lambda 等）。
-                raw_end = _raw_string_end(text, i)
-                if raw_end is not None:
-                    for raw_char in text[i:raw_end]:
-                        out.append("\n" if raw_char == "\n" else " ")
-                    i = raw_end
-                    continue
-            if c == "/" and i + 1 < n and text[i + 1] == "/":
-                state = "line"
-                out.extend("  ")
-                i += 2
-            elif c == "/" and i + 1 < n and text[i + 1] == "*":
-                state = "block"
-                out.extend("  ")
-                i += 2
-            elif c == "\"":
-                state = "string"
-                out.append(" ")
-                i += 1
-            elif c == "\x27":
-                state = "char"
-                out.append(" ")
-                i += 1
-            else:
-                out.append(c)
-                i += 1
-        elif state == "line":
-            if c == "\n":
-                out.append("\n")
-                state = "code"
-            else:
-                out.append(" ")
-            i += 1
-        elif state == "block":
-            if c == "*" and i + 1 < n and text[i + 1] == "/":
-                out.extend("  ")
-                i += 2
-                state = "code"
-            else:
-                out.append("\n" if c == "\n" else " ")
-                i += 1
-        else:
-            if c == "\\":
-                if i + 1 < n:
-                    # 字符串里的反斜杠续行合法：反斜杠和换行都要保留，
-                    # 否则输出会少一个换行，报告行号整体前移。
-                    if text[i + 1] == "\n":
-                        out.extend(" \n")
-                    else:
-                        out.extend("  ")
-                    i += 2
-                else:
-                    out.append(" ")
-                    i += 1
-            elif (state == "string" and c == "\"") or (state == "char" and c == "\x27"):
-                out.append(" ")
-                i += 1
-                state = "code"
-            else:
-                out.append("\n" if c == "\n" else " ")
-                i += 1
-    return "".join(out)

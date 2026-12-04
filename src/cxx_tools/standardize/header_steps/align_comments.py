@@ -25,11 +25,13 @@
 
 import re
 
+from cxx_tools.common.cpp import strip_cpp_literals
+
 from ._doxygen import (CODE_END_RE, CODE_START_RE, _clean_description,
                        _next_code_line, collect_block_doxygen,
                        parse_doxygen_line)
 from ._text import (apply_preserving_newlines, in_template_parameter_list,
-                    mask_comments_strings, split_line_comment)
+                    split_line_comment)
 
 DEFAULT_TAB_WIDTH = 4
 MIN_TABS = 3
@@ -103,6 +105,45 @@ def pad_to(text, target, tab_width, use_tabs):
     while visual_width(text, tab_width) < target:
         text += " "
     return text
+
+
+def fit_target(records, target, tab_width, column_limit):
+    """把对齐目标收进列宽预算，必要时返回 None 表示放弃对齐。
+
+    clang-format 会按自己的列宽上限重新折行：一旦本步骤把某行撑过上限，
+    下一轮格式化就会改动代码，进而改变最长代码宽度、使对齐列漂移，形成
+    两次运行结果不一致。这里保证本步骤输出的行不超过上限，从根上消除该回路。
+
+    行宽按 UTF-8 字节计数（clang-format 的 ColumnLimit 对中日韩字符同样按
+    字节计），因此注释里含中文时也能与 formatter 的判断保持一致。
+
+    Args:
+        records (list[tuple[str, str, str]]): ``(代码, 注释标记, 注释文本)``。
+        target (int): 期望的对齐列（显示列）。
+        tab_width (int): Tab 显示宽度。
+        column_limit (int): 列宽上限（字节）；0 表示不限制。
+
+    Returns:
+        int | None: 满足预算的最大目标列；无解时返回 None。
+    """
+    if column_limit <= 0 or not records:
+        return target
+    min_target = max(visual_width(code, tab_width) for code, _, _ in records) + 1
+    candidate = target
+    while candidate >= min_target:
+        fits = True
+        for code, marker, ctext in records:
+            pad = max(0, candidate - visual_width(code, tab_width))
+            width = (len(code.encode("utf-8")) + pad
+                     + len(marker.encode("utf-8")) + 1
+                     + len(ctext.encode("utf-8")))
+            if width > column_limit:
+                fits = False
+                break
+        if fits:
+            return candidate
+        candidate -= 1
+    return None
 
 
 def is_member_variable_decl(code):
@@ -201,13 +242,20 @@ class ClassScopeTracker:
                     self.depth -= 1
 
 
-def process_text(text, tab_width, use_tabs=False):
+def process_text(text, tab_width, use_tabs=False, column_limit=0,
+                 align_members=True):
     """对齐文本中的成员变量注释和 Doxygen 注释。
 
     Args:
         text (str): 头文件文本。
         tab_width (int): Tab 显示宽度。
         use_tabs (bool): 是否用 Tab 填充；False 时用空格。
+        column_limit (int): 列宽上限（字节，0 表示不限制）。对齐结果超出
+            上限时自动收窄目标列；收窄到放不下就整组退回单空格，保证不产生
+            会被 clang-format 再次折行的超长行。
+        align_members (bool): 是否负责成员变量行尾注释的列对齐。clang-format
+            开启 AlignTrailingComments 时由它负责（它每次都会重写全部行，
+            两个对齐器必然互相覆盖），这里传 False 只保留 Doxygen 对齐。
 
     Returns:
         tuple[str, int, int]: ``(处理后文本, 成员注释数, Doxygen 数)``。
@@ -216,7 +264,7 @@ def process_text(text, tab_width, use_tabs=False):
     # 行尾换行原样保留（包括文件末尾多余空行），避免每次运行都变化
     trailing_newlines = re.search(r'\n*$', text).group(0)
     body = text[:-len(trailing_newlines)] if trailing_newlines else text
-    cleaned = mask_comments_strings(body)
+    cleaned = strip_cpp_literals(body)
     lines = body.splitlines()
     clean_lines = cleaned.splitlines()
     if len(clean_lines) < len(lines):
@@ -295,38 +343,57 @@ def process_text(text, tab_width, use_tabs=False):
             visual_width(p, tab_width) for _, p, _, _ in block_single_records)
         max_prefix = max(prefixes)
         target = advance_tabs(max_prefix, MIN_TABS, tab_width)
+        fitted = fit_target(
+            [(p, "", d) for _, p, d in dox_records], target, tab_width,
+            column_limit)
+        target = fitted if fitted is not None else None
         for i, prefix, desc in dox_records:
-            out[i] = pad_to(prefix, target, tab_width, use_tabs) + desc
+            # 预算内无法对齐时退回一个空格：行不超列宽，产出仍然稳定。
+            out[i] = (prefix + " " + desc if target is None
+                      else pad_to(prefix, target, tab_width, use_tabs) + desc)
         # \brief / \param / \return 的换行说明：续行文字与首行说明同列
         for i, indent, text in cont_records:
-            out[i] = pad_to(
-                indent + "///", target, tab_width, use_tabs) + text
+            head = indent + "///"
+            out[i] = (head + " " + text if target is None
+                      else pad_to(head, target, tab_width, use_tabs) + text)
         for i, prefix, desc, suffix in block_single_records:
-            out[i] = (pad_to(prefix, target, tab_width, use_tabs)
+            out[i] = (prefix + " " + desc + suffix if target is None
+                      else pad_to(prefix, target, tab_width, use_tabs)
                       + desc + suffix)
 
     # 计算并重新生成成员变量行尾注释
-    if member_records:
+    if member_records and align_members:
         max_code = max(visual_width(c, tab_width) for _, c, _, _ in member_records)
         target = advance_tabs(max_code, MIN_TABS, tab_width)
+        fitted = fit_target(
+            [(c, m, t) for _, c, m, t in member_records],
+            target, tab_width, column_limit)
         for i, code, marker, ctext in member_records:
-            out[i] = pad_to(
-                code, target, tab_width, use_tabs) + marker + " " + ctext
+            if fitted is None:
+                # 预算内无法对齐：统一退回一个空格，输出仍然稳定。
+                out[i] = code + " " + marker + " " + ctext
+            else:
+                out[i] = pad_to(
+                    code, fitted, tab_width, use_tabs) + marker + " " + ctext
 
     # 预处理指令的注释固定为一个空格，不做列对齐。
     for i, code, marker, ctext in preprocessor_records:
         out[i] = code + " " + marker + " " + ctext
 
-    return "\n".join(out) + trailing_newlines, len(member_records), len(dox_records)
+    handled = len(member_records) if align_members else 0
+    return "\n".join(out) + trailing_newlines, handled, len(dox_records)
 
 
-def transform_with_stats(text, tab_width=DEFAULT_TAB_WIDTH, use_tabs=False):
+def transform_with_stats(text, tab_width=DEFAULT_TAB_WIDTH, use_tabs=False,
+                         column_limit=0, align_members=True):
     """对齐注释，并返回成员/Doxygen 注释数量。
 
     Args:
         text (str): 头文件文本。
         tab_width (int): Tab 显示宽度，必须大于 0。
         use_tabs (bool): 是否用 Tab 填充；False 时用空格。
+        column_limit (int): 列宽上限（字节，0 表示不限制）。
+        align_members (bool): 是否负责成员变量行尾注释的列对齐。
 
     Returns:
         tuple[str, dict]: 对齐后的文本和
@@ -336,7 +403,8 @@ def transform_with_stats(text, tab_width=DEFAULT_TAB_WIDTH, use_tabs=False):
 
     def run(value):
         """执行一次注释对齐并记录统计。"""
-        result, members, doxygen = process_text(value, tab_width, use_tabs)
+        result, members, doxygen = process_text(
+            value, tab_width, use_tabs, column_limit, align_members)
         stats["members"] = members
         stats["doxygen"] = doxygen
         return result

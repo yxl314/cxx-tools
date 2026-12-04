@@ -5,6 +5,7 @@ import unittest
 
 
 from cxx_tools.ci import constants
+from cxx_tools.common import buildtools
 
 
 class TestConstants(unittest.TestCase):
@@ -12,8 +13,7 @@ class TestConstants(unittest.TestCase):
 
     def test_modes_include_documented_values(self):
         self.assertIn("auto", constants.BUILD_MODES)
-        self.assertIn("cmake", constants.BUILD_SYSTEMS)
-        self.assertIn("custom", constants.FRAMEWORKS)
+        self.assertIn("cmake", buildtools.BUILD_SYSTEMS)
 
 
 if __name__ == "__main__":

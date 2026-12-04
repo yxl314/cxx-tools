@@ -12,7 +12,7 @@ import unittest
 
 from tests.support.pkg.binaries import default_install_dir, write_binary
 from tests.support.pkg.fake_command import use_fake_toolchain
-from tests.support.pkg.fake_host import fake_host
+from tests.support.pkg.fake_host import fake_host, use_linux_host
 from tests.support.pkg.elf import write_elf
 from tests.support.pkg.fs import toml_quote, write_text
 
@@ -26,6 +26,7 @@ class TestPreflight(unittest.TestCase):
     """validate / validate_paths / print_plan 的公开契约。"""
 
     def setUp(self):
+        use_linux_host(self)
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-preflight-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         set_quiet(False)
@@ -187,6 +188,23 @@ class TestPreflight(unittest.TestCase):
                 % toml_quote(binary))
             preflight.validate_paths(config, no_build=True)
 
+    def _build_source_config(self, extra=""):
+        """建最小 CMake 源码目录并返回构建模式配置。
+
+        Args:
+            extra (str): 追加在 [build] 段后的字段文本。
+
+        Returns:
+            Config: 已加载的配置。
+        """
+        source = os.path.join(self.tmp, "project")
+        if not os.path.isdir(source):
+            os.makedirs(source)
+        write_text(os.path.join(source, "CMakeLists.txt"), "")
+        return self._config(
+            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
+            'source= "project"\n%s' % extra)
+
     def _restrict_path_to_fake_bin(self):
         """把 PATH 收窄到假 bin 目录，模拟工具确实缺失的环境。"""
         old_path = os.environ.get("PATH", "")
@@ -199,7 +217,7 @@ class TestPreflight(unittest.TestCase):
         self._restrict_path_to_fake_bin()
         self.chain.bin.remove("readelf")
         with self.assertRaises(ConfigError):
-            preflight.validate(self._prebuilt(), ["tar.gz"], no_build=True)
+            preflight.validate(self._prebuilt(), ["tar.gz"], no_build=True, commands=self.chain.runner)
 
     @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
     def test_validate_tools_missing_ldd_raises(self):
@@ -207,7 +225,7 @@ class TestPreflight(unittest.TestCase):
         self._restrict_path_to_fake_bin()
         self.chain.bin.remove("ldd")
         with self.assertRaises(ConfigError):
-            preflight.validate(self._prebuilt(), ["tar.gz"], no_build=True)
+            preflight.validate(self._prebuilt(), ["tar.gz"], no_build=True, commands=self.chain.runner)
 
     @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
     def test_validate_tools_missing_patchelf_raises(self):
@@ -217,7 +235,7 @@ class TestPreflight(unittest.TestCase):
         self._restrict_path_to_fake_bin()
         self.chain.bin.remove("patchelf")
         with self.assertRaises(ConfigError):
-            preflight.validate(self._prebuilt(), ["tar.gz"], no_build=True)
+            preflight.validate(self._prebuilt(), ["tar.gz"], no_build=True, commands=self.chain.runner)
 
     @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
     def test_validate_tools_rpm_needs_rpmbuild(self):
@@ -225,7 +243,7 @@ class TestPreflight(unittest.TestCase):
         self._restrict_path_to_fake_bin()
         self.chain.bin.remove("rpmbuild")
         with self.assertRaises(ConfigError):
-            preflight.validate(self._prebuilt(), ["rpm"], no_build=True)
+            preflight.validate(self._prebuilt(), ["rpm"], no_build=True, commands=self.chain.runner)
 
     @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
     def test_validate_tools_deb_needs_dpkg_deb(self):
@@ -233,7 +251,7 @@ class TestPreflight(unittest.TestCase):
         self._restrict_path_to_fake_bin()
         self.chain.bin.remove("dpkg-deb")
         with self.assertRaises(ConfigError):
-            preflight.validate(self._prebuilt(), ["deb"], no_build=True)
+            preflight.validate(self._prebuilt(), ["deb"], no_build=True, commands=self.chain.runner)
 
     def _static_prebuilt(self, arch=True):
         """静态链接预编译入口的配置；arch=False 时不配置显式架构。"""
@@ -251,7 +269,7 @@ class TestPreflight(unittest.TestCase):
         self._restrict_path_to_fake_bin()
         for name in ("readelf", "ldd", "patchelf"):
             self.chain.bin.remove(name)
-        preflight.validate(self._static_prebuilt(), ["tar.gz"], no_build=True)
+        preflight.validate(self._static_prebuilt(), ["tar.gz"], no_build=True, commands=self.chain.runner)
 
     @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
     def test_validate_tools_static_prebuilt_needs_readelf_for_arch(self):
@@ -260,22 +278,17 @@ class TestPreflight(unittest.TestCase):
         self.chain.bin.remove("readelf")
         with self.assertRaises(ConfigError) as caught:
             preflight.validate(self._static_prebuilt(arch=False),
-                               ["tar.gz"], no_build=True)
+                               ["tar.gz"], no_build=True, commands=self.chain.runner)
         self.assertIn("[package] arch", str(caught.exception))
 
     @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
     def test_validate_tools_build_mode_missing_dynamic_tools_warns(self):
         """构建模式产物未生成：缺 readelf/ldd/patchelf 只警告，不硬失败。"""
-        source = os.path.join(self.tmp, "project")
-        os.makedirs(source)
-        write_text(os.path.join(source, "CMakeLists.txt"), "")
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\n\n[package]\narch= "x86_64"\n')
+        config = self._build_source_config('\n[package]\narch= "x86_64"\n')
         self._restrict_path_to_fake_bin()
         for name in ("readelf", "ldd", "patchelf"):
             self.chain.bin.remove(name)
-        preflight.validate(config, ["tar.gz"], no_build=False)
+        preflight.validate(config, ["tar.gz"], no_build=False, commands=self.chain.runner)
         warnings = " ".join(self.chain.warnings)
         self.assertIn("readelf", warnings)
         self.assertIn("ldd", warnings)
@@ -285,36 +298,26 @@ class TestPreflight(unittest.TestCase):
     @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
     def test_validate_tools_build_mode_needs_readelf_without_arch(self):
         """构建模式未配置架构时 readelf 是硬需求，不能等打包阶段才失败。"""
-        source = os.path.join(self.tmp, "project")
-        os.makedirs(source)
-        write_text(os.path.join(source, "CMakeLists.txt"), "")
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\n')
+        config = self._build_source_config()
         self._restrict_path_to_fake_bin()
         self.chain.bin.remove("readelf")
         with self.assertRaises(ConfigError) as caught:
-            preflight.validate(config, ["tar.gz"], no_build=False)
+            preflight.validate(config, ["tar.gz"], no_build=False, commands=self.chain.runner)
         self.assertIn("[package] arch", str(caught.exception))
 
     @posix_only("Windows 不需要 readelf/ldd/patchelf，且 deb/rpm 在 Windows 被拒绝")
     def test_validate_tools_build_mode_still_requires_cmake(self):
         """构建模式放宽的是 ELF 依赖工具，构建工具缺失仍然硬失败。"""
-        source = os.path.join(self.tmp, "project")
-        os.makedirs(source)
-        write_text(os.path.join(source, "CMakeLists.txt"), "")
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\n')
+        config = self._build_source_config()
         self._restrict_path_to_fake_bin()
         self.chain.bin.remove("cmake")
         with self.assertRaises(ConfigError):
-            preflight.validate(config, ["tar.gz"], no_build=False)
+            preflight.validate(config, ["tar.gz"], no_build=False, commands=self.chain.runner)
 
     def test_validate_tools_all_present_passes(self):
         """工具齐备时预检通过，不创建任何文件。"""
         config = self._prebuilt()
-        preflight.validate(config, ["tar.gz"], no_build=True)
+        preflight.validate(config, ["tar.gz"], no_build=True, commands=self.chain.runner)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "dist")))
 
     def test_print_plan_creates_no_files(self):
@@ -323,7 +326,7 @@ class TestPreflight(unittest.TestCase):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.assertIsNone(preflight.print_plan(
-                config, ["tar.gz"], True, 4, "/opt/demo"))
+                config, ["tar.gz"], True, 4, "/opt/demo", commands=self.chain.runner))
         self.assertNotEqual("", output.getvalue())
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "dist")))
 
@@ -331,21 +334,16 @@ class TestPreflight(unittest.TestCase):
         """自动识别不出构建系统时计划阶段报配置错误。"""
         config = self._config('[project]\nname= "demo"\n')
         with self.assertRaises(ConfigError):
-            preflight.print_plan(config, ["tar.gz"], False, 4, "/opt/demo")
+            preflight.print_plan(config, ["tar.gz"], False, 4, "/opt/demo", commands=self.chain.runner)
 
 
     def test_print_plan_build_mode_omits_prebuilt_binary(self):
         """构建模式（no_build=False）只打印构建计划。"""
-        source = os.path.join(self.tmp, "project")
-        os.makedirs(source)
-        write_text(os.path.join(source, "CMakeLists.txt"), "")
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\n')
+        config = self._build_source_config()
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.assertIsNone(preflight.print_plan(
-                config, ["tar.gz"], False, 2, ""))
+                config, ["tar.gz"], False, 2, "", commands=self.chain.runner))
         self.assertNotEqual("", output.getvalue())
 
     def test_print_plan_windows_reports_dll_dependencies(self):
@@ -355,7 +353,7 @@ class TestPreflight(unittest.TestCase):
         with fake_host(True):
             with contextlib.redirect_stdout(output):
                 self.assertIsNone(preflight.print_plan(
-                    config, ["zip"], True, 1, ""))
+                    config, ["zip"], True, 1, "", commands=self.chain.runner))
         self.assertNotEqual("", output.getvalue())
 
     def test_validate_paths_rejects_invalid_install_mode(self):
@@ -391,15 +389,11 @@ class TestPreflight(unittest.TestCase):
 
     def test_print_plan_build_mode_reports_install_settings(self):
         """构建计划打印 install 策略与安装前缀。"""
-        source = os.path.join(self.tmp, "project")
-        os.makedirs(source)
-        write_text(os.path.join(source, "CMakeLists.txt"), "")
-        config = self._config(
-            '[project]\nname= "demo"\n\n[build]\nsystem= "cmake"\n'
-            'source= "project"\ninstall= false\ninstall_prefix= "/opt/stage"\n')
+        config = self._build_source_config(
+            'install= false\ninstall_prefix= "/opt/stage"\n')
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            preflight.print_plan(config, ["tar.gz"], False, 2, "")
+            preflight.print_plan(config, ["tar.gz"], False, 2, "", commands=self.chain.runner)
         text = output.getvalue()
         self.assertIn("plan install=false", text)
         self.assertIn("/opt/stage", text)
@@ -408,7 +402,7 @@ class TestPreflight(unittest.TestCase):
         """预编译入口没有安装阶段，计划不打印 install 行。"""
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            preflight.print_plan(self._prebuilt(), ["tar.gz"], True, 1, "")
+            preflight.print_plan(self._prebuilt(), ["tar.gz"], True, 1, "", commands=self.chain.runner)
         self.assertNotIn("plan install=", output.getvalue())
 
 

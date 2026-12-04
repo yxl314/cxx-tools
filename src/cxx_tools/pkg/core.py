@@ -12,19 +12,27 @@ import re
 import tempfile
 
 from ..common import host
+from ..common.errors import ConfigError
+from ..common.fs import remove_tree
+from ..common.log import log, set_quiet, warn
+from ..common.paths import ensure_dir
 from . import preflight, report
 from .build.builder import Builder
 from .deps.collector import make_collector
 from .deps.elf import is_elf, is_elf_executable
 from .deps.pe import is_pe_executable
-from ..common.errors import ConfigError
+from .deps.macho import is_macho, is_macho_executable
 from .errors import PackError
-from .formats import (FORMATS, WINDOWS_FORMATS, PackageContext,
-                      validate_metadata, write_packages)
+from .formats import (FORMATS, MACOS_FORMATS, WINDOWS_FORMATS,
+                      validate_metadata,
+                      write_packages)
+from .formats.context import PackageContext
 from .layout import detect_arch, package_names
 from .qt.deployer import QtDeployer
+from .deps.macos import bundle_root
+from .qt.macos import deploy_macos_qt
+from .support.run import CommandPort
 from .stage.stager import Stager
-from ..common.log import log, set_quiet, warn
 
 # 包文件名里的非法字符：name/version 会直接拼进 dist 下的文件名，含路径
 # 分隔符时产物会写到不存在的子目录甚至逃出 dist（"../evil"）。
@@ -60,8 +68,7 @@ def _validate_package_component(label, value):
             raise ConfigError(
                 "%s contains characters invalid in Windows file names: %r"
                 % (label, value))
-from ..common.fs import remove_tree
-from ..common.paths import ensure_dir
+
 
 __all__ = ["Packager"]
 
@@ -77,9 +84,11 @@ class Packager(object):
         config (Config): 已加载的项目配置。
         quiet (bool): 为 True 时只输出警告和错误。
         keep_work (bool): 成功和失败都保留工作目录。
+        commands (CommandPort | None): 外部命令执行端口；None 表示真实执行。
+            传入替身可换执行策略（例如只记录不执行），不必替换模块全局。
     """
 
-    def __init__(self, config, quiet=False, keep_work=False):
+    def __init__(self, config, quiet=False, keep_work=False, *, commands=None):
         """初始化打包门面。
 
         构造过程只做配置校验。``quiet`` 会写入进程级的日志状态，影响本进程
@@ -89,12 +98,14 @@ class Packager(object):
             config (Config): 已加载的项目配置。
             quiet (bool): 为 True 时只输出警告和错误。
             keep_work (bool): 成功和失败都保留工作目录。
+            commands (CommandPort | None): 外部命令执行端口；None 表示真实执行。
 
         Raises:
             ConfigError: 项目名、安装目录或包格式配置不合法，或包格式在
                 当前平台不支持。
         """
         self._config = config
+        self._commands = CommandPort() if commands is None else commands
         self._jobs = config.get_int("build", "jobs")
         self._name = config.name
         set_quiet(quiet)
@@ -147,14 +158,21 @@ class Packager(object):
             raise ConfigError(
                 "[package] formats must contain at least one package format")
         self._formats = configured
-        allowed = WINDOWS_FORMATS if host.is_windows() else tuple(FORMATS)
+        if host.is_windows():
+            allowed = WINDOWS_FORMATS
+        elif host.is_macos():
+            allowed = MACOS_FORMATS
+        else:
+            allowed = tuple(FORMATS)
         for item in self._formats:
             if item not in FORMATS:
                 raise ConfigError("unsupported package format: %s" % item)
             if item not in allowed:
+                platform_name = ("Windows" if host.is_windows()
+                                 else "macOS" if host.is_macos() else "Linux")
                 raise ConfigError(
-                    "package format '%s' is not supported on Windows; "
-                    "use %s" % (item, " or ".join(WINDOWS_FORMATS)))
+                    "package format '%s' is not supported on %s; use %s"
+                    % (item, platform_name, " or ".join(allowed)))
         # 包名/版本等格式相关的元数据在创建 dist/工作目录之前校验。
         validate_metadata(self._config, self._formats)
         max_glibc = config.get("package", "max_glibc")
@@ -206,7 +224,8 @@ class Packager(object):
         Raises:
             ConfigError: 配置、路径或所需外部工具不满足。
         """
-        preflight.validate(self._config, self._formats, self._no_build)
+        preflight.validate(self._config, self._formats, self._no_build,
+                           commands=self._commands)
 
     def plan(self):
         """打印解析后的打包计划，不创建任何文件。
@@ -219,7 +238,7 @@ class Packager(object):
         """
         preflight.print_plan(
             self._config, self._formats, self._no_build, self._jobs,
-            self._install_dir)
+            self._install_dir, commands=self._commands)
 
     def _package(self):
         """构建 staging 并写出全部包与校验和。
@@ -228,9 +247,11 @@ class Packager(object):
             list[str]: 已生成的包文件路径列表。
         """
         stager = self._stage()
-        if not host.is_windows():
-            report.check_glibc(self._config, self._stage_root, enforce=True)
-        arch = detect_arch(self._config, stager.app_path)
+        if host.is_linux():
+            report.check_glibc(self._config, self._stage_root,
+                               enforce=True, commands=self._commands)
+        arch = detect_arch(self._config, stager.app_path,
+                           commands=self._commands)
         ctx = PackageContext(
             name=self._name, version=self._version,
             stage_root=self._stage_root, work_dir=self._work_dir,
@@ -242,7 +263,7 @@ class Packager(object):
             maintainer=(self._config.get("package", "maintainer").strip()
                         or "unknown"),
             license=self._config.get("package", "license"),
-            extra_paths=stager.extra_paths)
+            extra_paths=stager.extra_paths, commands=self._commands)
         created = write_packages(ctx, self._formats)
         report.write_checksums(self._config, self._out_dir, created)
         log("done: %s" % ", ".join(created))
@@ -251,9 +272,11 @@ class Packager(object):
     def _list_once(self):
         """构建 staging 并打印 manifest 与将要生成的包名。"""
         stager = self._stage()
-        if not host.is_windows():
-            report.check_glibc(self._config, self._stage_root, enforce=False)
-        arch = detect_arch(self._config, stager.app_path)
+        if host.is_linux():
+            report.check_glibc(self._config, self._stage_root,
+                               enforce=False, commands=self._commands)
+        arch = detect_arch(self._config, stager.app_path,
+                           commands=self._commands)
         report.print_manifest(self._stage_root)
         for name in package_names(self._config, arch, self._formats):
             log("package: %s" % name)
@@ -271,10 +294,12 @@ class Packager(object):
             ConfigError: 构建工具、Qt 路径或额外文件配置不满足。
             PackError: 构建、依赖解析、Qt 部署或 RPATH 处理失败。
         """
-        stager = Stager(self._stage_root, self._install_dir)
+        stager = Stager(self._stage_root, self._install_dir,
+                        commands=self._commands)
         stager.prepare()
-        builder = Builder(self._config, stager, self._work_dir,
-                          self._name, self._no_build, self._jobs)
+        builder = Builder(self._config, stager, self._name,
+                          self._no_build, self._jobs,
+                          commands=self._commands)
         builder.build()
         stager.copy_extra(self._config)
         # 先确认拿到的是本平台可执行文件，再做依赖分析：否则 readelf/PE 解析
@@ -282,8 +307,10 @@ class Packager(object):
         self._require_native_executable(stager)
         if host.is_windows():
             self._deploy_windows(stager)
+        elif host.is_macos():
+            self._deploy_macos(stager)
         else:
-            self._deploy_posix(stager)
+            self._deploy_linux(stager)
         return stager
 
     def _require_native_executable(self, stager):
@@ -299,9 +326,14 @@ class Packager(object):
         if host.is_windows():
             valid = is_pe_executable(stager.app_path)
             description = "a PE executable (EXE, not DLL)"
+        elif host.is_macos():
+            valid = is_macho_executable(stager.app_path)
+            description = ("a Mach-O executable (MH_EXECUTE; the executable "
+                           "bit must be set)")
         else:
             valid = is_elf_executable(stager.app_path)
-            description = "an executable ELF (EXE/PIE, not a shared library)"
+            description = ("an executable ELF (EXE/PIE, not a shared "
+                           "library; the executable bit must be set)")
         if valid:
             return
         if self._no_build:
@@ -314,13 +346,14 @@ class Packager(object):
         raise PackError("[build] binary is not %s: %s"
                         % (description, stager.app_path))
 
-    def _deploy_posix(self, stager):
-        """POSIX：ELF 依赖闭包、Linux Qt 部署与 RPATH 修复。
+    def _deploy_linux(self, stager):
+        """Linux：ELF 依赖闭包、Qt 部署与 RPATH 修复。
 
         Args:
             stager (Stager): 已完成构建的暂存管理器。
         """
-        collector = make_collector(self._config, stager)
+        collector = make_collector(self._config, stager,
+                                   commands=self._commands)
         collector.collect()
         # 主程序之外的 ELF（package.files/dirs 带进来的工具、辅助程序、
         # 插件库）也要做依赖闭包；只看 app_path 会打出缺少依赖的“成功”包。
@@ -333,8 +366,41 @@ class Packager(object):
                 if is_elf(path):
                     collector.collect_path(path)
         QtDeployer(self._config, collector.needed, stager.app_dir,
-                   stager.plugin_dir, collector, stager.app_path).deploy()
+                   stager.plugin_dir, collector, stager.app_path,
+                   commands=self._commands).deploy()
         stager.fix_rpath()
+
+    def _deploy_macos(self, stager):
+        """macOS：Mach-O 依赖闭包与 install name 重写。
+
+        macOS 不使用 ELF 的 RPATH；依赖收集器把非系统 dylib 复制进
+        staging，并用 ``@loader_path`` 改写 install name。链接 Qt 时先调用
+        ``macdeployqt`` 把 Qt framework/插件放进 ``.app``，再由收集器补齐
+        非 Qt 依赖。
+
+        Args:
+            stager (Stager): 已完成构建的暂存管理器。
+        """
+        deploy_macos_qt(self._config, stager.app_path,
+                        commands=self._commands)
+        lib_dir = stager.lib_dir
+        bundle = bundle_root(stager.app_path)
+        if bundle:
+            lib_dir = os.path.join(bundle, "Contents", "Frameworks")
+            log("bundle frameworks: %s" % os.path.relpath(
+                lib_dir, stager.root))
+        collector = make_collector(
+            self._config, stager, commands=self._commands,
+            lib_dir=lib_dir)
+        collector.collect()
+        for base, dirs, files in os.walk(stager.root):
+            dirs.sort()
+            for name in sorted(files):
+                path = os.path.join(base, name)
+                if path == stager.app_path or not os.path.isfile(path):
+                    continue
+                if is_macho(path):
+                    collector.collect_path(path)
 
     def _deploy_windows(self, stager):
         """Windows：windeployqt 部署 Qt 运行时后补齐 PE 依赖闭包。
@@ -349,8 +415,9 @@ class Packager(object):
         deploy_dir = os.path.dirname(stager.app_path) or stager.app_dir
         QtDeployer(self._config, set(), deploy_dir,
                    os.path.join(deploy_dir, "plugins"), None,
-                   stager.app_path).deploy()
-        collector = make_collector(self._config, stager)
+                   stager.app_path, commands=self._commands).deploy()
+        collector = make_collector(self._config, stager,
+                                   commands=self._commands)
         collector.collect()
 
     def _execute(self, operation):

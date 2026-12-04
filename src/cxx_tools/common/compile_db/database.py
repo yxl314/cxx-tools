@@ -9,13 +9,12 @@
 只告警并在编码损坏时回退重新生成，策略留在各自工具里。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
 
+from ..paths import path_key
 from .constants import DB_FILENAME, PROBLEM_LIMIT
 from .entries import (entry_arguments, entry_directory,
                       entry_include_dirs, entry_is_encoding_damaged)
@@ -269,7 +268,7 @@ def inspect_database(path: Path) -> DatabaseReport:
                 resolved = _resolve_path(base, include)
                 if resolved.is_dir():
                     continue
-                key = os.path.normcase(str(resolved))
+                key = path_key(resolved)
                 if key not in seen_include_dirs:
                     seen_include_dirs.add(key)
                     report.missing_include_dir_count += 1

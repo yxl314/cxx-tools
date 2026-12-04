@@ -3,15 +3,25 @@
 
 import os
 
-from ..support.run import run
 from ..errors import PackError
+from ...common import host
 
+
+# 目标架构在三套包格式里的名称：canonical 名 → (tar, deb, rpm)。ELF Machine
+# 映射（本模块）与显式 ``[package].arch`` 别名展开（layout）共用这张表，
+# 避免同一组三元组在两边各写一遍。
+ARCH_TRIPLES = {
+    "x86_64": ("x86_64", "amd64", "x86_64"),
+    "aarch64": ("aarch64", "arm64", "aarch64"),
+    "armv7l": ("armv7l", "armhf", "armv7hl"),
+    "i686": ("i686", "i386", "i686"),
+}
 
 _ARCH_MAP = {
-    "Advanced Micro Devices X86-64": ("x86_64", "amd64", "x86_64"),
-    "AArch64": ("aarch64", "arm64", "aarch64"),
-    "ARM": ("armv7l", "armhf", "armv7hl"),
-    "Intel 80386": ("i686", "i386", "i686"),
+    "Advanced Micro Devices X86-64": ARCH_TRIPLES["x86_64"],
+    "AArch64": ARCH_TRIPLES["aarch64"],
+    "ARM": ARCH_TRIPLES["armv7l"],
+    "Intel 80386": ARCH_TRIPLES["i686"],
 }
 
 
@@ -65,29 +75,24 @@ def has_dynamic_section(path):
     """
     try:
         with open(path, "rb") as stream:
-            header = stream.read(64)
-            if len(header) < 52 or header[:4] != ELF_MAGIC:
+            parsed = _elf_header(stream)
+            if parsed is None:
                 return False
-            is_64 = header[4] == 2
-            order = "big" if header[5] == 2 else "little"
+            header, is_64, order = parsed
+            offsets = _program_header_offsets(header, is_64, order)
+            if offsets is None:
+                return False
             if is_64:
-                if len(header) < 64:
-                    return False
                 shoff = int.from_bytes(header[40:48], order)
                 shentsize = int.from_bytes(header[58:60], order)
                 shnum = int.from_bytes(header[60:62], order)
-                phoff = int.from_bytes(header[32:40], order)
-                phentsize = int.from_bytes(header[54:56], order)
-                phnum = int.from_bytes(header[56:58], order)
                 sh_size_width = 8
             else:
                 shoff = int.from_bytes(header[32:36], order)
                 shentsize = int.from_bytes(header[46:48], order)
                 shnum = int.from_bytes(header[48:50], order)
-                phoff = int.from_bytes(header[28:32], order)
-                phentsize = int.from_bytes(header[42:44], order)
-                phnum = int.from_bytes(header[44:46], order)
                 sh_size_width = 4
+            phoff, phentsize, phnum = offsets
             if _section_table_has_dynamic(stream, shoff, shentsize, shnum,
                                           order, is_64, sh_size_width):
                 return True
@@ -95,6 +100,48 @@ def has_dynamic_section(path):
                                                  phnum, order)
     except (OSError, ValueError):
         return False
+
+
+def _elf_header(stream):
+    """读取并校验 ELF 标识与类别/字节序。
+
+    这里只解析两个函数共用的头部前缀；机器类型、段表/程序头字段等差异
+    留给调用方，避免把语义不同的解析塞进同一个 helper。
+
+    Args:
+        stream: 已打开的二进制文件对象。
+
+    Returns:
+        tuple[bytes, bool, str] | None: ``(header, is_64, order)``；不是 ELF
+        时返回 None。
+    """
+    header = stream.read(64)
+    if len(header) < 52 or header[:4] != ELF_MAGIC:
+        return None
+    return header, header[4] == 2, ("big" if header[5] == 2 else "little")
+
+
+def _program_header_offsets(header, is_64, order):
+    """解析程序头表的位置与项大小。
+
+    Args:
+        header (bytes): 已读取的 ELF 头。
+        is_64 (bool): 是否 ELF64。
+        order (str): ``int.from_bytes`` 使用的字节序。
+
+    Returns:
+        tuple[int, int, int] | None: ``(phoff, phentsize, phnum)``；64 位头
+        不足 64 字节时返回 None。
+    """
+    if is_64:
+        if len(header) < 64:
+            return None
+        return (int.from_bytes(header[32:40], order),
+                int.from_bytes(header[54:56], order),
+                int.from_bytes(header[56:58], order))
+    return (int.from_bytes(header[28:32], order),
+            int.from_bytes(header[42:44], order),
+            int.from_bytes(header[44:46], order))
 
 
 def _elf_file_size(stream):
@@ -186,18 +233,19 @@ def _program_headers_have_dynamic(stream, phoff, phentsize, phnum, order):
     return False
 
 
-def read_needed(path, readelf="readelf"):
+def read_needed(path, readelf="readelf", *, commands):
     """读取 ELF 对象的 DT_NEEDED soname 列表。
 
     Args:
         path (str): ELF 文件路径。
         readelf (str): readelf 命令路径。
+        commands (CommandPort): 执行 readelf 的命令端口。
 
     Returns:
         list[str]: DT_NEEDED 中出现的 soname 列表。
     """
-    _, output = run([readelf, "-d", path],
-                    env={"LC_ALL": "C", "LANG": "C"}, check=False)
+    _, output = commands.run([readelf, "-d", path],
+                             env={"LC_ALL": "C", "LANG": "C"}, check=False)
     needed = []
     for line in output.splitlines():
         if "(NEEDED)" not in line:
@@ -229,13 +277,13 @@ def _strip_ldd_address(text):
     return text
 
 
-def ldd_map(path, ldd="ldd", env=None):
+def ldd_map(path, env=None, *, commands):
     """用 ldd 建立 soname 到实际路径的映射。
 
     Args:
         path (str): ELF 文件路径。
-        ldd (str): ldd 命令路径。
         env (dict): 传给子进程的环境变量覆盖。
+        commands (CommandPort): 执行 ldd 的命令端口。
 
     Returns:
         dict[str, str]: soname 到实际路径的映射。
@@ -243,7 +291,7 @@ def ldd_map(path, ldd="ldd", env=None):
     Raises:
         PackError: ldd 报告了无法解析的依赖。
     """
-    _, output = run([ldd, path], env=env, check=False)
+    _, output = commands.run(["ldd", path], env=env, check=False)
     if "not a dynamic executable" in output:
         return {}
     result = {}
@@ -265,18 +313,19 @@ def ldd_map(path, ldd="ldd", env=None):
     return result
 
 
-def machine_arch(path, readelf="readelf"):
+def machine_arch(path, readelf="readelf", *, commands):
     """读取 ELF 架构并转换为各包格式使用的架构名。
 
     Args:
         path (str): ELF 文件路径。
         readelf (str): readelf 命令路径。
+        commands (CommandPort): 执行 readelf 的命令端口。
 
     Returns:
         tuple[str, str, str]: 依次为 tar、deb、rpm 架构名。
     """
-    _, output = run([readelf, "-h", path],
-                    env={"LC_ALL": "C", "LANG": "C"}, check=False)
+    _, output = commands.run([readelf, "-h", path],
+                             env={"LC_ALL": "C", "LANG": "C"}, check=False)
     machine = ""
     for line in output.splitlines():
         if "Machine:" in line:
@@ -290,36 +339,34 @@ def is_elf_executable(path):
 
     可执行文件有两种合法形态：``ET_EXEC``，或带 ``PT_INTERP`` 的
     ``ET_DYN``（PIE）。普通共享库是 ``ET_DYN`` 且没有解释器，不能作为包
-    的主程序。同时要求宿主上可执行位，避免把随便一个 ELF 数据文件当程序。
+    的主程序。POSIX 上还要求宿主可执行位，避免把随便一个 ELF 数据文件当
+    程序、打出解压后无法启动的包；Windows 没有 POSIX 权限语义，只看 ELF
+    结构。
 
     Args:
         path (str): ELF 文件路径。
 
     Returns:
-        bool: 是可执行 ELF 时返回 True。
+        bool: 是 ELF 且（POSIX 上）带可执行位时返回 True；共享库、非 ELF、
+        读不到或没有可执行位时返回 False。
     """
+    if not host.is_windows() and not os.access(path, os.X_OK):
+        return False
     try:
         with open(path, "rb") as stream:
-            header = stream.read(64)
-            if len(header) < 52 or header[:4] != ELF_MAGIC:
+            parsed = _elf_header(stream)
+            if parsed is None:
                 return False
-            is_64 = header[4] == 2
-            order = "big" if header[5] == 2 else "little"
+            header, is_64, order = parsed
             e_type = int.from_bytes(header[16:18], order)
             if e_type == 2:                     # ET_EXEC
                 return True
             if e_type != 3:                     # ET_DYN（PIE/共享库）
                 return False
-            if is_64:
-                if len(header) < 64:
-                    return False
-                phoff = int.from_bytes(header[32:40], order)
-                phentsize = int.from_bytes(header[54:56], order)
-                phnum = int.from_bytes(header[56:58], order)
-            else:
-                phoff = int.from_bytes(header[28:32], order)
-                phentsize = int.from_bytes(header[42:44], order)
-                phnum = int.from_bytes(header[44:46], order)
+            offsets = _program_header_offsets(header, is_64, order)
+            if offsets is None:
+                return False
+            phoff, phentsize, phnum = offsets
             if not phoff or not phentsize or phnum <= 0:
                 return False
             available = max(0, os.fstat(stream.fileno()).st_size - phoff)

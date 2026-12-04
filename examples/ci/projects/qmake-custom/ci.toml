@@ -6,4 +6,6 @@ build_dir = "build/ci"
 
 [test]
 framework = "custom"
-commands = [["build/ci/custom-test"]]
+# 字符串命令经 shell 执行（构建产物按项目根解析）；argv 数组直接执行，
+# 其中带路径的命令在 --check-config 阶段就必须已存在。
+commands = ["build/ci/custom-test"]

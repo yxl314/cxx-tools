@@ -12,8 +12,6 @@
 本模块只做纯文本解析，不执行命令：``make`` 由调用方运行后把输出文本传进来。
 """
 
-from __future__ import annotations
-
 import os
 import re
 from pathlib import Path

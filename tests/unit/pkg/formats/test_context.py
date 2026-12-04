@@ -4,6 +4,8 @@
 import unittest
 
 
+from tests.support.pkg.fake_command import FakeCommandRunner
+
 from cxx_tools.pkg.formats.context import PackageContext
 
 
@@ -15,7 +17,8 @@ class TestContext(unittest.TestCase):
         return PackageContext(
             name="ctx", version="1.0.0", stage_root="/stage",
             work_dir="/work", out_dir="/dist", install_dir="/opt/ctx",
-            arch=("x86_64", "amd64", "x86_64"), **kwargs)
+            arch=("x86_64", "amd64", "x86_64"),
+            commands=FakeCommandRunner(), **kwargs)
 
     def test_description_falls_back_to_project_name(self):
         """空描述按项目名处理。"""

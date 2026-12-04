@@ -18,6 +18,41 @@ META_VERSION = 1
 STAGE_NAME = "stage"
 
 
+def write_file_atomic(path, data, mode):
+    """原子写回文件：同目录唯一临时文件 + ``os.replace``。
+
+    直接 ``open(path, "wb")`` 被中断（Ctrl-C、磁盘满）会留下截断的源文件；
+    同目录临时文件 + 原子替换保证目标要么是旧内容、要么是完整新内容。临时
+    文件名由 :func:`tempfile.mkstemp` 排他创建，两个进程同时写不会互相覆盖；
+    写入成功前沿用源文件的权限位。
+
+    Args:
+        path (str): 目标文件路径。
+        data (bytes): 要写入的字节。
+        mode (int): 目标文件权限位（通常取 ``os.stat(path).st_mode``）。
+
+    Raises:
+        OSError: 临时文件无法创建/写入、权限设置失败或原子替换失败；失败后
+            临时文件已删除，目标文件保持原样。
+    """
+    directory = os.path.dirname(path) or os.curdir
+    handle, temporary = tempfile.mkstemp(
+        prefix=".cxx-standardize-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        # Windows 的 chmod 只有只读位有意义，失败只影响属性、不影响内容；
+        # 平台差异集中在 host.set_file_mode。
+        host.set_file_mode(temporary, mode)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
 def sha256_hex(data):
     """计算字节内容的 SHA-256 十六进制摘要。
 
@@ -358,17 +393,9 @@ def apply_stage(cfg):
             "\n  ".join(conflicts))
 
     for relative, target, data, mode in payload:
-        temporary = target + ".standardize-tmp"
         try:
-            with open(temporary, "wb") as stream:
-                stream.write(data)
-            # Windows 的 chmod 只有只读位有意义，失败只影响属性、不影响内容；
-            # 平台差异（要不要吞掉失败）集中在 host.set_file_mode。
-            host.set_file_mode(temporary, mode)
-            os.replace(temporary, target)
+            write_file_atomic(target, data, mode)
         except OSError as exc:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
             raise StandardizeError(
                 "cannot write {0}: {1}".format(relative, exc))
     return len(payload)

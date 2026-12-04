@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Windows 真机集成测试：真实构建、PE 导入闭包与自包含 zip。
 
-只在 Windows 宿主运行：POSIX 上由 ``tests/unit/test_windows.py`` 用构造的 PE
+只在 Windows 宿主运行：POSIX 上由 ``tests/unit/pkg/deps/test_windows.py`` 用构造的 PE
 fixture 模拟 Windows 逻辑，真机才能验证 MSYS2/MinGW 产物、``windeployqt``
 与 Windows 加载器的实际行为。缺少工具链时跳过并说明原因（不记为通过）。
 """
@@ -454,7 +454,7 @@ install_dir = "/opt/nativeprebuilt"
         self.assertIn("lib_dirs", message)
 
     def test_cross_section_is_rejected_on_windows(self):
-        """Windows 上 [cross].enabled=true 是配置错误，不再静默忽略。"""
+        """Windows 上 [cross].enabled=true 是配置错误，不静默忽略。"""
         name = "nativecross"
         _write_cmake_project(self.tmp, name)
         config = Config(_write_config(

@@ -4,18 +4,16 @@
 import os
 import re
 
-import shutil
-
 from ...common import host
 from ...common.buildtools import jobs_args
 from ...common.log import log, warn
 from ...common.process import split_args
-from ..support.run import run
 from ...common.fs import copy_file, find_executables
 from ...common.paths import ensure_dir
 from ...common.errors import ConfigError
+from ...common.preflight import require_tool
 from ..errors import PackError
-from ..layout import (detect_system, find_cmake,
+from ..layout import (cmake_define_argument, detect_system, find_cmake,
                       find_make, find_qmake, install_mode, qmake_project_file,
                       resolve_install_prefix)
 
@@ -36,18 +34,6 @@ CMAKE_INSTALL_PREFIX_VERSION = (3, 15)
 # 多配置生成器（Visual Studio、Ninja Multi-Config 等）不看 CMAKE_BUILD_TYPE，
 # 必须在构建和安装时显式 --config，否则默认构建并安装 Debug。
 CMAKE_BUILD_CONFIG = "Release"
-
-
-def _has_cmake_define(arguments, name):
-    """判断 argv 中是否已有 ``-D<name>=...`` 或 ``-D <name>=...``。"""
-    prefix = "-D" + name + "="
-    for index, item in enumerate(arguments):
-        if item.startswith(prefix):
-            return True
-        if (item == "-D" and index + 1 < len(arguments)
-                and arguments[index + 1].startswith(name + "=")):
-            return True
-    return False
 
 
 def _file_has_prefix_line(path, prefix):
@@ -79,28 +65,29 @@ class Builder(object):
     Args:
         config (Config): 项目配置对象。
         stager (Stager): 负责暂存目录的对象。
-        work_dir (str): 本次打包的工作目录。
         name (str): 项目名称。
         no_build (bool): 是否跳过构建并使用预编译二进制。
+        jobs (int): 构建并行度；小于 1 时按 1 处理。
+        commands (CommandPort): 执行构建与安装命令的命令端口。
     """
 
-    def __init__(self, config, stager, work_dir, name, no_build, jobs):
+    def __init__(self, config, stager, name, no_build, jobs, *, commands):
         """初始化构建器。
 
         Args:
             config (Config): 项目配置对象。
             stager (Stager): 负责暂存目录的对象。
-            work_dir (str): 本次打包的工作目录。
             name (str): 项目名称。
             no_build (bool): 是否跳过构建并使用预编译二进制。
             jobs (int): 构建并行度。
+            commands (CommandPort): 执行构建与安装命令的命令端口。
         """
         self.config = config
         self.stager = stager
-        self.work_dir = work_dir
         self.name = name
         self.no_build = no_build
         self.jobs = max(1, int(jobs))
+        self._commands = commands
 
     def build(self):
         """执行配置指定的构建流程。
@@ -150,19 +137,18 @@ class Builder(object):
             self._fallback_binary(build_dir)
             return self.stager.locate_app(names)
 
-    def _staging_top_level(self, limit=8):
+    def _staging_top_level(self):
         """返回 staging 根目录的条目名，供回退告警说明"装进来了什么"。
 
-        Args:
-            limit (int): 最多列出的条目数，超出时追加省略号。
-
         Returns:
-            list[str]: 排序后的条目名；目录不存在时返回空列表。
+            list[str]: 排序后的条目名；目录不存在时返回空列表。超过 8 个
+            条目时只列前 8 个并追加省略号。
         """
         try:
             names = sorted(os.listdir(self.stager.root))
         except OSError:
             return []
+        limit = 8
         if len(names) > limit:
             names = names[:limit] + ["..."]
         return names
@@ -174,23 +160,6 @@ class Builder(object):
             str: 配置中的 target；未配置时使用项目名。
         """
         return self.config.get("build", "target") or self.name
-
-    def _require_tool(self, name, label):
-        """要求外部工具可用。
-
-        Args:
-            name (str): 命令名或绝对路径。
-            label (str): 错误信息里的用途说明。
-
-        Returns:
-            str: 可用的命令。
-
-        Raises:
-            ConfigError: 工具不存在或不可执行。
-        """
-        if not shutil.which(name):
-            raise ConfigError("%s not found: %s" % (label, name))
-        return name
 
     def _use_prebuilt(self):
         """把配置指定的预编译二进制复制到暂存目录。
@@ -226,42 +195,30 @@ class Builder(object):
         Returns:
             tuple[int, int] or None: 主/次版本；输出无法解析时返回 None。
         """
-        _, output = run([cmake, "--version"], check=False)
+        _, output = self._commands.run([cmake, "--version"], check=False)
         match = re.search(r"cmake version (\d+)\.(\d+)", output)
         if not match:
             return None
         return (int(match.group(1)), int(match.group(2)))
 
-    def _make_args(self, make):
-        """按本次 jobs 覆盖配置中的 -jN，保留其他 make 参数。
+    def _make_args(self, make="", with_jobs=True):
+        """返回配置中的 make 参数，``-jN`` 已按本次 jobs 归一。
 
-        只用于 qmake 的 make 调用；CMake 构建的并行度由 --parallel 负责。
-        nmake/MSBuild 不接受 ``-jN``，因此由 ``jobs_args`` 按工具白名单决定
-        是否追加。
+        两处消费同一份清洗规则：qmake 的 make 调用要追加 ``-jN``（由
+        ``jobs_args`` 按工具白名单决定）；CMake 构建用 ``--parallel`` 负责
+        并行度，只把其余参数（例如 ``VERBOSE=1``）透传给原生构建工具。
 
         Args:
-            make (str): 实际使用的 make 命令或路径。
+            make (str): 实际使用的 make 命令或路径；仅追加 ``-jN`` 时使用。
+            with_jobs (bool): 为 False 时只清洗、不追加 ``-jN``。
 
         Returns:
-            list[str]: 传给 make 的参数列表，``-jN`` 已替换为本次 jobs。
+            list[str]: 清洗后的 make 参数（可能为空）。
         """
         args = split_args(self.config.get("build", "make_args"))
         args = [item for item in args
                 if not (item.startswith("-j") and item[2:].isdigit())]
-        return jobs_args(args, self.jobs, make)
-
-    def _cmake_make_args(self):
-        """返回需要透传给 CMake 原生构建工具的额外参数。
-
-        ``--parallel`` 已经负责并行度，因此从用户配置的 make 参数里去掉
-        make 风格的 ``-jN``，其余参数（例如 ``VERBOSE=1``）原样透传。
-
-        Returns:
-            list[str]: 透传参数列表（可能为空）。
-        """
-        args = split_args(self.config.get("build", "make_args"))
-        return [item for item in args
-                if not (item.startswith("-j") and item[2:].isdigit())]
+        return jobs_args(args, self.jobs, make) if with_jobs else args
 
     def _multi_config(self, build_dir):
         """判断本次生成器是否多配置（VS/Ninja Multi-Config 等）。
@@ -309,26 +266,14 @@ class Builder(object):
             command.extend(["--config", CMAKE_BUILD_CONFIG])
         old_cmake = (version is not None
                      and version < CMAKE_PARALLEL_VERSION)
-        if old_cmake:
-            # 老 CMake 不支持 --parallel；不再替原生生成器猜 -j，避免把
-            # -j 透传给 nmake/MSBuild。需要并行时由用户 make_args 显式提供。
-            extra = self._cmake_make_args()
-            if extra:
-                command.extend(["--"] + extra)
-        else:
+        if not old_cmake:
             command.extend(["--parallel", str(self.jobs)])
-            extra = self._cmake_make_args()
-            if extra:
-                command.extend(["--"] + extra)
+        # 老 CMake 不支持 --parallel；不替原生生成器补 -j，避免把 -j 透传给
+        # nmake/MSBuild。需要并行时由用户在 make_args 里显式提供。
+        extra = self._make_args(with_jobs=False)
+        if extra:
+            command.extend(["--"] + extra)
         return command
-
-    def _cross_enabled(self):
-        """当前构建是否使用 ``[cross]`` 段。
-
-        Returns:
-            bool: 使用 ``[cross]`` 时返回 True。
-        """
-        return self.config.get_bool("cross", "enabled")
 
     def _staging_file_count(self):
         """统计 staging 中的文件数（不含目录）。
@@ -370,7 +315,8 @@ class Builder(object):
         source = self.config.path("build", "source", ".")
         build_dir = self.config.path("build", "build_dir", "build")
         ensure_dir(build_dir)
-        cmake = self._require_tool(find_cmake(self.config), "cmake")
+        cmake = require_tool(find_cmake(self.config), "cmake",
+                             ConfigError)
         version = self._cmake_version(cmake)
         mode = install_mode(self.config)
         prefix = resolve_install_prefix(self.config, self.stager.install_dir)
@@ -388,9 +334,10 @@ class Builder(object):
             common.append("-DCMAKE_INSTALL_PREFIX=" + configure_prefix)
         user_args = split_args(self.config.get("build", "cmake_args"))
         qt_prefix = self.config.path("qt", "prefix", "")
-        if qt_prefix and not _has_cmake_define(user_args, "CMAKE_PREFIX_PATH"):
+        if qt_prefix and not cmake_define_argument(
+                user_args, "CMAKE_PREFIX_PATH"):
             common.append("-DCMAKE_PREFIX_PATH=" + qt_prefix)
-        if self._cross_enabled():
+        if self.config.get_bool("cross", "enabled"):
             toolchain = self.config.path("cross", "toolchain", "")
             sysroot = self.config.path("cross", "sysroot", "")
             if toolchain:
@@ -404,12 +351,13 @@ class Builder(object):
                                  common + user_args)
         # 旧版 CMake 的 `cmake <source>` 在当前目录生成缓存，必须显式进入
         # build_dir；现代 `-S/-B` 不受 cwd 影响，统一传入更安全。
-        rc, _ = run(configure_command, cwd=build_dir, check=False)
+        rc, _ = self._commands.run(
+            configure_command, cwd=build_dir, check=False)
         if rc != 0:
             raise PackError(self._configure_failure_message(
                 rc, configure_prefix))
         multi_config = self._multi_config(build_dir)
-        run(self._cmake_build_command(
+        self._commands.run(self._cmake_build_command(
             cmake, build_dir, multi_config, version))
         if mode == "false":
             log("install skipped ([build] install = false)")
@@ -421,8 +369,8 @@ class Builder(object):
                 self._skip_auto_install(available, build_dir)
                 return
             if not modern_install:
-                warn("cmake %s cannot override the install prefix; skipping "
-                     "install ([build] install = true requires installation)"
+                warn("cmake %s cannot override the install prefix; "
+                     "copying the build output instead ([build] install = auto)"
                      % ".".join(str(part) for part in version))
                 self._fallback_binary(build_dir)
                 return
@@ -438,8 +386,8 @@ class Builder(object):
             if multi_config:
                 install_command.extend(["--config", CMAKE_BUILD_CONFIG])
         before = self._staging_file_count()
-        rc, _ = run(install_command,
-                    env={"DESTDIR": self.stager.root}, check=False)
+        rc, _ = self._commands.run(
+            install_command, env={"DESTDIR": self.stager.root}, check=False)
         if rc != 0:
             self._install_failed("cmake install failed", build_dir)
         elif self._staging_file_count() <= before:
@@ -600,18 +548,20 @@ class Builder(object):
         build_dir = self.config.path("build", "build_dir", "build")
         ensure_dir(build_dir)
         project = qmake_project_file(self.config, source)
-        qmake = self._require_tool(find_qmake(self.config), "qmake")
+        qmake = require_tool(find_qmake(self.config), "qmake",
+                             ConfigError)
         command = [qmake, "-o", os.path.join(build_dir, "Makefile"), project]
         # [cross] 段只在 cross.enabled=true 时生效；Windows 上启用交叉
         # 编译会在预检阶段被拒绝。
-        if self._cross_enabled():
+        if self.config.get_bool("cross", "enabled"):
             spec = self.config.get("cross", "qmake_spec")
             if spec:
                 command[1:1] = ["-spec", spec]
-        run(command)
-        make = self._require_tool(find_make(self.config), "make")
+        self._commands.run(command)
+        make = require_tool(find_make(self.config), "make",
+                            ConfigError)
         make_args = self._make_args(make)
-        run([make, "-C", build_dir] + make_args)
+        self._commands.run([make, "-C", build_dir] + make_args)
         mode = install_mode(self.config)
         if mode == "false":
             log("install skipped ([build] install = false)")
@@ -623,8 +573,9 @@ class Builder(object):
                     "([build] install = auto)")
                 self._fallback_binary(build_dir)
                 return
-        rc, _ = run([make, "-C", build_dir, "install"],
-                    env={"INSTALL_ROOT": self.stager.root}, check=False)
+        rc, _ = self._commands.run(
+            [make, "-C", build_dir, "install"],
+            env={"INSTALL_ROOT": self.stager.root}, check=False)
         if rc != 0:
             self._install_failed("qmake install failed", build_dir)
 
@@ -632,7 +583,7 @@ class Builder(object):
         """安装规则缺失或失败时，从构建目录复制可执行文件。
 
         Windows 上目标名自动补 ``.exe``；复制后保留源文件名，
-        这样 ``real-esrguisoft`` 这类工程（无 install 规则）也能打出
+        这样没有 install 规则的工程也能打出
         可直接运行的包。
 
         Args:

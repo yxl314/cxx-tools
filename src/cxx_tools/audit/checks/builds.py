@@ -5,70 +5,38 @@
 产物如何安装和运行由用户决定。
 """
 
-from __future__ import annotations
-
-from pathlib import Path
-
+from ..rules import SANITIZER_KINDS
 from ...common import host
 from ..build import Builder
-from ..config.model import Config
+from ..config.model import Config, build_section
 from ..errors import BuildError
 from ..types import CheckResult
 
 
-_BUILDERS = {
-    "asan": ("ASan", "build_asan"),
-    "ubsan": ("UBSan", "build_ubsan"),
-    "debug": ("Debug", "build_debug"),
+_BUILD_LABELS = {
+    "asan": "ASan",
+    "ubsan": "UBSan",
+    "debug": "Debug",
 }
 
 
-def _spec(cfg: Config, kind: str):
-    """返回对应构建配置段。"""
-    if kind == "asan":
-        return cfg.asan
-    if kind == "ubsan":
-        return cfg.ubsan
-    if kind == "debug":
-        return cfg.debug
-    raise KeyError(kind)
 
-
-def build_variant(cfg: Config, kind: str) -> Path:
-    """构建一种检查变体的产物。
-
-    Args:
-        cfg (Config): 完整配置对象。
-        kind (str): ``asan``、``ubsan`` 或 ``debug``（Debug 构建）。
-
-    Returns:
-        Path: 构建产物路径。
-
-    Raises:
-        BuildError: 构建失败或产物不存在。
-    """
-    builder = Builder(cfg)
-    method = getattr(builder, _BUILDERS[kind][1])
-    return method(cfg.project.target)
-
-
-def unsupported_reason(cfg: Config, kind: str) -> str | None:
+def unsupported_reason(kind: str) -> str | None:
     """返回当前平台不能构建该变体的原因。
 
     ASan/UBSan 的 Windows 构建路径未实现；Debug 构建没有平台限制。
 
     Args:
-        cfg (Config): 完整配置对象。
         kind (str): 构建类型。
 
     Returns:
         str | None: 不能构建时的原因；可构建时返回 None。
     """
-    if kind not in ("asan", "ubsan"):
+    if kind not in SANITIZER_KINDS:
         return None
     if host.is_windows():
         return "{0} 的 Windows 构建路径未实现".format(
-            _BUILDERS[kind][0])
+            _BUILD_LABELS[kind])
     return None
 
 
@@ -83,14 +51,14 @@ def run_build_check(cfg: Config, kind: str) -> CheckResult:
         CheckResult: 构建成功时 ``built=True``；构建失败时 ``build_error=True``；
         平台不支持时标记 SKIPPED。
     """
-    spec = _spec(cfg, kind)
-    reason = unsupported_reason(cfg, kind)
+    spec = build_section(cfg, kind)
+    reason = unsupported_reason(kind)
     if reason is not None:
         return CheckResult(
             kind, spec.build_dir, False, reason, skipped=True,
             skip_reason=reason)
     try:
-        artifact = build_variant(cfg, kind)
+        artifact = Builder(cfg).run_build(kind)
     except BuildError as exc:
         message = str(exc).strip()
         summary = message.splitlines()[0] if message else "构建失败"

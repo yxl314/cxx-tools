@@ -1,8 +1,5 @@
 # -*- coding: utf-8 -*-
-"""RPM 打包复合流程集成测试：假 rpmbuild 编排产物。
-
-真实 rpmbuild 的最小探针在 tests/probes/test_rpmbuild.py。
-"""
+"""RPM 打包复合流程集成测试：假 rpmbuild 编排产物。"""
 
 import glob
 import os
@@ -16,6 +13,7 @@ from tests.support.pkg.fake_command import use_fake_toolchain, write_rpm_effect
 from tests.support.pkg.fs import toml_quote, write_text
 
 from tests.support.pkg.platform import posix_only
+from tests.support.pkg.fake_host import use_linux_host
 
 from cxx_tools.pkg import Config, Packager
 
@@ -24,6 +22,7 @@ class TestRpmPackage(unittest.TestCase):
     """rpm 格式从 staging 到产物的完整流程。"""
 
     def setUp(self):
+        use_linux_host(self)
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-rpm-flow-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.chain = use_fake_toolchain(self, self.tmp)
@@ -45,7 +44,7 @@ class TestRpmPackage(unittest.TestCase):
             lambda call: os.path.basename(call.command[0]) == "rpmbuild",
             effect=write_rpm_effect("x86_64"))
         outputs = Packager(self._config(),
-                           quiet=True).run()
+                           quiet=True, commands=self.chain.runner).run()
         self.assertEqual(1, len(outputs))
         self.assertTrue(os.path.isfile(outputs[0]))
         self.assertTrue(outputs[0].endswith(".rpm"))
@@ -66,7 +65,7 @@ class TestRpmPackage(unittest.TestCase):
             'install_dir= "/opt/demo"\nlicense= "MIT"\n'
             'description= "demo app"\n' % toml_quote(self.binary))
         Packager(Config(path), quiet=True,
-                 keep_work=True).run()
+                 keep_work=True, commands=self.chain.runner).run()
         specs = glob.glob(os.path.join(
             self.tmp, "dist", ".cxx_pkg-work-*", "rpmbuild", "SPECS",
             "demo.spec"))

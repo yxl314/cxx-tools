@@ -5,6 +5,10 @@
 避免两边各写一份名单后漂移。
 """
 
+
+# 构建变体里的 sanitizer 名称：配置校验、预检与构建命令共用一份。
+SANITIZER_KINDS = ("asan", "ubsan")
+
 # 兼容性规则名 → 报告里的一句话说明。
 COMPAT_RULES = {
     "enum_class": "禁止 enum class / enum struct，使用普通 enum",
@@ -84,11 +88,3 @@ UBSAN_CHECKS = frozenset((
     "unsigned-integer-overflow",
     "local-bounds",
 ))
-
-# 测试框架。语义与 cxx-ci 的 [test].framework 保持一致：
-#   none   —— 显式关闭测试，asan-test/ubsan-test 记 SKIPPED；
-#   qtest  —— 逐个运行 test.executables，静默平台默认 offscreen；
-#   gtest  —— 逐个运行 test.executables；
-#   ctest  —— 在构建目录执行 ctest --output-on-failure；
-#   custom —— 逐条运行 test.commands。
-TEST_FRAMEWORKS = ("none", "qtest", "gtest", "ctest", "custom")

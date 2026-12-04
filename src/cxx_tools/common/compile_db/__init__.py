@@ -23,94 +23,12 @@ audit 与 standardize 两个工具都要读写、校验、生成 compile_command
 "file not found"，排障方向容易被误导成"clang 版本不兼容"。因此使用数据库
 之前先做健全性校验；校验失败时由 :func:`.make.parse_make_dry_run` /
 :func:`.make.parse_make_compile_commands` 直接按 UTF-8 解析 ``make -n -B``
-日志重新生成，不再经过外部工具的非 UTF-8 解码。
+日志重新生成，绕开外部工具的非 UTF-8 解码。
 
 本包只做纯数据读写与解析，不主动执行命令：``make`` 由调用方运行后把输出
 文本传进来（或经 :func:`.generate.generate_native_database` 注入的运行函数
 执行），测试因此不需要真实构建。
 
-本文件只导出公开 API；内部模块之间直接互相 import，不经过这里转发。
+调用方按需 import 具体子模块（``from cxx_tools.common.compile_db.database
+import validate_database``），本文件不 re-export 子模块符号。
 """
-
-from __future__ import annotations
-
-from .constants import (CMAKE_EXPORT_ARGUMENT, DB_FILENAME,
-                        MINGW_I686_TARGET, MINGW_X86_64_TARGET, PROBLEM_LIMIT,
-                        SOURCE_SUFFIXES, TRANSLATION_UNIT_SUFFIXES)
-from .database import (DatabaseReport, database_path, database_source_files,
-                       describe_db_problems, find_database, inspect_database,
-                       load_database, load_entries, validate_database,
-                       write_database)
-from .entries import (entry_arguments, entry_directory, entry_include_dirs,
-                      entry_is_encoding_damaged, looks_like_mojibake)
-from .generate import (DatabaseGenerator, GenerationOutcome, GeneratorFailure,
-                       NativeDatabase, StepOutcome, bear_command,
-                       cmake_configure_command, compiledb_dry_run_command,
-                       generate_native_database, make_tool_name,
-                       qmake_configure_command, run_database_generators)
-from .make import parse_make_compile_commands, parse_make_dry_run
-from .staleness import (StaleInfo, check_staleness, find_stale_input,
-                        format_staleness)
-from .tidy import (clean_arguments, clean_database_entries, database_compiler,
-                   is_gcc_only, is_mingw_compiler, is_pch_include,
-                   mingw_target, mingw_toolchain_root, tidy_target_arguments)
-
-
-__all__ = [
-    # 常量
-    "CMAKE_EXPORT_ARGUMENT",
-    "DB_FILENAME",
-    "MINGW_I686_TARGET",
-    "MINGW_X86_64_TARGET",
-    "PROBLEM_LIMIT",
-    "SOURCE_SUFFIXES",
-    "TRANSLATION_UNIT_SUFFIXES",
-    # 条目
-    "entry_arguments",
-    "entry_directory",
-    "entry_include_dirs",
-    "entry_is_encoding_damaged",
-    "looks_like_mojibake",
-    # 读写/校验
-    "DatabaseReport",
-    "database_path",
-    "database_source_files",
-    "describe_db_problems",
-    "find_database",
-    "inspect_database",
-    "load_database",
-    "load_entries",
-    "validate_database",
-    "write_database",
-    # make -n 解析与生成编排
-    "NativeDatabase",
-    "compiledb_dry_run_command",
-    "generate_native_database",
-    "make_tool_name",
-    "parse_make_compile_commands",
-    "parse_make_dry_run",
-    # 生成器序列与命令构造
-    "DatabaseGenerator",
-    "GeneratorFailure",
-    "GenerationOutcome",
-    "StepOutcome",
-    "bear_command",
-    "cmake_configure_command",
-    "qmake_configure_command",
-    "run_database_generators",
-    # clang-tidy 清洗与目标参数
-    "clean_arguments",
-    "clean_database_entries",
-    "database_compiler",
-    "is_gcc_only",
-    "is_mingw_compiler",
-    "is_pch_include",
-    "mingw_target",
-    "mingw_toolchain_root",
-    "tidy_target_arguments",
-    # 新鲜度
-    "StaleInfo",
-    "check_staleness",
-    "find_stale_input",
-    "format_staleness",
-]

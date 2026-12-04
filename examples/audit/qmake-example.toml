@@ -38,14 +38,19 @@ common_bugs = true
 framework = "qtest"
 executables = ["tst_*"]
 args = ["-v1"]
+# 测试运行报告路径（可选，相对项目根）；缺省 [reports].dir/test-asan.txt。
+# report_asan = "logs/test-asan.txt"
+# report_ubsan = "logs/test-ubsan.txt"
 
 [test_project]
 source_dir = "tests"
 build_system = "qmake"
-# project_file = "tests.pro"       # 缺省自动探测 source_dir 下唯一的 *.pro
+# 入口文件相对项目根；缺省自动探测 source_dir 下唯一的 *.pro。
+# project_file = "tests/tests.pro"
 build_dir = "build/audit-tests"
 
 [cpd]
+# pmd 的结构化 XML 输出优先；报告与 summary 含组数、最大 tokens/行、涉及文件。
 dirs = ["src"]
 
 [reports]

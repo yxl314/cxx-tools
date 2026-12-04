@@ -1,3 +1,3 @@
-# Python 文件统一按 LF 检出：解析器文件要求跨仓库逐字节一致，Windows 上
-# core.autocrlf=true 会把工作区转成 CRLF，破坏 SHA-256 护栏与字节一致性。
+# Python 文件统一按 LF 检出：Windows 上 core.autocrlf=true 会把工作区转成
+# CRLF，行尾差异会混进 diff/校验和，与文件实际内容无关。
 *.py text eol=lf

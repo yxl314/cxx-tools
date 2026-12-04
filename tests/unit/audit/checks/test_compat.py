@@ -169,8 +169,6 @@ class TestCompat(unittest.TestCase):
             findings = check_file(source, FakeGuardedRuleList(["lambda"]))
         self.assertEqual(findings, [])
 
-if __name__ == "__main__":
-    unittest.main()
 
 class TestCompatRegressions(unittest.TestCase):
     """bug-hunt 2026-11-21 发现的规则误报/漏报回归。"""
@@ -215,3 +213,7 @@ class TestCompatRegressions(unittest.TestCase):
         for text in ("struct B { void f() override; };\n",
                      "struct B { void f() const override; };\n"):
             self.assertTrue(_check(text, ("cxx11",)), text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -33,8 +33,12 @@ common_bugs = true
 framework = "qtest"
 executables = ["tst_*"]           # 相对本变体构建目录，也可写项目根路径/绝对路径
 args = ["-v1"]
+# 测试运行报告（可选，相对项目根）；缺省 [reports].dir/test-asan.txt 等。
+# report_asan = "reports/test-asan.txt"
+# report_ubsan = "reports/test-ubsan.txt"
 
 [cpd]
+# pmd 的结构化 XML 输出优先；报告与 summary 含组数、最大 tokens/行、涉及文件。
 dirs = ["src"]
 
 [reports]

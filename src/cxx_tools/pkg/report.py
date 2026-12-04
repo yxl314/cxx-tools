@@ -15,9 +15,8 @@ import shutil
 from .deps.elf import has_dynamic_section, is_elf
 from .errors import PackError
 from .formats.common import archive_entry_mode
-from .layout import readelf_command
+from .layout import install_path, readelf_command
 from ..common.log import emit, log, warn
-from .support.run import run
 
 # 人类可读大小的换算基数。它是约定量，不是实现细节。
 BYTES_PER_UNIT = 1024
@@ -56,8 +55,7 @@ def print_manifest(stage_root):
         dirs.sort()
         for name in sorted(dirs + files):
             path = os.path.join(base, name)
-            relative = os.path.relpath(path, stage_root)
-            display = "/" + relative.replace(os.sep, "/")
+            display = install_path(stage_root, path)
             info = os.lstat(path)
             mode = "%04o" % (info.st_mode & 0o7777)
             if os.path.islink(path):
@@ -74,12 +72,13 @@ def print_manifest(stage_root):
                     display, "file", human_size(info.st_size), mode))
 
 
-def glibc_requirement(stage_root, readelf):
+def glibc_requirement(stage_root, readelf, *, commands):
     """扫描 staging 中的 ELF，返回最高 GLIBC 版本需求和参与统计的文件数。
 
     Args:
         stage_root (str): staging 根目录。
         readelf (str): readelf 命令。
+        commands (CommandPort): 执行 readelf 的命令端口。
 
     Returns:
         tuple[tuple[int, int] or None, int]: 最高 ``(主版本, 次版本)`` 需求；
@@ -111,7 +110,7 @@ def glibc_requirement(stage_root, readelf):
     for path in dynamic:
         # 与 readelf -h/-d 的解析一致：用 C locale 固定输出，不受宿主语言
         # 环境影响（readelf 的提示文本会被 gettext 翻译）。
-        returncode, output = run(
+        returncode, output = commands.run(
             [readelf, "--version-info", path],
             env={"LC_ALL": "C", "LANG": "C"}, check=False)
         if returncode != 0:
@@ -131,13 +130,14 @@ def glibc_requirement(stage_root, readelf):
     return required, len(set(item[2] for item in found))
 
 
-def check_glibc(config, stage_root, enforce=True):
+def check_glibc(config, stage_root, enforce=True, *, commands):
     """报告 GLIBC 需求，并在超过 ``[package] max_glibc`` 时阻止写包。
 
     Args:
         config (Config): 项目配置。
         stage_root (str): staging 根目录。
         enforce (bool): 为 True 时超限即失败；否则只报告。
+        commands (CommandPort): 执行 readelf 的命令端口。
 
     Raises:
         PackError: 需求超过 ``[package] max_glibc``，或设置了 max_glibc
@@ -146,7 +146,7 @@ def check_glibc(config, stage_root, enforce=True):
     limit_text = config.get("package", "max_glibc")
     try:
         required, count = glibc_requirement(
-            stage_root, readelf_command(config))
+            stage_root, readelf_command(config), commands=commands)
     except PackError as exc:
         # max_glibc 是硬约束：不能审计时不能放行。没有设置上限时只警告，
         # 因为这里只是附加报告，不改变包能否使用。

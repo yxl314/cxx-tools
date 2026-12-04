@@ -6,8 +6,8 @@
 
 - ``load_toml`` 负责读文件，文件缺失/读不出来/TOML 非法都报 ``ConfigError``；
 - 已知键在加载期按 TOML 原生类型严格校验：布尔键只接受 ``true``/``false``，
-  列表键只接受字符串数组，整数键只接受整数；不再把 ``"true"``、``"1,2"``
-  这类字符串当合法值；
+  列表键只接受字符串数组，整数键只接受整数；``"true"``、``"1,2"`` 这类
+  字符串按类型错误拒绝；
 - 未知配置段/键一律报 ``ConfigError``；
 - 两个三态键（``[build].install``、``[qt].enabled``）接受 TOML 布尔或
   字符串 ``"auto"``，通过 :meth:`Config.get_choice` 读取。
@@ -69,7 +69,7 @@ _SCHEMA = {
         "depends": ("list", []),
         "maintainer": ("string", "unknown"),
         "description": ("string", ""),
-        # rpm spec 的 License 字段；默认保持既有的 Proprietary。其他格式
+        # rpm spec 的 License 字段；默认 Proprietary。其他格式
         # 目前不写许可证元数据，这个键只影响 rpm。
         "license": ("string", "Proprietary"),
         "files": ("list", []),
@@ -92,6 +92,8 @@ _SCHEMA = {
             ["libqxcb.so", "libqoffscreen.so", "libqminimal.so"]),
         # Windows 专用：windeployqt 的显式路径/命令名。
         "windeployqt": ("string", ""),
+        # macOS 专用：macdeployqt 的显式路径/命令名。
+        "macdeployqt": ("string", ""),
     },
     "cross": {
         "enabled": ("bool", False),
@@ -162,7 +164,8 @@ def _read_field(table, key, kind, default):
     Args:
         table (Reader): 当前配置段。
         key (str): 字段名。
-        kind (str): 字段类型（``string``/``bool``/``list``/``switch``）。
+        kind (str): 字段类型（``string``/``bool``/``int``/``list``/
+            ``switch``/``auto_false``）。
         default: 字段缺失时的默认值。
 
     Returns:
@@ -311,6 +314,30 @@ class Config(object):
                     section, key, actual))
         return spec
 
+    def _typed_value(self, section, key, kind):
+        """返回已声明类型的字段值；未声明或类型不符时抛 ValueError。
+
+        ``get_bool``/``get_int``/``get_list`` 只差类型名与返回值形态，
+        共用这一份类型校验，避免三个访问器各写一遍。
+
+        Args:
+            section (str): 配置段名。
+            key (str): 配置项名。
+            kind (str): 期望的类型（``bool``/``int``/``list``）。
+
+        Returns:
+            object: 字段值；列表返回副本。
+
+        Raises:
+            ValueError: 该键未声明或类型不符。
+        """
+        if self._require(section, key, kind) is None:
+            raise ValueError(
+                "config {0}.{1} is not a declared {2} key".format(
+                    section, key, kind))
+        value = self._data[section][key]
+        return list(value) if kind == "list" else value
+
     def get(self, section, key):
         """读取字符串字段（去除首尾空白）。
 
@@ -355,12 +382,7 @@ class Config(object):
         Raises:
             ValueError: 该键未声明或不是布尔字段。
         """
-        spec = self._require(section, key, "bool")
-        if spec is None:
-            raise ValueError(
-                "config {0}.{1} is not a declared bool key".format(
-                    section, key))
-        return self._data[section][key]
+        return self._typed_value(section, key, "bool")
 
     def get_int(self, section, key):
         """读取整数字段。
@@ -375,11 +397,7 @@ class Config(object):
         Raises:
             ValueError: 该键未声明或不是整数字段。
         """
-        spec = self._require(section, key, "int")
-        if spec is None:
-            raise ValueError(
-                "config {0}.{1} is not a known integer".format(section, key))
-        return self._data[section][key]
+        return self._typed_value(section, key, "int")
 
     def get_list(self, section, key):
         """读取字符串数组字段。
@@ -394,12 +412,7 @@ class Config(object):
         Raises:
             ValueError: 该键不是列表字段。
         """
-        spec = self._require(section, key, "list")
-        if spec is None:
-            raise ValueError(
-                "config {0}.{1} is not a declared list key".format(
-                    section, key))
-        return list(self._data[section][key])
+        return self._typed_value(section, key, "list")
 
     def get_choice(self, section, key):
         """读取开关，归一化为 ``true``/``false``/``auto``。

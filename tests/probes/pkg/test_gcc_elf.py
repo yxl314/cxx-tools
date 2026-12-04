@@ -7,14 +7,14 @@ import tempfile
 import unittest
 
 
-from tests.support.pkg.platform import posix_only
+from tests.support.pkg.platform import linux_only
 from tests.support.requirements import needs_tool
 from tests.support.pkg.tool_probe import run_tool
 
 from cxx_tools.pkg.deps.elf import has_dynamic_section, is_elf
 
 
-@posix_only("gcc/POSIX 路径语义")
+@linux_only("GCC/ELF 工具链")
 class TestGccElfProbe(unittest.TestCase):
     """真实工具产物与解析适配器的最小衔接验证。"""
 

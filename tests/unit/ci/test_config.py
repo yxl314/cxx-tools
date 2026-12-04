@@ -136,7 +136,7 @@ class TestConfig(unittest.TestCase):
         from unittest import mock
         path = self.root / "unreadable.toml"
         path.write_text("", encoding="utf-8")
-        with mock.patch("cxx_tools.common.config.load_file",
+        with mock.patch("builtins.open",
                         side_effect=OSError("denied")):
             with self.assertRaises(ConfigError):
                 config.load_config(str(path))
@@ -198,7 +198,7 @@ class TestConfig(unittest.TestCase):
         cfg = self._load('[test]\nframework = "ctest"\n'
                          '[test_project]\nsource_dir = "tests"\n')
         self.assertEqual(cfg["test_project"]["build_system"], "cmake")
-        self.assertEqual(cfg["test_project"]["build"],
+        self.assertEqual(cfg["test_project"]["build_dir"],
                          str(self.root / "build" / "ci-tests"))
 
     def test_load_accepts_explicit_build_system(self):

@@ -16,6 +16,7 @@ from tests.support.pkg.elf import write_elf
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.platform import posix_only
 from tests.support.pkg.fs import toml_quote, write_text
+from tests.support.pkg.fake_host import use_linux_host
 
 from cxx_tools.pkg import Config, Packager
 
@@ -24,6 +25,7 @@ class TestQtDeploy(unittest.TestCase):
     """POSIX Qt 运行时部署进入包内布局。"""
 
     def setUp(self):
+        use_linux_host(self)
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-qt-flow-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.chain = use_fake_toolchain(self, self.tmp)
@@ -65,7 +67,7 @@ class TestQtDeploy(unittest.TestCase):
         """包内含 Qt 库、平台插件、翻译与 qt.conf。"""
         self._fake_qt_links()
         outputs = Packager(self._config(),
-                           quiet=True).run()
+                           quiet=True, commands=self.chain.runner).run()
         with tarfile.open(outputs[0], "r:gz") as archive:
             names = archive.getnames()
         self.assertIn("opt/demo/lib/libQt5Core.so.5", names)

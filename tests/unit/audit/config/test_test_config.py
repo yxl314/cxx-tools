@@ -8,7 +8,8 @@ from pathlib import Path
 from cxx_tools.audit.config.model import TestConfig, TestProjectConfig, ToolsConfig
 from cxx_tools.audit.config.parse import load_config
 from cxx_tools.common.errors import ConfigError
-from tests.support.audit.project import load_config_text, prepare_project, write_text
+from tests.support.audit.project import (load_config_text, prepare_project,
+                                         temp_project, write_text)
 
 BASE = '[project]\nname = "demo"\nroot = "."\nbuild_system = "cmake"\n'
 
@@ -147,6 +148,55 @@ class TestTestConfigParse(unittest.TestCase):
                          Path("reports/test-ubsan.txt"))
 
 
+class TestTestReportPaths(unittest.TestCase):
+    """[test].report_asan / report_ubsan 可配置，缺省仍从 [reports].dir 推导。"""
+
+    def _body(self, test_extra="", before=""):
+        """构造带 [test] 的配置；test_extra 追加在 [test] 表内。"""
+        return BASE + before + (
+            '[test]\nframework = "qtest"\nexecutables = ["tst_a"]\n'
+        ) + test_extra
+
+    def test_custom_relative_paths_resolve_from_project_root(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, self._body(
+                'report_asan = "logs/custom-asan.txt"\n'))
+        self.assertEqual(cfg.test.report_asan,
+                         (root / "logs" / "custom-asan.txt").resolve())
+        # 只配置了一个时，另一个仍按 [reports].dir 缺省。
+        self.assertEqual(cfg.test.report_ubsan,
+                         (root / "reports" / "test-ubsan.txt").resolve())
+
+    def test_custom_absolute_path_is_used_as_is(self):
+        with temp_project() as root:
+            absolute = root / "elsewhere" / "asan.txt"
+            # TOML 基本字符串里反斜杠必须转义，Windows 绝对路径直接插入会
+            # 被当成非法 unicode escape。
+            literal = str(absolute).replace("\\", "\\\\")
+            cfg = load_config_text(root, self._body(
+                'report_asan = "{0}"\n'.format(literal)))
+        self.assertEqual(cfg.test.report_asan, absolute)
+
+    def test_empty_values_fall_back_to_reports_dir(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, self._body(
+                'report_asan = ""\nreport_ubsan = ""\n',
+                before='[reports]\ndir = "out"\n'))
+        self.assertEqual(cfg.test.report_asan,
+                         (root / "out" / "test-asan.txt").resolve())
+        self.assertEqual(cfg.test.report_ubsan,
+                         (root / "out" / "test-ubsan.txt").resolve())
+
+    def test_reports_dir_default_without_test_section(self):
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, BASE + '[reports]\ndir = "out"\n')
+        self.assertEqual(cfg.test.report_asan,
+                         (root / "out" / "test-asan.txt").resolve())
+        self.assertEqual(cfg.test.report_ubsan,
+                         (root / "out" / "test-ubsan.txt").resolve())
+
+
 class TestTestProjectParse(unittest.TestCase):
     """[test_project] 段与跨段约束。"""
 
@@ -182,7 +232,10 @@ class TestTestProjectParse(unittest.TestCase):
                 '[test]\nframework = "qtest"\nexecutables = ["tst_a"]\n'
                 '[test_project]\nsource_dir = "tests"\n'))
         self.assertEqual(cfg.test_project.build_system, "cmake")
-        self.assertEqual(cfg.test_project.project_file, "CMakeLists.txt")
+        # project_file 与 project.project_file 一致：相对项目根解析并保存绝对
+        # 路径，显式配置与自动推导都不相对 source_dir。
+        self.assertEqual(cfg.test_project.project_file,
+                         (Path(tmp) / "tests" / "CMakeLists.txt").resolve())
         self.assertEqual(cfg.test_project.build_dir,
                          (Path(tmp) / "build" / "audit-tests").resolve())
 
@@ -197,9 +250,10 @@ class TestTestProjectParse(unittest.TestCase):
                 '[test_project]\nsource_dir = "tests"\n'
                 'build_system = "qmake"\n'))
         self.assertEqual(cfg.test_project.build_system, "qmake")
-        self.assertEqual(cfg.test_project.project_file, "demo_tests.pro")
+        self.assertEqual(cfg.test_project.project_file,
+                         (root / "tests" / "demo_tests.pro").resolve())
 
-    def test_qmake_multiple_pro_files_leave_project_file_empty(self):
+    def test_qmake_multiple_pro_files_leave_project_file_unset(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             prepare_project(root)
@@ -209,7 +263,7 @@ class TestTestProjectParse(unittest.TestCase):
                 '[test]\nframework = "qtest"\nexecutables = ["tst_a"]\n'
                 '[test_project]\nsource_dir = "tests"\n'
                 'build_system = "qmake"\n'))
-        self.assertEqual(cfg.test_project.project_file, "")
+        self.assertIsNone(cfg.test_project.project_file)
 
     def test_explicit_test_project_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -222,17 +276,32 @@ class TestTestProjectParse(unittest.TestCase):
                 'configure_args = ["-DBUILD_TESTING=ON"]\n'))
         self.assertEqual(cfg.test_project.source_dir,
                          (root / "test").resolve())
-        self.assertEqual(cfg.test_project.project_file, "TestMain.txt")
+        # 显式 project_file 相对项目根，而不是相对 source_dir（"test/"）。
+        self.assertEqual(cfg.test_project.project_file,
+                         (root / "TestMain.txt").resolve())
         self.assertEqual(cfg.test_project.build_dir,
                          (root / "build" / "test-project").resolve())
         self.assertEqual(cfg.test_project.configure_args,
                          ["-DBUILD_TESTING=ON"])
 
+    def test_explicit_project_file_is_root_relative_for_qmake(self):
+        # 显式入口相对项目根（"tests/custom.pro"），而不是相对 source_dir
+        # （否则会变成 tests/tests/custom.pro）。
+        with temp_project() as root:
+            write_text(root / "tests" / "custom.pro", "TEMPLATE = app\n")
+            cfg = load_config_text(root, BASE + (
+                '[test]\nframework = "qtest"\nexecutables = ["tst_a"]\n'
+                '[test_project]\nsource_dir = "tests"\n'
+                'build_system = "qmake"\nproject_file = "tests/custom.pro"\n'))
+        self.assertEqual(cfg.test_project.project_file,
+                         (root / "tests" / "custom.pro").resolve())
+
     def test_test_project_model_defaults(self):
         defaults = TestProjectConfig()
         self.assertEqual(defaults.source_dir, Path("tests"))
         self.assertEqual(defaults.build_system, "cmake")
-        self.assertEqual(defaults.project_file, "CMakeLists.txt")
+        # 入口文件由 parse 按项目根/构建系统推导；None 表示需要显式配置。
+        self.assertIsNone(defaults.project_file)
 
 
 class TestToolsCtest(unittest.TestCase):

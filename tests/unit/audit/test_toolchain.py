@@ -11,7 +11,7 @@ from unittest import mock
 
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.preflight import require_tool
-from cxx_tools.audit.toolchain import (make_executable, require_build_tools,
+from cxx_tools.audit.toolchain import (require_build_tools,
                                  require_build_env, require_target)
 from tests.support.audit.project import (load_config_text, prepare_project,
                                     write_text)
@@ -68,29 +68,6 @@ class TestToolchain(unittest.TestCase):
                  mock.patch("cxx_tools.common.preflight.which",
                             side_effect=AssertionError("不应走 PATH 查找")):
                 require_tool(str(tool), "compiler")
-
-    def test_make_executable_default_posix_returns_make(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.common.host.is_windows", return_value=False):
-            cfg = _config(Path(tmp))
-            self.assertEqual(make_executable(cfg), "make")
-
-    def test_make_executable_windows_default_uses_platform_make(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.common.host.is_windows", return_value=True), mock.patch(
-                "cxx_tools.common.host.default_make", return_value="mingw32-make"):
-            cfg = _config(Path(tmp))
-            self.assertEqual(make_executable(cfg), "mingw32-make")
-
-    def test_make_executable_explicit_value_is_kept(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.common.host.is_windows", return_value=True), mock.patch(
-                "cxx_tools.common.host.default_make",
-                side_effect=AssertionError("显式配置不应再探测默认值")):
-            cfg = _config(Path(tmp))
-            explicit = dataclasses.replace(
-                cfg, tools=dataclasses.replace(cfg.tools, make="jom"))
-            self.assertEqual(make_executable(explicit), "jom")
 
     def test_require_build_tools_cmake_missing_raises(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(

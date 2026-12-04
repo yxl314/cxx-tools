@@ -21,7 +21,7 @@ Windows 没有 ldd 这样的运行时依赖映射工具：MSYS2/MinGW 的 Qt 和
 import os
 
 from ..errors import PackError
-from ..layout import config_lib_dirs
+from ..layout import config_lib_dirs, unique_dirs
 from ...common.log import log
 from ...common.fs import copy_file
 from .pe import import_basename, is_pe, is_system_dll, read_imports
@@ -49,11 +49,7 @@ def search_directories(config):
     build_dir = config.path("build", "build_dir", "build")
     if build_dir:
         candidates.append(build_dir)
-    result = []
-    for directory in candidates:
-        if directory and os.path.isdir(directory) and directory not in result:
-            result.append(directory)
-    return result
+    return unique_dirs(candidates)
 
 
 class WindowsDependencyCollector(object):
@@ -79,7 +75,6 @@ class WindowsDependencyCollector(object):
                 可执行文件装到 ``bin/`` 子目录，此时主程序目录不是 staging
                 根目录，插件依赖要补到主程序旁边而不是包根目录。
         """
-        self.config = config
         self.destination = destination
         app_dir = os.path.dirname(app_path) if app_path else ""
         # app_dir 必须落在 staging 内，否则说明调用方给错了路径。
@@ -89,7 +84,6 @@ class WindowsDependencyCollector(object):
         self.app_dir = app_dir
         self.search_dirs = search_directories(config)
         self.needed = set()
-        self.copied = []
         self._provided = {}
 
     def collect(self):
@@ -127,7 +121,6 @@ class WindowsDependencyCollector(object):
                 copy_file(source, target)
                 self._provided_files(base_dir)[copied_name.lower()] = target
                 self.needed.add(copied_name)
-                self.copied.append(copied_name)
                 queue.append((target, base_dir))
         if missing:
             raise PackError(

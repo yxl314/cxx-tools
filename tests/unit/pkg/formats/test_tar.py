@@ -7,6 +7,7 @@ import unittest
 
 
 from tests.support.pkg.formats_case import FormatTestCase
+from tests.support.pkg.fake_command import FakeCommandRunner
 
 from cxx_tools.pkg.formats.context import PackageContext
 from cxx_tools.pkg.formats.tar import write_tar
@@ -19,7 +20,8 @@ class TestTar(FormatTestCase):
     def _context(self):
         """构造打包上下文。"""
         return PackageContext("demo", "1.0.0", self.stage, self.tmp, self.out,
-                              "/opt/demo", ("x86_64", "amd64", "x86_64"))
+                              "/opt/demo", ("x86_64", "amd64", "x86_64"),
+                              commands=FakeCommandRunner())
 
     def test_write_tar_creates_archive_with_stage_files(self):
         """归档包含 staging 的相对路径。"""

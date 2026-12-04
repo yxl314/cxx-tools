@@ -5,25 +5,28 @@
 工具是否可用）属于 validate.py，两者不重叠。
 
 读取统一走 :mod:`cxx_tools.common.config`：``load_toml`` 负责读文件与统一
-错误，``Reader`` 负责带位置的字段校验；这里不再维护字段读取 helper。
+错误，``Reader`` 负责带位置的字段校验；本模块只做配置段到模型的映射。
 
 默认值只在 model.py 里定义，这里从默认实例取值：同一个默认值写两遍，迟早
 会有一遍忘了改。允许的键集合从 dataclass 字段推导：新增一个配置字段时，
-解析器和模型不会各自为政。各检查报告的默认文件名同样取自对应配置段的
-``report`` 默认值（只与 ``[reports].dir`` 组合），解析器里不再写一遍文件名。
+解析器和模型不会各自为政。各检查报告的默认文件名同样取自对应配置段的默认
+实例（只与 ``[reports].dir`` 组合），文件名没有第二份；``[test]`` 的
+``report_asan``/``report_ubsan`` 也走同一条规则。
 """
 
-from __future__ import annotations
-
+import os
 from dataclasses import fields
 from pathlib import Path
 
 from ...common import host
 from ...common.config import Reader, load_toml
 from ...common.errors import ConfigError
-from ...common.paths import resolve as resolve_path
-from ..rules import (COMPAT_RULES, DB_STALE_POLICIES, TEST_FRAMEWORKS,
-                     TIDY_GROUPS, UBSAN_CHECKS)
+from ...common.paths import resolve
+from ...common.buildtools import BUILD_SYSTEMS
+from ...common.test_config import parse_test_section
+from ...common.test_project import pro_files
+from ..rules import (COMPAT_RULES, DB_STALE_POLICIES, TIDY_GROUPS,
+                     UBSAN_CHECKS)
 from .model import (AsanConfig, CompatConfig, Config, CpdConfig,
                     ProjectConfig, ReportConfig, TestConfig,
                     TestProjectConfig, TidyConfig, ToolsConfig,
@@ -42,7 +45,8 @@ def _keys(model: type) -> frozenset[str]:
     return frozenset(field.name for field in fields(model))
 
 
-_TOP_KEYS = _keys(Config) - {"path"}
+# config_path 是运行时由 load_config 写入的字段，不是用户可以写的键。
+_TOP_KEYS = _keys(Config) - {"config_path"}
 
 _PROJECT_KEYS = _keys(ProjectConfig)
 
@@ -62,9 +66,8 @@ _TOOLS_KEYS = _keys(ToolsConfig)
 
 _REPORT_KEYS = _keys(ReportConfig)
 
-# configured 由"是否出现 [test] 段"推导，两个 report 路径由 [reports].dir 推导，
-# 都不是用户可写的键。
-_TEST_KEYS = _keys(TestConfig) - {"configured", "report_asan", "report_ubsan"}
+# configured 由"是否出现 [test] 段"推导，不是用户可写的键。
+_TEST_KEYS = _keys(TestConfig) - {"configured"}
 
 _TEST_PROJECT_KEYS = _keys(TestProjectConfig)
 
@@ -79,26 +82,29 @@ def _path(base: Path, value: str) -> Path:
     Returns:
         Path: 绝对路径。
     """
-    return Path(resolve_path(str(base), value))
+    return Path(resolve(str(base), value))
 
 
 def _report_path(base: Path, table: Reader, reports_dir: Path,
-                 filename: str) -> Path:
+                 filename: str, key: str = "report") -> Path:
     """解析检查项报告路径。
 
-    未显式配置时使用 ``[reports].dir`` 作为默认目录；显式配置的 ``report``
+    未显式配置时使用 ``[reports].dir`` 作为默认目录；显式配置的 ``key``
     仍然优先。这样 ``[reports].dir`` 是"默认报告目录"而不是只管 summary。
+    ``[test]`` 的 ``report_asan``/``report_ubsan`` 复用同一套规则，只是键名
+    不同。
 
     Args:
         base (Path): 项目根目录。
         table (Reader): 对应配置段。
         reports_dir (Path): ``[reports].dir`` 解析后的绝对路径。
         filename (str): 默认报告文件名。
+        key (str): 配置段里的报告键名，缺省 ``report``。
 
     Returns:
         Path: 报告路径。
     """
-    explicit = table.string("report", "")
+    explicit = table.string(key, "")
     if explicit:
         return _path(base, explicit)
     return reports_dir / filename
@@ -117,7 +123,7 @@ def _detect_build_system(root: Path) -> str:
     """
     if (root / "CMakeLists.txt").is_file():
         return "cmake"
-    if list(root.glob("*.pro")):
+    if pro_files(str(root)):
         return "qmake"
     return "cmake"
 
@@ -139,15 +145,15 @@ def _project_file(table: Reader, root: Path, build_system: str,
     if configured:
         return configured
     if build_system == "qmake":
-        pro_files = sorted(root.glob("*.pro"))
-        if not pro_files:
+        projects = pro_files(str(root))
+        if not projects:
             raise ConfigError(
                 "project root has no .pro file; set project.project_file")
-        if len(pro_files) > 1:
+        if len(projects) > 1:
             raise ConfigError(
                 "multiple .pro files found; set project.project_file: {0}".format(
-                    ", ".join(path.name for path in pro_files)))
-        return pro_files[0].name
+                    ", ".join(os.path.basename(path) for path in projects)))
+        return os.path.basename(projects[0])
     return default
 
 
@@ -170,7 +176,7 @@ def _project_config(root: Reader, base: Path) -> ProjectConfig:
     project_root = _path(base, table.string(
         "root", str(defaults.root), empty=False))
     build_system = table.string("build_system", "").strip()
-    if build_system and build_system not in ("cmake", "qmake"):
+    if build_system and build_system not in BUILD_SYSTEMS:
         raise ConfigError("project.build_system must be 'cmake' or 'qmake'")
     if not build_system:
         build_system = _detect_build_system(project_root)
@@ -322,6 +328,31 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
     )
 
 
+def _build_options(table: Reader, base: Path, defaults) -> dict:
+    """解析 ``[asan]``/``[ubsan]``/``[debug]`` 共有的构建字段。
+
+    三个构建段只有 ``build_dir``/``output``/``compiler``/``cxxflags`` 是共有的，
+    各段差异字段由调用方补充。默认值从各自的默认实例读取，避免同一个默认值
+    在解析器里再写一遍。
+
+    Args:
+        table (Reader): 构建配置段。
+        base (Path): 项目根目录。
+        defaults (AsanConfig | UbsanConfig | DebugConfig): 该段的默认配置。
+
+    Returns:
+        dict: ``build_dir``、``output``、``compiler``、``cxxflags`` 四个字段。
+    """
+    output = table.string("output", "")
+    return {
+        "build_dir": _path(base, table.string(
+            "build_dir", str(defaults.build_dir), empty=False)),
+        "output": _path(base, output) if output else None,
+        "compiler": table.string("compiler", defaults.compiler, empty=False),
+        "cxxflags": table.string_list("cxxflags", defaults.cxxflags),
+    }
+
+
 def _asan_config(root: Reader, base: Path) -> AsanConfig:
     """解析 ``[asan]`` 段。
 
@@ -335,15 +366,9 @@ def _asan_config(root: Reader, base: Path) -> AsanConfig:
     table = root.table("asan")
     table.check_keys(_ASAN_KEYS)
     defaults = AsanConfig()
-    output = table.string("output", "")
     return AsanConfig(
-        build_dir=_path(base, table.string(
-            "build_dir", str(defaults.build_dir), empty=False)),
-        output=_path(base, output) if output else None,
-        compiler=table.string("compiler", defaults.compiler, empty=False),
-        cxxflags=table.string_list("cxxflags", defaults.cxxflags),
         ldflags=table.string_list("ldflags", defaults.ldflags),
-    )
+        **_build_options(table, base, defaults))
 
 
 def _ubsan_config(root: Reader, base: Path) -> UbsanConfig:
@@ -362,7 +387,6 @@ def _ubsan_config(root: Reader, base: Path) -> UbsanConfig:
     table = root.table("ubsan")
     table.check_keys(_UBSAN_KEYS)
     defaults = UbsanConfig()
-    output = table.string("output", "")
     checks = table.string_list(
         "checks", defaults.checks, allow_empty=False)
     unknown = sorted(set(checks) - UBSAN_CHECKS)
@@ -371,14 +395,9 @@ def _ubsan_config(root: Reader, base: Path) -> UbsanConfig:
             "unknown ubsan check(s): {0}; choose from {1}".format(
                 ", ".join(unknown), ", ".join(sorted(UBSAN_CHECKS))))
     return UbsanConfig(
-        build_dir=_path(base, table.string(
-            "build_dir", str(defaults.build_dir), empty=False)),
-        output=_path(base, output) if output else None,
-        compiler=table.string("compiler", defaults.compiler, empty=False),
-        cxxflags=table.string_list("cxxflags", defaults.cxxflags),
         ldflags=table.string_list("ldflags", defaults.ldflags),
         checks=checks,
-    )
+        **_build_options(table, base, defaults))
 
 
 def _debug_config(root: Reader, base: Path) -> DebugConfig:
@@ -393,15 +412,7 @@ def _debug_config(root: Reader, base: Path) -> DebugConfig:
     """
     table = root.table("debug")
     table.check_keys(_DEBUG_KEYS)
-    defaults = DebugConfig()
-    output = table.string("output", "")
-    return DebugConfig(
-        build_dir=_path(base, table.string(
-            "build_dir", str(defaults.build_dir), empty=False)),
-        output=_path(base, output) if output else None,
-        compiler=table.string("compiler", defaults.compiler, empty=False),
-        cxxflags=table.string_list("cxxflags", defaults.cxxflags),
-    )
+    return DebugConfig(**_build_options(table, base, DebugConfig()))
 
 
 def _cpd_config(root: Reader, base: Path, report_dir: Path) -> CpdConfig:
@@ -435,30 +446,33 @@ def _cpd_config(root: Reader, base: Path, report_dir: Path) -> CpdConfig:
     )
 
 
-def _test_project_file(source: Path, build_system: str) -> str:
-    """推导独立测试工程的入口文件名。
+def _test_project_file(source: Path,
+                       build_system: str) -> Path | None:
+    """推导独立测试工程的入口文件（绝对路径）。
 
     只做无副作用的推导：qmake 工程恰好有一个 ``*.pro`` 时取它；没有或不止
-    一个时返回空串，由校验阶段给出"请显式配置 test_project.project_file"的
+    一个时返回 None，由校验阶段给出"请显式配置 test_project.project_file"的
     明确错误。这样 ``load_config`` 不依赖测试工程目录当前是否存在（示例配置
-    也能被加载）。
+    也能被加载）。``source`` 已相对项目根解析为绝对路径，因此这里推导出的
+    入口文件也是绝对路径，与 cxx-ci/cxx-standardize 的 ``project_file`` 语义
+    一致。
 
     Args:
-        source (Path): 测试工程根目录。
+        source (Path): 测试工程根目录（绝对路径）。
         build_system (str): ``cmake`` 或 ``qmake``。
 
     Returns:
-        str: 入口文件名；cmake 固定 ``CMakeLists.txt``，qmake 无法唯一确定时
-        返回空串。
+        Path | None: 入口文件绝对路径；cmake 固定 ``<source>/CMakeLists.txt``，
+        qmake 无法唯一确定时返回 None。
     """
     if build_system != "qmake":
-        return "CMakeLists.txt"
+        return source / "CMakeLists.txt"
     if not source.is_dir():
-        return ""
-    pro_files = sorted(source.glob("*.pro"))
-    if len(pro_files) == 1:
-        return pro_files[0].name
-    return ""
+        return None
+    projects = pro_files(str(source))
+    if len(projects) == 1:
+        return Path(projects[0])
+    return None
 
 
 def _test_config(root: Reader, base: Path,
@@ -476,58 +490,27 @@ def _test_config(root: Reader, base: Path,
     Raises:
         ConfigError: 缺 framework、framework 未知，或该框架的字段组合非法。
     """
-    report_asan = report_dir / "test-asan.txt"
-    report_ubsan = report_dir / "test-ubsan.txt"
+    defaults = TestConfig()
+    default_asan = report_dir / defaults.report_asan.name
+    default_ubsan = report_dir / defaults.report_ubsan.name
     if not root.has("test"):
-        return TestConfig(report_asan=report_asan, report_ubsan=report_ubsan)
+        return TestConfig(report_asan=default_asan, report_ubsan=default_ubsan)
     table = root.table("test")
     table.check_keys(_TEST_KEYS)
-    if not table.has("framework"):
-        raise ConfigError("test.framework is required")
-    framework = table.string("framework", "", empty=False)
-    if framework not in TEST_FRAMEWORKS:
-        raise ConfigError(
-            "test.framework must be one of: {0}".format(
-                ", ".join(TEST_FRAMEWORKS)))
-    executables = table.string_list("executables", [])
-    args = table.string_list("args", [])
-    commands = table.commands("commands")
-    raw_cwd = table.string("cwd", "")
-    cwd = _path(base, raw_cwd) if raw_cwd.strip() else None
-    env = table.string_map("env")
-    # 每种框架只接受自己用得到的键：qtest/gtest 不执行 commands，custom 的
-    # 参数必须写进 commands，ctest 自己发现用例。写错的键不能悄悄无效。
-    if framework in ("qtest", "gtest"):
-        if not executables:
-            raise ConfigError(
-                "test.executables is required for {0}".format(framework))
-        if commands:
-            raise ConfigError(
-                "test.commands is not valid for {0}".format(framework))
-    elif framework == "custom":
-        if not commands:
-            raise ConfigError("test.commands is required for custom")
-        if executables:
-            raise ConfigError(
-                "test.executables is not valid for custom")
-        if args:
-            raise ConfigError(
-                "test.args is not valid for custom; put arguments in commands")
-    elif framework == "ctest":
-        if executables or commands:
-            raise ConfigError(
-                "test.executables/commands are not valid for ctest")
-    elif framework == "none":
-        if executables or commands or args or cwd is not None or env:
-            raise ConfigError("test settings are not valid for framework=none")
+    report_asan = _report_path(
+        base, table, report_dir, defaults.report_asan.name, "report_asan")
+    report_ubsan = _report_path(
+        base, table, report_dir, defaults.report_ubsan.name, "report_ubsan")
+    section = parse_test_section(table)
+    cwd = _path(base, section.raw_cwd) if section.cwd_explicit else None
     return TestConfig(
         configured=True,
-        framework=framework,
-        executables=executables,
-        args=args,
-        commands=commands,
+        framework=section.framework,
+        executables=section.executables,
+        args=section.args,
+        commands=section.commands,
         cwd=cwd,
-        env=env,
+        env=section.env,
         report_asan=report_asan,
         report_ubsan=report_ubsan,
     )
@@ -563,14 +546,16 @@ def _test_project_config(root: Reader, base: Path, project: ProjectConfig,
     source = _path(base, raw_source or str(defaults.source_dir))
     build_system = table.string("build_system", "").strip()
     if build_system:
-        if build_system not in ("cmake", "qmake"):
+        if build_system not in BUILD_SYSTEMS:
             raise ConfigError(
                 "test_project.build_system must be 'cmake' or 'qmake'")
     else:
         build_system = project.build_system
-    project_file = table.string("project_file", "").strip()
-    if not project_file:
-        project_file = _test_project_file(source, build_system)
+    raw_project_file = table.string("project_file", "").strip()
+    # 与 project.project_file / cxx-ci / cxx-standardize 一致：显式值相对
+    # 项目根解析（而不是相对 source_dir），解析后保存绝对路径。
+    project_file = (_path(base, raw_project_file) if raw_project_file
+                    else _test_project_file(source, build_system))
     return TestProjectConfig(
         source_dir=source,
         build_system=build_system,

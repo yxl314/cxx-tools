@@ -7,9 +7,11 @@ import shutil
 import tempfile
 import unittest
 import contextlib
+from unittest import mock
 
 
 
+from cxx_tools.common import log as log_module
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.log import (close_log_file, configure, emit, log,
                                   set_log_file, set_quiet, warn)
@@ -81,6 +83,50 @@ class TestLog(unittest.TestCase):
         """日志路径是目录时收敛为 ConfigError。"""
         with self.assertRaises(ConfigError):
             set_log_file(self.tmp)
+
+    def test_write_failure_warns_and_disables_file_logging(self):
+        """日志文件写失败（磁盘满等）不能抛异常，只告警并停止写文件。"""
+        class BrokenStream:
+            def __init__(self):
+                self.closed = False
+
+            def write(self, text):
+                raise OSError("disk full")
+
+            def flush(self):
+                raise OSError("disk full")
+
+            def close(self):
+                self.closed = True
+
+        broken = BrokenStream()
+        err = io.StringIO()
+        with mock.patch.object(log_module, "_LOG_STREAM", broken), \
+                contextlib.redirect_stderr(err):
+            log("hello")
+        self.assertIn("cannot write log file", err.getvalue())
+        self.assertIn("disk full", err.getvalue())
+        self.assertTrue(broken.closed)
+        self.assertIsNone(log_module._LOG_STREAM)
+
+    def test_close_failure_is_reported_but_not_raised(self):
+        """close 刷盘失败时只告警，不把异常抛给退出码路径。"""
+        class BrokenClose:
+            def write(self, text):
+                pass
+
+            def flush(self):
+                pass
+
+            def close(self):
+                raise OSError("flush failed")
+
+        err = io.StringIO()
+        with mock.patch.object(log_module, "_LOG_STREAM", BrokenClose()), \
+                contextlib.redirect_stderr(err):
+            close_log_file()
+        self.assertIn("cannot close log file", err.getvalue())
+        self.assertIsNone(log_module._LOG_STREAM)
 
 
 if __name__ == "__main__":

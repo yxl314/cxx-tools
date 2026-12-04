@@ -50,7 +50,7 @@ extensions = [
 ]
 
 # 可选：测试工程使用独立编译数据库（支持 qmake 与 CMake）。
-# 字段与 cxx-ci 的 [test_project] 对齐；qmake 旧写法继续有效。
+# 字段、默认值与路径规则与 cxx-ci 共用公共解析；路径一律相对项目根。
 # [test_project]
 # build_system = "cmake"                  # auto/qmake/cmake
 # source_dir = "tests"
@@ -67,5 +67,14 @@ extensions = [
 # source_dir = "tests"
 # build_dir = "build/standardize-tests"
 # project_file = "tests/tests.pro"
-# qmake_args = []
+# configure_args = ["-after", "CONFIG-=precompile_header"]
 # build = true
+
+# 可选：改名模式（--rename）。rename_swaps 声明前缀迁移，数组元素是
+# [kind, 旧前缀, 新前缀]；kind 用 .clang-tidy CheckOption 的 kind 名
+# （Member、LocalVariable、MacroDefinition 等），旧前缀留空表示给所有该类
+# 符号加前缀。规则本身（大小写、后缀）仍由 .clang-tidy 决定。
+# rename_swaps = [["Member", "m_", "t_"], ["MacroDefinition", "TR_", "PRJ_"]]
+# --rename --apply 的编译判卷命令（argv 数组，不经过 shell）；改名后必须
+# 能编译，否则整体回滚。
+# rename_compile = ["make", "-C", "build", "-j8"]

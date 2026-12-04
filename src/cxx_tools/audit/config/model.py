@@ -4,8 +4,6 @@
 这里只有数据形状与默认值，不做解析——解析在 parse.py，校验在 validate.py。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -190,8 +188,11 @@ class TestProjectConfig:
     Attributes:
         source_dir (Path): 测试工程根目录（绝对路径）。
         build_system (str): ``cmake`` 或 ``qmake``；未配置时继承主工程。
-        project_file (str): 测试工程入口文件名，相对 ``source_dir``；未配置时
-            cmake 取 ``CMakeLists.txt``，qmake 自动探测唯一的 ``*.pro``。
+        project_file (Path | None): 测试工程入口文件（绝对路径），配置值相对
+            项目根解析，与 ``project.project_file``/cxx-ci/cxx-standardize 的
+            语义一致；未配置时 cmake 取 ``<source_dir>/CMakeLists.txt``，qmake
+            自动探测 ``<source_dir>`` 下唯一的 ``*.pro``。None 表示 qmake 工程
+            没有唯一的 ``*.pro``，需要显式配置。
         build_dir (Path): 测试工程构建目录的基准（绝对路径）。ASan/UBSan 两个
             变体分别使用其下的 ``asan``、``ubsan`` 子目录，避免两套 sanitizer
             参数共用同一份构建缓存。
@@ -200,7 +201,7 @@ class TestProjectConfig:
 
     source_dir: Path = Path("tests")
     build_system: str = "cmake"
-    project_file: str = "CMakeLists.txt"
+    project_file: Path | None = None
     build_dir: Path = Path("build/audit-tests")
     configure_args: list[str] = field(default_factory=list)
 
@@ -226,8 +227,10 @@ class TestConfig:
             （ctest 用构建目录，其余用项目根）。
         env (dict[str, str]): 追加/覆盖的测试环境变量，例如自定义
             ``ASAN_OPTIONS``。
-        report_asan (Path): ASan 测试运行报告路径。
-        report_ubsan (Path): UBSan 测试运行报告路径。
+        report_asan (Path): ASan 测试运行报告路径；可在 ``[test]`` 里显式配置，
+            相对项目根解析，缺省为 ``[reports].dir/test-asan.txt``。
+        report_ubsan (Path): UBSan 测试运行报告路径；可在 ``[test]`` 里显式配置，
+            相对项目根解析，缺省为 ``[reports].dir/test-ubsan.txt``。
     """
 
     configured: bool = False
@@ -300,3 +303,24 @@ class Config:
     reports: ReportConfig
     test: TestConfig = field(default_factory=TestConfig)
     test_project: TestProjectConfig | None = None
+
+
+# 构建变体名 → 配置段属性。注册表校验、工具链预检、构建检查与构建器都按
+# 变体名取同一段配置；这个映射只在这里维护一份。
+_BUILD_SECTIONS = {"asan": "asan", "ubsan": "ubsan", "debug": "debug"}
+
+
+def build_section(cfg: Config, kind: str):
+    """返回构建变体（``asan``/``ubsan``/``debug``）对应的配置段。
+
+    Args:
+        cfg (Config): 完整配置对象。
+        kind (str): 构建变体名。
+
+    Returns:
+        AsanConfig | UbsanConfig | DebugConfig: 该变体的配置段。
+
+    Raises:
+        KeyError: 变体名未知。
+    """
+    return getattr(cfg, _BUILD_SECTIONS[kind])

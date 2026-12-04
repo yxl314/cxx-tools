@@ -8,7 +8,7 @@ from cxx_tools.standardize.header_steps import _text
 
 
 class TestHeaderStepsText(unittest.TestCase):
-    """注释屏蔽、行注释拆分和换行处理。"""
+    """行注释拆分和换行处理。"""
 
     def test_apply_preserving_newlines_keeps_crlf(self):
         result = _text.apply_preserving_newlines(
@@ -19,15 +19,6 @@ class TestHeaderStepsText(unittest.TestCase):
         result = _text.apply_preserving_newlines(
             "a\nb\n", lambda text: text.replace("a", "x"))
         self.assertEqual(result, "x\nb\n")
-
-    def test_mask_comments_strings_preserves_position_and_newlines(self):
-        source = 'int a = 1; // comment\nconst char* s = "//";\n'
-        masked = _text.mask_comments_strings(source)
-        self.assertEqual(len(masked), len(source))
-        self.assertEqual(masked.count("\n"), source.count("\n"))
-        self.assertIn("int a = 1;", masked)
-        self.assertNotIn("comment", masked)
-        self.assertNotIn("//", masked)
 
     def test_split_line_comment_ignores_comment_markers_in_strings(self):
         self.assertIsNone(_text.split_line_comment('const char* s = "//";'))

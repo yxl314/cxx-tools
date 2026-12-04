@@ -45,9 +45,27 @@ class TestSteps(unittest.TestCase):
                              ["-j4"])
 
     def test_build_units_includes_test_project(self):
-        units = steps.build_units({"test_project": {"x": 1}})
-        self.assertEqual([label for label, _unit in units],
+        cfg = {
+            "build": "build",
+            "build_system": "cmake",
+            "project_file": "CMakeLists.txt",
+            "configure_args": [],
+            "build_args": [],
+            "test_project": {
+                "build_dir": "build-tests",
+                "build_system": "qmake",
+                "project_file": "tests/tests.pro",
+                "configure_args": ["CONFIG+=debug"],
+                "build_args": ["-k"],
+            },
+        }
+        units = steps.build_units(cfg)
+        self.assertEqual([unit.label for unit in units],
                          ["main", "test_project"])
+        self.assertEqual(units[1].build_dir, "build-tests")
+        self.assertEqual(units[1].build_system, "qmake")
+        self.assertEqual(units[1].configure_args, ["CONFIG+=debug"])
+        self.assertEqual(units[1].build_args, ["-k"])
 
     def test_expand_executables_expands_existing_file(self):
         import tempfile

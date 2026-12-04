@@ -2,6 +2,8 @@
 """``cxx_tools.common.cli`` 的单元测试：通用参数、校验与入口收口。"""
 
 import argparse
+import contextlib
+import io
 import unittest
 from unittest import mock
 
@@ -25,12 +27,12 @@ class TestArguments(unittest.TestCase):
     def test_version_argument_prints_prog_and_version(self):
         parser = _parser()
         cli.add_version_argument(parser, "cxx-demo", "1.2.3")
-        with mock.patch("sys.stdout") as stream:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
             with self.assertRaises(SystemExit) as raised:
                 parser.parse_args(["--version"])
         self.assertEqual(raised.exception.code, 0)
-        self.assertIn("cxx-demo 1.2.3", "".join(
-            str(call.args[0]) for call in stream.write.call_args_list))
+        self.assertIn("cxx-demo 1.2.3", out.getvalue())
 
     def test_config_argument_uses_default(self):
         parser = _parser()
@@ -70,12 +72,12 @@ class TestRunMain(unittest.TestCase):
             """模拟 Ctrl-C。"""
             raise KeyboardInterrupt
 
+        out = io.StringIO()
         with mock.patch("cxx_tools.common.cli.host.configure_stdio"), \
-                mock.patch("sys.stdout") as stream:
+                contextlib.redirect_stdout(out):
             code = cli.run_main(entry, prefix="[cxx-demo]")
         self.assertEqual(EXIT_INTERRUPTED, code)
-        self.assertIn("[cxx-demo] interrupted", "".join(
-            str(call.args[0]) for call in stream.write.call_args_list))
+        self.assertIn("[cxx-demo] interrupted", out.getvalue())
 
     def test_configures_stdio_before_entry(self):
         calls = []

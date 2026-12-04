@@ -18,12 +18,13 @@ import shutil
 
 from ..common import host
 from .deps.collector import is_system_library
-from .deps.elf import (has_dynamic_section, is_elf, is_elf_executable,
-                       read_needed)
-from .deps.pe import is_pe, is_pe_executable
+from .deps.elf import has_dynamic_section, is_elf_executable, read_needed
+from .deps.macho import is_macho_executable
+from .deps.pe import is_pe_executable
 from .deps.windows import search_directories
 from ..common.errors import ConfigError
-from .formats import WINDOWS_FORMATS
+from ..common.preflight import require_tool
+from .formats import MACOS_FORMATS, WINDOWS_FORMATS
 from .layout import (cmake_install_prefix_override, configured_arch,
                      configured_install_prefix, detect_system, find_cmake,
                      find_make, find_qmake, find_windeployqt, install_mode,
@@ -33,7 +34,7 @@ from .stage.stager import validate_extra
 from ..common.log import log, warn
 
 
-def validate(config, formats, no_build):
+def validate(config, formats, no_build, *, commands):
     """校验配置、路径和工具，不构建、不创建 staging。
 
     供 ``--check-config`` 使用：先做与真实运行共用的路径校验，再检查本次
@@ -43,12 +44,14 @@ def validate(config, formats, no_build):
         config (Config): 项目配置。
         formats (list[str]): 本次要生成的包格式。
         no_build (bool): 为 True 时使用 ``[build] binary`` 预编译二进制。
+        commands (CommandPort): 预检要执行查询命令（readelf/qmake）时使用
+            的命令端口。
 
     Raises:
         ConfigError: 配置、路径或所需外部工具不满足。
     """
     validate_paths(config, no_build)
-    _validate_tools(config, formats, no_build)
+    _validate_tools(config, formats, no_build, commands)
 
 
 def validate_paths(config, no_build):
@@ -112,19 +115,25 @@ def _prebuilt_binary(config):
             raise ConfigError(
                 "build.binary is not a PE executable (EXE, not DLL): %s"
                 % binary)
+    elif host.is_macos():
+        if not is_macho_executable(binary):
+            raise ConfigError(
+                "build.binary is not a Mach-O executable (MH_EXECUTE) or "
+                "lacks the executable bit: %s" % binary)
     elif not is_elf_executable(binary):
         raise ConfigError(
             "build.binary is not an executable ELF (EXE/PIE, not a shared "
-            "library): %s" % binary)
+            "library) or lacks the executable bit: %s" % binary)
     return binary
 
 
-def _prebuilt_needs_patchelf(config, readelf):
+def _prebuilt_needs_patchelf(config, readelf, commands):
     """判断预编译入口运行时是否需要 patchelf。
 
     Args:
         config (Config): 项目配置。
         readelf (str): readelf 命令。
+        commands (CommandPort): 执行 readelf 的命令端口。
 
     Returns:
         bool: 二进制自带非系统动态库时需要 patchelf。
@@ -135,7 +144,7 @@ def _prebuilt_needs_patchelf(config, readelf):
     binary = _prebuilt_binary(config)
     if not has_dynamic_section(binary):
         return False
-    needed = read_needed(binary, readelf)
+    needed = read_needed(binary, readelf, commands=commands)
     return any(not is_system_library(name) for name in needed)
 
 
@@ -214,7 +223,7 @@ def _validate_common_paths(config):
     validate_extra(config)
 
 
-def _validate_tools(config, formats, no_build):
+def _validate_tools(config, formats, no_build, commands):
     """校验本次运行需要的外部工具。
 
     Args:
@@ -222,18 +231,22 @@ def _validate_tools(config, formats, no_build):
         formats (list[str]): 本次要生成的包格式。
         no_build (bool): 为 True 时按预编译入口的链接方式判断工具需求；
             为 False 时构建产物尚未生成，缺动态链接工具只警告。
+        commands (CommandPort): 查询动态依赖或 windeployqt 时的命令端口。
 
     Raises:
         ConfigError: 所需外部工具不可用。
     """
     if host.is_windows():
-        _validate_windows_tools(config, formats, no_build)
+        _validate_windows_tools(config, formats, no_build, commands)
         return
-    _validate_elf_tools(config, no_build)
+    if host.is_macos():
+        _validate_macos_tools(config, formats, no_build)
+        return
+    _validate_elf_tools(config, no_build, commands)
     _validate_format_tools(formats)
 
 
-def _validate_elf_tools(config, no_build):
+def _validate_elf_tools(config, no_build, commands):
     """校验 POSIX 上 ELF 依赖工具的外部工具需求。
 
     构建模式下架构识别始终需要 readelf，除非配置了显式 ``[package].arch``；
@@ -244,6 +257,7 @@ def _validate_elf_tools(config, no_build):
     Args:
         config (Config): 项目配置。
         no_build (bool): 为 True 时使用预编译入口，产物已知。
+        commands (CommandPort): 读取预编译入口动态依赖时的命令端口。
 
     Raises:
         ConfigError: 预编译入口是动态链接的，而所需工具不可用。
@@ -299,14 +313,14 @@ def _validate_elf_tools(config, no_build):
         if not cross and not shutil.which("ldd"):
             # 交叉模式不执行目标程序，不需要 ldd。
             raise ConfigError("ldd not found")
-        if _prebuilt_needs_patchelf(config, readelf):
+        if _prebuilt_needs_patchelf(config, readelf, commands):
             if not shutil.which("patchelf"):
                 raise ConfigError(
                     "patchelf not found; required to set RPATH on bundled "
                     "ELF files")
 
 
-def _validate_windows_tools(config, formats, no_build):
+def _validate_windows_tools(config, formats, no_build, commands):
     """校验 Windows 打包需要的外部工具。
 
     Windows 不需要 readelf/ldd/patchelf：依赖由纯 Python PE 解析完成。
@@ -317,6 +331,7 @@ def _validate_windows_tools(config, formats, no_build):
         config (Config): 项目配置。
         formats (list[str]): 本次要生成的包格式。
         no_build (bool): 为 True 时使用预编译二进制，不需要构建工具。
+        commands (CommandPort): 解析 windeployqt 时的命令端口。
 
     Raises:
         ConfigError: 所需外部工具不可用，或包格式在 Windows 上不支持。
@@ -333,9 +348,39 @@ def _validate_windows_tools(config, formats, no_build):
         return
     hint = (config.get("qt", "windeployqt") or
             config.path("qt", "prefix", ""))
-    if hint and not find_windeployqt(config):
+    if hint and not find_windeployqt(config, commands=commands):
         raise ConfigError(
             "windeployqt not found; set [qt] windeployqt or [qt] prefix")
+
+
+def _validate_macos_tools(config, formats, no_build):
+    """校验 macOS 打包需要的工具与格式。
+
+    macOS 的依赖闭包是纯 Python Mach-O 解析 + 系统自带的
+    ``install_name_tool``；不需要 readelf/ldd/patchelf。
+
+    Args:
+        config (Config): 项目配置。
+        formats (list[str]): 本次要生成的包格式。
+        no_build (bool): 为 True 时使用预编译二进制，不需要构建工具。
+    """
+    if config.get_bool("cross", "enabled"):
+        raise ConfigError(
+            "[cross].enabled is not supported on macOS; "
+            "macOS packages are native Mach-O only")
+    if not no_build:
+        _require_build_tools(config)
+    for fmt in formats:
+        if fmt not in MACOS_FORMATS:
+            raise ConfigError(
+                "package format '%s' is not supported on macOS; use %s"
+                % (fmt, " or ".join(MACOS_FORMATS)))
+    if "dmg" in formats and not shutil.which("hdiutil"):
+        raise ConfigError("hdiutil not found; cannot build dmg")
+    if not shutil.which("install_name_tool"):
+        raise ConfigError(
+            "install_name_tool not found; required to bundle Mach-O "
+            "dependencies")
 
 
 def _require_build_tools(config):
@@ -349,16 +394,10 @@ def _require_build_tools(config):
     """
     system = detect_system(config)
     if system == "cmake":
-        cmake = find_cmake(config)
-        if not shutil.which(cmake):
-            raise ConfigError("cmake not found: %s" % cmake)
-    else:
-        qmake = find_qmake(config)
-        if not qmake or not shutil.which(qmake):
-            raise ConfigError("qmake not found: %s" % (qmake or "qmake"))
-        make = find_make(config)
-        if not shutil.which(make):
-            raise ConfigError("make not found: %s" % make)
+        require_tool(find_cmake(config), "cmake", ConfigError)
+        return
+    require_tool(find_qmake(config), "qmake", ConfigError)
+    require_tool(find_make(config), "make", ConfigError)
 
 
 def _validate_format_tools(formats):
@@ -390,7 +429,7 @@ def _validate_format_tools(formats):
                 raise ConfigError("rpmbuild not found; cannot build rpm")
 
 
-def print_plan(config, formats, no_build, jobs, install_dir):
+def print_plan(config, formats, no_build, jobs, install_dir, *, commands):
     """打印解析后的打包计划，不创建任何文件。
 
     Args:
@@ -398,6 +437,7 @@ def print_plan(config, formats, no_build, jobs, install_dir):
         formats (list[str]): 本次要生成的包格式。
         no_build (bool): 为 True 时使用预编译二进制。
         jobs (int): 构建并行度。
+        commands (CommandPort): 解析 windeployqt 时的命令端口。
         install_dir (str): 目标机安装目录（已由门面校验并规范化）；
             Windows 上为空字符串，表示 staging 根目录。
 
@@ -426,7 +466,8 @@ def print_plan(config, formats, no_build, jobs, install_dir):
     if host.is_windows():
         log("plan dependencies=PE imports+windeployqt qt=%s" % (
             config.get_choice("qt", "enabled")))
-        log("plan windeployqt=%s" % (find_windeployqt(config) or "not found"))
+        log("plan windeployqt=%s" % (
+            find_windeployqt(config, commands=commands) or "not found"))
         log("plan dll_search=%s" % (
             os.pathsep.join(search_directories(config)) or "none"))
     else:

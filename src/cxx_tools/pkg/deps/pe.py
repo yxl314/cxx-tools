@@ -121,10 +121,11 @@ def read_imports(path):
         path (str): PE 文件路径。
 
     Returns:
-        list[str]: 导入表里出现的 DLL 文件名（保持文件里的顺序）。
+        list[str]: 导入表里出现的 DLL 文件名（保持文件里的顺序）；文件不是
+        合法 PE 或没有导入表时返回空列表。
 
     Raises:
-        PackError: 文件不是合法 PE，或读取/解析失败（截断）。
+        PackError: PE 结构损坏或读取失败（截断、导入表结构非法）。
     """
     try:
         with open(path, "rb") as stream:
@@ -167,24 +168,20 @@ def read_imports(path):
         raise PackError("cannot read PE file %s: %s" % (path, exc))
 
 
-def is_system_dll(name, system_root=None):
+def is_system_dll(name):
     """判断导入的 DLL 是否属于 Windows 系统组件（不随包分发）。
 
-    判定顺序（任一命中即视为系统 DLL）：
+    判定规则（任一命中即视为系统 DLL）：
 
-    1. ``system_root`` 下 ``System32/<name>`` 存在——这是主判据：Windows 自带的
-       DLL 随系统版本变化，静态白名单永远列不全（例如 AUTHZ/MPR/USP10/
-       bcryptprimitives 曾漏判导致真机打包失败）。``system_root`` 可显式注入，
-       便于单测；为 None 时在 Windows 上读取 ``SystemRoot``/``windir``，
-       POSIX 上不查询文件系统。
-    2. ``api-ms-win-*/ext-ms-*`` 前缀：API Set 虚拟名，由系统加载器解析。
-    3. 静态白名单兜底：非 Windows 宿主、System32 不可读，或调用方没给
-       ``system_root`` 时仍能识别常见系统 DLL。
+    1. ``api-ms-win-*/ext-ms-*`` 前缀：API Set 虚拟名，由系统加载器解析。
+    2. ``System32/<name>`` 存在——这是主判据：Windows 自带的 DLL 随系统版本
+       变化，静态白名单列不全。System32 只在 Windows 上从进程环境
+       ``SystemRoot``/``windir`` 定位，POSIX 上不查询文件系统。
+    3. 静态白名单兜底：非 Windows 宿主或 System32 不可读时仍能识别常见
+       系统 DLL。
 
     Args:
         name (str): DLL 文件名（大小写不敏感，可带路径）。
-        system_root (str): 可选的 Windows 根目录（如 ``C:\\Windows``）；测试可
-            注入临时目录。
 
     Returns:
         bool: 系统 DLL 返回 True。
@@ -195,26 +192,23 @@ def is_system_dll(name, system_root=None):
     for prefix in _SYSTEM_DLL_PREFIXES:
         if lowered.startswith(prefix):
             return True
-    system32 = _system32_directory(system_root)
+    system32 = _system32_directory()
     if system32 and os.path.isfile(os.path.join(system32, lowered)):
         return True
     return lowered in _SYSTEM_DLL_NAMES
 
 
-def _system32_directory(system_root=None):
+def _system32_directory():
     """返回本次判定使用的 ``System32`` 目录。
 
-    Args:
-        system_root (str): 可选的 Windows 根目录；None 时自动探测。
-
     Returns:
-        str: ``System32`` 目录路径；不可用时返回空字符串。
+        str: System32 目录路径；非 Windows 或环境未给出 Windows 根目录时
+        返回空字符串。
     """
-    if system_root is None:
-        if not host.is_windows():
-            return ""
-        system_root = (os.environ.get("SystemRoot") or
-                       os.environ.get("windir") or "")
+    if not host.is_windows():
+        return ""
+    system_root = (os.environ.get("SystemRoot") or
+                   os.environ.get("windir") or "")
     if not system_root:
         return ""
     return os.path.join(system_root, "System32")
@@ -299,6 +293,62 @@ def _file_offset(sections, rva):
     return None
 
 
+def _read_descriptor_names(stream, sections, descriptor_offset, size,
+                           name_offset, label, path, limit,
+                           truncation_is_error):
+    """遍历导入描述符表并读出 DLL 名称。
+
+    普通导入表与 delay-load 导入表结构相同（描述符大小、DLL 名 RVA 偏移
+    不同），遍历/截断/告警逻辑只有这一份：``label`` 决定告警文案里的表名，
+    ``truncation_is_error`` 决定描述符被截断是抛错还是告警后返回已解析结果。
+
+    Args:
+        stream: 已打开的二进制文件对象。
+        sections (list[tuple[int, int, int, int]]): 节布局信息。
+        descriptor_offset (int): 描述符表的文件偏移。
+        size (int): 单个描述符的字节数。
+        name_offset (int): DLL 名 RVA 在描述符内的偏移。
+        label (str): 告警文案里的表名（``import`` / ``delay import``）。
+        path (str): 文件路径，用于告警/报错。
+        limit (int): 最多遍历的描述符数量。
+        truncation_is_error (bool): 描述符被截断时抛 :class:`PackError`
+            （普通导入表）还是告警并停止（delay-load 表）。
+
+    Returns:
+        list[str]: DLL 文件名列表。
+
+    Raises:
+        PackError: ``truncation_is_error`` 为真且描述符被截断。
+    """
+    names = []
+    for index in range(limit):
+        stream.seek(descriptor_offset + index * size)
+        if truncation_is_error:
+            descriptor = _read_exact(stream, size, path)
+        else:
+            descriptor = stream.read(size)
+            if len(descriptor) < size:
+                warn("truncated Windows %s table in %s; dependencies "
+                     "may be missing" % (label, path))
+                break
+        if descriptor == b"\0" * size:
+            break
+        name_rva = struct.unpack_from("<I", descriptor, name_offset)[0]
+        if not name_rva:
+            continue
+        name = _read_dll_name(stream, sections, name_rva)
+        if name is None:
+            warn("cannot locate Windows %s name #%d in %s; dependencies "
+                 "may be missing" % (label, index, path))
+            continue
+        if not name:
+            warn("cannot read Windows %s name #%d (truncated) in %s; "
+                 "dependencies may be missing" % (label, index, path))
+            continue
+        names.append(name)
+    return names
+
+
 def _read_import_descriptors(stream, sections, import_rva, import_size, path):
     """遍历导入描述符并读出 DLL 名称。
 
@@ -323,26 +373,9 @@ def _read_import_descriptors(stream, sections, import_rva, import_size, path):
     limit = _MAX_IMPORT_DESCRIPTORS
     if import_size:
         limit = min(limit, import_size // 20 + 1)
-    names = []
-    for index in range(limit):
-        stream.seek(descriptor_offset + index * 20)
-        descriptor = _read_exact(stream, 20, path)
-        if descriptor == b"\0" * 20:
-            break
-        name_rva = struct.unpack_from("<I", descriptor, 12)[0]
-        if not name_rva:
-            continue
-        name = _read_dll_name(stream, sections, name_rva)
-        if name is None:
-            warn("cannot locate Windows import name #%d in %s; dependencies "
-                 "may be missing" % (index, path))
-            continue
-        if not name:
-            warn("cannot read Windows import name #%d (truncated) in %s; "
-                 "dependencies may be missing" % (index, path))
-            continue
-        names.append(name)
-    return names
+    return _read_descriptor_names(
+        stream, sections, descriptor_offset, 20, 12, "import", path, limit,
+        truncation_is_error=True)
 
 
 def _read_dll_name(stream, sections, name_rva):
@@ -404,31 +437,10 @@ def _read_delay_import_descriptors(stream, optional, directories, sections,
     limit = _MAX_IMPORT_DESCRIPTORS
     if delay_size:
         limit = min(limit, delay_size // _DELAY_DESCRIPTOR_SIZE + 1)
-    names = []
-    for index in range(limit):
-        stream.seek(descriptor_offset + index * _DELAY_DESCRIPTOR_SIZE)
-        descriptor = stream.read(_DELAY_DESCRIPTOR_SIZE)
-        if len(descriptor) < _DELAY_DESCRIPTOR_SIZE:
-            warn("truncated Windows delay import table in %s; dependencies "
-                 "may be missing" % path)
-            break
-        if descriptor == b"\0" * _DELAY_DESCRIPTOR_SIZE:
-            break
-        name_rva = struct.unpack_from(
-            "<I", descriptor, _DELAY_NAME_OFFSET)[0]
-        if not name_rva:
-            continue
-        name = _read_dll_name(stream, sections, name_rva)
-        if name is None:
-            warn("cannot locate Windows delay import name #%d in %s; "
-                 "dependencies may be missing" % (index, path))
-            continue
-        if not name:
-            warn("cannot read Windows delay import name #%d (truncated) in "
-                 "%s; dependencies may be missing" % (index, path))
-            continue
-        names.append(name)
-    return names
+    return _read_descriptor_names(
+        stream, sections, descriptor_offset, _DELAY_DESCRIPTOR_SIZE,
+        _DELAY_NAME_OFFSET, "delay import", path, limit,
+        truncation_is_error=False)
 
 
 def _dedupe_names(names):

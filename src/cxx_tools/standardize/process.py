@@ -2,7 +2,9 @@
 """单个源文件的 clang-tidy/clang-format 与头文件内部步骤处理。"""
 
 import os
+import re
 
+from ..common.errors import ToolError
 from . import staging
 from .errors import StandardizeError
 from .header_steps.align_comments import transform_with_stats as align_comments
@@ -35,6 +37,9 @@ def header_steps_enabled(cfg):
 
 def _read_bytes(path):
     """读取文件字节。
+
+    只读文件内容，不解释字符集；解码由 :func:`_decode` 负责。tidy 的
+    fixit 应用路径直接使用 ``Path.read_bytes()``，不在这里再绕一层。
 
     Args:
         path (str): 文件路径。
@@ -69,6 +74,11 @@ def _decode(data, path):
 def _failed(relative_path, error):
     """构造"这个文件处理失败"的结果。
 
+    领域异常（standardize/pkg/audit/ci 的公共基类 :class:`ToolError`）的文案
+    已经自带文件/命令上下文，直接透传；其它异常来自并行 worker 里未被预期的
+    ``except Exception``（例如内部步骤的编程错误），报告里额外带上异常类型，
+    否则只有一句 "list index out of range" 无法定位是哪一类问题。
+
     Args:
         relative_path (str): 相对项目根目录的路径。
         error (Exception | str): 失败原因。
@@ -76,11 +86,15 @@ def _failed(relative_path, error):
     Returns:
         dict: 处理结果字典。
     """
+    if isinstance(error, (ToolError, str)):
+        message = str(error)
+    else:
+        message = "{0}: {1}".format(type(error).__name__, error)
     return {
         "path": relative_path,
         "ok": False,
         "changed": False,
-        "error": str(error),
+        "error": message,
     }
 
 
@@ -96,13 +110,54 @@ def _is_header(path):
     return path.lower().endswith(HEADER_SUFFIXES)
 
 
+def header_comment_settings(cfg):
+    """读取注释对齐需要的两个配置，并缓存到 cfg 里。
+
+    ``align_comments`` 必须知道 clang-format 的列宽上限，才能保证产出的行不超
+    列宽；同时成员行尾注释只能有一个拥有者——formatter 开启
+    ``AlignTrailingComments`` 时交给它，否则才由对齐步骤负责。
+
+    Args:
+        cfg (dict): 完整配置；缓存写回 ``cfg["_header_comment_settings"]``。
+
+    Returns:
+        tuple[int, bool]: ``(列宽上限（字节，0 表示不限制）, formatter 是否
+        负责行尾注释对齐)``。
+    """
+    cached = cfg.get("_header_comment_settings")
+    if cached is not None:
+        return cached
+    limit = 0
+    fmt_aligns = False
+    config_path = cfg.get("clang_format_config")
+    if config_path:
+        try:
+            with open(config_path, encoding="utf-8", errors="ignore") as stream:
+                text = stream.read()
+            match = re.search(r"^\s*ColumnLimit\s*:\s*(\d+)", text, re.M)
+            if match:
+                limit = int(match.group(1))
+            match = re.search(
+                r"^\s*AlignTrailingComments\s*:\s*(true|false)\b",
+                text, re.M | re.I)
+            if match:
+                fmt_aligns = match.group(1).lower() == "true"
+            else:
+                # clang-format 的默认值就是 true。
+                fmt_aligns = True
+        except OSError:
+            limit, fmt_aligns = 0, False
+    cfg["_header_comment_settings"] = (limit, fmt_aligns)
+    return limit, fmt_aligns
+
+
 def _apply_header_steps(cfg, path, text, header_stats):
     """执行头文件内部步骤（clang-format 之后、流水线末尾）。
 
     只处理 ``.h``/``.hpp``：``order_header_sections`` 重排类成员区后重新跑
-    一次 clang-format 归一化，再由 ``align_comments`` 对齐注释。两个步骤都
-    使用固定参数（``tab_width = 4``、``use_tabs = False``），不读取配置；
-    ``align_comments`` 之后不再运行 formatter。
+    一次 clang-format 归一化，再由 ``align_comments`` 对齐注释。对齐受
+    ``ColumnLimit`` 约束，且成员行尾注释只由一方负责（见
+    :func:`header_comment_settings`），因此单趟即可得到不动点。
 
     Args:
         cfg (dict): 完整配置（调用方保证 ``header_steps_enabled`` 为真）。
@@ -122,7 +177,9 @@ def _apply_header_steps(cfg, path, text, header_stats):
     header_stats["order_header_sections"] = stats
     # 重排移动了成员，重新跑一次 clang-format 把缩进/空行归一化。
     text = format_text(cfg, path, text)
-    text, stats = align_comments(text)
+    limit, fmt_aligns = header_comment_settings(cfg)
+    text, stats = align_comments(
+        text, column_limit=limit, align_members=not fmt_aligns)
     header_stats["align_comments"] = stats
     return text
 
@@ -157,8 +214,9 @@ def finalize_header_steps(cfg, files):
             text = _decode(original, path)
             updated = _apply_header_steps(cfg, path, text, {})
             if updated != text:
-                with open(path, "wb") as stream:
-                    stream.write(updated.encode("utf-8"))
+                staging.write_file_atomic(
+                    path, updated.encode("utf-8"),
+                    os.stat(path).st_mode)
                 rewritten += 1
         except OSError as exc:
             raise StandardizeError(
@@ -220,9 +278,9 @@ def process_file(cfg, path, relative_path, compile_dir):
     成立时执行（默认关闭），是流水线的最后两步；外部命令扩展由 CLI 在暂存
     之后执行。
 
-    tidy 只读取导出 fix 并在内存中应用，clang-format 从 stdin 读取；整个
-    过程不写源文件，最终结果只写入暂存区。未执行 --apply 时源码不会改变，
-    也不会顺带修改被 include 的第三方或 Qt 头文件。
+    tidy 用 clang 官方工具把导出 fix 应用到临时副本，clang-format 从 stdin
+    读取；整个过程不写源文件，最终结果只写入暂存区。未执行 --apply 时源码不会
+    改变，也不会顺带修改被 include 的第三方或 Qt 头文件。
 
     ``tidy_apply = false`` 时 tidy 的修复只进入 diff/报告，不进入可应用暂存：
     这里会额外计算一份"跳过 tidy"的 format + 内部步骤结果作为暂存内容，并在
@@ -278,9 +336,9 @@ def process_file(cfg, path, relative_path, compile_dir):
             try:
                 current_text = _apply_header_steps(
                     cfg, path, current_text, header_stats)
-            except StandardizeError as exc:
-                return _failed(relative_path, exc)
             except Exception as exc:
+                # 单个文件的步骤失败（含内部步骤的编程错误）收敛成该文件
+                # 的失败结果，不能带崩整批处理。
                 return _failed(relative_path, exc)
             stages["header_steps"] = _stage_record(
                 before_steps, current_text, applied=True)
@@ -294,8 +352,6 @@ def process_file(cfg, path, relative_path, compile_dir):
         try:
             apply_text = _apply_plain_pipeline(
                 cfg, path, original_text, {})
-        except StandardizeError as exc:
-            return _failed(relative_path, exc)
         except Exception as exc:
             return _failed(relative_path, exc)
     apply_changed = apply_text != original_text

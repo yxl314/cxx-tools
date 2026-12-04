@@ -43,8 +43,8 @@ class TestLoadToml(unittest.TestCase):
 
     def test_load_toml_unreadable_message(self):
         path = write_text(os.path.join(self.tmp, "ok.toml"), "")
-        with mock.patch("cxx_tools.common.toml.open",
-                        side_effect=OSError("denied"), create=True):
+        with mock.patch("builtins.open",
+                        side_effect=OSError("denied")):
             with self.assertRaises(ConfigError) as caught:
                 load_toml(path)
         self.assertIn("cannot read config", str(caught.exception))
@@ -170,13 +170,19 @@ class TestReader(unittest.TestCase):
         with self.assertRaises(ConfigError):
             _command_value(42, "where")
 
+    def test_command_value_rejects_empty_argv_element(self):
+        """argv 里的空字符串不是合法命令参数，在加载期报配置错误。"""
+        with self.assertRaises(ConfigError) as caught:
+            _command_value(["make", ""], "config.build.command")
+        self.assertIn("config.build.command[1] must not be empty",
+                      str(caught.exception))
+
     def test_command_and_commands(self):
         self.assertEqual(["sh", "-c", "true"],
                          self._reader({"c": ["sh", "-c", "true"]}).command("c"))
         self.assertEqual("make", self._reader({"c": "make"}).command("c"))
         with self.assertRaises(ConfigError):
             self._reader({}).command("c")
-        self.assertEqual("fallback", self._reader({}).command("c", "fallback"))
         self.assertEqual([], self._reader({}).commands("c"))
         self.assertEqual(["sh", ["make", "all"]],
                          self._reader({"c": ["sh", ["make", "all"]]}).commands("c"))
@@ -186,6 +192,13 @@ class TestReader(unittest.TestCase):
             self._reader({"c": ["  "]}).commands("c")
         with self.assertRaises(ConfigError):
             self._reader({"c": [42]}).commands("c")
+
+    def test_commands_rejects_empty_argv_element(self):
+        """commands 里的 argv 数组同样不允许空字符串元素。"""
+        with self.assertRaises(ConfigError) as caught:
+            self._reader({"c": [["sh", ""]]}).commands("c")
+        self.assertIn("config.c[0][1] must not be empty",
+                      str(caught.exception))
 
     def test_reject_jobs_args_raises(self):
         reject_jobs_args(["--", "all"], "build_args")

@@ -119,6 +119,63 @@ class TestCli(unittest.TestCase):
             encoding="utf-8")
         self.assertEqual(cli.main(["-c", str(config)]), 1)
 
+    def test_main_gate_runs_before_build(self):
+        from tests.support.ci.fakes import FakeTool
+        gate_tool = FakeTool(
+            str(self.root), name="gate", env_name="CXX_CI_GATE_INDEX")
+        build_tool = FakeTool(
+            str(self.root), name="build",
+            create_file=str(self.root / "built.txt"))
+        config = self.root / "gate.toml"
+        config.write_text(
+            '[gate]\ncommands = [["{0}"]]\n'
+            '[build]\nmode = "command"\ncommand = ["{1}"]\n'
+            '[test]\nframework = "none"\n'.format(
+                gate_tool.config_path, build_tool.config_path),
+            encoding="utf-8")
+        self.assertEqual(cli.main(["-c", str(config)]), 0)
+        self.assertTrue((self.root / "built.txt").is_file())
+        self.assertIn(
+            "CXX_CI_GATE_INDEX=1",
+            Path(gate_tool.calls_path + ".env").read_text(encoding="utf-8"))
+        self.assertTrue(
+            (self.root / "ci-logs" / "gate" / "gate-01.log").is_file())
+
+    def test_main_gate_failure_stops_pipeline_and_hook(self):
+        from tests.support.ci.fakes import FakeTool
+        gate_tool = FakeTool(
+            str(self.root), name="gate-fail", exit_code=1)
+        build_tool = FakeTool(
+            str(self.root), name="build",
+            create_file=str(self.root / "built.txt"))
+        hook_tool = FakeTool(str(self.root), name="hook")
+        config = self.root / "gate-fail.toml"
+        config.write_text(
+            '[gate]\ncommands = [["{0}"]]\n'
+            '[build]\nmode = "command"\ncommand = ["{1}"]\n'
+            '[test]\nframework = "none"\n'
+            '[hooks]\npost = ["{2}"]\n'.format(
+                gate_tool.config_path, build_tool.config_path,
+                hook_tool.config_path),
+            encoding="utf-8")
+        self.assertEqual(cli.main(["-c", str(config)]), 1)
+        self.assertFalse((self.root / "built.txt").exists())
+        self.assertFalse(Path(build_tool.calls_path).exists())
+        self.assertFalse(Path(hook_tool.calls_path).exists())
+
+    def test_gate_is_not_executed_by_check_config_or_dry_run(self):
+        from tests.support.ci.fakes import FakeTool
+        gate_tool = FakeTool(str(self.root), name="gate")
+        config = self.root / "gate-dry.toml"
+        config.write_text(
+            '[gate]\ncommands = [["{0}"]]\n'
+            '[build]\nmode = "command"\ncommand = ["./build.sh"]\n'
+            '[test]\nframework = "none"\n'.format(gate_tool.config_path),
+            encoding="utf-8")
+        for option in ("--check-config", "--dry-run"):
+            self.assertEqual(cli.main(["-c", str(config), option]), 0)
+            self.assertFalse(Path(gate_tool.calls_path).exists())
+
     def test_main_delegates_and_returns_exit_code(self):
         with self.assertRaises(SystemExit) as caught:
             cli.main(["--help"])

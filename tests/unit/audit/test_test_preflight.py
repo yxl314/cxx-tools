@@ -9,7 +9,7 @@ from unittest import mock
 
 from cxx_tools.audit.config.validate import require_test_project
 from cxx_tools.audit.preflight import check_config, print_plan
-from cxx_tools.audit.registry import find
+from cxx_tools.audit.registry import select_checks
 from cxx_tools.common.errors import ConfigError
 from tests.support.audit.project import load_config_text, write_text
 from tests.support.audit.project import temp_project
@@ -149,6 +149,50 @@ class TestCheckConfig(unittest.TestCase):
                     check_config(cfg, "asan-test")
         self.assertIn("project_file", str(raised.exception))
 
+    def test_report_path_existing_directory_is_config_error(self):
+        with temp_project() as root:
+            (root / "reports").mkdir()
+            cfg = load_config_text(
+                root, QTEST + 'report_asan = "reports"\n')
+            with mock.patch("cxx_tools.common.preflight.which",
+                            side_effect=_all_tools_present):
+                with self.assertRaises(ConfigError):
+                    check_config(cfg, "asan-test")
+
+    def test_report_path_with_file_parent_is_config_error(self):
+        with temp_project() as root:
+            write_text(root / "blocked", "file\n")
+            cfg = load_config_text(
+                root, QTEST + 'report_asan = "blocked/asan.txt"\n')
+            with mock.patch("cxx_tools.common.preflight.which",
+                            side_effect=_all_tools_present):
+                with self.assertRaises(ConfigError):
+                    check_config(cfg, "asan-test")
+
+    def test_custom_report_path_with_creatable_parent_passes(self):
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, QTEST + 'report_asan = "logs/asan.txt"\n')
+            with mock.patch("cxx_tools.common.preflight.which",
+                            side_effect=_all_tools_present):
+                check_config(cfg, "asan-test")
+            self.assertFalse((root / "logs").exists())
+
+    def test_test_project_file_outside_root_is_config_error(self):
+        body = STANDALONE.replace(
+            '[test_project]\nsource_dir = "tests"\nbuild_system = "cmake"',
+            '[test_project]\nsource_dir = "tests"\nbuild_system = "cmake"\n'
+            'project_file = "../outside/CMakeLists.txt"')
+        with temp_project() as root:
+            write_text(root / "tests" / "CMakeLists.txt",
+                       "project(tests CXX)\n")
+            cfg = load_config_text(root, body)
+            with mock.patch("cxx_tools.common.preflight.which",
+                            side_effect=_all_tools_present):
+                with self.assertRaises(ConfigError) as raised:
+                    check_config(cfg, "asan-test")
+        self.assertIn("outside project root", str(raised.exception))
+
     def test_standalone_with_entry_and_tools_passes(self):
         with temp_project() as root:
             write_text(root / "tests" / "CMakeLists.txt",
@@ -220,8 +264,8 @@ class TestDryRun(unittest.TestCase):
         self.assertIn("[test]", text)
 
     def test_validate_callable_is_present_for_both_checks(self):
-        self.assertTrue(callable(find("asan-test").validate))
-        self.assertTrue(callable(find("ubsan-test").validate))
+        self.assertTrue(callable(select_checks(["asan-test"])[0].validate))
+        self.assertTrue(callable(select_checks(["ubsan-test"])[0].validate))
 
 
 if __name__ == "__main__":

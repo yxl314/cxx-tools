@@ -4,10 +4,10 @@
 import os
 import shutil
 import tempfile
+import tomllib
 
 
 from tests.support.pkg.fs import toml_quote, write_text
-from cxx_tools.common.toml import load_file
 
 import unittest
 
@@ -29,12 +29,14 @@ class TestTomlQuote(unittest.TestCase):
         self.assertEqual('"a\\"b\\nc"', toml_quote('a"b\nc'))
 
     def test_toml_quote_round_trips_windows_path_through_parser(self):
-        """转义后的 Windows 路径能被配置解析器原样还原。"""
+        """转义后的 Windows 路径能被 TOML 解析器原样还原。"""
         windows_path = "C:\\Users\\yxl\\AppData\\Local\\Temp\\cxx-pkg"
         config = write_text(
             os.path.join(self.tmp, "cxx_pkg.toml"),
             '[build]\nsource= %s\n' % toml_quote(windows_path))
-        self.assertEqual(windows_path, load_file(config)["build"]["source"])
+        with open(config, "rb") as handle:
+            data = tomllib.load(handle)
+        self.assertEqual(windows_path, data["build"]["source"])
 
 
 if __name__ == "__main__":

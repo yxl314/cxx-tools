@@ -1,22 +1,22 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.audit.checks.tidy`` 的单元测试（run_command/which 全部用替身）。"""
 
-from __future__ import annotations
-
 import dataclasses
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 
-from cxx_tools.audit.checks.tidy import (framework_compat_advice,
-                                   resolve_clang_tidy, run_tidy)
-# 私有函数直接测：平台路径判定与数据库清洗的编排细节比只走 run_tidy 清晰。
-from cxx_tools.audit.checks.tidy import (_is_inside_project,
-                                   _prepare_tidy_compile_db)
+from cxx_tools.audit.checks.tidy import resolve_clang_tidy, run_tidy
+from cxx_tools.common.compile_db.tidy import (framework_header_advice,
+                                              is_inside_project)
+# 私有函数直接测：数据库清洗的编排细节比只走 run_tidy 清晰。
+from cxx_tools.audit.checks.tidy import (_limit_to_database,
+                                          _prepare_tidy_compile_db)
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.process import CommandResult
@@ -80,7 +80,7 @@ class TestTidy(unittest.TestCase):
     def _run(self, root, result, fail_on_warnings=True):
         """在替身下运行一次 tidy。"""
         cfg = _prepare(root, fail_on_warnings)
-        with mock.patch("cxx_tools.audit.checks.tidy.which",
+        with mock.patch("cxx_tools.common.tools.which",
                         return_value="/fake/clang-tidy"), \
              mock.patch("cxx_tools.audit.checks.tidy.run_command",
                         return_value=result):
@@ -115,7 +115,7 @@ class TestTidy(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
-            with mock.patch("cxx_tools.audit.checks.tidy.which",
+            with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
                  mock.patch("cxx_tools.audit.checks.tidy.run_command",
                             return_value=_result("")):
@@ -128,7 +128,7 @@ class TestTidy(unittest.TestCase):
             root = Path(tmp)
             cfg = _prepare(root)
             write_text(root / ".clang-tidy", "not: [valid\n")
-            with mock.patch("cxx_tools.audit.checks.tidy.which",
+            with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
                  mock.patch("cxx_tools.audit.checks.tidy.run_command",
                             return_value=_result("")):
@@ -150,7 +150,7 @@ class TestTidy(unittest.TestCase):
                 commands.append(list(command))
                 return _result("")
 
-            with mock.patch("cxx_tools.audit.checks.tidy.which",
+            with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
                  mock.patch("cxx_tools.audit.checks.tidy.run_command",
                             side_effect=fake_run):
@@ -207,12 +207,15 @@ class TestTidy(unittest.TestCase):
         self.assertFalse(result.ok)
 
     def test_run_tidy_unparsable_compile_db_returns_failure(self):
-        # #2：坏数据库不再静默跳过过滤，而是给出带操作提示的失败。
+        # #2：坏数据库不静默跳过过滤，而是给出带操作提示的失败。
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             write_text(root / "compile_commands.json", "not json")
-            result = run_tidy(cfg)
+            with mock.patch(
+                    "cxx_tools.audit.checks.tidy.resolve_clang_tidy",
+                    return_value=sys.executable):
+                result = run_tidy(cfg)
             report = (root / "reports" / "clang-tidy.txt").read_text(
                 encoding="utf-8")
         self.assertFalse(result.ok)
@@ -230,7 +233,10 @@ class TestTidy(unittest.TestCase):
             }]
             write_text(root / "compile_commands.json",
                        json.dumps(entry, ensure_ascii=False))
-            result = run_tidy(cfg)
+            with mock.patch(
+                    "cxx_tools.audit.checks.tidy.resolve_clang_tidy",
+                    return_value=sys.executable):
+                result = run_tidy(cfg)
             report = (root / "reports" / "clang-tidy.txt").read_text(
                 encoding="utf-8")
         self.assertFalse(result.ok)
@@ -242,7 +248,7 @@ class TestTidy(unittest.TestCase):
             root = Path(tmp)
             cfg = _prepare(root)
             write_text(root / "src" / "b.cpp", "int b;\n")
-            with mock.patch("cxx_tools.audit.checks.tidy.which",
+            with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
                  mock.patch("cxx_tools.audit.checks.tidy.run_command",
                             return_value=_result("")):
@@ -262,7 +268,7 @@ class TestTidy(unittest.TestCase):
                               str(root / "src" / "a.cpp")],
             }]
             write_text(root / "compile_commands.json", json.dumps(entry))
-            with mock.patch("cxx_tools.audit.checks.tidy.which",
+            with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
                  mock.patch("cxx_tools.audit.checks.tidy.run_command",
                             return_value=_result("")):
@@ -295,7 +301,7 @@ class TestTidy(unittest.TestCase):
             "arguments": ["c++"] + arguments + ["-c", str(source)],
         }]
         write_text(root / "compile_commands.json", json.dumps(entry))
-        with mock.patch("cxx_tools.audit.checks.tidy.which",
+        with mock.patch("cxx_tools.common.tools.which",
                         return_value="/fake/clang-tidy"), \
              mock.patch("cxx_tools.audit.checks.tidy.run_command",
                         return_value=_result("")):
@@ -414,41 +420,34 @@ class TestTidy(unittest.TestCase):
                     encoding="utf-8"))
         self.assertNotIn("-include", prepared[0]["arguments"])
 
-    def test_run_tidy_resolve_oserror_is_tolerated(self):
-        import inspect
+    def test_limit_to_database_tolerates_resolve_oserror(self):
         import pathlib
         real_resolve = pathlib.Path.resolve
-        state = {"raised": False}
 
         def fake_resolve(self, *args, **kwargs):
-            # 只在 run_tidy 自身的过滤循环里模拟一次 OSError；sources/display_path
-            # 里的 resolve 必须保持正常，否则测的就不是这条分支了。
-            caller = inspect.stack()[1].function
-            if (self.name == "a.cpp" and caller == "run_tidy"
-                    and not state["raised"]):
-                state["raised"] = True
+            if self.name == "a.cpp":
                 raise OSError("boom")
             return real_resolve(self, *args, **kwargs)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            cfg = _prepare(root)
-            # 数据库只登记 b.cpp；a.cpp 在过滤时 resolve 失败应被容忍（跳过）。
-            write_text(root / "src" / "b.cpp", "int b;\n")
+            (root / "src").mkdir()
+            a_cpp = root / "src" / "a.cpp"
+            b_cpp = root / "src" / "b.cpp"
+            a_cpp.write_text("int a;\n", encoding="utf-8")
+            b_cpp.write_text("int b;\n", encoding="utf-8")
             entry = [{
                 "directory": str(root),
-                "file": str(root / "src" / "b.cpp"),
+                "file": str(b_cpp),
                 "command": "c++ -c src/b.cpp",
             }]
-            write_text(root / "compile_commands.json", json.dumps(entry))
-            with mock.patch("pathlib.Path.resolve", fake_resolve), \
-                 mock.patch("cxx_tools.audit.checks.tidy.which",
-                            return_value="/fake/clang-tidy"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.run_command",
-                            return_value=_result("")):
-                result = run_tidy(cfg)
-        self.assertTrue(state["raised"])
-        self.assertTrue(result.ok)
+            database = root / "compile_commands.json"
+            database.write_text(json.dumps(entry), encoding="utf-8")
+            with mock.patch("pathlib.Path.resolve", fake_resolve):
+                selected, skipped = _limit_to_database(
+                    [a_cpp, b_cpp], database)
+        self.assertEqual(selected, [b_cpp])
+        self.assertEqual(skipped, 1)
 
     def test_run_tidy_compile_db_notes_are_written_into_report(self):
         # Builder 的数据库校验/回退/新鲜度提示必须出现在报告与摘要里。
@@ -462,7 +461,7 @@ class TestTidy(unittest.TestCase):
                 "WARNING: 现有 compile_commands.json 已过期"]
             with mock.patch("cxx_tools.audit.checks.tidy.Builder",
                             return_value=fake_builder), \
-                 mock.patch("cxx_tools.audit.checks.tidy.which",
+                 mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
                  mock.patch("cxx_tools.audit.checks.tidy.run_command",
                             return_value=_result("")):
@@ -483,7 +482,7 @@ class TestTidy(unittest.TestCase):
             database = root / "compile_commands.json"
             old = database.stat().st_mtime - 1000
             os.utime(database, (old, old))
-            with mock.patch("cxx_tools.audit.checks.tidy.which",
+            with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
                  mock.patch("cxx_tools.audit.checks.tidy.run_command",
                             return_value=_result("")):
@@ -508,7 +507,7 @@ class TestTidy(unittest.TestCase):
                 calls.append(name)
                 return "/fake/clang-tidy" if name == "clang-tidy" else None
 
-            with mock.patch("cxx_tools.audit.checks.tidy.which",
+            with mock.patch("cxx_tools.common.tools.which",
                             side_effect=fake_which):
                 resolved = resolve_clang_tidy(cfg)
         self.assertEqual(resolved, "/fake/clang-tidy")
@@ -520,7 +519,7 @@ class TestTidy(unittest.TestCase):
             cfg = _prepare(root)
             cfg = dataclasses.replace(cfg, tidy=dataclasses.replace(
                 cfg.tidy, clang_tidy=["clang-tidy-17", "clang-tidy"]))
-            with mock.patch("cxx_tools.audit.checks.tidy.which", return_value=None):
+            with mock.patch("cxx_tools.common.tools.which", return_value=None):
                 with self.assertRaises(ConfigError) as context:
                     resolve_clang_tidy(cfg)
         message = str(context.exception)
@@ -533,7 +532,7 @@ class TestTidy(unittest.TestCase):
             cfg = _prepare(root)
             cfg = dataclasses.replace(cfg, tidy=dataclasses.replace(
                 cfg.tidy, clang_tidy=["clang-tidy-17"]))
-            with mock.patch("cxx_tools.audit.checks.tidy.which", return_value=None):
+            with mock.patch("cxx_tools.common.tools.which", return_value=None):
                 result = run_tidy(cfg)
             report = (root / "reports" / "clang-tidy.txt").read_text(
                 encoding="utf-8")
@@ -558,7 +557,7 @@ class TestTidy(unittest.TestCase):
                 commands.append(list(command))
                 return _result("")
 
-            with mock.patch("cxx_tools.audit.checks.tidy.which",
+            with mock.patch("cxx_tools.common.tools.which",
                             side_effect=fake_which), \
                  mock.patch("cxx_tools.audit.checks.tidy.run_command",
                             side_effect=fake_run):
@@ -581,8 +580,8 @@ class TestFrameworkCompatAdvice(unittest.TestCase):
 
     def _advice(self, output):
         """对单文件输出计算定向建议。"""
-        return framework_compat_advice(
-            [(Path("a.cpp"), _result(output))], self.root)
+        return framework_header_advice(
+            [_result(output).output or ""], self.root)
 
     def test_qt_header_parse_errors_trigger_advice(self):
         advice = self._advice(_framework_errors(4))
@@ -687,16 +686,12 @@ class TestCompileDbBom(unittest.TestCase):
         self.assertIn("-mthreads", payload)
         self.assertNotIn("-mthreads", data[0]["arguments"])
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestFrameworkAdviceProjectRoot(unittest.TestCase):
     """项目内路径即使含 /qml/ 等框架特征也不能判成框架头。"""
 
     def _advice(self, output, root):
-        return framework_compat_advice(
-            [(Path("a.cpp"), _result(output))], root)
+        return framework_header_advice([output], root)
 
     def _local_qml_errors(self):
         return "\n".join(
@@ -731,7 +726,7 @@ class TestFrameworkAdviceProjectRoot(unittest.TestCase):
 
 
 class TestMixedPathContainment(unittest.TestCase):
-    """_is_inside_project 不依赖平台路径语义，POSIX/Windows 输入都正确。"""
+    """is_inside_project 不依赖平台路径语义，POSIX/Windows 输入都正确。"""
 
     def test_windows_candidate_in_windows_root(self):
         cases = [
@@ -742,12 +737,12 @@ class TestMixedPathContainment(unittest.TestCase):
             (r"C:\proj", Path("C:/proj")),
         ]
         for path, root in cases:
-            self.assertTrue(_is_inside_project(path, root), (path, root))
+            self.assertTrue(is_inside_project(path, root), (path, root))
 
     def test_posix_candidate_in_posix_root(self):
         for path in ("/proj/src/qml/Generated.cpp", "/proj/src/./a.cpp",
                      "/proj/src/../src/a.cpp", "/proj"):
-            self.assertTrue(_is_inside_project(path, Path("/proj")), path)
+            self.assertTrue(is_inside_project(path, Path("/proj")), path)
 
     def test_system_and_other_drive_paths_are_outside(self):
         cases = [
@@ -759,18 +754,18 @@ class TestMixedPathContainment(unittest.TestCase):
             ("/usr/include/QtCore/qflags.h", Path("C:/proj")),
         ]
         for path, root in cases:
-            self.assertFalse(_is_inside_project(path, root), (path, root))
+            self.assertFalse(is_inside_project(path, root), (path, root))
 
     def test_posix_comparison_is_case_sensitive(self):
-        self.assertFalse(_is_inside_project("/Proj/src/a.cpp", Path("/proj")))
+        self.assertFalse(is_inside_project("/Proj/src/a.cpp", Path("/proj")))
 
     def test_relative_paths_resolve_against_project_root(self):
-        self.assertTrue(_is_inside_project("src/a.cpp", Path("/proj")))
-        self.assertTrue(_is_inside_project("src/../src/a.cpp", Path("/proj")))
-        self.assertFalse(_is_inside_project("../outside/a.cpp", Path("/proj")))
+        self.assertTrue(is_inside_project("src/a.cpp", Path("/proj")))
+        self.assertTrue(is_inside_project("src/../src/a.cpp", Path("/proj")))
+        self.assertFalse(is_inside_project("../outside/a.cpp", Path("/proj")))
         # 相对 root（"."）：相对路径视为项目内，".." 逃逸视为项目外。
-        self.assertTrue(_is_inside_project("src/a.cpp", Path(".")))
-        self.assertFalse(_is_inside_project("../a.cpp", Path(".")))
+        self.assertTrue(is_inside_project("src/a.cpp", Path(".")))
+        self.assertFalse(is_inside_project("../a.cpp", Path(".")))
 
 
 class TestPrepareCompileDb(unittest.TestCase):
@@ -799,3 +794,7 @@ class TestPrepareCompileDb(unittest.TestCase):
         self.assertIn("-Iinc dir", cleaned["arguments"])
         self.assertNotIn("-include", cleaned["arguments"])
         self.assertNotIn("release/pch.h", cleaned["arguments"])
+
+
+if __name__ == "__main__":
+    unittest.main()

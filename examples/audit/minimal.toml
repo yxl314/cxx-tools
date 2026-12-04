@@ -4,5 +4,5 @@ target = "demo"
 
 # 其余配置段使用默认值；检查范围由命令行决定：
 # all 执行全部检查，也可直接列出一个或多个检查名。
-# 需要运行 sanitizer 测试时再加 [test]（见 other examples）；不配置时
-# asan-test/ubsan-test 记 SKIPPED，不改变只构建行为。
+# 需要运行 sanitizer 测试时再加 [test]（见其它示例）；不配置时
+# asan-test/ubsan-test 记 SKIPPED。

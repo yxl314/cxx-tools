@@ -193,20 +193,22 @@ class TestReader(unittest.TestCase):
     def test_unreadable_file_raises_config_error(self):
         """文件存在但读不出来（IO 错误）同样收敛成 ConfigError。"""
         write_text(self.path, '[project]\nname= "demo"\n')
-        with mock.patch("cxx_tools.common.toml.open",
-                        side_effect=OSError("denied"), create=True):
+        with mock.patch("builtins.open",
+                        side_effect=OSError("denied")):
             with self.assertRaises(ConfigError):
                 Config(self.path)
 
     def test_duplicate_table_raises_config_error_with_line(self):
-        """重复表头是配置错误，错误信息含表名与行号（不再误报重复键）。"""
+        """重复表头是配置错误，错误信息带文件名与行号（由 tomllib 提供）。"""
         path = write_text(
             self.path,
             '[project]\nname= "demo"\n\n[project]\nversion= "2.0.0"\n')
         with self.assertRaises(ConfigError) as caught:
             Config(path)
         message = str(caught.exception)
-        self.assertIn("duplicate table definition: project", message)
+        self.assertIn("invalid TOML in", message)
+        self.assertIn(path, message)
+        self.assertIn("project", message)
         self.assertIn("line 4", message)
         self.assertNotIn("duplicate key", message)
 
@@ -291,7 +293,7 @@ class TestReader(unittest.TestCase):
                 self._config('[project]\nname= "demo"\n\n' + text)
 
     def test_choice_keys_reject_other_strings(self):
-        """三态开关不再接受 "off"/"no" 这类自由字符串。"""
+        """三态开关不接受 "off"/"no" 这类自由字符串。"""
         for text in ('[build]\ninstall= "off"\n',
                      '[qt]\nenabled= "no"\n'):
             with self.assertRaises(ConfigError, msg=text):

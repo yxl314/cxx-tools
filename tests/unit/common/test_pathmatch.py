@@ -5,9 +5,9 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from cxx_tools.common.pathmatch import ExcludeMatcher, expand_glob, has_glob
+from tests.support.pkg.fake_host import fake_host
 
 
 class TestHasGlob(unittest.TestCase):
@@ -98,8 +98,7 @@ class TestExcludeMatcher(unittest.TestCase):
         self.assertEqual(expanded, ["src/missing"])
 
     def test_case_folding_simulates_windows(self):
-        with mock.patch("cxx_tools.common.pathmatch._fold",
-                        side_effect=lambda value: value.lower()):
+        with fake_host(True):
             self.assertEqual(self._matched(["BUILD"]), ["build/a.cpp"])
 
     def test_case_sensitive_matching_keeps_other_case(self):

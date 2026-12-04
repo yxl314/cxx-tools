@@ -9,8 +9,6 @@
 vs 单个路径），但遍历/比对逻辑只有一份：两者都走 :func:`_newest_input`。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import datetime
 import os

@@ -6,6 +6,9 @@ import os
 from . import host
 
 
+# 支持的构建系统：配置里 ``build_system`` 的取值（``auto`` 由检测层处理）。
+BUILD_SYSTEMS = ("cmake", "qmake")
+
 # 接受 -jN 的构建工具。nmake 与 MSBuild 不认这个参数：Windows 上把 -j4
 # 追加上去会让构建直接失败（cmake --build . -- -j4 在 VS 生成器下同样把
 # -j4 透传给 MSBuild）。
@@ -17,7 +20,8 @@ def jobs_args(args, jobs, tool):
 
     Args:
         args (list): 构建工具已有的参数列表。
-        jobs (int): 并行度；0 或负数表示不限。
+        jobs (int): 并行度；0 或负数表示不追加并行参数，交给构建工具的
+            默认行为（不是"不限并行度"）。
         tool (str): 构建工具名或路径。
 
     Returns:

@@ -6,6 +6,7 @@ import stat
 import tarfile
 
 from ...common import host
+from ...common.errors import ConfigError
 from ..layout import package_name
 
 
@@ -17,11 +18,31 @@ _WINDOWS_MODE_EXECUTABLE = 0o755
 _WINDOWS_MODE_REGULAR = 0o644
 
 
+def reject_multiline(value, label, detail):
+    """拒绝会把单行包元数据字段变成多行的值。
+
+    deb 的 Deb822 control 与 rpm 的 spec 都是"一行一个字段"：值里出现换行
+    会让后续内容变成新字段（元数据被注入或打包工具报语法错误）。两种格式
+    各写一遍时，很容易只在一处漏掉某个空白字符。
+
+    Args:
+        value (str): 字段值。
+        label (str): 配置项名，例如 ``[package].maintainer``。
+        detail (str): 所属格式的单行字段说明。
+
+    Raises:
+        ConfigError: 值含 CR、LF 或 NUL。
+    """
+    if any(char in str(value) for char in ("\n", "\r", "\0")):
+        raise ConfigError(
+            "{0} must be a single line ({1})".format(label, detail))
+
+
 def output_path(ctx, fmt):
     """返回某个包格式的输出路径。
 
     格式名决定扩展名/前缀，文件名规则由 :func:`..layout.package_name` 统一
-    决定；各格式模块不再各拼一次路径。
+    决定；包路径只在这里拼一次。
 
     Args:
         ctx (PackageContext): 打包上下文。

@@ -12,7 +12,8 @@ from unittest import mock
 
 from cxx_tools.audit.cli import main
 from tests.support.audit.cli_flow import run_cli, read_summary, write_tidy_tool
-from tests.support.audit.fakes import fake_tool_env, write_fake_tool
+from tests.support.audit.fakes import (fake_tool_env, write_fake_python_tool,
+                                       write_fake_tool)
 from tests.support.audit.project import prepare_project, write_text
 from tests.support.audit.project import temp_project
 
@@ -87,9 +88,9 @@ report = "reports/compat.txt"
 [debug]
 """
 
-def _write_pmd_tools(bin_dir, body):
+def _write_pmd_tools(bin_dir, body, batch_body=None):
     """写假 pmd；Windows 上 pmd.bat 启动器还要求 PATH 里有 java。"""
-    write_fake_tool(bin_dir, "pmd", body)
+    write_fake_tool(bin_dir, "pmd", body, batch_body)
     if os.name == "nt":
         write_fake_tool(bin_dir, "java", "exit 0\n")
 
@@ -178,16 +179,97 @@ class TestChecksFlow(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("--config=", invoked)
 
-    def test_cli_cpd_duplicate_returns_1(self):
+    def test_cli_cpd_duplicate_returns_1_and_writes_structured_report(self):
+        # 文本回退路径的端到端验证（假 pmd 只输出文本，XML 解析失败后锚定解析）。
         with temp_project() as root:
             path = write_text(root / "audit.toml", CPD)
             bin_dir = root / "bin"
             bin_dir.mkdir()
             _write_pmd_tools(
                 bin_dir,
-                'echo "Found a 5 line (20 tokens) duplication"\nexit 0\n')
+                "echo 'Found a 5 line (20 tokens) duplication in the following files: '\n"
+                "echo 'Starting at line 1 of src/a.cpp'\n"
+                "echo 'Starting at line 3 of src/b.cpp'\n"
+                "exit 0\n",
+                "echo Found a 5 line (20 tokens) duplication in the following files:\r\n"
+                "echo Starting at line 1 of src/a.cpp\r\n"
+                "echo Starting at line 3 of src/b.cpp\r\n"
+                "exit 0")
+            code = run_cli(["-c", str(path), "compat", "cpd"], bin_dir)
+            report = (root / "reports" / "cpd.txt").read_text(encoding="utf-8")
+            summary = read_summary(root)
+        self.assertEqual(code, 1)
+        self.assertIn("重复组=1", report)
+        self.assertIn("20 tokens / 5 行", report)
+        self.assertIn("- src/a.cpp:1", report)
+        self.assertIn("- src/b.cpp:3", report)
+        self.assertIn("## 附录：原始 PMD 输出", report)
+        entry = next(item for item in summary["checks"] if item["name"] == "cpd")
+        self.assertFalse(entry["ok"])
+        self.assertIn("重复组=1", entry["summary"])
+        details = json.loads(entry["details"])
+        self.assertTrue(details["duplicate"])
+        self.assertEqual(details["duplicate_groups"], 1)
+        self.assertEqual(details["groups"][0]["occurrences"],
+                         [{"file": "src/a.cpp", "start_line": 1},
+                          {"file": "src/b.cpp", "start_line": 3}])
+
+    @unittest.skipIf(os.name == "nt",
+                     "假 pmd 用 Python 脚本模拟 XML 输出，仅 POSIX 可直接执行")
+    def test_cli_cpd_xml_output_is_parsed_and_sorted(self):
+        # 结构化 XML 路径的端到端验证：解析组、按规模排序、summary 带组数。
+        with temp_project() as root:
+            path = write_text(root / "audit.toml", CPD)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<pmd-cpd xmlns="https://pmd-code.org/schema/cpd-report" '
+                'version="1.0.0">\n'
+                '<file path="src/a.cpp" totalNumberOfTokens="40"/>\n'
+                '<file path="src/b.cpp" totalNumberOfTokens="40"/>\n'
+                '<duplication lines="2" tokens="10">'
+                '<file path="src/a.cpp" line="9"/>'
+                '<file path="src/b.cpp" line="1"/></duplication>\n'
+                '<duplication lines="7" tokens="40">'
+                '<file path="src/a.cpp" line="1"/>'
+                '<file path="src/b.cpp" line="3"/></duplication>\n'
+                '</pmd-cpd>\n')
+            write_fake_python_tool(
+                bin_dir, "pmd",
+                "import sys\nsys.stdout.write({0!r})\n".format(xml))
+            code = run_cli(["-c", str(path), "compat", "cpd"], bin_dir)
+            report = (root / "reports" / "cpd.txt").read_text(encoding="utf-8")
+            summary = read_summary(root)
+        self.assertEqual(code, 1)
+        orders = [line for line in report.splitlines() if line.startswith("### ")]
+        self.assertEqual(orders, ["### 1. 40 tokens / 7 行", "### 2. 10 tokens / 2 行"])
+        entry = next(item for item in summary["checks"] if item["name"] == "cpd")
+        self.assertIn("重复组=2", entry["summary"])
+        self.assertIn("最大=40 tokens / 7 行", entry["summary"])
+        details = json.loads(entry["details"])
+        self.assertEqual(details["parse_mode"], "xml")
+        self.assertEqual(details["duplicate_groups"], 2)
+        self.assertEqual([group["tokens"] for group in details["groups"]],
+                         [40, 10])
+
+    @unittest.skipIf(os.name == "nt",
+                     "假 pmd 用 Python 脚本模拟 XML 输出，仅 POSIX 可直接执行")
+    def test_cli_cpd_command_failure_is_not_reported_as_no_duplicates(self):
+        with temp_project() as root:
+            path = write_text(root / "audit.toml", CPD)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            write_fake_python_tool(
+                bin_dir, "pmd",
+                "import sys\n"
+                "sys.stderr.write('[error] cannot start JVM')\n"
+                "sys.exit(5)\n")
             code = run_cli(["-c", str(path), "cpd"], bin_dir)
-            self.assertEqual(code, 1)
+            report = (root / "reports" / "cpd.txt").read_text(encoding="utf-8")
+        self.assertEqual(code, 1)
+        self.assertIn("未判定", report)
+        self.assertIn("cannot start JVM", report)
 
     def test_cli_compat_violation_returns_1_and_writes_report(self):
         with temp_project() as root:
@@ -204,8 +286,10 @@ class TestChecksFlow(unittest.TestCase):
             path = write_text(root / "audit.toml", ALL_PASS)
             bin_dir = root / "bin"
             bin_dir.mkdir()
-            _write_pmd_tools(bin_dir,
-                             'echo "No duplicates found"\nexit 0\n')
+            _write_pmd_tools(
+                bin_dir,
+                "printf '<pmd-cpd></pmd-cpd>\\n'\nexit 0\n",
+                "echo ^<pmd-cpd^>^</pmd-cpd^>\r\nexit /b 0\r\n")
             code = run_cli(["-c", str(path), "compat", "cpd"], bin_dir)
             summary = read_summary(root)
         self.assertEqual(code, 0)

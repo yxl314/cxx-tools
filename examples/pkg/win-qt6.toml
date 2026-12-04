@@ -37,7 +37,7 @@ checksums = true
 #
 # 额外载荷按原样放进包（源相对项目根，目标相对包根目录）：
 # files = ["LICENSE:LICENSE"]
-# dirs = ["bin/realesrgan:bin/realesrgan"]
+# dirs = ["bin/assets:bin/assets"]
 
 [qt]
 # auto：应用实际链接 Qt 时部署；enabled = false 关闭 Qt 运行时部署

@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """cxx-audit 命令行入口、检查选择与结果汇总。"""
 
-from __future__ import annotations
-
 import argparse
 from pathlib import Path
 from shutil import which
@@ -23,10 +21,10 @@ from cxx_tools import __version__
 # 只有未知情况才落到这里，截断避免撑爆一行。
 SUMMARY_TAG_LIMIT = 60
 
-
-def _config(args: argparse.Namespace):
-    """从命令行参数加载配置。"""
-    return load_config(Path(args.config).expanduser())
+# 位置参数允许的检查名。不用 argparse 的 choices：Python 3.11 会把
+# nargs="*" 的默认空列表当成一个待校验的值，导致不写检查名时误报
+# "invalid choice: []"；改用 type 逐项校验（见 _check_name）。
+_CHECK_NAMES = tuple(spec.name for spec in CHECKS) + ("all",)
 
 
 def _print_entries(entries):
@@ -81,7 +79,7 @@ def _run_specs(cfg, specs, write_summary_files=True,
         cfg: 完整配置对象。
         specs: 要执行的 ``CheckSpec`` 序列。
         write_summary_files (bool): 是否写 ``summary.txt`` / ``summary.json``。
-            单项检查保持原有行为，不产生 summary；组合与 ``all`` 写 summary。
+            单项检查不产生 summary；组合与 ``all`` 写 summary。
         skipped_all_is_error (bool): 全部检查都被跳过时是否返回 2。组合与
             ``all`` 为 True；单项显式检查允许返回 0，SKIPPED 不算失败。
 
@@ -102,7 +100,7 @@ def _run_specs(cfg, specs, write_summary_files=True,
     _print_entries(entries)
     if not executed:
         # 全跳过时不能把“没有任何检查执行”说成通过；但单项显式检查的
-        # SKIPPED 仍按原有语义返回 0。
+        # SKIPPED 返回 0。
         if skipped_all_is_error:
             _print_skipped_all(cfg, runs)
         if write_summary_files:
@@ -115,20 +113,6 @@ def _run_specs(cfg, specs, write_summary_files=True,
     if any(entry.build_error for entry in entries):
         return 2
     return 1 if failed else 0
-
-
-def cmd_all(cfg) -> int:
-    """执行全部注册检查并写 summary。
-
-    Args:
-        cfg: 完整配置对象。
-
-    Returns:
-        int: 0 有检查执行且全部通过，1 有检查失败，2 没有任何检查被执行
-            或构建失败。
-    """
-    return _run_specs(cfg, CHECKS, write_summary_files=True,
-                      skipped_all_is_error=True)
 
 
 def cmd_checks(cfg, names: list[str]) -> int:
@@ -147,6 +131,25 @@ def cmd_checks(cfg, names: list[str]) -> int:
     return _run_specs(
         cfg, specs, write_summary_files=write_summary,
         skipped_all_is_error=write_summary)
+
+
+def _check_name(value):
+    """校验单个检查名（供 argparse 的 ``type`` 逐项调用）。
+
+    Args:
+        value (str): 命令行给出的检查名。
+
+    Returns:
+        str: 原样返回的检查名。
+
+    Raises:
+        argparse.ArgumentTypeError: 名称既不在注册表里也不是 ``all``。
+    """
+    if value not in _CHECK_NAMES:
+        raise argparse.ArgumentTypeError(
+            "invalid choice: {0!r} (choose from {1})".format(
+                value, ", ".join(repr(name) for name in _CHECK_NAMES)))
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -168,8 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
         "validate configuration and print the plan without building",
         exclusive=True)
     parser.add_argument(
-        "checks", nargs="*", metavar="CHECK",
-        choices=[spec.name for spec in CHECKS] + ["all"],
+        "checks", nargs="*", metavar="CHECK", type=_check_name,
         help="one or more checks; use all for every registered check")
     add_version_argument(parser, "cxx-audit", __version__)
     return parser
@@ -212,7 +214,7 @@ def _run(argv: list[str] | None = None) -> int:
     if "all" in args.checks and len(args.checks) > 1:
         parser.error("'all' cannot be combined with individual checks")
     try:
-        cfg = _config(args)
+        cfg = load_config(Path(args.config).expanduser())
     except (ConfigError, OSError) as exc:
         print(f"[cxx-audit] config error: {exc}", file=sys.stderr)
         return 2
@@ -227,8 +229,6 @@ def _run(argv: list[str] | None = None) -> int:
         if args.dry_run:
             print_plan(cfg, commands)
             return 0
-        if args.checks == ["all"]:
-            return cmd_all(cfg)
         return cmd_checks(cfg, args.checks)
     except BuildError as exc:
         print(f"[cxx-audit] build error: {exc}", file=sys.stderr)

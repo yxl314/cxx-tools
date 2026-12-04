@@ -3,14 +3,26 @@
 
 import os
 
-from cxx_tools.common.compile_db import SOURCE_SUFFIXES
+from cxx_tools.common.compile_db.constants import SOURCE_SUFFIXES
 from cxx_tools.common.pathmatch import ExcludeMatcher
 from cxx_tools.common.paths import is_within
 
 from .errors import StandardizeError
 
 
-_SOURCE_SUFFIX_TUPLE = tuple(SOURCE_SUFFIXES)
+def _has_source_suffix(path):
+    """判断路径是否带 C/C++ 源文件后缀。
+
+    与 :func:`cxx_tools.audit.sources.iter_sources` 保持同一口径：后缀按
+    小写比较，Windows 上常见的 ``Foo.CPP``/``BAR.H`` 因此不会被静默漏掉。
+
+    Args:
+        path (str): 文件路径。
+
+    Returns:
+        bool: 后缀（小写）在 :data:`SOURCE_SUFFIXES` 中时返回 True。
+    """
+    return os.path.splitext(path)[1].lower() in SOURCE_SUFFIXES
 
 
 def _sorted_entries(path):
@@ -93,7 +105,7 @@ def discover_files(cfg):
         if matcher.matches(path):
             return
         if os.path.isfile(path):
-            if path.endswith(_SOURCE_SUFFIX_TUPLE):
+            if _has_source_suffix(path):
                 _add_file(path)
             return
         if not os.path.isdir(path):

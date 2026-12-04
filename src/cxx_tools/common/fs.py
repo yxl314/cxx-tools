@@ -2,14 +2,34 @@
 """文件系统操作：复制（含符号链接策略）、删除与可执行文件扫描。
 
 四个工具共用；目录创建只在 :mod:`cxx_tools.common.paths` 定义（本模块内部
-用 ``paths.ensure_dir``，不再转出该名字），平台差异在
+用 ``paths.ensure_dir``，不转出该名字），平台差异在
 :mod:`cxx_tools.common.host`。
 """
 
 import os
+import re
 import shutil
 
 from . import host, paths
+
+
+# 共享库/中间产物的文件名：``libfoo.so``、带版本后缀的 ``libfoo.so.1`` /
+# ``libfoo.so.1.2.3``，以及静态库与目标文件。共享库通常带可执行位，只按
+# ``.so`` 精确后缀判断会漏掉版本化文件名（Linux 上由 ldconfig 生成的
+# ``libfoo.so.N`` 很常见），把库当成可执行产物。
+_LIBRARY_NAME_RE = re.compile(r"\.(?:so(?:\.\d+)*|a|o|dylib|dll)$")
+
+
+def _is_library_name(name):
+    """判断文件名是否是库或中间产物（不应算作可执行文件）。
+
+    Args:
+        name (str): 文件名（不含目录）。
+
+    Returns:
+        bool: 是共享库/静态库/目标文件时返回 True。
+    """
+    return _LIBRARY_NAME_RE.search(name.lower()) is not None
 
 
 def copy_file(source, destination):
@@ -85,9 +105,10 @@ def find_executables(root):
     """递归找出目录下所有可执行文件，按"路径最短优先"排序。
 
     Builder 找构建产物、Stager 找安装结果，两边要的是同一件事：目录里哪些
-    文件是可执行的、且不是库或中间产物。POSIX 上按可执行位判定并排除
-    ``.so/.a/.o``；Windows 上 ``os.access`` 的 ``X_OK`` 没有 POSIX 语义，
-    改为按 ``.exe`` 扩展名判定。排序规则（短路径优先）只有一份。
+    文件是可执行的、且不是库或中间产物。POSIX 上按可执行位判定并排除共享库
+    （含带版本后缀的 ``libfoo.so.1``）、静态库与 ``.o``；Windows 上
+    ``os.access`` 的 ``X_OK`` 没有 POSIX 语义，改为按 ``.exe`` 扩展名判定。
+    排序规则（短路径优先）只有一份。
 
     Args:
         root (str): 搜索根目录。
@@ -108,7 +129,7 @@ def find_executables(root):
             else:
                 if not os.access(path, os.X_OK):
                     continue
-                if name.endswith((".so", ".a", ".o")):
+                if _is_library_name(name):
                     continue
             found.append(path)
     found.sort(key=lambda item: (len(item), item))

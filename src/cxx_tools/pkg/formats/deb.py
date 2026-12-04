@@ -7,10 +7,9 @@ import shutil
 
 from ...common.errors import ConfigError
 from ...common.log import log
-from ..support.run import run
 from ...common.fs import copy_tree, remove_tree
 from ...common.paths import ensure_dir
-from .common import output_path
+from .common import output_path, reject_multiline
 
 # Debian 包名规则：小写字母/数字/+/-/.，至少两个字符，以字母或数字开头。
 _DEB_PACKAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")
@@ -45,9 +44,7 @@ def validate_metadata(name, version, maintainer="", depends=""):
             "alphanumerics and . + ~ - (optional epoch): %r" % (version,))
     for label, value in (("maintainer", maintainer),
                          ("depends", depends)):
-        if any(char in str(value) for char in ("\n", "\r", "\0")):
-            raise ConfigError(
-                "[package].%s must be a single line (deb control field)" % label)
+        reject_multiline(value, "[package].%s" % label, "deb control field")
 
 
 def write_deb(ctx):
@@ -104,6 +101,6 @@ def write_deb(ctx):
         # 没有 fakeroot 时显式让 dpkg-deb 把 root:root 写进包，不能保留
         # 构建用户的 uid/gid；dpkg-deb 1.19+ 支持该选项。
         command = [dpkg, "--build", "--root-owner-group", root, output]
-    run(command)
+    ctx.commands.run(command)
     log("created %s" % output)
     return output

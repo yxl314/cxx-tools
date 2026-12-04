@@ -2,7 +2,6 @@
 """集成：ASan/UBSan 测试运行流程（CLI + 假构建工具，不启动真实编译）。"""
 
 import io
-import json
 import os
 import unittest
 from contextlib import redirect_stdout
@@ -187,6 +186,65 @@ class TestTestFlow(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("独立测试工程", report)
         self.assertIn("build/tests/asan", report)
+
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: 假工具用 POSIX sh 脚本实现")
+    def test_custom_report_paths_are_used_and_summarized(self):
+        body = INTEGRATED.replace(
+            'executables = ["tst_*"]',
+            'executables = ["tst_*"]\n'
+            'report_asan = "logs/asan.txt"\n'
+            'report_ubsan = "logs/ubsan.txt"')
+        with temp_project() as root:
+            write_text(root / "audit.toml", body)
+            bin_dir = _bin(root)
+            _fake_cmake(bin_dir, "tst_demo", ["echo PASS", "exit 0"])
+            code = _run(["-c", str(root / "audit.toml"), "asan-test",
+                         "ubsan-test"], bin_dir)
+            summary = read_summary(root)
+            asan = (root / "logs" / "asan.txt")
+            ubsan = (root / "logs" / "ubsan.txt")
+            self.assertTrue(asan.is_file())
+            self.assertTrue(ubsan.is_file())
+            # 默认报告目录不应再出现 test-asan/test-ubsan。
+            self.assertFalse((root / "reports" / "test-asan.txt").exists())
+            self.assertFalse((root / "reports" / "test-ubsan.txt").exists())
+        self.assertEqual(code, 0)
+        entries = {entry["name"]: entry for entry in summary["checks"]}
+        self.assertEqual(entries["asan-test"]["report"], str(asan))
+        self.assertEqual(entries["ubsan-test"]["report"], str(ubsan))
+
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: 假工具用 POSIX sh 脚本实现")
+    def test_build_failure_writes_report_at_configured_path(self):
+        body = INTEGRATED.replace(
+            'executables = ["tst_*"]',
+            'executables = ["tst_*"]\nreport_asan = "logs/asan.txt"')
+        with temp_project() as root:
+            write_text(root / "audit.toml", body)
+            bin_dir = _bin(root)
+            write_fake_tool(bin_dir, "cmake", "exit 1\n")
+            code = _run(["-c", str(root / "audit.toml"), "asan-test"],
+                        bin_dir)
+            report = (root / "logs" / "asan.txt").read_text(
+                encoding="utf-8")
+        self.assertEqual(code, 2)
+        self.assertIn("构建失败", report)
+
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: 假工具用 POSIX sh 脚本实现")
+    def test_report_path_is_existing_directory_is_config_error(self):
+        body = INTEGRATED.replace(
+            'executables = ["tst_*"]',
+            'executables = ["tst_*"]\nreport_asan = "reports"')
+        with temp_project() as root:
+            (root / "reports").mkdir()
+            write_text(root / "audit.toml", body)
+            bin_dir = _bin(root)
+            _fake_cmake(bin_dir, "tst_demo", ["exit 0"])
+            code = _run(["-c", str(root / "audit.toml"), "--check-config",
+                         "asan-test"], bin_dir)
+        self.assertEqual(code, 2)
 
     @unittest.skipIf(os.name == "nt",
                      "平台不适用: 假工具用 POSIX sh 脚本实现")

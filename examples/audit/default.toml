@@ -50,6 +50,10 @@ rules = ["enum_class", "nested_class", "lambda", "rvalue_ref", "move",
 report = "reports/compat.txt"
 
 [cpd]
+# 优先解析 pmd 的结构化 XML 输出（-f xml）：报告头部写组数/最大 tokens 行数/
+# 涉及文件，正文按 tokens 降序、lines 降序排序并列出每组 occurrences，末尾附
+# 原始 pmd 输出；summary.json 的 details 保存结构化 JSON。XML 不可解析时回退
+# 到锚定文本解析。缺 pmd 时记 SKIPPED。
 dirs = ["src"]
 min_tokens = 70
 report = "reports/cpd.txt"
@@ -58,16 +62,21 @@ report = "reports/cpd.txt"
 dir = "reports"
 
 # 配置测试后，all 额外执行 asan-test / ubsan-test：构建 debug + sanitizer 版本的
-# 测试目标、运行测试，并把 test-asan.txt / test-ubsan.txt 写入 [reports].dir。
-# 不写 [test]（或 framework = "none"）时这两项记 SKIPPED，保持只构建行为。
+# 测试目标、运行测试，并把 test-asan.txt / test-ubsan.txt 默认写入 [reports].dir
+# （可用 [test].report_asan / report_ubsan 改路径）。
+# 不写 [test]（或 framework = "none"）时这两项记 SKIPPED。
 # [test]
 # framework = "qtest"                # qtest | gtest | ctest | custom | none
 # executables = ["tst_*"]            # qtest/gtest：相对构建目录或项目根的路径/glob
 # args = ["-v1"]                     # 追加给测试程序或 ctest
 # env = { ASAN_OPTIONS = "detect_leaks=0" }   # 覆盖默认 sanitizer 环境
+# 测试运行报告路径（可选，相对项目根）：
+# report_asan = "reports/test-asan.txt"     # 缺省 [reports].dir/test-asan.txt
+# report_ubsan = "reports/test-ubsan.txt"   # 缺省 [reports].dir/test-ubsan.txt
 #
-# 测试是独立工程时再写 [test_project]（import 的构建系统缺省继承主工程）：
+# 测试是独立工程时再写 [test_project]（独立测试工程的构建系统缺省继承主工程）：
 # [test_project]
 # source_dir = "tests"
 # build_system = "cmake"
+# project_file = "tests/CMakeLists.txt"   # 相对项目根；缺省自动推导
 # build_dir = "build/audit-tests"    # 变体目录为其下 asan/ubsan

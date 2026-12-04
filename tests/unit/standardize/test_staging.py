@@ -151,25 +151,10 @@ class TestStaging(unittest.TestCase):
         with mock.patch("os.replace", side_effect=failing_replace):
             with self.assertRaises(StandardizeError):
                 staging.apply_stage(self.cfg)
-        self.assertFalse(
-            os.path.exists(str(self.source) + ".standardize-tmp"))
+        leftovers = [name for name in os.listdir(str(self.root))
+                     if ".cxx-standardize-" in name]
+        self.assertEqual(leftovers, [])
         self.assertEqual(original_replace, os.replace)
-
-    def test_apply_stage_write_failure_before_temporary_file(self):
-        import builtins
-        from unittest import mock
-        self._stage()
-        real_open = builtins.open
-
-        def failing_open(path, mode="r", *args, **kwargs):
-            if isinstance(path, str) and path.endswith(".standardize-tmp") \
-                    and "w" in mode:
-                raise OSError("denied")
-            return real_open(path, mode, *args, **kwargs)
-
-        with mock.patch("builtins.open", side_effect=failing_open):
-            with self.assertRaises(StandardizeError):
-                staging.apply_stage(self.cfg)
 
     def test_save_result_reuses_existing_parent_directory(self):
         staging.save_result(self.cfg, "a.cpp", b"x",

@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """ci/preflight 的单元测试。"""
 
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -83,12 +82,25 @@ class TestPreflight(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 preflight.check_config(cfg)
 
+    def test_check_config_path_gate_command_missing_raises(self):
+        cfg = self._config('[gate]\ncommands = [["/no/such/gate"]]\n')
+        with self.assertRaises(ConfigError):
+            preflight.check_config(cfg)
+
+    def test_check_config_gate_command_missing_raises(self):
+        cfg = self._config(
+            '[gate]\ncommands = [["definitely-missing-ci-gate"]]\n')
+        with mock.patch("cxx_tools.common.preflight.which", return_value=None):
+            with self.assertRaises(ConfigError):
+                preflight.check_config(cfg)
+
     def test_print_header_includes_test_project(self):
         import contextlib
         import io
         cfg = self._config("")
-        cfg["test_project"] = {"build_system": "cmake",
-                               "build": str(self.root / "build-tests")}
+        cfg["test_project"] = {
+            "build_system": "cmake",
+            "build_dir": str(self.root / "build-tests")}
         with contextlib.redirect_stdout(io.StringIO()):
             preflight.print_header(cfg)
 
@@ -96,10 +108,12 @@ class TestPreflight(unittest.TestCase):
         import contextlib
         import io
         cfg = self._config('[build]\nmode = "command"\ncommand = ["./x"]\n'
-                           '[test]\nframework = "none"\n')
+                           '[test]\nframework = "none"\n'
+                           '[gate]\ncommands = [["true"]]\n')
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             preflight.print_plan(cfg)
+        self.assertIn("gate 1/1: true", out.getvalue())
         self.assertIn("build", out.getvalue())
         self.assertIn("test: skipped", out.getvalue())
 

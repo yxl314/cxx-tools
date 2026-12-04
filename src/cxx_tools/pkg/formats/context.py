@@ -24,12 +24,13 @@ class PackageContext(object):
             ``Proprietary``。目前只有 rpm 的 spec 会写这个字段。
         extra_paths (list[str]): staging 中安装目录之外的额外路径（绝对
             安装路径），供 rpm 的 ``%files`` 一并收录。
+        commands (CommandPort): 生成包时执行 dpkg-deb/rpmbuild 的命令端口。
     """
 
     def __init__(self, name, version, stage_root, work_dir, out_dir,
                  install_dir, arch, depends="", description="",
                  maintainer="unknown", license="Proprietary",
-                 extra_paths=None):
+                 extra_paths=None, *, commands):
         """保存一次打包的全部输入。
 
         Args:
@@ -45,6 +46,7 @@ class PackageContext(object):
             maintainer (str): 包维护者；空时使用 ``unknown``。
             license (str): 许可证标识；空时使用 ``Proprietary``。
             extra_paths (list[str]): 安装目录之外的额外安装路径。
+            commands (CommandPort): 生成包时执行外部打包工具的命令端口。
         """
         self.name = name
         self.version = version
@@ -58,3 +60,4 @@ class PackageContext(object):
         self.maintainer = maintainer or "unknown"
         self.license = license or "Proprietary"
         self.extra_paths = list(extra_paths or [])
+        self.commands = commands

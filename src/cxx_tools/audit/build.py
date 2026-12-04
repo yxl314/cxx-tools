@@ -1,33 +1,35 @@
 # -*- coding: utf-8 -*-
 """CMake/qmake 构建适配、ASan/UBSan/Debug 构建和产物输出。"""
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 from pathlib import Path
 import os
 import shutil
 from shutil import which
 
-from .config.model import Config
+from .rules import SANITIZER_KINDS
+from .config.model import Config, build_section
 from .config.validate import check_build_dir
 from .errors import BuildError
-from ..common.compile_db import (DatabaseGenerator, GenerationOutcome,
-                                 GeneratorFailure, StepOutcome, bear_command,
-                                 check_staleness, cmake_configure_command,
-                                 compiledb_dry_run_command,
-                                 describe_db_problems, format_staleness,
-                                 generate_native_database,
-                                 qmake_configure_command,
-                                 run_database_generators, validate_database)
+from ..common.compile_db.constants import DB_FILENAME
+from ..common.compile_db.database import (describe_db_problems,
+                                          validate_database)
+from ..common.compile_db.generate import (DatabaseGenerator,
+                                          GenerationOutcome, GeneratorFailure,
+                                          StepOutcome, bear_command,
+                                          cmake_configure_command,
+                                          compiledb_dry_run_command,
+                                          generate_native_database,
+                                          qmake_configure_command,
+                                          run_database_generators)
+from ..common.compile_db.staleness import (check_staleness, format_staleness)
 from ..common.buildtools import jobs_args
 from ..common.errors import ConfigError
 from ..common.pathmatch import ExcludeMatcher
-from ..common.paths import (EXECUTABLE_BITS, ensure_dir, find_executable,
-                                    resolve as resolve_path)
+from ..common.paths import EXECUTABLE_BITS, ensure_dir, find_executable
 from ..common.process import CommandResult, run_command
 from .sources import iter_sources
-from .toolchain import make_executable
+from ..common.compile_db.generate import make_tool_name
 
 
 def _cc_from_cxx(cxx: str) -> str:
@@ -52,7 +54,7 @@ def _ubsan_sanitizer_flags(checks: list[str]) -> list[str]:
 
     UBSan 的检查组是编译期 ``-fsanitize=`` 参数，不是运行期开关；编译和链接
     必须使用同一组值，否则可能出现"编译插桩但链接缺运行期"或反向不一致。
-    因此这里只保留一份拼装逻辑，由 :meth:`Builder._run_build` 同时用于
+    因此这里只保留一份拼装逻辑，由 :meth:`Builder.run_build` 同时用于
     cxxflags 与 ldflags。
 
     Args:
@@ -86,7 +88,6 @@ class TestBuildResult:
     """一次测试变体构建的记录，供测试运行报告使用。
 
     Attributes:
-        kind (str): ``asan`` 或 ``ubsan``。
         build_dir (Path): 测试程序产出所在的构建目录。
         layout (str): ``main``（测试集成在主工程）或 ``test_project``。
         build_system (str): 实际使用的构建系统（``cmake`` 或 ``qmake``）。
@@ -95,26 +96,12 @@ class TestBuildResult:
         compiler (str): 实际传给构建系统的 C++ 编译器。
     """
 
-    kind: str
     build_dir: Path
     layout: str
     build_system: str
     project_file: Path
     steps: list[BuildStep] = field(default_factory=list)
     compiler: str = ""
-
-
-def _absolute(root: Path, path: Path) -> Path:
-    """把配置里的路径按项目根解析成绝对路径。
-
-    Args:
-        root (Path): 项目根目录。
-        path (Path): 配置路径（可能是相对路径）。
-
-    Returns:
-        Path: 绝对路径（不解析符号链接）。
-    """
-    return Path(resolve_path(str(root), str(path)))
 
 
 def _project_script_patterns(build_system: str) -> tuple[str, ...]:
@@ -140,11 +127,10 @@ def _skipped_dirs(cfg: Config) -> tuple[Path, ...]:
     Returns:
         tuple[Path, ...]: 绝对目录路径。
     """
-    root = cfg.project.root
-    dirs = [_absolute(root, path) for path in (
-        cfg.project.build_dir, cfg.asan.build_dir, cfg.ubsan.build_dir,
-        cfg.debug.build_dir)]
-    return tuple(dirs)
+    # 各 build_dir 在配置解析阶段已经解析成绝对路径（config.parse._path），
+    # 这里不重复解析。
+    return (cfg.project.build_dir, cfg.asan.build_dir,
+            cfg.ubsan.build_dir, cfg.debug.build_dir)
 
 
 def _is_under_skipped(path: Path, skipped: tuple[Path, ...]) -> bool:
@@ -233,17 +219,16 @@ class Builder:
             raise BuildError(str(exc)) from exc
 
     def _cmake_configure(self, build_dir: Path, flags: list[str], ldflags: list[str],
-                         extra: list[str] | None = None, export_commands: bool = False,
+                         extra: list[str] | None = None,
                          compiler: str = "",
                          root: Path | None = None) -> CommandResult:
-        """生成 CMake 构建目录；命令构造与编译数据库生成共用。
+        """生成 CMake 构建目录（构建检查与测试构建）。
 
         Args:
             build_dir (Path): 构建目录。
             flags (list[str]): C++ 编译参数。
             ldflags (list[str]): 链接参数。
             extra (list[str] | None): 额外 cmake 参数。
-            export_commands (bool): 是否导出 compile_commands.json。
             compiler (str): C++ 编译器路径。
             root (Path | None): 工程源码根目录；None 表示主工程根目录。
 
@@ -254,24 +239,22 @@ class Builder:
         source_root = root or self.root
         command = cmake_configure_command(
             "cmake", source_root, build_dir, extra=extra or (),
-            export_commands=export_commands, build_type="Debug",
+            export_commands=False, build_type="Debug",
             compiler=compiler, flags=flags, ldflags=ldflags)
         return run_command(command, cwd=source_root)
 
-    def _cmake_build(self, build_dir: Path, target: str | None = None,
+    def _cmake_build(self, build_dir: Path, target: str,
                      root: Path | None = None) -> CommandResult:
         """执行 CMake 构建。
 
         Args:
             build_dir (Path): 构建目录。
-            target (str | None): 构建 target；None 表示 ``project.target``，
-                空串表示构建全部目标（测试集成主工程时用）。
+            target (str): 构建 target；空串表示构建全部目标（测试集成主工程
+                时用）。
             root (Path | None): 命令工作目录；None 表示主工程根目录。独立测试
                 工程用它自己的源码根目录，报告里的 cwd 与实际执行一致。
         """
         cmd = ["cmake", "--build", str(build_dir), "-j", str(self.cfg.project.jobs)]
-        if target is None:
-            target = self.cfg.project.target
         if target:
             cmd.extend(["--target", target])
         return run_command(cmd, cwd=root or self.root)
@@ -279,7 +262,7 @@ class Builder:
     def _qmake_configure(self, build_dir: Path, flags: list[str], ldflags: list[str],
                          extra: list[str] | None = None, compiler: str = "",
                          target: str | None = None, root: Path | None = None,
-                         project_file: str = "") -> CommandResult:
+                         project_file: Path | None = None) -> CommandResult:
         """生成 qmake Makefile。
 
         Args:
@@ -291,8 +274,9 @@ class Builder:
             target (str | None): 构建产物名；None 表示 ``project.target``，
                 空串表示沿用 .pro 的 TARGET（测试构建用）。
             root (Path | None): 工程源码根目录；None 表示主工程根目录。
-            project_file (str): 工程入口文件名；空串表示主工程的
-                ``project.project_file``。
+            project_file (Path | None): 工程入口文件（绝对路径）；None 表示
+                ``root`` 下的 ``project.project_file``。独立测试工程的入口
+                在项目根之外无法从 ``root`` 拼出，必须显式传入。
 
         Returns:
             CommandResult: qmake configure 结果。
@@ -300,7 +284,7 @@ class Builder:
         ensure_dir(build_dir)
         source_root = root or self.root
         project = (
-            source_root / (project_file or self.cfg.project.project_file)
+            project_file or source_root / self.cfg.project.project_file
         ).resolve()
         if not project.is_file():
             raise BuildError(f"未找到 qmake 工程文件：{project}")
@@ -331,7 +315,7 @@ class Builder:
 
     def _qmake_build(self, build_dir: Path) -> CommandResult:
         """执行 qmake 项目的 make。"""
-        make = make_executable(self.cfg)
+        make = make_tool_name(self.cfg.tools.make)
         return run_command(
             [make] + jobs_args([], self.cfg.project.jobs, make),
             cwd=build_dir)
@@ -350,8 +334,8 @@ class Builder:
         Returns:
             bool: 生成成功返回 True。
         """
-        make = make_executable(self.cfg)
-        path = build_dir / "compile_commands.json"
+        make = make_tool_name(self.cfg.tools.make)
+        path = build_dir / DB_FILENAME
         result = run_command(
             compiledb_dry_run_command(compiledb, make), cwd=build_dir)
         return result.ok and path.is_file()
@@ -363,7 +347,7 @@ class Builder:
         乱码数据库；这里直接把 make 干跑日志按 UTF-8 文本解析，不经过外部
         解码器。失败原因由 :meth:`_note_generation_failure` 翻译成提示。
         """
-        make = which(make_executable(self.cfg)) or make_executable(self.cfg)
+        make = which(make_tool_name(self.cfg.tools.make)) or make_tool_name(self.cfg.tools.make)
 
         def attempt() -> StepOutcome:
             """执行 make 干跑、解析并写盘。"""
@@ -470,7 +454,7 @@ class Builder:
         # 健全性校验，坏数据库不能交给 clang-tidy。
         generators = []
         if bear is not None:
-            make = which(make_executable(self.cfg)) or make_executable(self.cfg)
+            make = which(make_tool_name(self.cfg.tools.make)) or make_tool_name(self.cfg.tools.make)
             generators.append(DatabaseGenerator(
                 name="bear",
                 command=tuple(bear_command(
@@ -589,7 +573,7 @@ class Builder:
         build_dir = self.cfg.project.build_dir
         self._require_build_dir(build_dir, "project.build_dir")
         reused = self._select_existing_compile_db(
-            build_dir / "compile_commands.json")
+            build_dir / DB_FILENAME)
         if reused is not None:
             return reused
         if self.cfg.project.build_system == "cmake":
@@ -628,15 +612,14 @@ class Builder:
         Returns:
             tuple: C++ 编译参数、链接参数、编译器。
         """
+        if kind not in SANITIZER_KINDS:
+            raise BuildError("未知的测试构建类型：{0}".format(kind))
+        spec = build_section(self.cfg, kind)
         if kind == "asan":
-            spec = self.cfg.asan
             return list(spec.cxxflags), list(spec.ldflags), spec.compiler
-        if kind == "ubsan":
-            spec = self.cfg.ubsan
-            sanitizer = _ubsan_sanitizer_flags(spec.checks)
-            return (list(spec.cxxflags) + sanitizer,
-                    list(spec.ldflags) + sanitizer, spec.compiler)
-        raise BuildError("未知的测试构建类型：{0}".format(kind))
+        sanitizer = _ubsan_sanitizer_flags(spec.checks)
+        return (list(spec.cxxflags) + sanitizer,
+                list(spec.ldflags) + sanitizer, spec.compiler)
 
     def build_tests(self, kind: str) -> TestBuildResult:
         """构建某个 sanitizer 变体的 debug 测试目标。
@@ -659,9 +642,9 @@ class Builder:
         Raises:
             BuildError: 构建目录越界、配置缺失或任一构建阶段失败。
         """
-        if kind not in ("asan", "ubsan"):
+        if kind not in SANITIZER_KINDS:
             raise BuildError("未知的测试构建类型：{0}".format(kind))
-        spec = self.cfg.asan if kind == "asan" else self.cfg.ubsan
+        spec = build_section(self.cfg, kind)
         flags, ldflags, compiler = self._sanitizer_test_flags(kind)
         test_project = self.cfg.test_project
         if test_project is None:
@@ -674,20 +657,24 @@ class Builder:
                 kind, build_dir, root, project_file, build_system,
                 flags, ldflags, compiler, extra=[])
             return TestBuildResult(
-                kind, build_dir, "main", build_system, project_file,
+                build_dir, "main", build_system, project_file,
                 steps, compiler)
 
         build_base = test_project.build_dir
         self._require_build_dir(build_base, "test_project.build_dir")
         build_dir = build_base / kind
         root = test_project.source_dir
-        project_file = root / test_project.project_file
+        project_file = test_project.project_file
+        if project_file is None:
+            raise BuildError(
+                "test_project.project_file is required: set the test project "
+                "entry file")
         steps = self._build_test_targets(
             kind, build_dir, root, project_file, test_project.build_system,
             flags, ldflags, compiler,
             extra=list(test_project.configure_args))
         return TestBuildResult(
-            kind, build_dir, "test_project", test_project.build_system,
+            build_dir, "test_project", test_project.build_system,
             project_file, steps, compiler)
 
     def _build_test_targets(self, kind: str, build_dir: Path, root: Path,
@@ -736,7 +723,7 @@ class Builder:
                     build_dir, flags, ldflags,
                     extra=["CONFIG+=debug"] + list(extra),
                     compiler=compiler, target="", root=root,
-                    project_file=project_file.name))
+                    project_file=project_file))
             steps.append(configure)
             self._require_step_ok(configure)
             build = BuildStep(
@@ -748,12 +735,14 @@ class Builder:
         raise BuildError(
             "不支持的 build_system：{0}".format(build_system))
 
-    def _run_build(self, kind: str, target: str = "") -> Path:
+    def run_build(self, kind: str) -> Path:
         """构建指定类型并返回目标路径。
+
+        构建 target 固定取 ``project.target``：配置预检要求构建型检查必须
+        配置它，调用方没有第二个来源。
 
         Args:
             kind (str): ``asan``、``ubsan`` 或 ``debug``。
-            target (str): 可选的构建 target；为空时使用 project.target。
 
         Returns:
             Path: 可执行文件路径。
@@ -780,7 +769,7 @@ class Builder:
         else:
             raise BuildError(f"未知的构建类型：{kind}")
 
-        target_name = target or self.cfg.project.target
+        target_name = self.cfg.project.target
         self._require_build_dir(build_dir, section + ".build_dir")
         if self.cfg.project.build_system == "cmake":
             result = self._cmake_configure(build_dir, flags, ldflags, compiler=spec.compiler)
@@ -818,45 +807,3 @@ class Builder:
         except OSError as exc:
             raise BuildError(f"无法把构建产物复制到 {out}：{exc}")
         return out
-
-    def build_asan(self, target: str = "") -> Path:
-        """构建 ASan Debug 版本并返回可执行文件路径。
-
-        Args:
-            target (str): 可选的构建 target；为空时使用 project.target。
-
-        Returns:
-            Path: 构建产物路径。
-
-        Raises:
-            BuildError: 构建失败或产物不存在。
-        """
-        return self._run_build("asan", target)
-
-    def build_ubsan(self, target: str = "") -> Path:
-        """构建 UBSan 版本并返回可执行文件路径。
-
-        Args:
-            target (str): 可选的构建 target；为空时使用 project.target。
-
-        Returns:
-            Path: 构建产物路径。
-
-        Raises:
-            BuildError: 构建失败或产物不存在。
-        """
-        return self._run_build("ubsan", target)
-
-    def build_debug(self, target: str = "") -> Path:
-        """构建 Debug 版本并返回路径。
-
-        Args:
-            target (str): 可选的构建 target；为空时使用 project.target。
-
-        Returns:
-            Path: 构建产物路径。
-
-        Raises:
-            BuildError: 构建失败或产物不存在。
-        """
-        return self._run_build("debug", target)

@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """基于文本和花括号结构的兼容性规则检查。"""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -12,7 +10,8 @@ from ..config.model import Config
 from ...common.paths import display_path, ensure_dir
 from ..report import error_result
 from ..rules import COMPAT_RULES
-from ..sources import iter_sources, strip_cpp_literals
+from ...common.cpp import strip_cpp_literals
+from ..sources import iter_sources
 
 
 @dataclass
@@ -84,22 +83,6 @@ def _line_col(text: str, pos: int) -> tuple[int, int]:
     line = text.count("\n", 0, pos) + 1
     last = text.rfind("\n", 0, pos)
     return line, pos - last
-
-
-def _match_brace(text: str, open_pos: int) -> int:
-    """返回与指定左花括号匹配的右花括号位置。"""
-    depth = 0
-    i = open_pos
-    while i < len(text):
-        c = text[i]
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return -1
 
 
 def _is_identifier_char(char: str) -> bool:
@@ -254,7 +237,14 @@ def _class_ranges(text: str) -> list[tuple[int, int, int, str]]:
         if definition is None:
             continue
         open_pos, name = definition
-        close_pos = _match_brace(text, open_pos)
+        close_end = _skip_balanced(text, open_pos, "{", "}")
+        close_pos = close_end - 1
+        # _skip_balanced 对未闭合的花括号返回文本末尾，而不是 -1；只有区间内
+        # 左右花括号数量相等时末尾那个 '}' 才是真正的配对。
+        if close_end == len(text) and (
+                text[open_pos:close_end].count("{")
+                != text[open_pos:close_end].count("}")):
+            continue
         if close_pos < 0:
             continue
         ranges.append((match.start(), open_pos, close_pos, name))
@@ -456,7 +446,7 @@ def run_compat(cfg: Config) -> CheckResult:
             findings.append(Finding(
                 "io", path, 0, 0, "读取失败: {0}".format(exc)))
     if unknown:
-        # 解析器现在会拒绝未知规则；保留这条防御，供绕过解析器构造配置的
+        # 解析器会拒绝未知规则；保留这条防御，供绕过解析器构造配置的
         # 调用方使用，避免未知规则被静默忽略。
         findings.append(Finding(
             "config", cfg.config_path, 0, 0, "未知规则: " + ", ".join(unknown)))

@@ -3,13 +3,12 @@
 
 配置 ``[test]`` 后，``asan-test`` / ``ubsan-test`` 先构建 debug + sanitizer
 版本的测试目标，再按 ``[test].framework`` 运行测试，并把命令、工作目录、
-退出码、失败摘要与 sanitizer 输出写入 ``test-asan.txt`` / ``test-ubsan.txt``。
+退出码、失败摘要与 sanitizer 输出写入 ``[test].report_asan`` /
+``report_ubsan``（缺省 ``[reports].dir/test-asan.txt`` / ``test-ubsan.txt``）。
 
 没有 ``[test]``（或 ``framework = "none"``）时只返回 SKIPPED：不构建、不运行、
-不写报告，保持原有 asan/ubsan/debug "只构建"行为。
+不写报告。
 """
-
-from __future__ import annotations
 
 import glob
 import os
@@ -17,11 +16,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...common import host
-from ...common.paths import display_path, ensure_dir
+from ...common.test_config import DIRECT_TEST_FRAMEWORKS
+from ...common.paths import display_path, ensure_dir, path_key
 from ...common.process import CommandResult, run_command, split_args
+from ...common.text import truncate
 from ..build import Builder, TestBuildResult
 from ..config.model import Config
 from ..errors import BuildError
+from ..report import SUMMARY_LIMIT
 from ..types import CheckResult
 from .builds import unsupported_reason as build_unsupported_reason
 
@@ -56,9 +58,6 @@ _OUTPUT_LINE_LIMIT = 400
 # 失败摘要与 sanitizer 输出最多保留多少行。
 _SUMMARY_LINE_LIMIT = 60
 
-_SUMMARY_LIMIT = 160
-_SUMMARY_KEEP = 157
-
 # 检查名（同时是 summary 里的名称）。
 CHECK_NAMES = {"asan": "asan-test", "ubsan": "ubsan-test"}
 TITLES = {"asan": "ASan 测试", "ubsan": "UBSan 测试"}
@@ -87,12 +86,11 @@ def _shorten(text: str) -> str:
         text (str): 任意文本。
 
     Returns:
-        str: 单行摘要，超过 :data:`_SUMMARY_LIMIT` 时截断。
+        str: 单行摘要，超过 :data:`cxx_tools.audit.report.SUMMARY_LIMIT` 时
+        截断并以 ``...`` 结尾。
     """
     one_line = " ".join((text or "").split())
-    if len(one_line) <= _SUMMARY_LIMIT:
-        return one_line
-    return one_line[:_SUMMARY_KEEP] + "..."
+    return truncate(one_line, SUMMARY_LIMIT)
 
 
 def test_skip_reason(cfg: Config) -> str | None:
@@ -132,7 +130,7 @@ def unsupported_reason(cfg: Config, kind: str) -> str | None:
         # 没有测试配置时，Windows 平台限制没有意义；让调用方优先报告
         # "未配置测试"，而不是把平台不支持当成唯一原因。
         return None
-    return build_unsupported_reason(cfg, kind)
+    return build_unsupported_reason(kind)
 
 
 def report_path(cfg: Config, kind: str) -> Path:
@@ -184,7 +182,7 @@ def test_env(cfg: Config, kind: str) -> dict[str, str]:
     return env
 
 
-def default_cwd(cfg: Config, kind: str, build: TestBuildResult) -> Path:
+def default_cwd(cfg: Config, build: TestBuildResult) -> Path:
     """返回测试命令的默认工作目录。
 
     ctest 在构建目录里找 ``CTestTestfile.cmake``；其余框架默认在项目根运行，
@@ -192,7 +190,6 @@ def default_cwd(cfg: Config, kind: str, build: TestBuildResult) -> Path:
 
     Args:
         cfg (Config): 完整配置对象。
-        kind (str): ``asan`` 或 ``ubsan``（保留给未来按变体默认值使用）。
         build (TestBuildResult): 测试构建记录。
 
     Returns:
@@ -211,8 +208,11 @@ def expand_executables(patterns: list[str], build_dir: Path,
 
     相对模式先按本变体的测试构建目录解析（测试程序是构建产物），再回退到
     项目根；绝对路径原样使用。Windows 上模式命不中时再补 ``.exe`` 后缀。
-    glob 命中的非可执行文件（构建目录里的 ``.o``/``.d`` 等中间产物）会被
-    忽略，只有可执行文件才是测试程序。
+
+    "命中"只按可执行文件判定：glob 会同时命中构建目录里的 ``.o``/``.d`` 等
+    中间产物，若把它们算作命中，构建目录里的中间产物就会挡住"回退到项目
+    根"的查找，真正的测试程序反而报"没有执行权限"。因此按候选顺序取第一个
+    含有可执行文件的目录；只有所有候选都没有可执行文件时才算问题。
 
     Args:
         patterns (list[str]): 配置里的可执行文件路径或 glob 模式。
@@ -226,40 +226,45 @@ def expand_executables(patterns: list[str], build_dir: Path,
     problems: list[str] = []
     seen: set[str] = set()
     suffix = host.exe_suffix()
+
+    def _matches(candidate: Path, pattern: str) -> list[str]:
+        """返回单个候选路径的 glob 匹配（必要时补可执行文件后缀）。"""
+        found = sorted(glob.glob(str(candidate)))
+        if not found and suffix and not pattern.lower().endswith(
+                suffix.lower()):
+            found = sorted(glob.glob(str(candidate) + suffix))
+        return found
+
     for pattern in patterns:
         if os.path.isabs(pattern):
             candidates = [Path(pattern)]
         else:
             candidates = [build_dir / pattern, root / pattern]
-        matches: list[str] = []
+        runnable: list[Path] = []
+        matched: list[Path] = []
         for candidate in candidates:
-            matches = sorted(glob.glob(str(candidate)))
-            if matches:
+            files = [Path(item) for item in _matches(candidate, pattern)
+                     if Path(item).is_file()]
+            matched.extend(files)
+            runnable = [path for path in files
+                        if host.is_executable(str(path))]
+            if runnable:
                 break
-        if not matches and suffix and not pattern.lower().endswith(
-                suffix.lower()):
-            for candidate in candidates:
-                matches = sorted(glob.glob(str(candidate) + suffix))
-                if matches:
-                    break
-        files = [Path(item) for item in matches if Path(item).is_file()]
-        if not files:
-            problems.append(
-                "测试程序不存在：构建后未找到 {0}（已尝试 {1}）".format(
-                    pattern,
-                    "、".join(display_path(candidate, root)
-                              for candidate in candidates)))
-            continue
-        # glob 会命中构建目录里的 .o/.d 等中间产物；只有可执行文件才是测试
-        # 程序，中间产物直接忽略。一个可执行文件都没命中时才算问题。
-        runnable = [path for path in files if host.is_executable(str(path))]
         if not runnable:
-            problems.append(
-                "测试程序没有执行权限：{0}".format(
-                    display_path(files[0], root)))
+            if matched:
+                problems.append(
+                    "测试程序没有执行权限：匹配到 {0}，但没有可执行文件".format(
+                        "、".join(display_path(path, root)
+                                  for path in matched)))
+            else:
+                problems.append(
+                    "测试程序不存在：构建后未找到 {0}（已尝试 {1}）".format(
+                        pattern,
+                        "、".join(display_path(candidate, root)
+                                  for candidate in candidates)))
             continue
         for path in runnable:
-            key = os.path.normcase(os.path.abspath(str(path)))
+            key = path_key(path)
             if key in seen:
                 continue
             seen.add(key)
@@ -497,7 +502,8 @@ def run_test_check(cfg: Config, kind: str) -> CheckResult:
         build = Builder(cfg).build_tests(kind)
     except BuildError as exc:
         message = str(exc).strip()
-        text = "# {0}运行报告\n\n## 构建失败\n\n{1}\n".format(title, message)
+        text = ("# {0}运行报告\n\n## 构建失败\n\n{1}\n\n报告: {2}\n").format(
+            title, message, report)
         _write_report(report, text)
         return CheckResult(
             name, report, False,
@@ -506,10 +512,10 @@ def run_test_check(cfg: Config, kind: str) -> CheckResult:
 
     framework = cfg.test.framework
     env = test_env(cfg, kind)
-    cwd = default_cwd(cfg, kind, build)
+    cwd = default_cwd(cfg, build)
     runs: list[TestRun] = []
     notes: list[str] = []
-    if framework in ("qtest", "gtest"):
+    if framework in DIRECT_TEST_FRAMEWORKS:
         executables, problems = expand_executables(
             cfg.test.executables, build.build_dir, cfg.project.root)
         notes.extend(problems)

@@ -6,8 +6,6 @@
 负责平台差异的只有 :mod:`cxx_tools.common.host`。
 """
 
-from __future__ import annotations
-
 import os
 from pathlib import Path
 
@@ -53,8 +51,15 @@ def resolve(base, value):
         str: 绝对路径。
     """
     if is_absolute_path(value):
-        return os.path.abspath(value)
-    return os.path.abspath(os.path.join(base, value))
+        absolute = os.path.abspath(value)
+    else:
+        absolute = os.path.abspath(os.path.join(base, value))
+    # macOS 的 /tmp、/var 是指向 /private/... 的符号链接；配置里可能写
+    # /tmp/proj，而 getcwd()/文件发现给出 /private/tmp/proj。只在 macOS
+    # 上解析真实路径，保持 Linux/Windows 原有的 abspath 语义。
+    if host.is_macos():
+        return os.path.realpath(absolute)
+    return absolute
 
 
 def is_within(root, path):
@@ -115,11 +120,29 @@ def same_path(left, right):
     return os.path.normcase(left) == os.path.normcase(right)
 
 
-def ensure_dir(path: Path) -> Path:
+def path_key(path) -> str:
+    """返回路径去重/比较用的键：绝对化并折叠平台大小写。
+
+    同一份路径可能以相对/绝对、``str``/``Path`` 两种形态出现；去重集合与
+    大小写不敏感的平台比较都要先归一。与 ``same_path`` 的区别是它只做
+    规范化、不比较；与 ``realpath`` 的区别是不解析符号链接（去重要保留
+    用户给出的路径形态时不该跟着链接走）。
+
+    Args:
+        path (str | os.PathLike): 任意路径形态。
+
+    Returns:
+        str: 规范化后的路径键。
+    """
+    return os.path.normcase(os.path.abspath(os.fspath(path)))
+
+
+def ensure_dir(path: str | os.PathLike) -> Path:
     """创建目录并返回该目录。
 
     Args:
-        path (Path): 待创建的目录。
+        path (str | os.PathLike): 待创建的目录；配置层给的是 ``str``，内部
+            调用方给的是 ``Path``，两种都接受。
 
     Returns:
         Path: 同一个目录路径。
@@ -129,12 +152,13 @@ def ensure_dir(path: Path) -> Path:
     return target
 
 
-def display_path(path: Path, root: Path) -> str:
+def display_path(path: str | os.PathLike, root: str | os.PathLike) -> str:
     """将路径转换为相对项目根目录的显示路径。
 
     Args:
-        path (Path): 待显示的路径。
-        root (Path): 项目根目录。
+        path (str | os.PathLike): 待显示的路径。配置层给出的是 ``str``，
+            内部调用方多用 ``Path``，两种都接受。
+        root (str | os.PathLike): 项目根目录。
 
     Returns:
         str: 相对路径；不在根目录内时返回原路径。

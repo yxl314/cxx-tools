@@ -7,7 +7,7 @@ name = "cxx-tools"
 # 版本号单一事实源：运行时与打包都读 cxx_tools.__version__。
 dynamic = ["version"]
 description = "C++/Qt toolchain: audit, CI pipeline, code-style standardize, packaging"
-requires-python = ">=3.8"
+requires-python = ">=3.11"
 readme = "README.md"
 license = {text = "MIT"}
 

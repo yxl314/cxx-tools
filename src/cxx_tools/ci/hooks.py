@@ -2,16 +2,14 @@
 """CI 后置扩展脚本：只执行项目提供的 argv，不解释脚本内部行为。"""
 
 import os
-import sys
-
-from cxx_tools.common.process import run_script
 
 from ..common.config import Reader
 from ..common.errors import ConfigError
+from .command import run_script_command
+from .constants import SCRIPT_TIMEOUT_DEFAULT
 
 
 _HOOK_KEYS = frozenset(("post", "timeout_sec"))
-_DEFAULT_TIMEOUT = 300
 
 
 def parse_hooks(data):
@@ -36,38 +34,8 @@ def parse_hooks(data):
     return {
         "post": value.string_list("post", allow_empty=False),
         "timeout_sec": value.integer(
-            "timeout_sec", _DEFAULT_TIMEOUT, minimum=1),
+            "timeout_sec", SCRIPT_TIMEOUT_DEFAULT, minimum=1),
     }
-
-
-def _write_log(cfg, command, returncode, stdout, stderr):
-    """把 hook 的完整输出写入 ``<output.dir>/hooks/post.log``。
-
-    Args:
-        cfg (dict): 完整配置。
-        command (list[str]): 执行命令。
-        returncode (int): 退出码。
-        stdout (str): 标准输出。
-        stderr (str): 标准错误。
-
-    Returns:
-        str | None: 日志路径；写入失败时返回 None。
-    """
-    log_dir = os.path.join(cfg["output"]["dir"], "hooks")
-    path = os.path.join(log_dir, "post.log")
-    text = "# 命令: {0}\n# 目录: {1}\n# 退出码: {2}\n\n{3}".format(
-        " ".join(command), cfg["root"], returncode, stdout)
-    if stderr:
-        text += "\n[stderr]\n" + stderr
-    try:
-        os.makedirs(log_dir, exist_ok=True)
-        with open(path, "w", encoding="utf-8", newline="") as stream:
-            stream.write(text.replace("\r\n", "\n").replace("\r", "\n"))
-        return path
-    except OSError as exc:
-        sys.stderr.write("[warn] cannot write hook log {0}: {1}\n".format(
-            path, exc))
-        return None
 
 
 def run_post_hook(cfg, base_env, pipeline_failed):
@@ -94,16 +62,8 @@ def run_post_hook(cfg, base_env, pipeline_failed):
     env["CXX_CI_JOBS"] = env.get("JOBS", "")
     env["CXX_CI_HOOK_NAME"] = "post"
 
-    print("[hook] post: {0}".format(" ".join(command)))
-    returncode, stdout, stderr = run_script(
-        command, cfg["root"], hook["timeout_sec"], env=env)
-    if stdout:
-        print(stdout.rstrip("\n"))
-    if stderr:
-        sys.stderr.write(stderr.rstrip("\n") + "\n")
-    log_path = _write_log(cfg, command, returncode, stdout, stderr)
-    if returncode != 0:
-        print("[hook] post failed with exit code {0}".format(returncode))
-    if log_path:
-        print("[hook] log: {0}".format(log_path))
-    return returncode
+    return run_script_command(
+        command, cfg["root"], hook["timeout_sec"], env,
+        log_dir=os.path.join(cfg["output"]["dir"], "hooks"),
+        log_name="post",
+        label="[hook] post")

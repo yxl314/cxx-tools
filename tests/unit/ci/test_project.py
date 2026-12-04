@@ -8,7 +8,6 @@ import unittest
 
 
 from cxx_tools.ci import project
-from cxx_tools.common.config import Reader
 from cxx_tools.common.errors import ConfigError
 
 
@@ -21,25 +20,6 @@ class TestProject(unittest.TestCase):
 
     def tearDown(self):
         self._tmp.cleanup()
-
-    def test_detect_build_system_cmake_and_qmake(self):
-        (self.root / "CMakeLists.txt").write_text("project(x)\n",
-                                                  encoding="utf-8")
-        self.assertEqual(project.detect_build_system(str(self.root)), "cmake")
-        (self.root / "CMakeLists.txt").unlink()
-        (self.root / "app.pro").write_text("SOURCES += main.cpp\n",
-                                           encoding="utf-8")
-        self.assertEqual(project.detect_build_system(str(self.root)), "qmake")
-
-    def test_detect_build_system_without_entry_raises(self):
-        with self.assertRaises(ConfigError):
-            project.detect_build_system(str(self.root))
-
-    def test_checked_build_dir_rejects_escape_from_root(self):
-        root_real = os.path.realpath(str(self.root))
-        with self.assertRaises(ConfigError):
-            project.checked_build_dir("../outside", str(self.root), root_real,
-                                      "build_dir", [(root_real, "project root")])
 
     def test_parse_build_script_mode_requires_executable_script(self):
         script = self.root / "build.sh"
@@ -64,22 +44,6 @@ class TestProject(unittest.TestCase):
     def test_parse_tools_rejects_empty_tool_name(self):
         with self.assertRaises(ConfigError):
             project.parse_tools({"tools": {"cmake": ""}})
-
-    def test_detect_build_system_rejects_both_entries(self):
-        (self.root / "CMakeLists.txt").write_text("project(x)\n",
-                                                  encoding="utf-8")
-        (self.root / "app.pro").write_text("SOURCES += main.cpp\n",
-                                           encoding="utf-8")
-        with self.assertRaises(ConfigError):
-            project.detect_build_system(str(self.root))
-
-    def test_checked_build_dir_rejects_existing_file(self):
-        target = self.root / "build-file"
-        target.write_text("x\n", encoding="utf-8")
-        root_real = os.path.realpath(str(self.root))
-        with self.assertRaises(ConfigError):
-            project.checked_build_dir("build-file", str(self.root), root_real,
-                                      "build_dir", [(root_real, "project root")])
 
     def test_parse_tools_rejects_invalid_shapes(self):
         with self.assertRaises(ConfigError):
@@ -137,31 +101,6 @@ class TestProject(unittest.TestCase):
         output = project.parse_output({"output": {"dir": "  "}}, str(self.root))
         self.assertEqual(output["dir"], str(self.root / "ci-logs"))
 
-    def test_resolve_project_file_validates_explicit_value(self):
-        with self.assertRaises(ConfigError):
-            project.resolve_project_file(
-                Reader({"project_file": ""}, "config"),
-                str(self.root), str(self.root), "cmake")
-        with self.assertRaises(ConfigError):
-            project.resolve_project_file(
-                Reader({"project_file": "nope"}, "config"),
-                str(self.root), str(self.root), "cmake")
-
-    def test_resolve_project_file_requires_cmake_entry(self):
-        with self.assertRaises(ConfigError):
-            project.resolve_project_file(
-                Reader({}, "config"), str(self.root), str(self.root), "cmake")
-
-    def test_resolve_project_file_requires_single_qmake_entry(self):
-        with self.assertRaises(ConfigError):
-            project.resolve_project_file(
-                Reader({}, "config"), str(self.root), str(self.root), "qmake")
-        (self.root / "a.pro").write_text("SOURCES += a.cpp\n", encoding="utf-8")
-        (self.root / "b.pro").write_text("SOURCES += b.cpp\n", encoding="utf-8")
-        with self.assertRaises(ConfigError):
-            project.resolve_project_file(
-                Reader({}, "config"), str(self.root), str(self.root), "qmake")
-
     def test_parse_tools_accepts_explicit_non_qmake_tool(self):
         tools = project.parse_tools({"tools": {"cmake": "cmake-custom",
                                                "make": "make-custom"}})
@@ -169,7 +108,6 @@ class TestProject(unittest.TestCase):
         self.assertEqual(tools["make"], "make-custom")
 
     def test_parse_tools_accepts_explicit_qmake_on_posix(self):
-        from unittest import mock
         from tests.support.ci.fakes import FakeWindowsHost
         with FakeWindowsHost(project.host, False):
             tools = project.parse_tools({"tools": {"qmake": "qmake5"}})

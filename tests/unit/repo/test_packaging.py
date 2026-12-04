@@ -3,12 +3,12 @@
 
 import importlib
 from pathlib import Path
+import tomllib
 import unittest
 
 from tests.support.bootstrap import REPO_ROOT
 
 from cxx_tools import __version__
-from cxx_tools.common.toml import load_file
 
 EXPECTED_SCRIPTS = {
     "cxx-audit": "cxx_tools.audit.cli:main",
@@ -22,7 +22,8 @@ EXPECTED_PACKAGES = ("common", "ci", "standardize", "audit", "pkg")
 
 def _pyproject():
     """读取仓库 pyproject.toml。"""
-    return load_file(str(Path(REPO_ROOT) / "pyproject.toml"))
+    with (Path(REPO_ROOT) / "pyproject.toml").open("rb") as handle:
+        return tomllib.load(handle)
 
 
 class TestPackaging(unittest.TestCase):

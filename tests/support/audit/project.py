@@ -54,7 +54,7 @@ def prepare_project(root: Path) -> Path:
 def temp_project():
     """临时目录 + 最小工程 fixture 的上下文管理器。
 
-    用例只写 ``with temp_project() as root:``，不再重复三段式启动样板；
+    用例只写 ``with temp_project() as root:``，三段式启动样板由本函数完成；
     退出时自动清理临时目录。
 
     Yields:

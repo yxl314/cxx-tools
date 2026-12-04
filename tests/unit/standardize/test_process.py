@@ -2,6 +2,8 @@
 """standardize/process 的单元测试。"""
 
 from pathlib import Path
+import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -288,6 +290,7 @@ class TestProcess(unittest.TestCase):
         tool = FakeTool.clang_tidy(str(self.root), "", exit_code=1,
                                    stderr="boom")
         cfg = {"root": str(self.root), "tidy": True, "format": False,
+               "clang_tidy_path": tool.path,
                "clang_tidy_candidates": [tool.path], "tidy_extra_args": [],
                "stage_dir": str(self.root / ".standardize")}
         result = process.process_file(cfg, str(self.source), "main.cpp", None)
@@ -301,6 +304,29 @@ class TestProcess(unittest.TestCase):
             self._cfg(tool.path), str(self.source), "main.cpp", None)
         self.assertFalse(result["ok"])
         self.assertIn("boom", result["error"])
+
+    def test_unexpected_header_step_error_keeps_exception_type(self):
+        """并行 worker 里未预期的异常要带类型名，不能只剩一句消息。"""
+        from tests.support.ci.fakes import FakeTool
+        tool = FakeTool.clang_format(str(self.root))
+        cfg = self._cfg(tool.path)
+        cfg["header_steps"] = True
+        with mock.patch.object(process, "_apply_header_steps",
+                               side_effect=RuntimeError("boom")):
+            result = process.process_file(
+                cfg, str(self.source), "main.cpp", None)
+        self.assertFalse(result["ok"])
+        self.assertIn("RuntimeError: boom", result["error"])
+
+    def test_failed_result_keeps_domain_error_text(self):
+        """领域异常文案原样保留；其它异常补类型名。"""
+        self.assertEqual(
+            "bad file",
+            process._failed(
+                "main.cpp", StandardizeError("bad file"))["error"])
+        self.assertEqual(
+            "RuntimeError: boom",
+            process._failed("main.cpp", RuntimeError("boom"))["error"])
 
 
 class TestFinalizeHeaderSteps(unittest.TestCase):
@@ -321,22 +347,20 @@ class TestFinalizeHeaderSteps(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_skips_entirely_when_format_disabled(self):
-        """format=false 时不补跑，也不调用内部步骤。"""
+        """format=false 时不补跑，也不产生头文件改动。"""
         cfg = dict(self.cfg, format=False)
-        with mock.patch.object(process, "_apply_header_steps") as steps:
-            self.assertEqual(
-                0, process.finalize_header_steps(cfg, [str(self.header)]))
-            steps.assert_not_called()
+        original = self.header.read_bytes()
+        self.assertEqual(
+            0, process.finalize_header_steps(cfg, [str(self.header)]))
+        self.assertEqual(self.header.read_bytes(), original)
 
     def test_skips_entirely_when_header_steps_disabled(self):
         """header_steps 默认 false：不补跑，也不产生头文件改动。"""
         cfg = dict(self.cfg)
         del cfg["header_steps"]
         original = self.header.read_bytes()
-        with mock.patch.object(process, "_apply_header_steps") as steps:
-            self.assertEqual(
-                0, process.finalize_header_steps(cfg, [str(self.header)]))
-            steps.assert_not_called()
+        self.assertEqual(
+            0, process.finalize_header_steps(cfg, [str(self.header)]))
         self.assertEqual(self.header.read_bytes(), original)
 
     def test_rewrites_header_changed_by_external_commands(self):
@@ -345,20 +369,17 @@ class TestFinalizeHeaderSteps(unittest.TestCase):
             b"class Widget\n{\npublic:\n  int value = 0;\n\n"
             b"  void run();\n};\n")
         self.header.write_bytes(broken)
-        # 假 clang-format 原样返回，单独验证内部步骤补跑。
-        with mock.patch(
-                "cxx_tools.standardize.process.format_text",
-                side_effect=lambda _cfg, _path, text: text):
-            rewritten = process.finalize_header_steps(
-                self.cfg, [str(self.header)])
+        # 假 clang-format 原样回显，单独验证内部步骤补跑。
+        cfg = dict(self.cfg, clang_format=FakeTool.clang_format(
+            str(self.root)).path)
+        rewritten = process.finalize_header_steps(cfg, [str(self.header)])
         self.assertEqual(rewritten, 1)
         after = self.header.read_bytes().decode("utf-8")
         self.assertLess(after.index("void run();"), after.index("int value"))
 
     def test_read_failure_is_wrapped(self):
         """读取头文件失败转成 StandardizeError，不泄漏 OSError。"""
-        with mock.patch.object(
-                process, "_read_bytes", side_effect=OSError("boom")):
+        with mock.patch("builtins.open", side_effect=OSError("boom")):
             with self.assertRaises(StandardizeError):
                 process.finalize_header_steps(
                     self.cfg, [str(self.header)])
@@ -367,14 +388,43 @@ class TestFinalizeHeaderSteps(unittest.TestCase):
         """非头文件不参与补跑。"""
         source = self.root / "main.cpp"
         source.write_text("int main(){return 0;}\n", encoding="utf-8")
-        with mock.patch.object(process, "_apply_header_steps") as steps:
+        original = source.read_bytes()
+        self.assertEqual(
+            0, process.finalize_header_steps(self.cfg, [str(source)]))
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_rewrite_is_atomic_and_keeps_file_mode(self):
+        """写回用同目录临时文件 + 原子替换，并保留源文件权限位。"""
+        os.chmod(str(self.header), 0o640)
+        with mock.patch.object(
+                process, "_apply_header_steps",
+                side_effect=lambda _cfg, _path, text, _stats:
+                text + "// touched\n"):
             self.assertEqual(
-                0, process.finalize_header_steps(
-                    self.cfg, [str(source)]))
-            steps.assert_not_called()
+                1, process.finalize_header_steps(
+                    self.cfg, [str(self.header)]))
+        if os.name != "nt":
+            self.assertEqual(0o640,
+                             stat.S_IMODE(os.stat(str(self.header)).st_mode))
+        self.assertEqual([], [name for name in os.listdir(str(self.root))
+                              if name.startswith(".cxx-standardize-")])
+
+    def test_failed_atomic_replace_leaves_original_content(self):
+        """替换失败时源文件保持原样，且不留下临时文件。"""
+        original = self.header.read_bytes()
+        with mock.patch.object(
+                process, "_apply_header_steps",
+                side_effect=lambda _cfg, _path, text, _stats:
+                text + "// touched\n"), \
+                mock.patch(
+                    "cxx_tools.standardize.process.os.replace",
+                    side_effect=OSError("boom")):
+            with self.assertRaises(StandardizeError):
+                process.finalize_header_steps(self.cfg, [str(self.header)])
+        self.assertEqual(original, self.header.read_bytes())
+        self.assertEqual([], [name for name in os.listdir(str(self.root))
+                              if name.startswith(".cxx-standardize-")])
 
 
 if __name__ == "__main__":
-    unittest.main()
-
     unittest.main()

@@ -4,7 +4,7 @@
 每个阶段"要跑什么"由 ``plan_*`` 纯函数回答；能静态展开的阶段 dry-run 与
 真实执行读同一份结果（test 的产物匹配需在执行期展开，dry-run 只显示模式
 串）；"怎么跑"（准备目录/环境、逐条执行、失败策略、日志前缀）集中在
-:func:`run_stage`，不再用阶段类与钩子方法区分。阶段差异只用简单分支表达：
+:func:`run_stage`，不用阶段类与钩子方法区分。阶段差异只用简单分支表达：
 clean 的删除、configure 的逐单元建目录、build 的运行期目录检查、test 的
 环境准备与执行期可执行文件展开。
 """
@@ -19,6 +19,7 @@ from cxx_tools.common.paths import display_path
 from .errors import StageError
 from .steps import (Step, as_command, build_units, command_executable,
                     expand_executables, unit_tool_names)
+from ..common.test_config import DIRECT_TEST_FRAMEWORKS
 from ..common.buildtools import jobs_args
 
 
@@ -29,15 +30,11 @@ STAGE_NAMES = ("clean", "configure", "build", "test")
 _STOP_ON_FIRST_FAILURE = frozenset(("clean", "configure", "build"))
 
 
-def plan_clean(cfg, jobs):
+def plan_clean():
     """返回 clean 阶段的步骤。
 
     本阶段用 ``shutil`` 删除目标路径，不执行命令，因此步骤恒为空；要删除的
     路径由配置的 ``clean_targets`` 决定，见 :func:`describe_stage`。
-
-    Args:
-        cfg (dict): 完整配置。
-        jobs (int): 并行度（本阶段不使用）。
 
     Returns:
         list: 恒为空列表。
@@ -45,28 +42,30 @@ def plan_clean(cfg, jobs):
     return []
 
 
-def plan_configure(cfg, jobs):
+def plan_configure(cfg):
     """返回每个构建单元的 configure 命令。
+
+    configure 不使用并行度：并行参数只属于 build/test 阶段。
 
     Args:
         cfg (dict): 完整配置。
-        jobs (int): 并行度（configure 不使用）。
 
     Returns:
         list: :class:`Step` 列表。
     """
     steps = []
-    for label, unit in build_units(cfg):
-        if unit["build_system"] == "cmake":
-            source = os.path.dirname(unit["project_file"])
+    for unit in build_units(cfg):
+        if unit.build_system == "cmake":
+            source = os.path.dirname(unit.project_file)
             base = [cfg["tools"]["cmake"], source]
         else:
-            base = [cfg["tools"]["qmake"], unit["project_file"]]
+            base = [cfg["tools"]["qmake"], unit.project_file]
         steps.append(Step(
-            label="{0}:configure".format(label),
-            command=tuple(base + list(unit["configure_args"])),
-            cwd=unit["build"],
-            log_name="configure" if label == "main" else "configure-test",
+            label="{0}:configure".format(unit.label),
+            command=tuple(base + list(unit.configure_args)),
+            cwd=unit.build_dir,
+            log_name=("configure" if unit.label == "main"
+                      else "configure-test"),
             mode=cfg["output"]["build"]))
     return steps
 
@@ -104,9 +103,9 @@ def plan_build(cfg, jobs):
         return [Step(label="build", command=command, cwd=cwd,
                      log_name="build", mode=cfg["output"]["build"])]
     steps = []
-    for label, unit in build_units(cfg):
-        args = list(unit["build_args"])
-        if unit["build_system"] == "cmake":
+    for unit in build_units(cfg):
+        args = list(unit.build_args)
+        if unit.build_system == "cmake":
             # 并行度交给 cmake 自己：--parallel 由 cmake 解释，不依赖生成器
             # 是不是 make 系。写 `-- -jN` 的话，VS/MSBuild 生成器会把 -jN
             # 当垃圾参数，而"能不能接 -jN"还得靠猜工具名。
@@ -122,10 +121,10 @@ def plan_build(cfg, jobs):
             base = [cfg["tools"]["make"]] + jobs_args(
                 args, jobs, cfg["tools"]["make"])
         steps.append(Step(
-            label="{0}:build".format(label),
+            label="{0}:build".format(unit.label),
             command=tuple(base),
-            cwd=unit["build"],
-            log_name="build" if label == "main" else "build-test",
+            cwd=unit.build_dir,
+            log_name="build" if unit.label == "main" else "build-test",
             mode=cfg["output"]["build"]))
     return steps
 
@@ -150,7 +149,7 @@ def _test_steps(cfg, jobs, required):
         command.extend(test["args"])
         return [Step(label="test", command=tuple(command), cwd=test["cwd"],
                      log_name="test-ctest", mode=mode)]
-    if test["framework"] in ("gtest", "qtest"):
+    if test["framework"] in DIRECT_TEST_FRAMEWORKS:
         names = expand_executables(test["executables"], cfg["root"], required)
         return [Step(label="test-{0}".format(index),
                      command=tuple([name] + list(test["args"])),
@@ -195,9 +194,9 @@ def _plan(name, cfg, jobs, required=False):
         ValueError: 阶段名未知。
     """
     if name == "clean":
-        return plan_clean(cfg, jobs)
+        return plan_clean()
     if name == "configure":
-        return plan_configure(cfg, jobs)
+        return plan_configure(cfg)
     if name == "build":
         return plan_build(cfg, jobs)
     if name == "test":
@@ -256,7 +255,7 @@ def tools_for_stage(name, cfg):
         test = cfg["test"]
         if test["framework"] == "ctest":
             return [cfg["tools"]["ctest"]]
-        if test["framework"] in ("gtest", "qtest"):
+        if test["framework"] in DIRECT_TEST_FRAMEWORKS:
             return []
         executables = []
         for command in test["commands"]:
@@ -290,11 +289,11 @@ def prepare_stage(name, cfg, env, jobs):
     if name == "build":
         if _custom_build(cfg) is not None:
             return env
-        for _label, unit in build_units(cfg):
-            if not os.path.isdir(unit["build"]):
+        for unit in build_units(cfg):
+            if not os.path.isdir(unit.build_dir):
                 raise StageError(
                     "build directory does not exist; run configure first: {0}"
-                    .format(unit["build"]))
+                    .format(unit.build_dir))
         return env
     if name == "test":
         test = cfg["test"]
@@ -413,13 +412,12 @@ def _execute_clean(cfg):
     return True
 
 
-def _execute_configure(cfg, env, jobs):
+def _execute_configure(cfg, env):
     """逐个单元执行 configure，每步之前才建它自己的构建目录。
 
     Args:
         cfg (dict): 完整配置。
         env (dict): 环境变量。
-        jobs (int): 并行度。
 
     Returns:
         bool: 全部成功返回 True。
@@ -427,17 +425,17 @@ def _execute_configure(cfg, env, jobs):
     Raises:
         StageError: 构建目录无法创建。
     """
-    units = dict(build_units(cfg))
-    for step in plan_configure(cfg, jobs):
-        unit = units["test_project" if step.label.startswith("test_project:")
-                     else "main"]
-        build = unit["build"]
-        if not os.path.isdir(build):
-            try:
-                os.makedirs(build)
-            except OSError as exc:
-                raise StageError(
-                    "cannot create build dir {0}: {1}".format(build, exc))
+    units = {unit.label: unit for unit in build_units(cfg)}
+    for step in plan_configure(cfg):
+        unit = units[step.label.split(":", 1)[0]]
+        build = unit.build_dir
+        try:
+            # exist_ok：目录可能刚被并发实例或上游脚本建好；把这种
+            # "已存在"当成建目录失败会给出误导性的报错。
+            os.makedirs(build, exist_ok=True)
+        except OSError as exc:
+            raise StageError(
+                "cannot create build dir {0}: {1}".format(build, exc))
         if not _run_steps("configure", cfg, env, [step]):
             return False
     return True
@@ -474,7 +472,7 @@ def run_stage(name, cfg, env, jobs, dry_run=False):
         return _execute_clean(cfg)
     env = prepare_stage(name, cfg, env, jobs)
     if name == "configure":
-        return _execute_configure(cfg, env, jobs)
+        return _execute_configure(cfg, env)
     return _run_steps(
         name, cfg, env, _plan(name, cfg, jobs, required=(name == "test")),
         fail_on_no_tests=(name == "test"

@@ -9,7 +9,7 @@ import sys
 
 from cxx_tools.common.exit_codes import EXIT_COMMAND_MISSING
 from cxx_tools.common.paths import display_path, same_path
-from cxx_tools.common.process import run_capture
+from cxx_tools.common.process import run_capture, run_script
 
 from ..common import host
 
@@ -74,42 +74,81 @@ def _filter_test_output(text, mode):
     return "\n".join(line for line in text.splitlines() if SKIP_RE.search(line))
 
 
-def _write_log(log_dir, log_name, command, cwd, output, returncode):
+def write_command_log(log_dir, log_name, command_text, cwd, output,
+                      returncode, stderr=""):
     """把完整命令输出写入日志文件。
+
+    阶段命令（:mod:`cxx_tools.ci.stages`）与 post hook 的日志格式相同：头部
+    三行（命令/目录/退出码）+ 完整输出。两处各写一份时，行尾归一或头部字段
+    迟早会不一致，因此只有这一份实现。
 
     Args:
         log_dir (str | None): 日志目录；未配置时为 None。
         log_name (str | None): 日志文件名，不含扩展名；未配置时为 None。
-        command (str | tuple): 实际执行命令。
+        command_text (str): 已经格式化好的命令文本。
         cwd (str): 工作目录。
-        output (str): 完整输出。
+        output (str): 完整输出（stdout）。
         returncode (int): 命令退出码。
+        stderr (str): 标准错误；非空时追加到日志末尾。
 
     Returns:
-        str | None: 日志路径；未配置日志时返回 None。
+        str | None: 日志路径；未配置日志或写入失败时返回 None。
     """
     if not log_dir or not log_name:
         return None
+    path = os.path.join(log_dir, log_name + ".log")
+    text = "# 命令: {0}\n# 目录: {1}\n# 退出码: {2}\n\n{3}".format(
+        command_text, cwd, returncode, output)
+    if stderr:
+        text += "\n[stderr]\n" + stderr
     # 日志行尾统一成 \n：Windows 的子进程输出常是 \r\n，与头部的 \n 混排
     # 会让同一个日志文件一半 CRLF 一半 LF。行尾归一与解码分开做，终端上
     # 仍按解码后的原样显示。
-    text = output.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     try:
         os.makedirs(log_dir, exist_ok=True)
-        path = os.path.join(log_dir, log_name + ".log")
-        # newline="" 不再做平台翻译：文本已经是统一的 LF。
+        # newline="" 不做平台翻译：文本已经是统一的 LF。
         with open(path, "w", encoding="utf-8", newline="") as stream:
-            stream.write("# 命令: %s\n" % display_command(command))
-            stream.write("# 目录: %s\n" % cwd)
-            stream.write("# 退出码: %s\n\n" % returncode)
             stream.write(text)
         return path
     except OSError as exc:
         # 日志写失败不能让命令结果看起来"正常但没日志"；至少给出可见警告。
         sys.stderr.write(
-            "[warn] cannot write log {0}: {1}\n".format(
-                os.path.join(log_dir, log_name + ".log"), exc))
+            "[warn] cannot write log {0}: {1}\n".format(path, exc))
         return None
+
+
+def run_script_command(command, cwd, timeout_sec, env, *,
+                       log_dir, log_name, label):
+    """执行一条项目脚本，统一处理输出、失败信息与日志。
+
+    Args:
+        command (list[str]): 脚本 argv；不经过 shell。
+        cwd (str): 工作目录。
+        timeout_sec (int): 超时秒数。
+        env (dict): 完整环境变量。
+        log_dir (str): 日志目录。
+        log_name (str): 日志文件名，不含扩展名。
+        label (str): 输出前缀，例如 ``[gate] 1/2``。
+
+    Returns:
+        int: 脚本退出码；无法启动或超时按 127/124 返回。
+    """
+    print("{0}: {1}".format(label, display_command(command)))
+    returncode, stdout, stderr = run_script(
+        command, cwd, timeout_sec, env=env)
+    if stdout:
+        print(stdout.rstrip("\n"))
+    if stderr:
+        sys.stderr.write(stderr.rstrip("\n") + "\n")
+    log_path = write_command_log(
+        log_dir, log_name, display_command(command), cwd,
+        stdout, returncode, stderr)
+    if returncode != 0:
+        print("{0} failed with exit code {1}".format(label, returncode))
+    if log_path:
+        print("{0} log: {1}".format(label, log_path))
+    return returncode
 
 
 def run_command(command, cwd, env, stage, root, mode="all",
@@ -143,8 +182,8 @@ def run_command(command, cwd, env, stage, root, mode="all",
         output = "cannot execute: %s\n" % exc
         returncode = EXIT_COMMAND_MISSING
 
-    log_path = _write_log(
-        log_dir, log_name, command, cwd, output, returncode)
+    log_path = write_command_log(
+        log_dir, log_name, display_command(command), cwd, output, returncode)
     failed = returncode != 0
     no_tests = (fail_on_no_tests and not failed
                 and "No tests were found" in output)

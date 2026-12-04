@@ -2,17 +2,13 @@
 """``cxx_tools.audit.preflight`` 的单元测试。"""
 
 import io
-import os
-import tempfile
 import unittest
 from contextlib import redirect_stdout
-from pathlib import Path
 from unittest import mock
 
 from cxx_tools.common.errors import ConfigError
-from cxx_tools.audit.preflight import _specs_for, check_config, print_plan
-from cxx_tools.audit.registry import CHECKS
-from tests.support.audit.project import load_config_text, prepare_project, write_text
+from cxx_tools.audit.preflight import check_config, print_plan
+from tests.support.audit.project import load_config_text, write_text
 from tests.support.audit.project import temp_project
 
 TIDY = """
@@ -109,45 +105,15 @@ build_system = "cmake"
 rules = ["nested_class"]
 """
 
-ALL_DISABLED = """
-[project]
-name = "demo"
-root = "."
-
-[tidy]
-[compat]
-[cpd]
-[asan]
-[debug]
-[ubsan]
-"""
-
 class TestPreflight(unittest.TestCase):
     """配置预检与 dry-run 计划。"""
-
-    def test_specs_for_none_or_all_returns_everything(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            prepare_project(Path(tmp))
-            cfg = load_config_text(Path(tmp), ALL_DISABLED)
-            for names in (None, [], ["all"]):
-                self.assertEqual(
-                    [spec.name for spec in _specs_for(cfg, names)],
-                    [spec.name for spec in CHECKS])
-
-    def test_specs_for_named_subset_keeps_registry_order(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            prepare_project(Path(tmp))
-            cfg = load_config_text(Path(tmp), ALL_DISABLED)
-            self.assertEqual(
-                [spec.name for spec in _specs_for(cfg, ["cpd", "compat"])],
-                ["compat", "cpd"])
 
     def test_check_config_tidy_does_not_require_dot_clang_tidy(self):
         with temp_project() as root:
             write_text(root / "compile_commands.json", "[]\n")
             cfg = load_config_text(root, TIDY)
             with mock.patch("cxx_tools.audit.preflight.require_tool"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.which",
+                 mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"):
                 check_config(cfg, "tidy")
 
@@ -156,7 +122,7 @@ class TestPreflight(unittest.TestCase):
             write_text(root / "compile_commands.json", "[]\n")
             cfg = load_config_text(root, TIDY)
             with mock.patch("cxx_tools.audit.preflight.require_tool"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.which",
+                 mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
                  mock.patch("cxx_tools.audit.registry.require_tool",
                             side_effect=AssertionError("不应要求构建工具")):
@@ -169,7 +135,7 @@ class TestPreflight(unittest.TestCase):
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(root, QMAKE_TIDY)
             with mock.patch("cxx_tools.audit.preflight.require_tool"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.which",
+                 mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
                  mock.patch("cxx_tools.audit.registry.require_tool"):
                 check_config(cfg, "tidy")
@@ -182,7 +148,7 @@ class TestPreflight(unittest.TestCase):
                     'compile_commands = "compile_commands.json"',
                     'compile_commands = "compile_commands.json"\n'
                     'clang_tidy = ["clang-tidy-17", "clang-tidy"]'))
-            with mock.patch("cxx_tools.audit.checks.tidy.which", return_value=None):
+            with mock.patch("cxx_tools.common.tools.which", return_value=None):
                 with self.assertRaises(ConfigError) as context:
                     check_config(cfg, "tidy")
         message = str(context.exception)
@@ -197,7 +163,7 @@ class TestPreflight(unittest.TestCase):
                     'compile_commands = "compile_commands.json"\n'
                     'clang_tidy = ["clang-tidy-17", "clang-tidy"]'))
             with mock.patch(
-                    "cxx_tools.audit.checks.tidy.which",
+                    "cxx_tools.common.tools.which",
                     side_effect=lambda name: ("/fake/clang-tidy"
                                               if name == "clang-tidy"
                                               else None)):
@@ -296,8 +262,7 @@ class TestPreflight(unittest.TestCase):
                          describe=lambda cfg: "")
         with temp_project() as root:
             cfg = load_config_text(root, COMPAT_ONLY_BODY)
-            with mock.patch("cxx_tools.audit.preflight.select_checks",
-                            return_value=[spec]), \
+            with mock.patch("cxx_tools.audit.registry.CHECKS", (spec,)), \
                  redirect_stdout(io.StringIO()):
                 print_plan(cfg, "compat")
 

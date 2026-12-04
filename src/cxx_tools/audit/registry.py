@@ -10,12 +10,11 @@
 不必为某一个检查单写特判。
 """
 
-from __future__ import annotations
-
 from collections import namedtuple
 from dataclasses import dataclass, field
 from typing import Callable
 
+from ..common.compile_db.constants import DB_FILENAME
 from .types import CheckResult
 from .checks.builds import run_build_check, unsupported_reason
 from .checks.compat import run_compat
@@ -26,14 +25,17 @@ from .checks.testrun import (report_path as test_report_path,
                              unsupported_reason as test_unsupported_reason)
 from .checks.tidy import (resolve_clang_tidy, run_tidy, tidy_checks,
                           tidy_header_filter)
-from ..common.compile_db import describe_db_problems, validate_database
-from .config.model import Config
+from ..common.compile_db.generate import make_tool_name
+from ..common.compile_db.database import (describe_db_problems,
+                                          validate_database)
+from .config.model import Config, build_section
 from .config.validate import (check_build_dir, require_paths,
                               require_project_file, require_test_cwd,
-                              require_test_project)
+                              require_test_project, require_test_report)
+from ..common.test_config import DIRECT_TEST_FRAMEWORKS
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
-from .toolchain import (make_executable, require_build_env,
+from .toolchain import (require_build_env,
                         require_sanitizer_build_env)
 
 # 一种外部工具的声明。
@@ -55,7 +57,7 @@ class CheckSpec:
             配置文件、编译数据库生成工具等）。
         describe (Callable[[Config], str]): dry-run 里显示的一行摘要。
         unsupported (Callable[[Config], str | None]): 本平台是否不支持这一项；
-            返回跳过原因时预检不再校验它的构建环境，运行时由检查自己返回
+            返回跳过原因时预检不校验它的构建环境，运行时由检查自己返回
             SKIPPED。缺省表示所有平台都支持。
     """
 
@@ -67,18 +69,6 @@ class CheckSpec:
     validate: Callable[[Config], None] = field(default=lambda cfg: None)
     unsupported: Callable[[Config], str | None] = field(
         default=lambda cfg: None)
-
-
-def _validate_compat(cfg: Config) -> None:
-    """校验兼容性检查需要的前置条件。
-
-    Args:
-        cfg (Config): 完整配置对象。
-
-    Raises:
-        ConfigError: project.sources 里有路径不存在。
-    """
-    require_paths(cfg.project.root, cfg.project.sources, "source")
 
 
 def _validate_tidy(cfg: Config) -> None:
@@ -99,7 +89,7 @@ def _validate_tidy(cfg: Config) -> None:
         path = cfg.tidy.compile_commands
         if not path.is_file():
             raise ConfigError("tidy.compile_commands not found: {0}".format(path))
-        if path.name != "compile_commands.json":
+        if path.name != DB_FILENAME:
             raise ConfigError(
                 "tidy.compile_commands must be named compile_commands.json: "
                 "{0}".format(path))
@@ -118,21 +108,9 @@ def _validate_tidy(cfg: Config) -> None:
         require_tool("cmake", "tidy tool")
         return
     require_tool(cfg.project.qmake, "qmake")
-    require_tool(make_executable(cfg), "make")
+    require_tool(make_tool_name(cfg.tools.make), "make")
     # bear/compiledb 只是编译数据库的生成器之一：两者都不可用时运行期会
     # 回退到内置的 make -n 解析器，因此不能在这里把它们当成硬性前置条件。
-
-
-def _validate_cpd(cfg: Config) -> None:
-    """校验 CPD 需要的前置条件。
-
-    Args:
-        cfg (Config): 完整配置对象。
-
-    Raises:
-        ConfigError: cpd.dirs 里有路径不存在。
-    """
-    require_paths(cfg.project.root, cfg.cpd.dirs, "cpd directory")
 
 
 def _validate_build(cfg: Config, section: str) -> None:
@@ -146,26 +124,10 @@ def _validate_build(cfg: Config, section: str) -> None:
         ConfigError: 入口文件、构建目录、target、编译器或构建工具不满足。
     """
     require_project_file(cfg)
-    spec = {"asan": cfg.asan, "ubsan": cfg.ubsan,
-            "debug": cfg.debug}[section]
+    spec = build_section(cfg, section)
     check_build_dir(cfg.project.root, spec.build_dir,
                     section + ".build_dir")
     require_build_env(cfg, section)
-
-
-def _validate_asan(cfg: Config) -> None:
-    """校验 ASan 构建的前置条件。"""
-    _validate_build(cfg, "asan")
-
-
-def _validate_ubsan(cfg: Config) -> None:
-    """校验 UBSan 构建的前置条件。"""
-    _validate_build(cfg, "ubsan")
-
-
-def _validate_debug(cfg: Config) -> None:
-    """校验 Debug 构建的前置条件。"""
-    _validate_build(cfg, "debug")
 
 
 def _validate_test(cfg: Config, section: str) -> None:
@@ -179,12 +141,16 @@ def _validate_test(cfg: Config, section: str) -> None:
         section (str): ``asan`` 或 ``ubsan``。
 
     Raises:
-        ConfigError: 测试工作目录、独立测试工程入口或构建环境不可用。
+        ConfigError: 测试工作目录、运行期报告路径、独立测试工程入口或构建
+            环境不可用。
     """
     if test_skip_reason(cfg) is not None:
         return
     require_test_cwd(cfg)
-    spec = {"asan": cfg.asan, "ubsan": cfg.ubsan}[section]
+    # 报告路径只校验本次要执行的那个变体：asan-test 不应被配错的
+    # report_ubsan 拦成配置错误。
+    require_test_report(cfg, section)
+    spec = build_section(cfg, section)
     if cfg.test_project is not None:
         require_test_project(cfg)
         require_sanitizer_build_env(
@@ -193,16 +159,6 @@ def _validate_test(cfg: Config, section: str) -> None:
     require_project_file(cfg)
     check_build_dir(cfg.project.root, spec.build_dir, section + ".build_dir")
     require_sanitizer_build_env(cfg, section)
-
-
-def _validate_asan_test(cfg: Config) -> None:
-    """校验 ASan 测试运行的前置条件。"""
-    _validate_test(cfg, "asan")
-
-
-def _validate_ubsan_test(cfg: Config) -> None:
-    """校验 UBSan 测试运行的前置条件。"""
-    _validate_test(cfg, "ubsan")
 
 
 def _test_tools(cfg: Config) -> list[Tool]:
@@ -242,7 +198,7 @@ def _describe_test(cfg: Config, section: str) -> str:
         layout = "test_project({0})".format(cfg.test_project.build_system)
     else:
         layout = "main"
-    if cfg.test.framework in ("qtest", "gtest"):
+    if cfg.test.framework in DIRECT_TEST_FRAMEWORKS:
         detail = "executables=" + ",".join(cfg.test.executables)
     elif cfg.test.framework == "ctest":
         detail = "ctest=" + cfg.tools.ctest
@@ -298,23 +254,13 @@ def _cpd_tools(cfg: Config) -> list[Tool]:
     return tools
 
 
-def _describe_asan(cfg: Config) -> str:
-    """返回 ASan 构建的计划摘要。"""
-    return "build_dir={0} compiler={1}".format(
-        cfg.asan.build_dir, cfg.asan.compiler)
-
-
-def _describe_ubsan(cfg: Config) -> str:
-    """返回 UBSan 构建的计划摘要。"""
-    return "build_dir={0} compiler={1} checks={2}".format(
-        cfg.ubsan.build_dir, cfg.ubsan.compiler,
-        ",".join(cfg.ubsan.checks))
-
-
-def _describe_debug(cfg: Config) -> str:
-    """返回 Debug 构建的计划摘要。"""
-    return "build_dir={0} compiler={1}".format(
-        cfg.debug.build_dir, cfg.debug.compiler)
+def _describe_build(cfg: Config, section: str) -> str:
+    """返回构建变体的计划摘要（UBSan 额外列出 sanitizer 组）。"""
+    spec = build_section(cfg, section)
+    text = "build_dir={0} compiler={1}".format(spec.build_dir, spec.compiler)
+    if section == "ubsan":
+        text += " checks={0}".format(",".join(spec.checks))
+    return text
 
 
 def _describe_compat(cfg: Config) -> str:
@@ -329,7 +275,8 @@ CHECKS = (
         run=run_compat,
         tools=lambda cfg: [],
         describe=_describe_compat,
-        validate=_validate_compat),
+        validate=lambda cfg: require_paths(
+            cfg.project.root, cfg.project.sources, "source")),
     CheckSpec(
         name="tidy",
         run=run_tidy,
@@ -344,41 +291,42 @@ CHECKS = (
         # pmd 是可选依赖：没装就跳过这一项，而不是让整个门禁变红
         tools=_cpd_tools,
         describe=_describe_cpd,
-        validate=_validate_cpd),
+        validate=lambda cfg: require_paths(
+            cfg.project.root, cfg.cpd.dirs, "cpd directory")),
     CheckSpec(
         name="asan",
         run=lambda cfg: run_build_check(cfg, "asan"),
         tools=lambda cfg: [],
-        describe=_describe_asan,
-        validate=_validate_asan,
-        unsupported=lambda cfg: unsupported_reason(cfg, "asan")),
+        describe=lambda cfg: _describe_build(cfg, "asan"),
+        validate=lambda cfg: _validate_build(cfg, "asan"),
+        unsupported=lambda cfg: unsupported_reason("asan")),
     CheckSpec(
         name="asan-test",
         run=lambda cfg: run_test_check(cfg, "asan"),
         tools=_test_tools,
         describe=lambda cfg: _describe_test(cfg, "asan"),
-        validate=_validate_asan_test,
+        validate=lambda cfg: _validate_test(cfg, "asan"),
         unsupported=lambda cfg: test_unsupported_reason(cfg, "asan")),
     CheckSpec(
         name="ubsan",
         run=lambda cfg: run_build_check(cfg, "ubsan"),
         tools=lambda cfg: [],
-        describe=_describe_ubsan,
-        validate=_validate_ubsan,
-        unsupported=lambda cfg: unsupported_reason(cfg, "ubsan")),
+        describe=lambda cfg: _describe_build(cfg, "ubsan"),
+        validate=lambda cfg: _validate_build(cfg, "ubsan"),
+        unsupported=lambda cfg: unsupported_reason("ubsan")),
     CheckSpec(
         name="ubsan-test",
         run=lambda cfg: run_test_check(cfg, "ubsan"),
         tools=_test_tools,
         describe=lambda cfg: _describe_test(cfg, "ubsan"),
-        validate=_validate_ubsan_test,
+        validate=lambda cfg: _validate_test(cfg, "ubsan"),
         unsupported=lambda cfg: test_unsupported_reason(cfg, "ubsan")),
     CheckSpec(
         name="debug",
         run=lambda cfg: run_build_check(cfg, "debug"),
         tools=lambda cfg: [],
-        describe=_describe_debug,
-        validate=_validate_debug),
+        describe=lambda cfg: _describe_build(cfg, "debug"),
+        validate=lambda cfg: _validate_build(cfg, "debug")),
 )
 
 
@@ -400,21 +348,3 @@ def select_checks(names: list[str] | str | None) -> list[CheckSpec]:
         return list(CHECKS)
     wanted = set(names)
     return [spec for spec in CHECKS if spec.name in wanted]
-
-
-def find(name: str) -> CheckSpec:
-    """按名字查找检查。
-
-    Args:
-        name (str): 检查名。
-
-    Returns:
-        CheckSpec: 对应的检查。
-
-    Raises:
-        KeyError: 名字不在注册表里。
-    """
-    for spec in CHECKS:
-        if spec.name == name:
-            return spec
-    raise KeyError(name)

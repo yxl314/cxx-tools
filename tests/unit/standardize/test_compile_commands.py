@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""standardize/compile_commands 的单元测试。"""
+"""standardize/compile_db 的单元测试。"""
 
 from pathlib import Path
 import json
 import os
 import tempfile
 import unittest
-from unittest import mock
 
 
-from cxx_tools.common.compile_db import make_tool_name
-from cxx_tools.standardize import compile_commands
+from cxx_tools.common import host
+from cxx_tools.common.compile_db.generate import make_tool_name
 from cxx_tools.standardize import config
+from cxx_tools.standardize.compile_db import generate, validate
 from tests.support.ci.fakes import FakeTool, FakeWindowsHost
 
 
@@ -39,8 +39,8 @@ class TestCompileCommands(unittest.TestCase):
         Returns:
             str: prepare_tidy_compile_commands 的结果。
         """
-        with FakeWindowsHost(compile_commands.host, False):
-            return compile_commands.prepare_tidy_compile_commands(directory)
+        with FakeWindowsHost(host, False):
+            return validate.prepare_tidy_compile_commands(directory)
 
     def _read_tidy_entry(self, result):
         """读取生成的 tidy 数据库首个 entry。
@@ -127,8 +127,8 @@ class TestCompileCommands(unittest.TestCase):
             "file": str(self.root / "main.cpp"),
             "command": "g++ -c -include myapp -fno-keep-inline-dllexport -o main.o main.cpp",
         }]), encoding="utf-8")
-        with FakeWindowsHost(compile_commands.host, False):
-            result = compile_commands.prepare_tidy_compile_commands(
+        with FakeWindowsHost(host, False):
+            result = validate.prepare_tidy_compile_commands(
                 str(self.root))
         entry = self._read_tidy_entry(result)
         self.assertEqual(entry["arguments"],
@@ -141,8 +141,8 @@ class TestCompileCommands(unittest.TestCase):
             "arguments": ["g++", "-c", "-fno-keep-inline-dllexport",
                           "-O2", "src/a.cpp"],
         }])
-        with FakeWindowsHost(compile_commands.host, True):
-            result = compile_commands.prepare_tidy_compile_commands(directory)
+        with FakeWindowsHost(host, True):
+            result = validate.prepare_tidy_compile_commands(directory)
         entry = self._read_tidy_entry(result)
         self.assertEqual(entry["arguments"], ["g++", "-c", "-O2", "src/a.cpp"])
 
@@ -174,28 +174,28 @@ class TestCompileCommands(unittest.TestCase):
         return cfg
 
     def test_find_compile_commands_searches_candidates(self):
-        self.assertIsNone(compile_commands.find_compile_commands(self._cfg()))
+        self.assertIsNone(validate.find_compile_commands(self._cfg()))
         database = self.root / "compile_commands.json"
         database.write_text("[]", encoding="utf-8")
-        self.assertEqual(compile_commands.find_compile_commands(self._cfg()),
+        self.assertEqual(validate.find_compile_commands(self._cfg()),
                          str(self.root))
         database.unlink()
         build = self.root / "build"
         build.mkdir()
         (build / "compile_commands.json").write_text("[]", encoding="utf-8")
-        self.assertEqual(compile_commands.find_compile_commands(self._cfg()),
+        self.assertEqual(validate.find_compile_commands(self._cfg()),
                          str(build))
 
     def test_find_compile_commands_deduplicates_candidates(self):
         database = self.root / "compile_commands.json"
         database.write_text("[]", encoding="utf-8")
         cfg = self._cfg(build_dir=str(self.root))
-        self.assertEqual(compile_commands.find_compile_commands(cfg),
+        self.assertEqual(validate.find_compile_commands(cfg),
                          str(self.root))
 
     def test_generate_compile_commands_with_cmake(self):
         build, cfg = self._cmake_project()
-        self.assertEqual(compile_commands.generate_compile_commands(cfg),
+        self.assertEqual(generate.generate_compile_commands(cfg),
                          str(build))
 
     def test_generate_compile_commands_with_qmake_and_compiledb(self):
@@ -209,7 +209,7 @@ class TestCompileCommands(unittest.TestCase):
                              create_text="[]")
         cfg = self._cfg(qmake=qmake.config_path,
                         compiledb=compiledb.config_path)
-        self.assertEqual(compile_commands.generate_compile_commands(cfg),
+        self.assertEqual(generate.generate_compile_commands(cfg),
                          str(build))
         calls = self._tool_calls("compiledb")
         self.assertEqual(calls[0][:5],
@@ -223,7 +223,7 @@ class TestCompileCommands(unittest.TestCase):
         make = FakeTool(str(self.root), name="make",
                         stdout="g++ -c -I. -o a.o a.cpp\n")
         cfg = self._cfg(qmake=qmake.config_path, make=make.config_path)
-        self.assertEqual(compile_commands.generate_compile_commands(cfg),
+        self.assertEqual(generate.generate_compile_commands(cfg),
                          str(build))
 
     def _tool_calls(self, name):
@@ -235,7 +235,7 @@ class TestCompileCommands(unittest.TestCase):
     def test_generate_compile_commands_passes_cmake_args(self):
         build, cfg = self._cmake_project()
         cfg["cmake_args"] = ["-DFOO=1", "-DBAR=ON"]
-        self.assertEqual(compile_commands.generate_compile_commands(cfg),
+        self.assertEqual(generate.generate_compile_commands(cfg),
                          str(build))
         calls = self._tool_calls("cmake")
         self.assertEqual(calls[0][-2:], ["-DFOO=1", "-DBAR=ON"])
@@ -250,7 +250,7 @@ class TestCompileCommands(unittest.TestCase):
                         stdout="g++ -c -I. -o a.o a.cpp\n")
         cfg = self._cfg(qmake=qmake.config_path, make=make.config_path,
                         qmake_args=["-after", "CONFIG-=precompile_header"])
-        self.assertEqual(compile_commands.generate_compile_commands(cfg),
+        self.assertEqual(generate.generate_compile_commands(cfg),
                          str(build))
         calls = self._tool_calls("qmake")
         self.assertEqual(calls[0][:2],
@@ -259,7 +259,7 @@ class TestCompileCommands(unittest.TestCase):
 
     def test_generate_compile_commands_reports_undetectable_project(self):
         self.assertIsNone(
-            compile_commands.generate_compile_commands(self._cfg()))
+            generate.generate_compile_commands(self._cfg()))
 
     def test_generate_compile_commands_handles_cmake_failure(self):
         (self.root / "CMakeLists.txt").write_text("project(x)\n",
@@ -267,58 +267,57 @@ class TestCompileCommands(unittest.TestCase):
         tool = FakeTool(str(self.root), name="cmake", exit_code=1,
                         stderr="boom")
         cfg = self._cfg(cmake=tool.config_path)
-        self.assertIsNone(compile_commands.generate_compile_commands(cfg))
+        self.assertIsNone(generate.generate_compile_commands(cfg))
 
     def test_prepare_compile_commands_found_and_disabled(self):
         database = self.root / "compile_commands.json"
         database.write_text("[]", encoding="utf-8")
         self.assertEqual(
-            compile_commands.prepare_compile_commands(self._cfg()),
+            validate.prepare_compile_commands(self._cfg()),
             str(self.root))
         database.unlink()
         self.assertIsNone(
-            compile_commands.prepare_compile_commands(self._cfg()))
+            validate.prepare_compile_commands(self._cfg()))
 
     def test_prepare_compile_commands_generates_when_enabled(self):
         build, cfg = self._cmake_project(auto_compile_commands=True)
         self.assertEqual(
-            compile_commands.prepare_compile_commands(cfg), str(build))
+            validate.prepare_compile_commands(cfg), str(build))
 
     def test_prepare_tidy_compile_commands_rejects_bad_databases(self):
-        from unittest import mock
-        from tests.support.ci.fakes import FakeTool, FakeWindowsHost
+        from tests.support.ci.fakes import FakeWindowsHost
         self.assertIsNone(
-            compile_commands.prepare_tidy_compile_commands(None))
-        with FakeWindowsHost(compile_commands.host, False):
+            validate.prepare_tidy_compile_commands(None))
+        with FakeWindowsHost(host, False):
             self.assertEqual(
-                compile_commands.prepare_tidy_compile_commands(str(self.root)),
+                validate.prepare_tidy_compile_commands(str(self.root)),
                 str(self.root))
-        with FakeWindowsHost(compile_commands.host, True):
+        with FakeWindowsHost(host, True):
             self.assertEqual(
-                compile_commands.prepare_tidy_compile_commands(str(self.root)),
+                validate.prepare_tidy_compile_commands(str(self.root)),
                 str(self.root))
         database = self.root / "compile_commands.json"
         database.write_text("not json", encoding="utf-8")
-        with FakeWindowsHost(compile_commands.host, True):
+        with FakeWindowsHost(host, True):
             self.assertEqual(
-                compile_commands.prepare_tidy_compile_commands(str(self.root)),
+                validate.prepare_tidy_compile_commands(str(self.root)),
                 str(self.root))
         database.write_text('{"bad": 1}', encoding="utf-8")
-        with FakeWindowsHost(compile_commands.host, True):
+        with FakeWindowsHost(host, True):
             self.assertEqual(
-                compile_commands.prepare_tidy_compile_commands(str(self.root)),
+                validate.prepare_tidy_compile_commands(str(self.root)),
                 str(self.root))
 
     def test_prepare_tidy_compile_commands_filters_windows_entries(self):
         import json as json_module
-        from tests.support.ci.fakes import FakeTool, FakeWindowsHost
+        from tests.support.ci.fakes import FakeWindowsHost
         database = self.root / "compile_commands.json"
         database.write_text(json_module.dumps([
             "ignore", {"arguments": ["g++", "-mthreads", "-c", "a.cpp"]},
             {"command": "g++ -Wa,-foo -c a.cpp"},
         ]), encoding="utf-8")
-        with FakeWindowsHost(compile_commands.host, True):
-            result = compile_commands.prepare_tidy_compile_commands(
+        with FakeWindowsHost(host, True):
+            result = validate.prepare_tidy_compile_commands(
                 str(self.root))
         self.assertEqual(result, str(self.root / "clang-tidy-db"))
         with open(str(Path(result) / "compile_commands.json"),
@@ -329,19 +328,19 @@ class TestCompileCommands(unittest.TestCase):
 
     def test_prepare_tidy_compile_commands_reports_write_failure(self):
         from unittest import mock
-        from tests.support.ci.fakes import FakeTool, FakeWindowsHost
+        from tests.support.ci.fakes import FakeWindowsHost
         database = self.root / "compile_commands.json"
         database.write_text("[]", encoding="utf-8")
-        with FakeWindowsHost(compile_commands.host, True), mock.patch(
+        with FakeWindowsHost(host, True), mock.patch(
                 "json.dump", side_effect=OSError("denied")):
             self.assertEqual(
-                compile_commands.prepare_tidy_compile_commands(str(self.root)),
+                validate.prepare_tidy_compile_commands(str(self.root)),
                 str(self.root))
 
     def test_prepare_compile_commands_without_generation(self):
         cfg = self._cfg(auto_compile_commands=True)
         self.assertIsNone(
-            compile_commands.prepare_compile_commands(cfg))
+            validate.prepare_compile_commands(cfg))
 
     # ---- 编译数据库新鲜度 ----
 
@@ -366,7 +365,7 @@ class TestCompileCommands(unittest.TestCase):
     def test_find_stale_database_input_detects_newer_source(self):
         database, source = self._write_stale_database()
         self.assertEqual(
-            compile_commands.find_stale_database_input(
+            validate.find_stale_database_input(
                 self._cfg(), str(self.root), [str(source)]),
             str(source))
 
@@ -374,7 +373,7 @@ class TestCompileCommands(unittest.TestCase):
         database, source = self._write_stale_database()
         self._touch(source, self._OLD_MTIME)
         self.assertIsNone(
-            compile_commands.find_stale_database_input(
+            validate.find_stale_database_input(
                 self._cfg(), str(self.root), [str(source)]))
 
     def test_find_stale_database_input_detects_newer_project_file(self):
@@ -385,7 +384,7 @@ class TestCompileCommands(unittest.TestCase):
         cmake.write_text("project(x)\n", encoding="utf-8")
         self._touch(cmake, self._NEW_MTIME)
         self.assertEqual(
-            compile_commands.find_stale_database_input(
+            validate.find_stale_database_input(
                 self._cfg(), str(self.root)),
             str(cmake))
 
@@ -394,7 +393,7 @@ class TestCompileCommands(unittest.TestCase):
         before = os.stat(str(database)).st_mtime
         cfg = self._cfg(auto_compile_commands=False)
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(
+            lambda: validate.prepare_compile_commands(
                 cfg, [str(source)]))
         self.assertEqual(result, str(self.root))
         self.assertIn("compile database may be stale", output)
@@ -415,7 +414,7 @@ class TestCompileCommands(unittest.TestCase):
         cfg = self._cfg(build_dir=str(build), make=make.config_path,
                         auto_compile_commands=True)
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(
+            lambda: validate.prepare_compile_commands(
                 cfg, [str(source)]))
         self.assertEqual(result, str(build))
         self.assertIn("compile database may be stale", output)
@@ -433,7 +432,7 @@ class TestCompileCommands(unittest.TestCase):
         self._touch(database, self._NEW_MTIME)
         cfg = self._cfg(auto_compile_commands=False)
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(
+            lambda: validate.prepare_compile_commands(
                 cfg, [str(source)]))
         self.assertEqual(result, str(self.root))
         self.assertNotIn("stale", output)
@@ -447,7 +446,7 @@ class TestCompileCommands(unittest.TestCase):
         self._touch(cmake, self._NEW_MTIME)
         cfg = self._cfg(auto_compile_commands=False)
         _result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertIn("cmake -S", output)
 
     def test_stale_database_suggestion_mentions_qmake(self):
@@ -459,7 +458,7 @@ class TestCompileCommands(unittest.TestCase):
         self._touch(project, self._NEW_MTIME)
         cfg = self._cfg(auto_compile_commands=False)
         _result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertIn("qmake -after CONFIG-=precompile_header", output)
 
     # ---- 编译数据库健全性校验与原生解析回退 ----
@@ -488,7 +487,7 @@ class TestCompileCommands(unittest.TestCase):
         }])
         cfg = self._cfg(auto_compile_commands=False)
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(result, str(self.root))
         self.assertNotIn("encoding-damaged", output)
 
@@ -510,7 +509,7 @@ class TestCompileCommands(unittest.TestCase):
         cfg = self._cfg(build_dir=str(build), make=make.config_path,
                         auto_compile_commands=True)
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(result, str(build))
         self.assertIn("encoding-damaged", output)
         self.assertIn("native parser", output)
@@ -528,7 +527,7 @@ class TestCompileCommands(unittest.TestCase):
         }]), encoding="utf-8")
         cfg = self._cfg(auto_compile_commands=False)
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertIsNone(result)
         self.assertIn("encoding-damaged", output)
         self.assertIn("auto_compile_commands is disabled", output)
@@ -541,7 +540,7 @@ class TestCompileCommands(unittest.TestCase):
         }]), encoding="utf-8")
         cfg = self._cfg(auto_compile_commands=False)
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(result, str(self.root))
         self.assertIn("does not exist", output)
         self.assertIn("missing -I/-isystem", output)
@@ -564,7 +563,7 @@ class TestCompileCommands(unittest.TestCase):
         (build / "main.cpp").write_text("int main() { return 0; }\n",
                                         encoding="utf-8")
         result, output = self._capture(
-            lambda: compile_commands.generate_compile_commands(cfg))
+            lambda: generate.generate_compile_commands(cfg))
         self.assertEqual(result, str(build))
         self.assertTrue((build / "compile_commands.json").is_file())
 
@@ -582,7 +581,7 @@ class TestCompileCommands(unittest.TestCase):
         cfg = self._cfg(build_dir=str(build), make=make.config_path,
                         auto_compile_commands=True)
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(result, str(build))
         self.assertNotIn("encoding-damaged", output)
         with open(str(build / "compile_commands.json"),
@@ -592,17 +591,17 @@ class TestCompileCommands(unittest.TestCase):
 
     def test_prepare_tidy_compile_commands_handles_existing_target(self):
         import json as json_module
-        from tests.support.ci.fakes import FakeTool, FakeWindowsHost
+        from tests.support.ci.fakes import FakeWindowsHost
         database = self.root / "compile_commands.json"
         database.write_text(json_module.dumps([
             {"arguments": ["g++", "-c", "a.cpp"]},
             {"command": "g++ -c a.cpp"},
             {},
         ]), encoding="utf-8")
-        with FakeWindowsHost(compile_commands.host, True):
-            first = compile_commands.prepare_tidy_compile_commands(
+        with FakeWindowsHost(host, True):
+            first = validate.prepare_tidy_compile_commands(
                 str(self.root))
-            second = compile_commands.prepare_tidy_compile_commands(
+            second = validate.prepare_tidy_compile_commands(
                 str(self.root))
         self.assertEqual(first, second)
 
@@ -689,8 +688,9 @@ class TestTestProjectCompileCommands(unittest.TestCase):
         with open(str(path), "r", encoding="utf-8") as stream:
             return json.load(stream)
 
-    def test_qmake_test_project_keeps_legacy_flow(self):
-        # qmake 旧配置不回归：qmake 参数顺序、原生解析器、make 构建、合并。
+    def test_qmake_test_project_generates_and_merges_database(self):
+        # qmake 测试工程：configure_args 原样排在工程文件之前、原生解析器
+        # 生成数据库、make 构建、最后与主工程数据库合并。
         (self.tests / "tests.pro").write_text("SOURCES += test.cpp\n",
                                               encoding="utf-8")
         test_build = self.root / "build" / "tests"
@@ -707,12 +707,12 @@ class TestTestProjectCompileCommands(unittest.TestCase):
             'source_dir = "tests"\n'
             'build_dir = "build/tests"\n'
             'project_file = "tests/tests.pro"\n'
-            'qmake_args = ["-after", "CONFIG-=precompile_header"]\n'
-            'configure_args = ["CONFIG+=debug"]\n'
+            'configure_args = ["-after", "CONFIG-=precompile_header",'
+            ' "CONFIG+=debug"]\n'
             "build = true\n",
             tools={"qmake": qmake.config_path, "make": make.config_path})
         result, _output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(
             result, str(self.root / "build" / "compile-db"))
         files = sorted(Path(item["file"]).name
@@ -742,7 +742,7 @@ class TestTestProjectCompileCommands(unittest.TestCase):
             "build = true\n",
             tools={"cmake": cmake.config_path})
         result, _output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(
             result, str(self.root / "build" / "compile-db"))
         files = sorted(Path(item["file"]).name
@@ -774,7 +774,7 @@ class TestTestProjectCompileCommands(unittest.TestCase):
             'build_args = ["--config", "Debug"]\n'
             "build = true\n",
             tools={"cmake": cmake.config_path})
-        self._capture(lambda: compile_commands.prepare_compile_commands(cfg))
+        self._capture(lambda: validate.prepare_compile_commands(cfg))
         calls = self._tool_calls("cmake")
         # build_args 原样追加给 cmake --build（不强行补 --），多配置生成器
         # 的 --config 才能生效。
@@ -797,7 +797,7 @@ class TestTestProjectCompileCommands(unittest.TestCase):
             "build = false\n",
             tools={"cmake": cmake.config_path})
         result, _output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(
             result, str(self.root / "build" / "compile-db"))
         files = sorted(Path(item["file"]).name
@@ -823,7 +823,7 @@ class TestTestProjectCompileCommands(unittest.TestCase):
             "build = false\n",
             tools={"cmake": cmake.config_path})
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(result, str(self.main_build))
         self.assertIn("test_project cmake configure failed", output)
         self.assertIn("WARNING: test_project compile database is unavailable",
@@ -844,7 +844,7 @@ class TestTestProjectCompileCommands(unittest.TestCase):
             "build = false\n",
             tools={"cmake": cmake.config_path})
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(result, str(self.main_build))
         self.assertIn("did not produce compile_commands.json", output)
         self.assertIn("Visual Studio", output)
@@ -865,7 +865,7 @@ class TestTestProjectCompileCommands(unittest.TestCase):
             "build = false\n",
             tools={"cmake": cmake.config_path})
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(result, str(self.main_build))
         self.assertIn("is empty", output)
 
@@ -888,7 +888,7 @@ class TestTestProjectCompileCommands(unittest.TestCase):
             "build = false\n",
             tools={"cmake": cmake.config_path})
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(result, str(self.main_build))
         self.assertIn("invalid entries", output)
 
@@ -910,11 +910,66 @@ class TestTestProjectCompileCommands(unittest.TestCase):
             "build = true\n",
             tools={"cmake": cmake.config_path})
         result, output = self._capture(
-            lambda: compile_commands.prepare_compile_commands(cfg))
+            lambda: validate.prepare_compile_commands(cfg))
         self.assertEqual(
             result, str(self.root / "build" / "compile-db"))
         self.assertNotIn("encoding-damaged", output)
         self.assertEqual(2, len(self._merged_entries()))
+
+
+class TestMergeCompileCommands(unittest.TestCase):
+    """主/测试工程数据库合并：按条目自己的 directory 解析 file。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.main_dir = self.root / "build"
+        self.test_dir = self.root / "build" / "tests"
+        self.main_dir.mkdir(parents=True)
+        self.test_dir.mkdir(parents=True)
+        self.cfg = {"build_dir": str(self.main_dir)}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _write(self, directory, entries):
+        (directory / "compile_commands.json").write_text(
+            json.dumps(entries), encoding="utf-8")
+
+    def _merged(self):
+        path = self.main_dir / "compile-db" / "compile_commands.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_same_relative_name_in_two_directories_is_kept(self):
+        """两个工程都有相对主名 main.cpp 时不能互相去重；否则丢编译命令。"""
+        self._write(self.main_dir, [{
+            "directory": str(self.main_dir), "file": "main.cpp",
+            "arguments": ["g++", "-c", "main.cpp"]}])
+        self._write(self.test_dir, [{
+            "directory": str(self.test_dir), "file": "main.cpp",
+            "arguments": ["g++", "-c", "main.cpp"]}])
+        result = generate.merge_compile_commands(
+            self.cfg, str(self.main_dir), str(self.test_dir))
+        self.assertEqual(result, str(self.main_dir / "compile-db"))
+        merged = self._merged()
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(
+            {entry["directory"] for entry in merged},
+            {str(self.main_dir), str(self.test_dir)})
+
+    def test_same_file_written_relative_and_absolute_is_deduped(self):
+        """同一文件的相对/绝对两种写法应算出同一个去重键。"""
+        source = self.main_dir / "main.cpp"
+        source.write_text("int main() { return 0; }\n", encoding="utf-8")
+        self._write(self.main_dir, [{
+            "directory": str(self.main_dir), "file": "main.cpp",
+            "arguments": ["g++", "-c", "main.cpp"]}])
+        self._write(self.test_dir, [{
+            "directory": str(self.test_dir), "file": str(source),
+            "arguments": ["g++", "-c", str(source)]}])
+        generate.merge_compile_commands(
+            self.cfg, str(self.main_dir), str(self.test_dir))
+        self.assertEqual(1, len(self._merged()))
 
 
 if __name__ == "__main__":

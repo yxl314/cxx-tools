@@ -9,9 +9,9 @@ from unittest import mock
 
 
 from cxx_tools.common import paths
-from cxx_tools.common.paths import (display_path,
-                                    ensure_dir, find_executable,
-                                    is_absolute_path)
+from cxx_tools.common.paths import (
+    display_path, ensure_dir, find_executable, is_absolute_path)
+from tests.support.common import TempRootCase
 
 
 class TestPaths(unittest.TestCase):
@@ -68,19 +68,30 @@ class TestPaths(unittest.TestCase):
             self.assertTrue(paths.is_absolute_path("/rooted"))
 
 
-class TestPathHelpers(unittest.TestCase):
+class TestPathHelpers(TempRootCase):
     """目录创建、路径展示与可执行文件定位。"""
 
+    def _write_executable(self, path):
+        """写一个带可执行位的假文件并返回 resolve 后的路径。
+
+        Args:
+            path (Path): 目标路径。
+
+        Returns:
+            Path: resolve 后的可执行文件路径。
+        """
+        path.write_text("fake\n", encoding="utf-8")
+        path.chmod(0o755)
+        return path.resolve()
+
     def test_ensure_dir_creates_nested_directory(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "a" / "b"
-            self.assertEqual(ensure_dir(target), target)
-            self.assertTrue(target.is_dir())
+        target = self.root / "a" / "b"
+        self.assertEqual(ensure_dir(target), target)
+        self.assertTrue(target.is_dir())
 
     def test_ensure_dir_on_existing_directory_is_noop(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            ensure_dir(Path(tmp))
-            self.assertTrue(Path(tmp).is_dir())
+        ensure_dir(self.root)
+        self.assertTrue(self.root.is_dir())
 
     def test_ensure_dir_empty_path_is_noop(self):
         # 空路径解析为当前目录；不创建也不报错。
@@ -104,71 +115,46 @@ class TestPathHelpers(unittest.TestCase):
             self.assertFalse(is_absolute_path("relative/x"))
 
     def test_display_path_inside_root_returns_relative(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            # Windows 的分隔符是反斜杠，用 Path 比较而不是字面量字符串。
-            self.assertEqual(Path(display_path(root / "src" / "a.cpp", root)),
-                             Path("src") / "a.cpp")
+        # Windows 的分隔符是反斜杠，用 Path 比较而不是字面量字符串。
+        self.assertEqual(
+            Path(display_path(self.root / "src" / "a.cpp", self.root)),
+            Path("src") / "a.cpp")
 
     def test_display_path_outside_root_returns_original(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            outside = Path(tmp) / "outside.txt"
-            self.assertEqual(display_path(outside, Path(tmp) / "root"),
-                             str(outside))
+        outside = self.root / "outside.txt"
+        self.assertEqual(display_path(outside, self.root / "root"),
+                         str(outside))
 
     def test_find_executable_plain_target_returns_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            executable = root / "demo"
-            executable.write_text("fake\n", encoding="utf-8")
-            executable.chmod(0o755)
-            self.assertEqual(find_executable(root, "demo"), executable.resolve())
+        executable = self._write_executable(self.root / "demo")
+        self.assertEqual(find_executable(self.root, "demo"), executable)
 
     def test_find_executable_windows_branch_adds_exe_suffix(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.common.host.is_windows", return_value=True):
-            root = Path(tmp)
-            exe = root / "demo.exe"
-            exe.write_text("fake\n", encoding="utf-8")
-            exe.chmod(0o755)
-            self.assertEqual(find_executable(root, "demo"), exe.resolve())
+        exe = self._write_executable(self.root / "demo.exe")
+        with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
+            self.assertEqual(find_executable(self.root, "demo"), exe)
 
     def test_find_executable_target_already_suffixed_is_not_doubled(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
-                "cxx_tools.common.host.is_windows", return_value=True):
-            root = Path(tmp)
-            exe = root / "demo.exe"
-            exe.write_text("fake\n", encoding="utf-8")
-            exe.chmod(0o755)
-            self.assertEqual(find_executable(root, "demo.exe"), exe.resolve())
-            self.assertFalse((root / "demo.exe.exe").exists())
+        exe = self._write_executable(self.root / "demo.exe")
+        with mock.patch("cxx_tools.common.host.is_windows", return_value=True):
+            self.assertEqual(find_executable(self.root, "demo.exe"), exe)
+        self.assertFalse((self.root / "demo.exe.exe").exists())
 
     def test_find_executable_searches_bin_subdirectory(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "bin").mkdir()
-            exe = root / "bin" / "demo"
-            exe.write_text("fake\n", encoding="utf-8")
-            exe.chmod(0o755)
-            self.assertEqual(find_executable(root, "demo"), exe.resolve())
+        (self.root / "bin").mkdir()
+        exe = self._write_executable(self.root / "bin" / "demo")
+        self.assertEqual(find_executable(self.root, "demo"), exe)
 
     def test_find_executable_missing_target_returns_none(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertIsNone(find_executable(Path(tmp), "demo"))
-
+        self.assertIsNone(find_executable(self.root, "demo"))
 
     def test_find_executable_empty_target_returns_none(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertIsNone(find_executable(Path(tmp), ""))
+        self.assertIsNone(find_executable(self.root, ""))
 
     def test_find_executable_rglob_fallback_finds_nested_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "nested").mkdir()
-            exe = root / "nested" / "demo"
-            exe.write_text("fake\n", encoding="utf-8")
-            exe.chmod(0o755)
-            self.assertEqual(find_executable(root, "demo"), exe.resolve())
+        (self.root / "nested").mkdir()
+        exe = self._write_executable(self.root / "nested" / "demo")
+        self.assertEqual(find_executable(self.root, "demo"), exe)
 
 
 if __name__ == "__main__":

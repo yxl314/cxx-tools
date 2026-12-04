@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 
-from cxx_tools.audit.registry import CHECKS, find, select_checks
+from cxx_tools.audit.registry import CHECKS, select_checks
 from tests.support.audit.project import load_config_text, prepare_project
 
 BASE = """
@@ -59,25 +59,18 @@ class TestRegistry(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             prepare_project(Path(tmp))
             cfg = load_config_text(Path(tmp), BASE)
-            detail = find("tidy").describe(cfg)
+            detail = select_checks(["tidy"])[0].describe(cfg)
         self.assertIn("checks=-*,bugprone-*", detail)
         self.assertIn("header_filter=", detail)
         self.assertIn("src", detail)
         self.assertIn("db_stale_policy=warn", detail)
-
-    def test_find_known_name_returns_spec(self):
-        self.assertEqual(find("tidy").name, "tidy")
-
-    def test_find_unknown_name_raises_key_error(self):
-        with self.assertRaises(KeyError):
-            find("no-such-check")
 
     def test_cpd_tools_declare_pmd_optional(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             prepare_project(Path(tmp))
             cfg = load_config_text(Path(tmp), BASE)
-            tools = find("cpd").tools(cfg)
+            tools = select_checks(["cpd"])[0].tools(cfg)
         self.assertEqual([tool.name for tool in tools], ["pmd"])
         self.assertFalse(tools[0].required)
 
@@ -86,14 +79,14 @@ class TestRegistry(unittest.TestCase):
                 "cxx_tools.common.host.is_windows", return_value=False):
             prepare_project(Path(tmp))
             cfg = load_config_text(Path(tmp), BASE)
-            self.assertIsNone(find("asan").unsupported(cfg))
+            self.assertIsNone(select_checks(["asan"])[0].unsupported(cfg))
 
     def test_asan_unsupported_reason_on_windows(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=True):
             prepare_project(Path(tmp))
             cfg = load_config_text(Path(tmp), BASE)
-            self.assertIsNotNone(find("asan").unsupported(cfg))
+            self.assertIsNotNone(select_checks(["asan"])[0].unsupported(cfg))
 
 
 if __name__ == "__main__":

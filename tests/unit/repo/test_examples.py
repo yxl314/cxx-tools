@@ -8,6 +8,7 @@
 
 import glob
 import os
+import tomllib
 import unittest
 
 from tests.support.bootstrap import REPO_ROOT
@@ -15,7 +16,6 @@ from tests.support.bootstrap import REPO_ROOT
 from cxx_tools.audit.config.parse import load_config as load_audit
 from cxx_tools.ci import constants as ci_constants
 from cxx_tools.ci.config import load_config as load_ci
-from cxx_tools.common.toml import load_file
 from cxx_tools.pkg import Config as PkgConfig
 from cxx_tools.standardize.config import load_config as load_standardize
 
@@ -24,6 +24,12 @@ def _examples(relative_pattern):
     """返回仓库内匹配的样例文件（按路径排序，便于稳定报错）。"""
     return sorted(glob.glob(os.path.join(REPO_ROOT, relative_pattern),
                             recursive=True))
+
+
+def _load_toml(path):
+    """用标准库 tomllib 读取 TOML 文件。"""
+    with open(path, "rb") as handle:
+        return tomllib.load(handle)
 
 
 class TestExamples(unittest.TestCase):
@@ -42,7 +48,7 @@ class TestExamples(unittest.TestCase):
         self.assertGreaterEqual(len(paths), 20)
         for path in paths:
             with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
-                data = load_file(path)
+                data = _load_toml(path)
                 self.assertIsInstance(data, dict)
                 self.assertTrue(data)
 
@@ -68,7 +74,7 @@ class TestExamples(unittest.TestCase):
         """ci 模板的顶层键都在已知集合内（防止示例与配置模型漂移）。"""
         for path in _examples("examples/ci/*.toml*"):
             with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
-                unknown = set(load_file(path)) - ci_constants.TOP_KEYS
+                unknown = set(_load_toml(path)) - ci_constants.TOP_KEYS
                 self.assertEqual(set(), unknown)
 
     def test_standardize_templates_load(self):
@@ -78,7 +84,7 @@ class TestExamples(unittest.TestCase):
         for path in paths:
             with self.subTest(path=os.path.relpath(path, REPO_ROOT)):
                 cfg = load_standardize(path, require_paths=False)
-                self.assertIn("standardize", load_file(path))
+                self.assertIn("standardize", _load_toml(path))
                 self.assertTrue(cfg["format"])
 
     def test_pkg_examples_load(self):

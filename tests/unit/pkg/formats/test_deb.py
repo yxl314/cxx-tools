@@ -26,7 +26,7 @@ class TestDeb(FormatTestCase):
                               self.out, "/opt/demo",
                               ("x86_64", "amd64", "x86_64"),
                               depends=depends, description=description,
-                              maintainer=maintainer)
+                              maintainer=maintainer, commands=self.chain.runner)
 
     def test_write_deb_creates_package_and_control(self):
         """调用 dpkg-deb 产出包，control 含公开元数据字段。"""

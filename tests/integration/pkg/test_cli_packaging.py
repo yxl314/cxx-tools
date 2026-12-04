@@ -16,6 +16,7 @@ import unittest
 from tests.support.pkg.binaries import default_install_dir, executable_name
 from tests.support.pkg.fake_command import use_fake_toolchain, write_install_effect
 from tests.support.pkg.fs import toml_quote, write_text
+from tests.support.pkg.fake_host import use_linux_host
 
 from cxx_tools.common import host
 from cxx_tools.pkg.cli import main
@@ -25,6 +26,7 @@ class TestCliPackaging(unittest.TestCase):
     """命令行完整打包流程与退出码。"""
 
     def setUp(self):
+        use_linux_host(self)
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-flow-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.chain = use_fake_toolchain(self, self.tmp)

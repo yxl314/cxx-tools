@@ -13,8 +13,9 @@ from unittest import mock
 
 
 from cxx_tools.common import process
-from cxx_tools.common.process import (EXIT_COMMAND_MISSING, EXIT_TIMEOUT,
-                                      CommandResult, run_command,
+from cxx_tools.common.process import (EXIT_CANNOT_EXECUTE,
+                                      EXIT_COMMAND_MISSING, EXIT_TIMEOUT,
+                                      CommandResult, run_capture, run_command,
                                       run_script, split_args)
 from tests.support.ci.fakes import FakeProcess
 from tests.support.pkg.fake_host import fake_host
@@ -41,15 +42,64 @@ class TestRunCommand(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.strip(), "hello")
 
+    def test_windows_batch_entry_is_normalized(self):
+        with mock.patch.object(
+                process.host, "is_windows", return_value=True):
+            self.assertEqual(
+                process._normalize_batch_path(
+                    ["C:/tmp/tool.cmd", "--flag"]),
+                ["C:\\tmp\\tool.cmd", "--flag"])
+            self.assertEqual(
+                process._normalize_batch_path(
+                    ["C:/tmp/tool.exe", "--flag"]),
+                ["C:/tmp/tool.exe", "--flag"])
+
+    def test_batch_command_quotes_cmd_metacharacters(self):
+        with mock.patch.object(
+                process.host, "is_windows", return_value=True):
+            line = process._batch_command(
+                ["C:/tmp/tool.cmd", "--header-filter=^(A|B)$",
+                 '--config={"Checks":"-*"}'])
+        self.assertIn('"C:\\tmp\\tool.cmd"', line)
+        self.assertIn('"--header-filter=^(A|B)$"', line)
+        self.assertIn('--config={\\"Checks\\":\\"-*\\"}', line)
+
     def test_run_command_crlf_stdout_is_normalized(self):
         script = "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\r\\n')"
         result = run_command([sys.executable, "-c", script])
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.output, "a\nb")
 
+    def test_run_command_can_keep_raw_newlines(self):
+        script = "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\r\\n')"
+        result = run_command([sys.executable, "-c", script],
+                             normalize_newlines=False)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "a\r\nb\r\n")
+
+    def test_run_command_feeds_input_text_to_stdin(self):
+        script = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
+        result = run_command([sys.executable, "-c", script],
+                             input_text="中文输入\n")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "中文输入\n")
+
+    def test_run_command_replaces_undecodable_output(self):
+        script = "import sys; sys.stdout.buffer.write(b'\\xff\\n')"
+        result = run_command([sys.executable, "-c", script])
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("\ufffd", result.stdout)
+
     def test_run_command_missing_executable_returns_127(self):
         result = run_command(["no-such-executable-for-cxx-tools"])
         self.assertEqual(result.returncode, EXIT_COMMAND_MISSING)
+
+    def test_run_command_nul_argument_returns_cannot_execute(self):
+        """argv 含 NUL 时 subprocess 抛 ValueError，必须收敛为 126 结果。"""
+        result = run_command([sys.executable + "\0", "--version"])
+        self.assertEqual(result.returncode, EXIT_CANNOT_EXECUTE)
+        self.assertIn("cannot execute", result.stderr)
+        self.assertIn("null", result.stderr.lower())
 
     def test_run_command_windows_gbk_stdout_decodes(self):
         script = ("import sys; "
@@ -99,6 +149,33 @@ class TestRunScript(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run_script(command, tempfile.gettempdir(), timeout)
 
+    def test_run_nul_argument_reports_missing_command(self):
+        """argv 含 NUL 时 Popen 抛 ValueError，按"无法启动"返回 127。"""
+        code, stdout, stderr = run_script(
+            [sys.executable + "\0"], tempfile.gettempdir(), 10)
+        self.assertEqual(code, EXIT_COMMAND_MISSING)
+        self.assertEqual(stdout, "")
+        self.assertIn("cannot execute", stderr)
+        self.assertIn("null", stderr.lower())
+
+
+class TestRunCapture(unittest.TestCase):
+    """run_capture：合并输出与"无法启动"的单一异常契约。"""
+
+    def test_run_capture_returns_code_and_output(self):
+        code, output = run_capture(
+            [sys.executable, "-c", "import sys; print('out'); "
+             "sys.stderr.write('err\\n')"])
+        self.assertEqual(code, 0)
+        self.assertIn("out", output)
+        self.assertIn("err", output)
+
+    def test_run_capture_nul_argument_raises_os_error(self):
+        """argv 含 NUL 时把 subprocess 的 ValueError 收敛为文档约定的 OSError。"""
+        with self.assertRaises(OSError) as caught:
+            run_capture([sys.executable + "\0"])
+        self.assertIn("null", str(caught.exception).lower())
+
 
 class TestScriptTermination(unittest.TestCase):
     """超时与进程树清理的公开行为。"""
@@ -117,7 +194,7 @@ class TestScriptTermination(unittest.TestCase):
 
     def test_windows_terminate_uses_taskkill_tree(self):
         fake = mock.Mock(pid=456)
-        with mock.patch.object(process.os, "name", "nt"), \
+        with fake_host(True), \
                 mock.patch.object(process.subprocess, "call",
                                   return_value=0) as call:
             process._terminate(fake)
@@ -130,7 +207,7 @@ class TestScriptTermination(unittest.TestCase):
 
     def test_windows_terminate_falls_back_to_kill(self):
         fake = mock.Mock(pid=789)
-        with mock.patch.object(process.os, "name", "nt"), \
+        with fake_host(True), \
                 mock.patch.object(process.subprocess, "call",
                                   side_effect=OSError("missing")):
             process._terminate(fake)
@@ -177,10 +254,6 @@ class TestScriptTermination(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 run_script(["x"], tempfile.gettempdir(), 5)
         terminate.assert_called_once_with(fake)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestSplitArgs(unittest.TestCase):

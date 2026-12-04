@@ -53,10 +53,10 @@ class TestCollector(unittest.TestCase):
         config = self._config('[build]\nbuild_dir= "."\n')
         stub = StubStager(self.stage, self.lib_dir, self.app)
         with fake_host(False):
-            self.assertIsInstance(collector.make_collector(config, stub),
+            self.assertIsInstance(collector.make_collector(config, stub, commands=self.chain.runner),
                                   collector.DependencyCollector)
         with fake_host(True):
-            self.assertIsInstance(collector.make_collector(config, stub),
+            self.assertIsInstance(collector.make_collector(config, stub, commands=self.chain.runner),
                                   WindowsDependencyCollector)
 
     def test_collect_native_bundles_needed_library(self):
@@ -68,7 +68,7 @@ class TestCollector(unittest.TestCase):
         self.chain.runner.ldd_output = (
             "\tlibfoo.so.1 => %s (0x00007f00)\n" % source)
         target = collector.DependencyCollector(
-            self._config(), self.lib_dir, self.app)
+            self._config(), self.lib_dir, self.app, commands=self.chain.runner)
         needed = target.collect()
         self.assertEqual({"libfoo.so.1"}, needed)
         self.assertTrue(os.path.isfile(
@@ -83,7 +83,7 @@ class TestCollector(unittest.TestCase):
                 " 0x0000000000000001 (NEEDED)  Shared library: [%s]\n"
                 % name)
             target = collector.DependencyCollector(
-                self._config(), self.lib_dir, self.app)
+                self._config(), self.lib_dir, self.app, commands=self.chain.runner)
             with self.assertRaises(PackError, msg=name) as caught:
                 target.collect()
             self.assertIn("malformed dependency name", str(caught.exception))
@@ -98,14 +98,14 @@ class TestCollector(unittest.TestCase):
             " 0x0000000000000001 (NEEDED)  Shared library: [libmissing.so]\n")
         self.chain.runner.ldd_output = "not a dynamic executable\n"
         target = collector.DependencyCollector(
-            self._config(), self.lib_dir, self.app)
+            self._config(), self.lib_dir, self.app, commands=self.chain.runner)
         with self.assertRaises(PackError):
             target.collect()
 
     def test_collect_without_app_path_raises_pack_error(self):
         """未设置可执行文件路径时收集器报 PackError。"""
         target = collector.DependencyCollector(
-            self._config(), self.lib_dir, "")
+            self._config(), self.lib_dir, "", commands=self.chain.runner)
         with self.assertRaises(PackError):
             target.collect()
 
@@ -114,7 +114,7 @@ class TestCollector(unittest.TestCase):
         self._restrict_path_to_fake_bin()
         self.chain.bin.remove("readelf")
         target = collector.DependencyCollector(
-            self._config(), self.lib_dir, self.app)
+            self._config(), self.lib_dir, self.app, commands=self.chain.runner)
         with self.assertRaises(ConfigError):
             target.collect()
 
@@ -126,7 +126,7 @@ class TestCollector(unittest.TestCase):
         for name in ("readelf", "ldd"):
             self.chain.bin.remove(name)
         target = collector.DependencyCollector(
-            self._config(), self.lib_dir, static_app)
+            self._config(), self.lib_dir, static_app, commands=self.chain.runner)
         self.assertEqual(set(), target.collect())
         self.assertEqual([], self.chain.runner.calls)
 
@@ -139,7 +139,7 @@ class TestCollector(unittest.TestCase):
         for name in ("readelf", "ldd"):
             self.chain.bin.remove(name)
         target = collector.DependencyCollector(
-            self._config(), self.lib_dir, self.app)
+            self._config(), self.lib_dir, self.app, commands=self.chain.runner)
         self.assertEqual(set(), target.collect_path(static_obj))
         self.assertEqual([], self.chain.runner.calls)
 
@@ -153,7 +153,7 @@ class TestCollector(unittest.TestCase):
         self.chain.runner.ldd_output = (
             "\tlibdep.so.1 => %s (0x00007f00)\n" % source)
         target = collector.DependencyCollector(
-            self._config(), self.lib_dir, self.app)
+            self._config(), self.lib_dir, self.app, commands=self.chain.runner)
         self.assertEqual({"libdep.so.1"}, target.collect_path(plugin))
 
     def test_collect_cross_resolves_from_sysroot(self):
@@ -167,7 +167,7 @@ class TestCollector(unittest.TestCase):
         config = self._config(
             '[project]\nname= "demo"\n\n[cross]\nenabled= true\n'
             'sysroot= %s\n' % toml_quote(sysroot))
-        target = collector.DependencyCollector(config, self.lib_dir, self.app)
+        target = collector.DependencyCollector(config, self.lib_dir, self.app, commands=self.chain.runner)
         self.assertEqual({"libtarget.so.1"}, target.collect())
         self.assertTrue(os.path.isfile(
             os.path.join(self.lib_dir, "libtarget.so.1")))
@@ -183,7 +183,7 @@ class TestCollector(unittest.TestCase):
         config = self._config(
             '[project]\nname= "demo"\n\n[cross]\nenabled= true\n'
             'sysroot= %s\n' % toml_quote(sysroot))
-        target = collector.DependencyCollector(config, self.lib_dir, self.app)
+        target = collector.DependencyCollector(config, self.lib_dir, self.app, commands=self.chain.runner)
         plugin = write_elf(os.path.join(self.stage, "lib", "plugin.so"))
         self.assertEqual({"libdep.so.1"}, target.collect_path(plugin))
         self.assertTrue(os.path.isfile(

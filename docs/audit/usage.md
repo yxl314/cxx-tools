@@ -1,6 +1,6 @@
 # 配置与使用
 
-配置文件为 TOML（内置子集解析器；格式说明见[仓库根 README](../../README.md)）。
+配置文件为 TOML（由标准库 `tomllib` 解析；格式说明见[仓库根 README](../../README.md)）。
 平台差异见 [Windows 支持](windows.md)。
 
 ## 命令行
@@ -38,7 +38,7 @@ SKIPPED 记录。
 `asan`、`ubsan`、`debug` 是**只构建**项：构建对应产物后立即结束，不启动程序、
 不运行测试、不生成运行期报告。`asan-test`、`ubsan-test` 在配置了 `[test]` 后
 先构建 debug + sanitizer 版本的测试目标，再运行测试并自动写运行期报告；没有
-`[test]`（或 `framework = "none"`）时这两项记 SKIPPED，保持原有行为。并行度
+`[test]`（或 `framework = "none"`）时这两项记 SKIPPED。并行度
 只来自 `[project].jobs`，clang-tidy 只来自 `[tidy].clang_tidy`（数组按候选
 顺序探测）。Windows 上 `asan`/`ubsan`/`asan-test`/`ubsan-test` 按平台不支持记
 SKIPPED。
@@ -73,10 +73,13 @@ cxx-audit --check-config tidy cpd
   `project.sources`、`project.project_file`、`[asan]`/`[ubsan]`/`[debug]`
   的 `build_dir`/`output`、`tidy.compile_commands`、各检查的 `report`、
   `[reports].dir`、`cpd.dirs`、`cpd.excludes`、`test.cwd`、
-  `test_project.source_dir`/`build_dir`；`test_project.project_file` 相对
-  `test_project.source_dir`
+  `test.report_asan`/`report_ubsan`、
+  `test_project.source_dir`/`build_dir`/`project_file`
 
-构建目录必须位于项目根内且不能等于项目根。
+构建目录必须位于项目根内且不能等于项目根；`test.cwd` 与
+`test_project.source_dir`、`test_project.project_file` 也必须在项目根内。
+`test.executables` 是构建产物定位规则（先按变体构建目录、再按项目根），
+不属于普通配置路径。
 
 ## 配置段
 
@@ -115,8 +118,10 @@ jobs = 4                      # 构建与 clang-tidy 共用
 CMake。`sources` 缺省 `["src"]`，该目录不存在时退回项目根。
 `excludes` 支持目录名、相对路径与 glob（由公共 pathmatch 实现）。不含 `/` 的
 普通名称只匹配项目根下的同名路径；glob 可匹配任意层级。
-`configure_args` 只用于自动生成 `compile_commands.json`，不影响
-ASan/UBSan/Debug 构建。
+`project_file` 缺省：cmake 取 `CMakeLists.txt`，qmake 取项目根下唯一的
+`*.pro`（没有或多个时报配置错误）。`configure_args` 只用于自动生成
+`compile_commands.json`，不影响 ASan/UBSan/Debug 构建，且不允许覆盖
+`CMAKE_EXPORT_COMPILE_COMMANDS`（编译数据库由工具负责导出）。
 
 ### [tidy]
 
@@ -169,7 +174,62 @@ ignore_literals = false
 report = "reports/cpd.txt"
 ```
 
-通过 PMD CPD 文本输出判断重复代码块；缺 pmd 时 SKIPPED。
+CPD 优先请求 PMD 的结构化 XML 输出（`-f xml`）并解析重复组：每组包含
+`lines`、`tokens` 和带文件/起始行的 `occurrences`。XML 无法解析（例如 PMD
+包装脚本改用了文本渲染）时回退到锚定的文本格式解析——逐行匹配
+`Found a N line (M tokens) duplication in the following files:` 与
+`Starting at line X of Y`。判定只认结构化数据或行首完整句式；`Found a` 出现在
+任意位置都不作为重复证据，因此重复代码片段本身含同样字样不会造成误报。
+
+判定依据是"解析出的重复组数量 + PMD 退出码"：
+
+| 情况 | 结果 |
+| --- | --- |
+| 解析成功且重复组为 0 | 通过 |
+| 解析出重复组（含 PMD 退出码 4"发现违规"） | 失败 |
+| PMD 命令失败（非 0 且非 4） | 失败，未判定 |
+| PMD 退出码 4 但未解析到重复组 | 失败，未判定 |
+| 输出为空或无法识别（渲染器格式变化） | 失败，未判定 |
+| PMD 未分析任何文件（`dirs` 无文件，或 XML 报告文件清单为空） | 失败，未判定 |
+
+报告自动写盘：头部给出摘要（重复组数、最大 tokens/行、涉及文件），正文按
+`tokens` 降序、`lines` 降序排序并逐组列出 `occurrences`，末尾附录保留原始
+PMD 输出。`summary` 是同一份信息的一行摘要；`summary.json` 中该项的
+`details` 保存结构化 JSON（`duplicate`、`duplicate_groups`、`max_tokens`、
+`max_lines`、`files`、`parse_mode`、`returncode`、`groups` 等），便于机器读取。
+`--no-fail-on-violation` 始终启用，门禁由解析结果决定；缺 `pmd`（以及
+Windows `.bat` 启动器缺 `java`）时 SKIPPED。
+
+报告结构（有重复组时）：
+
+```text
+# CPD
+
+重复组=2，最大=120 tokens / 9 行，涉及文件=3（src/a.cpp、src/b.cpp、src/c.cpp）
+
+## 摘要
+
+- 重复组: 2
+- 最大重复: 120 tokens / 9 行
+- 涉及文件: 3
+- 文件列表: src/a.cpp、src/b.cpp、src/c.cpp
+- PMD 退出码: 0
+- 输出解析: PMD XML 结构化输出
+- PMD 分析文件数: 12
+
+## 重复组（按 tokens 降序、lines 降序）
+
+### 1. 120 tokens / 9 行
+
+- src/a.cpp:42
+- src/b.cpp:88
+
+## 附录：原始 PMD 输出
+```
+
+`details` 里的 `groups` 按同一顺序给出每组 `lines`/`tokens`/`occurrences`；
+未判定时 `duplicate` 为 `null`，`parse_mode` 记录实际尝试的解析模式
+（输出完全无法识别时为 `none`）。
 
 ### [compat]
 
@@ -201,7 +261,8 @@ dir = "reports"
 
 `compat`、`tidy`、`cpd` 的默认报告目录，也是 `asan-test`/`ubsan-test` 的
 `test-asan.txt` / `test-ubsan.txt` 与 `all`/多检查组合的 `summary.txt` /
-`summary.json` 目录。构建变体（asan/ubsan/debug）不写报告。
+`summary.json` 目录。`[test].report_asan` / `report_ubsan` 可以覆盖测试运行
+报告的默认路径。构建变体（asan/ubsan/debug）不写报告。
 
 ### [test]
 
@@ -216,6 +277,8 @@ args = ["-v1"]                    # 追加给每个测试程序 / ctest
 # commands = [["tst_a", "-v"], "tst_b --fast"]  # custom 专用
 # cwd = "tests"                   # 可选；默认 ctest 用构建目录，其余用项目根
 # env = { ASAN_OPTIONS = "detect_leaks=0" }     # 覆盖默认 sanitizer 环境
+# report_asan = "logs/test-asan.txt"   # 可选；缺省 [reports].dir/test-asan.txt
+# report_ubsan = "logs/test-ubsan.txt" # 可选；缺省 [reports].dir/test-ubsan.txt
 ```
 
 框架语义：
@@ -231,7 +294,12 @@ args = ["-v1"]                    # 追加给每个测试程序 / ctest
   （例如 custom 的 `args`）按配置错误处理。
 - `executables` 的相对模式先按本变体的测试构建目录解析（测试程序是构建产物），
   找不到再按项目根解析；绝对路径原样使用。
-- 显式 `cwd` 必须在预检时存在；qtest 默认设置 `QT_QPA_PLATFORM=offscreen`。
+- 显式 `cwd` 必须在预检时存在且位于项目根内；qtest 默认设置
+  `QT_QPA_PLATFORM=offscreen`。
+- `report_asan` / `report_ubsan` 相对项目根解析，必须是文件路径而不是已有
+  目录；父目录可以不存在，写报告时自动创建。构建失败、测试失败与运行期
+  工具不可用（command not found）都会写入配置的路径，`summary.json`/
+  `summary.txt` 引用实际文件路径。
 
 ### [test_project]
 
@@ -240,17 +308,24 @@ args = ["-v1"]                    # 追加给每个测试程序 / ctest
 
 ```toml
 [test_project]
-source_dir = "tests"              # 相对项目根，必须存在且在项目根内
-build_system = "cmake"            # cmake | qmake；缺省继承主工程
-project_file = "CMakeLists.txt"   # 缺省按构建系统推导；qmake 自动探测唯一 *.pro
-build_dir = "build/audit-tests"   # 基准目录；变体构建目录为其下的 asan/ubsan
+source_dir = "tests"                    # 相对项目根，必须存在且在项目根内
+build_system = "cmake"                  # cmake | qmake；缺省继承主工程
+project_file = "tests/CMakeLists.txt"   # 相对项目根；缺省按构建系统推导
+build_dir = "build/audit-tests"         # 基准目录；变体目录为其下 asan/ubsan
 configure_args = []
 ```
 
-- `source_dir` 必须存在；`project_file` 必须存在，缺入口按配置错误处理。
+- `project_file` 与 `project.project_file`、cxx-ci/cxx-standardize 语义一致，
+  都相对项目根；必须位于项目根内且存在（预检阶段校验），缺入口按配置错误
+  处理。不写时 cmake 取 `source_dir/CMakeLists.txt`，qmake 自动探测
+  `source_dir` 下唯一的 `*.pro`。
 - `build_dir` 必须在项目根内、不能等于项目根，也不能等于 `source_dir`。
 - ASan/UBSan 两个变体分别构建到 `<build_dir>/asan`、`<build_dir>/ubsan`，避免
   两套 sanitizer 参数共用同一份构建缓存。
+- 与 cxx-ci/cxx-standardize 的 `[test_project]` 共用"相对项目根"语义，但
+  audit 只读取构建 sanitizer 测试所需的字段：`source_dir`、`build_system`、
+  `project_file`、`build_dir`、`configure_args`；没有 `build_args` 与
+  `clean_paths`（写出即配置错误）。
 
 ## ASan / UBSan / Debug 构建
 
@@ -286,7 +361,6 @@ cxxflags = ["-g"]
   `cxxflags`；ASan/UBSan 另支持 `ldflags`，UBSan 还支持 `checks`。
 - 构建目标固定为 `project.target`；不配置 `target` 时配置错误。
 - `output` 只用于复制产物到指定路径，不改变运行方式。
-- 构建完成后命令结束，不启动软件、不运行测试。
 
 ### 手动运行时的报告
 
@@ -314,9 +388,10 @@ valgrind --tool=memcheck --log-file=/abs/logs/valgrind.log ./产物
    - ASan：`ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:abort_on_error=0:symbolize=1:detect_stack_use_after_return=1`
    - UBSan：`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`
    - qtest：`QT_QPA_PLATFORM=offscreen`
-3. **运行测试并写报告**：收集每条命令的 stdout/stderr 与退出码，报告自动写入
-   `[reports].dir`（默认 `reports/`）：`test-asan.txt`、`test-ubsan.txt`，
-   包含构建/运行命令、工作目录、退出码、失败摘要和 sanitizer 输出。
+3. **运行测试并写报告**：收集每条命令的 stdout/stderr 与退出码，报告写入
+   `[test].report_asan`/`report_ubsan`；未显式配置时默认写入 `[reports].dir`
+   （默认 `reports/`）的 `test-asan.txt`、`test-ubsan.txt`，包含构建/运行
+   命令、工作目录、退出码、失败摘要和 sanitizer 输出。
 
 测试失败退出码 1；测试构建失败退出码 2。
 
@@ -338,6 +413,7 @@ executables = ["tst_*"]
 [test_project]
 source_dir = "tests"
 build_system = "qmake"
+# project_file = "tests/tests.pro"   # 相对项目根；缺省自动探测 source_dir 下的 *.pro
 build_dir = "build/audit-tests"
 ```
 
@@ -356,18 +432,18 @@ args = ["-j4"]                    # ctest 参数
 ## 报告与产物
 
 - 检查项报告写入 `[reports].dir` 或各检查的 `report`；
-- `asan-test`/`ubsan-test` 的 `test-asan.txt`/`test-ubsan.txt` 写入
-  `[reports].dir`；没有测试配置时不写；
-- 构建变体只输出产物路径，`all` 与多检查组合的 summary 用 `BUILT` 标记；
+- `asan-test`/`ubsan-test` 的 `test-asan.txt`/`test-ubsan.txt` 默认写入
+  `[reports].dir`，可用 `[test].report_asan`/`report_ubsan` 覆盖；没有测试
+  配置时不写；
 - 测试运行项用 `OK`/`FAIL` 标记，`summary.json` 的 `ok` 随测试结果变化；
-- `all` 与多检查组合生成 `summary.txt` 与 `summary.json`；单项检查不写 summary；
+- `all` 与多检查组合生成 `summary.txt` 与 `summary.json`（构建变体标记
+  `BUILT`）；单项检查不写 summary；
 - `summary.json` 的每项含 `built`、`ok`、`skipped`、`build_error`、`report`
-  （构建项为产物路径，测试项为报告路径）。
+  （构建变体为产物路径，测试运行项为报告路径）。
 
 ## 限制
 
 - 自动运行测试仅限 `asan-test`/`ubsan-test`（需要 `[test]` 配置）；不启动主程序，
   不生成启动脚本；
-- 不收集、合并或判定手动运行的 sanitizer/Valgrind 日志；
-- 运行期报告路径不在可执行文件内；仅配置 `[reports]` 不会让拷贝后的产物自动
-  写报告。
+- 不收集、合并或判定手动运行的 sanitizer/Valgrind 日志，也不让拷贝后的产物
+  自动写报告（运行期报告路径不在可执行文件内）。

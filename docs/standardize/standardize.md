@@ -1,7 +1,7 @@
 # cxx-standardize 使用参考
 
-平台差异见 [Windows 支持](windows.md)。配置文件为 TOML（内置子集解析器；
-格式说明见[仓库根 README](../../README.md)）。
+平台差异见 [Windows 支持](windows.md)。配置文件为 TOML（由标准库
+`tomllib` 解析；格式说明见[仓库根 README](../../README.md)）。
 
 ## 命令行
 
@@ -14,24 +14,29 @@ cxx-standardize [options] [paths ...]
 | `paths` | 位置参数：要处理的文件或目录，默认项目根 |
 | `-c, --config PATH` | `standardize.toml` 路径 |
 | `--check` | 存在差异时返回 1；重新生成 diff 与暂存，但不写源文件 |
-| `--apply` | 应用暂存结果 |
+| `--apply` | 应用暂存结果；与 `--rename` 连用时表示写入改名结果 |
+| `--rename` | 按 `.clang-tidy` 修复命名违规（见"改名模式"） |
 | `--keep-stage` | apply 后保留暂存区 |
 | `--version` | 打印版本 |
 
-`--apply` 只接受 `--config`、`--keep-stage`；`--apply` 与 `--check`
-互斥，`--keep-stage` 必须配合 `--apply`。应用时源文件若在暂存后被修改，整体
+普通模式下 `--apply` 只接受 `--config`、`--keep-stage`；`--apply` 与
+`--check` 互斥，`--keep-stage` 必须配合 `--apply`。`--rename` 不接受位置路径、
+`--check` 与 `--keep-stage`（只读运行本身就以退出码 1 表示"有改名"）；
+不带 `--apply` 时是只读的 dry run。应用时源文件若在暂存后被修改，整体
 拒绝并列出冲突。除位置参数 `paths`、`--config` 与三个动作开关外，
 所有行为参数（并行度、排除、构建目录、diff/暂存路径、工具、tidy/format
 开关）都只来自 `standardize.toml`。
 
 ## 配置
 
-`standardize.toml` 可以完全不写。配置文件的位置不参与路径解析；项目根由
+`standardize.toml` 可以完全不写。配置文件的位置不参与项目路径解析；项目根由
 主配置的 `[project].root` 指定（相对配置文件目录），未配置时取当前目录。
-默认：扫描项目根（`paths = ["."]`），使用 PATH 中的 clang-format/clang-tidy，
-读取项目根 `.clang-format`/`.clang-tidy`，需要时自动准备
-`compile_commands.json`。允许 `[project]`（仅 `root`）、`[standardize]` 与可选的 `[test_project]`
-三个顶层表，未知键报错。`[standardize]` 全部字段可选：
+唯一的例外是 `[standardize].extends`：父配置按包含该键的配置文件目录解析
+（见下文"extends 配置继承"）。默认：扫描项目根（`paths = ["."]`），使用
+PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-tidy`，
+需要时自动准备 `compile_commands.json`。允许 `[project]`（仅 `root`）、
+`[standardize]` 与可选的 `[test_project]` 三个顶层表，未知键报错。
+`[standardize]` 全部字段可选：
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -60,6 +65,8 @@ cxx-standardize [options] [paths ...]
 | `header_steps` | `false` | 是否执行头文件内部步骤；为 `true` 时必须同时 `format = true`，否则配置错误 |
 | `tidy_apply` | `true` | tidy 修正是否进入可应用暂存 |
 | `extensions` | `[]` | 外部命令扩展列表（按声明顺序执行） |
+| `rename_swaps` | `[]` | 改名模式的前缀迁移，`[kind, 旧前缀, 新前缀]` 数组 |
+| `rename_compile` | `[]` | 改名模式的编译判卷命令（argv，不经 shell） |
 
 `make` 的缺省值以及显式写 `make` 时，Windows 上都会映射为平台实际实现
 （`mingw32-make`/`make`/`jom`/`nmake`）；其他显式值原样使用。
@@ -96,8 +103,11 @@ clang-tidy -> clang-format
 ```
 
 - clang-format 从 stdin 读取，`--assume-filename` 定位配置；最多 3 轮收敛。
-- clang-tidy 用 `--export-fixes` 导出 fixit，只把属于当前文件的 replacement
-  应用到内存；源文件在 apply 前不写入，也不修改被 include 的头文件。
+- clang-tidy 用 `--export-fixes` 导出 fixit，交给官方
+  `clang-apply-replacements` 合并；两者都只作用于临时目录里的当前文件副本，
+  所以本源文件在 apply 前不写入，也不修改被 include 的头文件。与 clang-tidy
+  同目录的 `clang-apply-replacements`（含版本后缀）会被优先使用，否则到 PATH
+  里查找，缺失时报错。
 - 两个头文件内部步骤默认关闭，需显式设置 `header_steps = true`：
   - 只有 `header_steps = true` 且 `format = true` 时才执行；静态配置里
     `header_steps = true` 与 `format = false` 并存会按配置错误拒绝。运行时
@@ -106,7 +116,7 @@ clang-tidy -> clang-format
   - 它们是流水线的最后两步：`order_header_sections` 重排最外层
     class/struct 的成员区（含条件编译的类跳过），重排后再跑一次
     clang-format 归一化（该归一化属于重排的必要环节），最后
-    `align_comments` 对齐注释；`align_comments` 之后不再运行 formatter。
+    `align_comments` 对齐注释；`align_comments` 之后不运行 formatter。
   - `order_header_sections` 输出 `classes`/`skipped` 统计，会改变成员顺序，
     可能影响 ABI；公共库等对 ABI 敏感的头文件启用前应人工确认。
   - `align_comments` 对齐成员行尾注释与 Doxygen 注释；预处理指令的行尾注释
@@ -167,6 +177,76 @@ clang-tidy -> clang-format
 该阶段）。apply 前校验源文件原始 hash 与暂存内容 hash，任一冲突整体拒绝；
 暂存内容被篡改或上次运行有失败文件也拒绝。
 
+## 改名模式（`--rename`）
+
+按项目 `.clang-tidy` 的 `readability-identifier-naming` 修复命名：每个 TU
+只读导出 fix-it，全树合并后按 kind 分轮写入，每轮先过编译门禁，全部完成后
+再做重检与幂等判卷；任一步失败整体回滚。`--rename` 是独立模式，不读写暂存
+区，与普通 `--apply` 的暂存语义无关。
+
+| 开关 | 行为 |
+| --- | --- |
+| `--rename` | 只读：报告替换与未覆盖文件，写 `rename.diff`，有改动返回 1 |
+| `--rename --apply` | 写源文件 → 编译 → 重检 → 幂等检查，失败回滚 |
+
+流程：
+
+0. 前置：编译数据库可用、`clang-tidy --dump-config` 可用、项目配置里确实有
+   命名规则；标记前缀 `__cxx_rn_` 不能已经出现在源码里。
+1. 作用域：编译数据库里落在 `paths` 内、且未被 `exclude` 排除的 TU；头文件
+   由 `--header-filter`（按 `paths` 生成的正则）纳入；没有被任何 TU 包含的
+   源文件只报告、不改名。
+2. 派生配置：对每个 TU 目录取 `clang-tidy --dump-config` 的生效配置，把
+   `rename_swaps` 声明的 kind 的 `Prefix` 换成标记
+   `__cxx_rn_<Kind>_`，其余选项（大小写、后缀、忽略规则）原样保留。
+   **应用时按 `rename_swaps` 的书写顺序分 kind 逐轮执行**：每一轮只导出、
+   合并、应用当前 kind，然后编译判卷；这样同名成员与参数（`key` →
+   `t_key` / `a_key`）不会在同一轮的终名映射里互相干扰。
+3. 导出：`clang-tidy --config-file=... --header-filter=... --export-fixes=...
+   -p <build> <TU>`，并行度复用 `jobs`；任一 TU 解析失败即整体失败（该 TU
+   的引用点没有补丁，继续做就是半截改名）。
+4. 合并：解析单行 fix YAML，按 `(文件, 偏移, 长度)` 去重，同点不同文本即拒跑；
+   偏移是**字节**偏移。一个符号的诊断组里只要有一个替换落在作用域外
+   （如 `#include "../external/x.h"` 这类组件头），整组丢弃并计数；生成
+   目录里的替换按条丢弃；旧名以下划线开头的符号也整组跳过（clang-tidy 17
+   加前缀时会把前导下划线当旧前缀剥掉，`_groupInfo_vector` 与
+   `v_groupInfo_vector` 会撞名）。编译数据库里的相对 `-I` 与 `file` 会先按
+   条目 `directory` 绝对化；fix 里的相对路径（qmake 工程的
+   `../data/Foo.cpp`）按**产生该 fix 的 TU 的编译目录**解析——按数据库目录
+   解析会把工程内头文件误判成越界，整组替换被丢。
+5. 终名：`标记 + 旧前缀 + 剩余` → `新前缀 + 剩余`；名字本身没有旧前缀时
+   只去标记；名字已经带新前缀时保持不变（保证幂等）；终名等于原名的替换丢弃。
+6. 残留扫描：clang-tidy 的 fix-it 写不进宏展开，也不会补类外定义，所以还要
+   处理 `#define` 体（含反斜杠续行，跳过宏参数）、`#ifdef` / `defined()` /
+   `#if` 里的宏名，以及限定名 `Class::name`。头文件里定义的宏在部分 TU 里
+   只报定义、不给使用点 fix-it（同一头文件在不同 TU 表现不一致），因此宏名
+   还会按 token 扫一遍全文件代码区（跳过字符串与注释），把使用点补齐。代码区里 clang-tidy 漏掉的隐式
+   成员调用（如 `is_active()`）由编译器报错的行列号定点补齐。**新名以改名
+   计划为准**：该旧名在当前轮只有一种终名时直接用它（编译器建议只用于
+   定位，GCC 可能建议一个拼写相近但未被计划选中的名字）；成员缺失类报错
+   按成员终名修；同一轮里旧名有多种终名时，只接受"建议名属于终名集合"或
+   成员上下文能判定的情况，判不了就记入未修复清单，不猜。
+7. 判卷：先编译（改过头文件后 `build/` 里的 moc/autogen 是旧的，直接重检会把
+   生成文件过期误报成源码错误）。编译命令是 `make` 时，修补轮自动加 `-k`
+   一次收齐报错，最多 50 轮（某轮一条修复都应用不了时立即失败，不再空转）；
+   完整输出落到 `<stage>/rename-compile.log`，每轮接受/跳过/拒绝的修复明细
+   落到 `<stage>/rename-repairs.log`。行列号按 **GCC 显示列**（Tab 展开、
+   CJK 双宽）换算成字节偏移，同一行有多个同名标识符时按显示列精确选择；
+   换算不出唯一位置时宁可跳过并记录，不按"最近列"盲改；限定访问
+   （`obj.Print->x`）与括号包住的基底（`foo(Print)->x`）不属于计划能判定
+   的同一符号，直接跳过并写入修复日志。
+   然后按 realpath 过滤后重检 0 违规（`--header-filter` 匹配的是原始拼写，
+   `../../public/x.h` 可能字符串前缀命中），最后二次导出 0 替换。失败按内存
+   中的原始内容整体回滚，并尽力重建一次，让生成文件与恢复后的源码一致。
+
+`rename_swaps` 的 kind 就是 CheckOption 的前缀名（`Member`、`LocalVariable`、
+`Parameter`、`StaticVariable`、`GlobalConstant`、`MacroDefinition` 等），新
+前缀为空串表示去掉旧前缀。去/换前缀无法从 `.clang-tidy` 反推：没有前缀约束
+时 clang-tidy 根本不报，必须显式声明。
+
+`rename_compile` 是编译判卷命令（argv 数组，不经过 shell），`--rename --apply`
+未配置时拒绝执行。
+
 ## 忽略与禁改区
 
 - `exclude`：普通名称匹配任意层级同名目录或文件；含 `/` 的相对路径匹配该
@@ -187,34 +267,20 @@ clang-tidy -> clang-format
 clang-tidy ≥ 16 对 Qt 5.6 的 `QFlags`/`Q_DECLARE_FLAGS` 宏展开报错，应固定
 < 16 或实测可用版本；Qt 6.12 用 clang-tidy 21 正常。
 
-## 退出码
-
-| 退出码 | 含义 |
-| --- | --- |
-| 0 | 无需修改；非 `--check` 模式生成 diff 也返回 0 |
-| 1 | `--check` 发现差异（含扩展 check 退出码 1） |
-| 2 | 工具、配置、文件处理或扩展执行失败 |
-| 130 | 用户中断 |
-
-## 限制
-
-- 不提供按阶段选择 apply 的参数；用 `tidy_apply` 与配置中的 `tidy`/`format`
-  组合。
-- `order_header_sections` 默认不执行（`header_steps = false`），且为文本启发式：
-  公共库等对 ABI 敏感的头文件需要显式开启 `header_steps = true` 前评估；重排会
-  改变成员顺序，可能影响 ABI，无法接受时保持默认关闭即可。
-- `align_comments` 的结果可能不满足单独的 `clang-format --dry-run`。
-- `--apply` 使用已有暂存区，不要求源码路径仍存在；纯外部命令扩展且没有暂存区时仍会执行 apply 命令。
-- 开启 `header_steps` 时，头文件内部步骤处理混合行尾（同一文件 CRLF 与 LF
-  并存）会把全文统一为 CRLF；纯 LF 或纯 CRLF 文件保持原行尾。
-
-### `[test_project]`
+## 测试工程（`[test_project]`）
 
 测试工程使用独立编译数据库。标准化的文件同时来自主工程和测试工程时配置它；
 standardize 会分别生成/校验两个数据库，合并到主工程 `build_dir` 下的
-`compile-db/` 后交给 clang-tidy。支持 qmake 与 CMake，字段与 cxx-ci 的
-`[test_project]` 一致；qmake 的旧配置（`build_system = "qmake"` +
-`qmake_args`）行为不变。
+`compile-db/` 后交给 clang-tidy。支持 qmake 与 CMake；字段、默认值、路径
+解析与校验与 cxx-ci 共用公共实现（`cxx_tools.common.test_project`），因此
+同一份 `[test_project]` 配置在两个工具中含义一致。
+
+standardize 不构建、不运行测试本身：该表只用于准备测试文件的编译数据库，
+`build = true` 时额外构建测试工程以生成 moc/rcc 等 clang-tidy 解析所需文件。
+
+所有路径相对 `[project].root`，且 `source_dir`、`build_dir`、`project_file`、
+`clean_paths` 必须位于项目根内并在配置加载阶段校验；`configure_args` 在
+qmake/CMake 下含义相同，qmake 参数也写在这里（没有 `qmake_args`）。
 
 CMake 测试工程：
 
@@ -231,7 +297,7 @@ build_args = ["--config", "Debug"]
 build = true
 ```
 
-qmake 测试工程（保持原有写法）：
+qmake 测试工程：
 
 ```toml
 [test_project]
@@ -239,21 +305,20 @@ build_system = "qmake"
 source_dir = "tests"
 build_dir = "build/standardize-tests"
 project_file = "tests/tests.pro"
-qmake_args = []
+configure_args = ["-after", "CONFIG-=precompile_header"]
 build = true
 ```
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
 | `build_system` | `auto` | `auto`/`qmake`/`cmake`；`auto` 先按 `project_file` 文件名判断，未配置时按 `source_dir` 里的 `CMakeLists.txt` 或唯一 `.pro` 检测；两种入口同时存在或都没有时报错 |
-| `source_dir` | `.` | 测试源码目录，相对项目根；`project_file` 省略时从这里查找入口 |
-| `build_dir` | `build/standardize-tests` | 测试工程构建目录与编译数据库位置，相对项目根 |
-| `project_file` | 自动检测 | 构建入口，相对项目根；CMake 必须是 `CMakeLists.txt`，qmake 必须是 `.pro` |
-| `configure_args` | `[]` | configure 阶段参数：CMake 追加在 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` 之后；qmake 追加在 `qmake_args` 之后、工程文件之前 |
-| `qmake_args` | `[]` | 历史字段，仅 qmake；排在 `configure_args` 之前（保留 `-after` 顺序语义） |
-| `build_args` | `[]` | build 阶段参数：CMake 原样追加给 `cmake --build`（可直接写 `["--config", "Debug"]`；透传给底层构建工具时自己加 `--`）；qmake 原样传给 `make` |
-| `clean_paths` | `[]` | 与 cxx-ci 配置对齐的可选清理路径；standardize 没有 clean 阶段，只校验（必须在项目根内且不能是项目根）而不会删除 |
-| `build` | `true` | 生成编译数据库后构建测试工程，生成 moc/rcc 等 clang-tidy 解析所需文件 |
+| `source_dir` | `tests` | 测试源码目录，相对项目根且必须在根内；`project_file` 省略时从这里查找入口 |
+| `build_dir` | `<主 build_dir>-tests` | 测试工程构建目录与编译数据库位置，相对项目根且必须在根内；不能等于项目根、测试源码目录或主构建目录 |
+| `project_file` | 自动检测 | 构建入口，相对项目根且必须在根内；CMake 必须是 `CMakeLists.txt`，qmake 必须是 `.pro` |
+| `configure_args` | `[]` | configure 阶段参数：CMake 追加在 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` 之后；qmake 排在工程文件之前 |
+| `build_args` | `[]` | build 阶段参数：CMake 原样追加给 `cmake --build`（可直接写 `["--config", "Debug"]`；透传给底层构建工具时自己加 `--`）；qmake 原样传给 `make`。不继承 `[standardize]` 的主工程参数 |
+| `clean_paths` | `[]` | 与 cxx-ci 共用校验（项目根内、不能是项目根、不能指向 `.git`）；standardize 没有 clean 阶段，只校验而不会删除 |
+| `build` | `true` | standardize 私有开关：生成编译数据库后构建测试工程，生成 moc/rcc 等 clang-tidy 解析所需文件 |
 
 CMake 数据库生成细节：
 
@@ -273,7 +338,37 @@ CMake 数据库生成细节：
   构建工具时自己写 `--` 前缀。
 - 路径按 argv 传递，不经过 shell，工作区路径含空格或中文时不受影响。
 
-测试工程默认使用自己的 debug/test 配置（CMake `CMAKE_BUILD_TYPE` 或
-`tests.pro` 中的 `CONFIG += debug`/`QT += testlib`），不复用主工程的 release
-编译参数。
+测试工程不复用主工程的构建参数：CMake 测试工程需要自己在 `configure_args`
+里传 `-DCMAKE_BUILD_TYPE=Debug`（或项目实际使用的配置）等参数；qmake 测试
+工程由 `tests.pro` 里的 `CONFIG += debug`/`QT += testlib` 等决定。
 
+## 退出码
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 无需修改；非 `--check` 模式生成 diff 也返回 0 |
+| 1 | `--check` 发现差异（含扩展 check 退出码 1） |
+| 2 | 工具、配置、文件处理或扩展执行失败 |
+| 130 | 用户中断 |
+
+## 改名模式的限制
+
+- 需要 clang-tidy 支持 `--dump-config`（17 及以上）；能力探测失败即拒绝执行。
+- 同一个 kind 同时"换前缀"和"改大小写"时，clang-tidy 会把旧前缀并入大小写
+  转换后的名字（`m_input_path` + `t_` + camelBack → `t_mInputPath`），标记
+  无法干净剥离；建议分两轮，或把大小写规则留给下一轮。
+- 编译数据库之外的文件、没有被任何 TU 包含的头文件不改名，只进"未覆盖"报告。
+- 按名反射（Qt `Q_PROPERTY`、`.ui`、字符串查名）不在编译判卷范围内，需要
+  `IgnoredRegexp` 或人工确认。
+- 公共头文件里的类名/枚举/成员改名会改变 ABI。
+
+## 限制
+
+- 不提供按阶段选择 apply 的参数；用 `tidy_apply` 与配置中的 `tidy`/`format`
+  组合。
+- `order_header_sections` 为文本启发式：公共库等对 ABI 敏感的头文件在开启
+  `header_steps = true` 前需要评估（默认关闭，见"流水线"）。
+- `align_comments` 的结果可能不满足单独的 `clang-format --dry-run`。
+- `--apply` 使用已有暂存区，不要求源码路径仍存在；纯外部命令扩展且没有暂存区时仍会执行 apply 命令。
+- 开启 `header_steps` 时，头文件内部步骤处理混合行尾（同一文件 CRLF 与 LF
+  并存）会把全文统一为 CRLF；纯 LF 或纯 CRLF 文件保持原行尾。

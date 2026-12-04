@@ -18,7 +18,7 @@ from cxx_tools.audit.checks.testrun import (DEFAULT_ASAN_OPTIONS,
                                             report_path, run_test_check,
                                             test_env, test_skip_reason)
 from cxx_tools.audit.errors import BuildError
-from cxx_tools.audit.registry import find
+from cxx_tools.audit.registry import select_checks
 from cxx_tools.common.process import CommandResult
 from tests.support.audit.fakes import write_fake_tool
 from tests.support.audit.project import load_config_text, write_text
@@ -69,6 +69,16 @@ NONE = BASE + """
 framework = "none"
 """
 
+CUSTOM_REPORT = QTEST + """
+report_asan = "logs/asan-run.txt"
+report_ubsan = "logs/ubsan-run.txt"
+"""
+
+
+def _spec(name):
+    """按名字从注册表取一项检查。"""
+    return select_checks([name])[0]
+
 
 def _fake_binary(directory, name, body):
     """在（可能不存在的）目录里写一个可执行的假测试程序。"""
@@ -82,7 +92,7 @@ def _build_result(root, kind="asan", layout="main", build_system="cmake",
     if build_dir is None:
         build_dir = root / "build" / kind
     return TestBuildResult(
-        kind=kind, build_dir=build_dir, layout=layout,
+        build_dir=build_dir, layout=layout,
         build_system=build_system,
         project_file=root / "CMakeLists.txt",
         steps=steps or [])
@@ -298,7 +308,7 @@ class TestCtestRun(unittest.TestCase):
     def test_ctest_not_found_in_tools_is_required_tool(self):
         with temp_project() as root:
             cfg = load_config_text(root, CTEST)
-            tools = find("asan-test").tools(cfg)
+            tools = _spec("asan-test").tools(cfg)
         self.assertEqual([tool.name for tool in tools], ["ctest"])
         self.assertTrue(tools[0].required)
 
@@ -347,6 +357,81 @@ class TestCustomRun(unittest.TestCase):
         self.assertEqual(calls, [root / "src", root / "src"])
 
 
+@unittest.skipIf(os.name == "nt",
+                 "平台不适用: 假测试程序用 POSIX sh 脚本实现")
+class TestReportPath(unittest.TestCase):
+    """运行期报告写到配置的 report_asan/report_ubsan 路径。"""
+
+    def test_pass_uses_custom_report_path(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, CUSTOM_REPORT)
+            _fake_binary(root / "build" / "asan", "tst_a", "exit 0\n")
+            result = _run_with_build(cfg, "asan", _build_result(root))
+            report = root / "logs" / "asan-run.txt"
+            self.assertTrue(report.is_file())
+            self.assertIn("ASan 测试运行报告",
+                          report.read_text(encoding="utf-8"))
+            self.assertFalse((root / "reports" / "test-asan.txt").exists())
+        self.assertEqual(result.report, report)
+
+    def test_ubsan_custom_path_is_used(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, CUSTOM_REPORT)
+            _fake_binary(root / "build" / "ubsan", "tst_a", "exit 0\n")
+            result = _run_with_build(
+                cfg, "ubsan", _build_result(root, kind="ubsan"))
+            report = root / "logs" / "ubsan-run.txt"
+            self.assertTrue(report.is_file())
+        self.assertEqual(result.report, report)
+
+    def test_test_failure_writes_configured_report(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, CUSTOM_REPORT)
+            _fake_binary(
+                root / "build" / "asan", "tst_a",
+                'echo "FAIL!  : boom" >&2\nexit 1\n')
+            result = _run_with_build(cfg, "asan", _build_result(root))
+            report = root / "logs" / "asan-run.txt"
+            text = report.read_text(encoding="utf-8")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.report, report)
+        self.assertIn("失败摘要", text)
+        self.assertIn("FAIL!  : boom", text)
+
+    def test_build_failure_writes_configured_report(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, CUSTOM_REPORT)
+            with mock.patch(
+                    "cxx_tools.audit.checks.testrun.Builder") as builder:
+                builder.return_value.build_tests.side_effect = BuildError(
+                    "cmake 配置（asan 测试）失败：boom")
+                result = run_test_check(cfg, "asan")
+            report = root / "logs" / "asan-run.txt"
+            text = report.read_text(encoding="utf-8")
+        self.assertTrue(result.build_error)
+        self.assertEqual(result.report, report)
+        self.assertIn("构建失败", text)
+        self.assertIn("boom", text)
+        self.assertIn(str(report), text)
+
+    def test_build_tool_missing_still_writes_report(self):
+        # 构建工具在运行期缺失（command not found，退出码 127）同样必须留下
+        # 报告，且写到配置路径。
+        with temp_project() as root:
+            cfg = load_config_text(root, CUSTOM_REPORT)
+            missing = CommandResult(
+                ["cmake"], 127, "", "[command not found] cmake", 0.0)
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            return_value=missing):
+                result = run_test_check(cfg, "asan")
+            report = root / "logs" / "asan-run.txt"
+            text = report.read_text(encoding="utf-8")
+        self.assertTrue(result.build_error)
+        self.assertEqual(result.report, report)
+        self.assertIn("构建失败", text)
+        self.assertIn("command not found", text)
+
+
 class TestHelpers(unittest.TestCase):
     """环境变量、默认 cwd、可执行文件展开、报告渲染等纯逻辑。"""
 
@@ -372,15 +457,15 @@ class TestHelpers(unittest.TestCase):
         with temp_project() as root:
             build = _build_result(root, build_dir=root / "build" / "asan")
             self.assertEqual(
-                default_cwd(load_config_text(root, CTEST), "asan", build),
+                default_cwd(load_config_text(root, CTEST), build),
                 root / "build" / "asan")
             self.assertEqual(
-                default_cwd(load_config_text(root, QTEST), "asan", build),
+                default_cwd(load_config_text(root, QTEST), build),
                 root)
             explicit = load_config_text(
                 root, QTEST.replace('executables = ["tst_*"]',
                                     'executables = ["tst_*"]\ncwd = "src"'))
-            self.assertEqual(default_cwd(explicit, "asan", build), root / "src")
+            self.assertEqual(default_cwd(explicit, build), root / "src")
 
     @unittest.skipIf(os.name == "nt",
                      "平台不适用: Windows 假工具会额外生成 .bat")
@@ -418,7 +503,7 @@ class TestHelpers(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt",
                      "平台不适用: Windows 假工具会额外生成 .bat")
-    def test_expand_executables_only_objects_reports_permission_problem(self):
+    def test_expand_executables_only_objects_reports_problem(self):
         with temp_project() as root:
             build_dir = root / "build" / "asan"
             build_dir.mkdir(parents=True)
@@ -427,6 +512,20 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(found, [])
         self.assertEqual(len(problems), 1)
         self.assertIn("没有执行权限", problems[0])
+        self.assertIn("tst_a.o", problems[0])
+
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 假工具会额外生成 .bat")
+    def test_expand_executables_falls_back_to_root_past_intermediates(self):
+        """构建目录只命中 .o 时不能挡住项目根里的真测试程序。"""
+        with temp_project() as root:
+            build_dir = root / "build" / "asan"
+            build_dir.mkdir(parents=True)
+            write_text(build_dir / "tst_a.o", "object\n")
+            binary = _fake_binary(root, "tst_a", "exit 0\n")
+            found, problems = expand_executables(["tst_a*"], build_dir, root)
+        self.assertEqual(problems, [])
+        self.assertEqual(found, [binary])
 
     def test_expand_executables_missing_reports_problem(self):
         with temp_project() as root:
@@ -474,29 +573,29 @@ class TestRegistryIntegration(unittest.TestCase):
     """注册表里新增的两项检查与预检元数据。"""
 
     def test_checks_are_registered(self):
-        self.assertEqual(find("asan-test").name, "asan-test")
-        self.assertEqual(find("ubsan-test").name, "ubsan-test")
+        self.assertEqual(_spec("asan-test").name, "asan-test")
+        self.assertEqual(_spec("ubsan-test").name, "ubsan-test")
 
     def test_no_test_config_has_no_required_tools(self):
         with temp_project() as root:
             cfg = load_config_text(root, BASE)
-            self.assertEqual(find("asan-test").tools(cfg), [])
+            self.assertEqual(_spec("asan-test").tools(cfg), [])
 
     def test_windows_unsupported(self):
         with temp_project() as root:
             cfg = load_config_text(root, QTEST)
             with mock.patch("cxx_tools.common.host.is_windows",
                             return_value=True):
-                self.assertIsNotNone(find("asan-test").unsupported(cfg))
-                self.assertIsNotNone(find("ubsan-test").unsupported(cfg))
+                self.assertIsNotNone(_spec("asan-test").unsupported(cfg))
+                self.assertIsNotNone(_spec("ubsan-test").unsupported(cfg))
             with mock.patch("cxx_tools.common.host.is_windows",
                             return_value=False):
-                self.assertIsNone(find("asan-test").unsupported(cfg))
+                self.assertIsNone(_spec("asan-test").unsupported(cfg))
 
     def test_describe_mentions_skip_when_not_configured(self):
         with temp_project() as root:
             cfg = load_config_text(root, BASE)
-            detail = find("asan-test").describe(cfg)
+            detail = _spec("asan-test").describe(cfg)
         self.assertIn("跳过", detail)
         self.assertIn("[test]", detail)
 
@@ -505,7 +604,7 @@ class TestRegistryIntegration(unittest.TestCase):
     def test_describe_configured_shows_framework_and_report(self):
         with temp_project() as root:
             cfg = load_config_text(root, QTEST)
-            detail = find("asan-test").describe(cfg)
+            detail = _spec("asan-test").describe(cfg)
         self.assertIn("framework=qtest", detail)
         self.assertIn("report=", detail)
 

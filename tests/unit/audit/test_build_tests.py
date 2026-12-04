@@ -248,6 +248,23 @@ class TestStandaloneBuild(unittest.TestCase):
         self.assertIn("qmake", recorded)
         self.assertNotIn("TARGET=demo_app", recorded)
 
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: 假 qmake/make 用 POSIX sh 脚本实现")
+    def test_qmake_explicit_project_file_is_root_relative(self):
+        body = TEST_PROJECT_QMAKE.replace(
+            'build_dir = "build/tests"',
+            'project_file = "tests/custom.pro"\nbuild_dir = "build/tests"')
+        with temp_project() as root:
+            write_text(root / "tests" / "custom.pro", "TEMPLATE = app\n")
+            cfg = load_config_text(root, body)
+            calls, bin_dir = _prepare_qmake_tools(root)
+            env, clear = fake_tool_env(bin_dir)
+            with mock.patch.dict(os.environ, env, clear=clear):
+                build = Builder(cfg).build_tests("asan")
+            recorded = calls.read_text(encoding="utf-8")
+        self.assertEqual(build.project_file, root / "tests" / "custom.pro")
+        self.assertIn(str(root / "tests" / "custom.pro"), recorded)
+
     def test_build_dir_outside_project_raises(self):
         body = TEST_PROJECT_CMAKE.replace(
             'build_dir = "build/tests"', 'build_dir = "../outside"')

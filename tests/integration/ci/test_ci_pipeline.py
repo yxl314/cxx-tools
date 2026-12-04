@@ -113,7 +113,7 @@ class TestCiPipeline(unittest.TestCase):
         self.assertIn("JOBS=2", env_file.read_text(encoding="utf-8"))
 
     def test_missing_configure_tool_is_config_error_before_clean(self):
-        pro = self._write("app.pro", "SOURCES += main.cpp\n")
+        self._write("app.pro", "SOURCES += main.cpp\n")
         build_dir = self.root / "build" / "ci"
         build_dir.mkdir(parents=True)
         marker = build_dir / "sentinel"

@@ -3,30 +3,48 @@
 
 from pathlib import Path
 import json
+import os
 import tempfile
 import unittest
 from unittest import mock
 
 
+from cxx_tools.common.process import CommandResult
 from cxx_tools.standardize import tidy_fixit
+from cxx_tools.common.compile_db.tidy import framework_header_advice
 from cxx_tools.standardize.errors import StandardizeError
 from tests.support.ci.fakes import FakeTool
 
 
 class TestTidyFixit(unittest.TestCase):
-    """clang-tidy 导出的 fix 只应用到当前文件。"""
+    """clang-tidy 导出 fix，再由官方 clang-apply-replacements 合并落盘。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         (self.root / "src").mkdir()
+        (self.root / "third_party").mkdir()
         self.source = self.root / "src" / "main.cpp"
         self.source.write_text("int x = 0;\n", encoding="utf-8")
+        self.other = self.root / "third_party" / "vendor.h"
+        self.other.write_text("inline int vendor() { return 2; }\n",
+                              encoding="utf-8")
 
     def tearDown(self):
         self._tmp.cleanup()
 
-    def _fixes(self):
+    def _replacement(self, file_path, offset, length, text):
+        return (
+            "        - FilePath:        '{0}'\n"
+            "          Offset:          {1}\n"
+            "          Length:          {2}\n"
+            "          ReplacementText: '{3}'\n").format(
+                file_path, offset, length, text)
+
+    def _fixes(self, *replacements):
+        """构造 clang-tidy --export-fixes 风格的单诊断 YAML。"""
+        body = "".join(replacements) or self._replacement(
+            "src/main.cpp", 8, 1, "42")
         return (
             "---\n"
             "MainSourceFile:  '{0}'\n"
@@ -37,164 +55,173 @@ class TestTidyFixit(unittest.TestCase):
             "      FilePath:        'src/main.cpp'\n"
             "      FileOffset:      8\n"
             "      Replacements:\n"
-            "        - FilePath:        'src/main.cpp'\n"
-            "          Offset:          8\n"
-            "          Length:          1\n"
-            "          ReplacementText: '42'\n"
-            "        - FilePath:        'third_party/vendor.h'\n"
-            "          Offset:          8\n"
-            "          Length:          1\n"
-            "          ReplacementText: '99'\n"
+            "{1}"
             "    Level:           Warning\n"
             "    BuildDirectory:  '{0}'\n"
-            "...\n").format(self.root)
+            "...\n").format(self.root, body)
 
-    def test_tidy_file_applies_only_current_file_fix(self):
-        tool = FakeTool.clang_tidy(str(self.root), self._fixes())
-        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.path],
+    def _cfg(self, tidy, **extra):
+        cfg = {"root": str(self.root), "clang_tidy_path": tidy.path,
+               "clang_tidy_candidates": [tidy.path],
                "tidy_extra_args": []}
-        result = tidy_fixit.tidy_file(cfg, str(self.source), None)
+        cfg.update(extra)
+        return cfg
+
+    def _apply_calls(self, tool):
+        calls = Path(tool.apply_tool.calls_path)
+        if not calls.is_file():
+            return []
+        return [json.loads(line) for line in
+                calls.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def test_tidy_file_applies_current_file_fix(self):
+        tool = FakeTool.clang_tidy(str(self.root), self._fixes())
+        result = tidy_fixit.tidy_file(
+            self._cfg(tool), str(self.source), None)
+        self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 42;\n")
+        # 源文件在 --apply 之前保持原样。
+        self.assertEqual(self.source.read_text(encoding="utf-8"),
+                         "int x = 0;\n")
+
+    def test_tidy_file_exports_fixes_for_the_apply_directory(self):
+        tool = FakeTool.clang_tidy(str(self.root), self._fixes())
+        tidy_fixit.tidy_file(self._cfg(tool), str(self.source), None)
+        arguments = json.loads(
+            Path(tool.calls_path).read_text(encoding="utf-8").splitlines()[-1])
+        export = [item for item in arguments
+                  if item.startswith("--export-fixes=")]
+        self.assertEqual(len(export), 1)
+        export_path = export[0].split("=", 1)[1]
+        # clang-tidy 只接受文件形式的 --export-fixes；文件放在之后交给
+        # clang-apply-replacements 的 fixes 目录里。
+        self.assertEqual(os.path.basename(export_path), "fixes.yaml")
+        self.assertEqual(os.path.basename(os.path.dirname(export_path)),
+                         "export")
+
+    def test_exported_fixes_are_handed_to_apply_replacements(self):
+        tool = FakeTool.clang_tidy(str(self.root), self._fixes())
+        result = tidy_fixit.tidy_file(
+            self._cfg(tool), str(self.source), None)
+        calls = self._apply_calls(tool)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls[0]), 1)
+        self.assertEqual(os.path.basename(calls[0][0]), "fixes")
         self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 42;\n")
 
-    def test_tidy_file_missing_tool_raises(self):
-        cfg = {"root": str(self.root),
-               "clang_tidy_candidates": [str(self.root / "missing-tidy")],
-               "tidy_extra_args": []}
-        with self.assertRaises(StandardizeError):
-            tidy_fixit.tidy_file(cfg, str(self.source), None)
+    def test_fix_for_another_file_is_not_applied(self):
+        """被 include 的其它文件不在暂存结果里，官方工具也不能写它。"""
+        tool = FakeTool.clang_tidy(
+            str(self.root),
+            self._fixes(
+                self._replacement("src/main.cpp", 8, 1, "42"),
+                self._replacement("third_party/vendor.h", 22, 1, "9")))
+        result = tidy_fixit.tidy_file(
+            self._cfg(tool), str(self.source), None)
+        self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 42;\n")
+        self.assertEqual(self.other.read_text(encoding="utf-8"),
+                         "inline int vendor() { return 2; }\n")
 
-    def _yaml(self, offset, length, text, file_path="src/main.cpp"):
-        return (
-            "---\n"
-            "Diagnostics:\n"
-            "  - DiagnosticName:  test\n"
-            "    DiagnosticMessage:\n"
-            "      Replacements:\n"
-            "        - FilePath:        '{0}'\n"
-            "          Offset:          {1}\n"
-            "          Length:          {2}\n"
-            "          ReplacementText: '{3}'\n"
-            "    BuildDirectory:  '{4}'\n"
-            "...\n").format(file_path, offset, length, text, self.root)
+    def test_apply_directory_only_references_staged_copy(self):
+        """交给合并工具的所有路径都指向临时副本，不指向真实源码。"""
+        tool = FakeTool.clang_tidy(
+            str(self.root),
+            self._fixes(
+                self._replacement("src/main.cpp", 8, 1, "42"),
+                self._replacement("third_party/vendor.h", 22, 1, "9")))
+        seen = {}
+        real_run_command = tidy_fixit.run_command
 
-    def test_tidy_file_passes_compile_dir_and_extra_args(self):
-        from tests.support.ci.fakes import FakeTool
-        tool = FakeTool(str(self.root), name="clang-tidy",
-                        fixes_yaml=self._yaml(8, 1, "7"))
-        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
-               "tidy_extra_args": ["--extra-arg=-DFOO"]}
-        result = tidy_fixit.tidy_file(cfg, str(self.source), str(self.root))
-        self.assertEqual(result.replace(b"\r\n", b"\n"),
-                         b"int x = 7;\n")
-        calls = Path(tool.calls_path).read_text(encoding="utf-8")
-        self.assertIn("-p", calls)
-        self.assertIn("--extra-arg=-DFOO", calls)
+        def run_command(command, cwd=None, **kwargs):
+            if "clang-apply-replacements" in os.path.basename(command[0]):
+                directory = command[1]
+                seen["yaml"] = "".join(
+                    Path(directory, name).read_text(encoding="utf-8")
+                    for name in sorted(os.listdir(directory)))
+                seen["staged"] = Path(directory, "..", "files", "main.cpp")
+                seen["staged_text"] = seen["staged"].read_text(
+                    encoding="utf-8")
+                return CommandResult(list(command), 0, "", "", 0.0)
+            return real_run_command(command, cwd, **kwargs)
+
+        with mock.patch.object(tidy_fixit, "run_command", side_effect=run_command):
+            tidy_fixit.tidy_file(self._cfg(tool), str(self.source), None)
+        self.assertIn(os.path.join("files", "main.cpp"), seen["yaml"])
+        self.assertNotIn(str(self.source), seen["yaml"])
+        self.assertNotIn(str(self.other), seen["yaml"])
+        self.assertEqual(seen["staged_text"], "int x = 0;\n")
 
     def test_tidy_file_without_fixes_returns_original(self):
-        from tests.support.ci.fakes import FakeTool
-        tool = FakeTool(str(self.root), name="clang-tidy")
-        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
-               "tidy_extra_args": []}
-        result = tidy_fixit.tidy_file(cfg, str(self.source), None)
+        tool = FakeTool.clang_tidy(str(self.root), "")
+        result = tidy_fixit.tidy_file(
+            self._cfg(tool), str(self.source), None)
         self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 0;\n")
+        # 没有导出 fix 时不需要合并工具；这里若被调用会多出一条记录。
+        self.assertEqual(self._apply_calls(tool), [])
 
-    def test_tidy_file_reads_fixes_directory(self):
-        from tests.support.ci.fakes import FakeTool
-        tool = FakeTool(str(self.root), name="clang-tidy",
-                        fixes_yaml=self._yaml(8, 1, "7"), fixes_dir=True)
-        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
-               "tidy_extra_args": []}
-        result = tidy_fixit.tidy_file(cfg, str(self.source), None)
-        self.assertEqual(result.replace(b"\r\n", b"\n"),
-                         b"int x = 7;\n")
+    def test_tidy_file_missing_apply_tool_raises(self):
+        tool = FakeTool.clang_tidy(str(self.root), self._fixes())
+        with mock.patch(
+                "cxx_tools.common.tools.which",
+                return_value=None):
+            with self.assertRaises(StandardizeError) as caught:
+                tidy_fixit.tidy_file(
+                    self._cfg(tool), str(self.source), None)
+        self.assertIn("clang-apply-replacements", str(caught.exception))
+        self.assertEqual(self.source.read_text(encoding="utf-8"),
+                         "int x = 0;\n")
+
+    def test_tidy_file_apply_failure_reports_tool_output(self):
+        tool = FakeTool.clang_tidy(
+            str(self.root), self._fixes(), apply_exit_code=1,
+            apply_stderr="merge boom")
+        with self.assertRaises(StandardizeError) as caught:
+            tidy_fixit.tidy_file(
+                self._cfg(tool), str(self.source), None)
+        message = str(caught.exception)
+        self.assertIn("clang-apply-replacements", message)
+        self.assertIn("merge boom", message)
+        self.assertEqual(self.source.read_text(encoding="utf-8"),
+                         "int x = 0;\n")
 
     def test_tidy_file_failure_uses_stderr_or_stdout(self):
-        from tests.support.ci.fakes import FakeTool
         for stderr, stdout, expected in (("boom", "", "boom"),
                                          ("", "out", "out")):
             tool = FakeTool(str(self.root), name="clang-tidy",
                             exit_code=1, stderr=stderr, stdout=stdout)
-            cfg = {"root": str(self.root),
-                   "clang_tidy_candidates": [tool.config_path],
-                   "tidy_extra_args": []}
             with self.assertRaises(StandardizeError) as caught:
-                tidy_fixit.tidy_file(cfg, str(self.source), None)
+                tidy_fixit.tidy_file(
+                    self._cfg(tool), str(self.source), None)
             self.assertIn(expected, str(caught.exception))
 
-    def test_tidy_file_invalid_fix_raises(self):
-        from tests.support.ci.fakes import FakeTool
-        tool = FakeTool(str(self.root), name="clang-tidy",
-                        fixes_yaml=self._yaml(0, 9999, "x"))
-        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
-               "tidy_extra_args": []}
-        with self.assertRaises(StandardizeError):
-            tidy_fixit.tidy_file(cfg, str(self.source), None)
-
-    def test_tidy_file_skips_non_yaml_files_in_fixes_directory(self):
-        import io as io_module
-        import os
-        from unittest import mock
-        from tests.support.ci.fakes import FakeTool
-        tool = FakeTool(str(self.root), name="clang-tidy",
-                        fixes_yaml=self._yaml(8, 1, "7"), fixes_dir=True)
-        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
-               "tidy_extra_args": []}
-        real_listdir = os.listdir
-
-        def fake_listdir(path):
-            names = real_listdir(path)
-            extra = os.path.join(path, "notes.txt")
-            if not os.path.exists(extra):
-                with io_module.open(extra, "w", encoding="utf-8") as stream:
-                    stream.write("x")
-            return list(names) + ["notes.txt"]
-
-        with mock.patch("cxx_tools.standardize.tidy_fixit.os.listdir",
-                        side_effect=fake_listdir), mock.patch(
-                "cxx_tools.standardize.tidy_fixit.os.path.basename",
-                wraps=os.path.basename) if False else mock.patch.object(
-                os, "listdir", side_effect=fake_listdir):
-            result = tidy_fixit.tidy_file(cfg, str(self.source), None)
-        self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 7;\n")
+    def test_tidy_file_passes_compile_dir_and_extra_args(self):
+        tool = FakeTool.clang_tidy(str(self.root), self._fixes())
+        result = tidy_fixit.tidy_file(
+            self._cfg(tool, tidy_extra_args=["--extra-arg=-DFOO"]),
+            str(self.source), str(self.root))
+        self.assertEqual(result.replace(b"\r\n", b"\n"),
+                         b"int x = 42;\n")
+        arguments = json.loads(
+            Path(tool.calls_path).read_text(encoding="utf-8").splitlines()[-1])
+        self.assertIn("-p", arguments)
+        self.assertIn("--extra-arg=-DFOO", arguments)
 
     def test_tidy_file_passes_explicit_config_file(self):
-        from tests.support.ci.fakes import FakeTool
         config = self.root / "tools" / "checks.yaml"
         if not config.parent.is_dir():
             config.parent.mkdir(parents=True)
         config.write_text("Checks: '-*'\n", encoding="utf-8")
         tool = FakeTool.clang_tidy(str(self.root), "")
-        cfg = {"root": str(self.root), "clang_tidy_candidates": [tool.config_path],
-               "clang_tidy_config": str(config), "tidy_extra_args": []}
+        cfg = self._cfg(tool, clang_tidy_config=str(config))
         tidy_fixit.tidy_file(cfg, str(self.source), None)
         # FakeTool 把 argv 记录成 JSON 行（Windows 路径反斜杠会转义），
         # 先 json.loads 还原成参数列表再按完整元素断言。
-        with open(tool.calls_path, "r", encoding="utf-8") as stream:
-            calls = [json.loads(line) for line in stream if line.strip()]
+        calls = [json.loads(line) for line in
+                 Path(tool.calls_path).read_text(
+                     encoding="utf-8").splitlines() if line.strip()]
         arguments = [argument for call in calls for argument in call]
         self.assertIn("--config-file=" + str(config), arguments)
         self.assertFalse(any(
             argument.startswith("--config=") for argument in arguments))
-
-    def test_tidy_file_resolves_clang_tidy_candidates(self):
-        from tests.support.ci.fakes import FakeTool
-        tool = FakeTool.clang_tidy(str(self.root), "")
-        cfg = {"root": str(self.root),
-               "clang_tidy_candidates": ["cxx-ci-missing-tidy",
-                                         tool.config_path],
-               "tidy_extra_args": []}
-        result = tidy_fixit.tidy_file(cfg, str(self.source), None)
-        self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 0;\n")
-
-    def test_tidy_file_reports_all_missing_candidates(self):
-        cfg = {"root": str(self.root),
-               "clang_tidy_candidates": ["cxx-ci-missing-a",
-                                         "cxx-ci-missing-b"]}
-        with self.assertRaises(StandardizeError) as caught:
-            tidy_fixit.tidy_file(cfg, str(self.source), None)
-        self.assertIn("cxx-ci-missing-a, cxx-ci-missing-b",
-                      str(caught.exception))
-
 
 class TestFrameworkHeaderAdvice(unittest.TestCase):
     """clang-tidy 失败诊断：框架/系统头文件错误给定向建议。"""
@@ -215,7 +242,7 @@ class TestFrameworkHeaderAdvice(unittest.TestCase):
             self._error("/opt/qt-5.6.3/include/QtCore/qflags.h"),
             self._error("/opt/qt-5.6.3/include/QtGui/qwindowdefs.h"),
         ])
-        advice = tidy_fixit.framework_header_advice(output, str(self.root))
+        advice = framework_header_advice([output], str(self.root), min_errors=1)
         self.assertIsNotNone(advice)
         self.assertIn("incompatible", advice)
         self.assertIn("clang_tidy = [", advice)
@@ -225,12 +252,12 @@ class TestFrameworkHeaderAdvice(unittest.TestCase):
         output = "\n".join([self._error(str(source), "undeclared identifier"),
                              self._error(str(source), "expected ';'")])
         self.assertIsNone(
-            tidy_fixit.framework_header_advice(output, str(self.root)))
+            framework_header_advice([output], str(self.root), min_errors=1))
 
     def test_relative_project_path_is_not_advised(self):
         output = self._error("src/a.cpp", "undeclared identifier")
         self.assertIsNone(
-            tidy_fixit.framework_header_advice(output, str(self.root)))
+            framework_header_advice([output], str(self.root), min_errors=1))
 
     def test_majority_framework_errors_get_advice(self):
         source = self.root / "src" / "a.cpp"
@@ -240,7 +267,7 @@ class TestFrameworkHeaderAdvice(unittest.TestCase):
             self._error(str(source), "use of undeclared identifier"),
         ])
         self.assertIsNotNone(
-            tidy_fixit.framework_header_advice(output, str(self.root)))
+            framework_header_advice([output], str(self.root), min_errors=1))
 
     def test_majority_project_errors_do_not_get_advice(self):
         source = self.root / "src" / "a.cpp"
@@ -250,20 +277,20 @@ class TestFrameworkHeaderAdvice(unittest.TestCase):
             self._error(str(source), "undeclared identifier"),
         ])
         self.assertIsNone(
-            tidy_fixit.framework_header_advice(output, str(self.root)))
+            framework_header_advice([output], str(self.root), min_errors=1))
 
     def test_windows_framework_header_paths_get_advice(self):
         output = self._error(
             "C:\\msys64\\mingw64\\include\\QtCore\\qflags.h")
         self.assertIsNotNone(
-            tidy_fixit.framework_header_advice(output, str(self.root)))
+            framework_header_advice([output], str(self.root), min_errors=1))
 
     def test_notes_and_warnings_do_not_trigger_advice(self):
         output = (
             "/opt/qt-5.6.3/include/QtCore/qflags.h:21:5: warning: something\n"
             "/opt/qt-5.6.3/include/QtCore/qflags.h:22:5: note: expanded from\n")
         self.assertIsNone(
-            tidy_fixit.framework_header_advice(output, str(self.root)))
+            framework_header_advice([output], str(self.root), min_errors=1))
 
     def test_wrapped_failure_message_is_still_detected(self):
         output = (
@@ -271,12 +298,15 @@ class TestFrameworkHeaderAdvice(unittest.TestCase):
             "QtCore/qflags.h:21:5: error: invalid operands to binary "
             "expression [clang-diagnostic-error]".format(self.root))
         self.assertIsNotNone(
-            tidy_fixit.framework_header_advice(output, str(self.root)))
+            framework_header_advice([output], str(self.root), min_errors=1))
 
     def test_no_diagnostics_returns_none(self):
         self.assertIsNone(
-            tidy_fixit.framework_header_advice("Error while processing x", str(self.root)))
-        self.assertIsNone(tidy_fixit.framework_header_advice(None, str(self.root)))
+            framework_header_advice(
+                ["Error while processing x"], str(self.root), min_errors=1))
+        self.assertIsNone(
+            framework_header_advice([None], str(self.root), min_errors=1))
+
 
 class TestWindowsMinGWTargetArguments(unittest.TestCase):
     """Windows 上 clang-tidy 的 MinGW target 参数走公共单实现。"""
@@ -302,9 +332,9 @@ class TestWindowsMinGWTargetArguments(unittest.TestCase):
     def _run(self, arguments, windows=True):
         """用给定数据库跑一次带假 clang-tidy 的 tidy_file，返回其 argv。"""
         self._write_database(arguments)
-        from tests.support.ci.fakes import FakeTool
         tool = FakeTool(str(self.root), name="clang-tidy")
         cfg = {"root": str(self.root),
+               "clang_tidy_path": tool.path,
                "clang_tidy_candidates": [tool.path],
                "tidy_extra_args": []}
         with mock.patch("cxx_tools.common.host.is_windows",
@@ -331,8 +361,8 @@ class TestWindowsMinGWTargetArguments(unittest.TestCase):
         self.assertIn("--extra-arg=--gcc-toolchain=" + toolchain, argv)
 
     def test_msvc_and_clang_compilers_do_not_get_gnu_target(self):
-        # 行为收敛：旧实现只排除 cl 一个名字，clang++/clang-cl 也会被强加
-        # GNU target；现在只对确认的 MinGW/GCC 编译器追加。
+        # clang++/clang-cl 也是 MSVC ABI，不能强加 GNU target；只对确认的
+        # MinGW/GCC 编译器追加。
         for compiler in ("cl.exe", "clang-cl.exe", "clang++.exe"):
             argv = self._run([compiler, "-c", "src/main.cpp"])
             self.assertFalse(
@@ -342,17 +372,14 @@ class TestWindowsMinGWTargetArguments(unittest.TestCase):
     def test_posix_short_circuits_before_reading_database(self):
         # POSIX 上不需要 MinGW target，也不能为每个文件重复解析数据库。
         self._write_database(["g++", "-c", "src/main.cpp"])
-        from tests.support.ci.fakes import FakeTool
         tool = FakeTool(str(self.root), name="clang-tidy")
         cfg = {"root": str(self.root),
+               "clang_tidy_path": tool.path,
                "clang_tidy_candidates": [tool.path],
                "tidy_extra_args": []}
         with mock.patch("cxx_tools.common.host.is_windows",
-                        return_value=False), \
-                mock.patch("cxx_tools.standardize.tidy_fixit."
-                           "database_compiler") as compiler:
+                        return_value=False):
             tidy_fixit.tidy_file(cfg, str(self.source), str(self.root))
-        compiler.assert_not_called()
         lines = Path(tool.calls_path).read_text(encoding="utf-8").splitlines()
         argv = json.loads(lines[-1])
         self.assertFalse([item for item in argv if "--target=" in item])

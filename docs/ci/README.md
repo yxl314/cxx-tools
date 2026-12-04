@@ -1,10 +1,10 @@
 # cxx-ci
 
-C++ / Qt 项目的构建门禁：`clean -> configure -> build -> test`。
+C++ / Qt 项目的构建门禁：`gate -> clean -> configure -> build -> test`。
 
 ## 环境要求
 
-- Python 3.8+，运行时只依赖标准库。
+- Python 3.11+，运行时只依赖标准库。
 - 项目所需的 CMake 或 qmake、编译器、make；CTest 项目需要 ctest。
 
 ## 安装
@@ -42,7 +42,7 @@ cxx-ci --dry-run                        # 校验并打印计划
 | 退出码 | 含义 |
 | --- | --- |
 | 0 | 全部阶段成功；跳过项在汇总中明确标注 |
-| 1 | 阶段执行失败（含 hook 非 0） |
+| 1 | 阶段执行失败（含 gate/hook 非 0） |
 | 2 | 配置或用法错误 |
 | 130 | 用户中断 |
 

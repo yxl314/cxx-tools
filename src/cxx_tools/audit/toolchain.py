@@ -6,28 +6,10 @@
 实现中：预检需要的是"工具在不在"，与"有哪些检查"无关。
 """
 
-from __future__ import annotations
-
-from ..common.compile_db import make_tool_name
-from .config.model import Config
+from ..common.compile_db.generate import make_tool_name
+from .config.model import Config, build_section
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
-
-
-def make_executable(cfg: Config) -> str:
-    """返回本次构建/编译数据库生成使用的 make 命令。
-
-    ``[tools].make`` 的缺省值是 ``"make"``（模板与文档保持简单）；Windows
-    上缺省值换成平台实际实现（``host.default_make()``：mingw32-make → make
-    → jom → nmake）。显式配置的其它值原样使用，由用户自己保证在 PATH 中。
-
-    Args:
-        cfg (Config): 完整配置对象。
-
-    Returns:
-        str: make 可执行文件名。
-    """
-    return make_tool_name(cfg.tools.make or "make")
 
 
 def require_target(cfg: Config, label: str) -> None:
@@ -55,8 +37,7 @@ def require_build_env(cfg: Config, section: str) -> None:
         ConfigError: target 未配置，或编译器/构建工具不可用。
     """
     require_target(cfg, section)
-    spec = {"asan": cfg.asan, "ubsan": cfg.ubsan,
-            "debug": cfg.debug}[section]
+    spec = build_section(cfg, section)
     require_tool(spec.compiler, section + ".compiler")
     require_build_tools(cfg, need_make=True)
 
@@ -81,7 +62,7 @@ def require_build_tools(cfg: Config, need_make: bool = False,
     if build_system == "qmake":
         require_tool(cfg.project.qmake, "qmake")
         if need_make:
-            require_tool(make_executable(cfg), "make")
+            require_tool(make_tool_name(cfg.tools.make), "make")
         return
     raise ConfigError(
         "unsupported build_system: {0}".format(build_system))
@@ -103,6 +84,6 @@ def require_sanitizer_build_env(cfg: Config, section: str,
     Raises:
         ConfigError: 编译器或构建工具缺失。
     """
-    spec = {"asan": cfg.asan, "ubsan": cfg.ubsan}[section]
+    spec = build_section(cfg, section)
     require_tool(spec.compiler, section + ".compiler")
     require_build_tools(cfg, need_make=True, build_system=build_system)
