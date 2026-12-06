@@ -43,12 +43,46 @@ def _raw_string_end(text: str, start: int) -> int | None:
     return None
 
 
+def _is_digit_separator(text: str, index: int) -> bool:
+    """判断代码态遇到的 ``'`` 是否是 C++14 数字分隔符。
+
+    数字分隔符是 pp-number 的一部分（``1'000``、``0xAB'CD``、
+    ``1'000'000``），不是字符字面量的开头。从 ``'`` 向前收集 pp-number
+    允许的续接字符（字母数字、下划线、点）：token 以数字开头（或
+    ``.数字`` 开头）就是数字字面量。这样 ``L'a'``、``u8'a'`` 这类带前缀的
+    字符字面量不会被误判（token 以字母开头）。
+
+    Args:
+        text (str): 源码文本。
+        index (int): ``'`` 字符的下标。
+
+    Returns:
+        bool: 属于数字字面量时返回 True。
+    """
+    start = index
+    while start > 0:
+        previous = text[start - 1]
+        if not (previous.isalnum() or previous in "_."):
+            break
+        start -= 1
+    token = text[start:index]
+    if not token:
+        return False
+    if token[0].isdigit():
+        return True
+    return len(token) > 1 and token[0] == "." and token[1].isdigit()
+
+
 def strip_cpp_literals(text: str) -> str:
     """移除 C/C++ 注释与字符串/字符字面量，保留换行以维持行号。
 
     注释和字符串里的关键字（例如注释中的 ``std::move``）不是代码，规则扫描
-    前先剥掉；保留换行与字符宽度，这样报告里的行列号仍对得上原文。行注释的
-    反斜杠续行按 C++ 预处理器的行拼接语义处理：续行仍属于注释。
+    前先剥掉；保留换行与字符宽度，这样报告里的行列号仍对得上原文。支持的
+    语法包括：``//`` 与 ``/* */`` 注释、普通/转义字符串与字符字面量、
+    ``L'x'``/``u8"..."`` 等带前缀的字面量、C++11 原始字符串
+    （``R"delim(...)delim"``）、C++14 数字分隔符（``1'000``、
+    ``0xAB'CD``，属于代码而不是字符字面量），以及预处理器的行拼接
+    （``\\`` 续行：行注释与字符串里的续行保持原状态）。
 
     Args:
         text (str): 原始源码文本。
@@ -86,9 +120,16 @@ def strip_cpp_literals(text: str) -> str:
                 out.append(" ")
                 i += 1
             elif c == "\x27":
-                state = "char"
-                out.append(" ")
-                i += 1
+                if _is_digit_separator(text, i):
+                    # C++14 数字分隔符：只是数字字面量的一部分，按代码原样
+                    # 输出。若按字符字面量处理，状态机会在下一个引号前把后续
+                    # 代码全部当字面量屏蔽（静默漏报/漏改）。
+                    out.append(c)
+                    i += 1
+                else:
+                    state = "char"
+                    out.append(" ")
+                    i += 1
             else:
                 out.append(c)
                 i += 1

@@ -14,7 +14,6 @@ standardize 共用的唯一实现：只在能确定是 MinGW/GCC 编译器时补
 本模块只处理条目/参数，不执行 clang-tidy。
 """
 
-import os
 import posixpath
 import re
 from pathlib import Path
@@ -82,7 +81,8 @@ def is_pch_include(value: str, target: str = "",
 
     判定必须保守，避免误删项目真实的 ``-include``：
 
-    1. 值本身以 ``.gch``/``.pch`` 结尾（clang 不能直接 include PCH 产物）；
+    1. 值本身以 ``.gch``/``.pch`` 结尾（clang 不能直接 include PCH 产物；
+       后缀比较遵循文件系统大小写语义：Windows 不敏感、POSIX 敏感）；
     2. 同级存在 ``<值>.gch``/``<值>.pch``（覆盖 win32-g++ 的
        ``release/pch.h`` 形态，即使 pch.h 源文件真实存在也按 PCH 处理）；
     3. 值的基名与 ``target`` 相同（qmake 裸 TARGET 形态；构建目录里同名的
@@ -107,8 +107,13 @@ def is_pch_include(value: str, target: str = "",
     referenced = Path(text)
     if not referenced.is_absolute():
         referenced = base / referenced
-    # 1) 值本身是 PCH 产物。
-    if str(referenced).lower().endswith(_PCH_OUTPUT_SUFFIXES):
+    # 1) 值本身是 PCH 产物。后缀大小写语义跟随文件系统：Windows 大小写不
+    #    敏感；POSIX 敏感，``MYHEADER.PCH`` 可能是项目真实头文件，不能仅凭
+    #    大写后缀就当 PCH 剔除。
+    suffix_text = str(referenced)
+    if host.is_windows():
+        suffix_text = suffix_text.lower()
+    if suffix_text.endswith(_PCH_OUTPUT_SUFFIXES):
         return True
     # 2) 同级 <值>.gch/.pch 存在：win32-g++ 的 ``-include release/pch.h``
     #    形态（pch.h 是真实源文件，PCH 产物是 pch.h.gch）。
@@ -244,22 +249,57 @@ def database_compiler(compile_dir) -> str:
     return compiler
 
 
+# GNU 编译器的可确认基名与版本后缀形态；启动器（ccache/distcc 等）和以
+# cc/c++ 开头的普通工具（c++filt）不能按前缀当成编译器。
+_GCC_COMPILER_NAMES = frozenset(("g++", "gcc", "cc", "c++"))
+_GCC_COMPILER_VERSION_RE = re.compile(
+    r"^(?:g\+\+|gcc|c\+\+|cc)-\d+(?:\.\d+)*$")
+
+
 def is_mingw_compiler(compiler: str) -> bool:
     """判断编译命令的编译器是否属于 MinGW/GCC 家族。
+
+    只看基名（去路径/引号/``.exe``/版本后缀），不做前缀猜测：``ccache``、
+    ``c++filt`` 这类以 ``cc``/``c++`` 开头的启动器/工具不是编译器，不能因此
+    在 Windows 上追加错误的 ``--target``。可确认的 GNU 家族形态：
+
+    * 基名含 ``mingw``（``x86_64-w64-mingw32-g++``、``mingw32-make-g++``）；
+    * 基名精确等于 ``g++``/``gcc``/``cc``/``c++``；
+    * 带版本后缀（``g++-13``、``gcc-13.2``）；
+    * 交叉工具链前缀后接 ``-g++``/``-gcc``（``aarch64-w64-mingw32-g++``）。
 
     Args:
         compiler (str): 编译命令首项（可能带路径/引号）。
 
     Returns:
-        bool: MinGW/GCC 编译器返回 True。
+        bool: 可确认属于 MinGW/GCC 家族时返回 True。
     """
-    name = os.path.basename(str(compiler).strip().strip('"')
-                           .replace("\\", "/")).lower()
+    name = _compiler_basename(compiler)
+    if not name:
+        return False
+    if "mingw" in name:
+        return True
+    if name in _GCC_COMPILER_NAMES:
+        return True
+    if _GCC_COMPILER_VERSION_RE.match(name):
+        return True
+    return name.endswith(("-g++", "-gcc", "-gcc-"))
+
+
+def _compiler_basename(compiler) -> str:
+    """取编译命令首项的可比较基名（小写、去路径/引号/``.exe``）。
+
+    Args:
+        compiler (object): 编译命令首项。
+
+    Returns:
+        str: 小写基名；空输入返回空串。
+    """
+    text = str(compiler or "").strip().strip('"').strip("'")
+    name = text.replace("\\", "/").rsplit("/", 1)[-1].lower()
     if name.endswith(".exe"):
         name = name[:-4]
-    return ("mingw" in name
-            or name.startswith(("g++", "gcc", "c++", "cc"))
-            or name.endswith(("-g++", "-gcc", "-gcc-")))
+    return name
 
 
 def mingw_target(compiler: str) -> str:

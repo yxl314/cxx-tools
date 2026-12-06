@@ -22,6 +22,21 @@ class TestMojibakeDetection(unittest.TestCase):
         # 合法的带重音路径（Café/Zürich）不能误判成乱码。
         self.assertFalse(looks_like_mojibake("/home/Café/Zürich"))
 
+    def test_legit_latin1_symbol_pairs_are_not_flagged(self):
+        # D15：两个连续的 U+00A0-U+00BF 只是弱信号；°±/«»/µ¶ 是合法字符，
+        # 不能仅凭它们把合法数据库判成编码损坏。
+        for value in ("°±", "«»", "µ¶", "/home/°±/µ¶.cpp"):
+            self.assertFalse(looks_like_mojibake(value), value)
+
+    def test_short_cjk_mojibake_after_utf8_lead_byte_is_still_detected(self):
+        # 强信号保留：0xE6（UTF-8 三字节首字节被解码）后跟两个续字节字符。
+        self.assertTrue(looks_like_mojibake("æ¡£"))
+        self.assertTrue(looks_like_mojibake("æ¡£æ¡\x88"))
+
+    def test_long_continuation_run_is_detected(self):
+        # 三个及以上连续续字节字符仍按损坏处理（合法输入几乎不出现）。
+        self.assertTrue(looks_like_mojibake("\u00b0\u00b1\u00b2"))
+
     def test_ascii_path_is_not_flagged(self):
         self.assertFalse(looks_like_mojibake("/home/user/project/src/a.cpp"))
 

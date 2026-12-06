@@ -111,30 +111,30 @@ def _collect_include_dirs(entries, database):
 
 
 def _header_filter(paths):
-    """按配置的路径生成 clang-tidy 的 ``--header-filter`` 正则。
+    """生成 clang-tidy 的 ``--header-filter`` 正则。
 
-    只放行显式配置的路径（目录放行其下所有文件，文件只放行自身），不使用
-    ``.*``：那会把工程外的系统头文件一起纳入改名。LLVM 的 Regex 是 POSIX
-    ERE 子集，不能写 ``(?:...)`` 非捕获组。
+    这里统一返回 ``.*``，**不再**按配置路径拼绝对路径正则。原因是
+    clang-tidy 报的头文件路径是"产生该诊断的 TU 编译命令里的拼写"：编译
+    数据库用相对 ``file``/``directory`` 时（qmake/compiledb/bear 的常见
+    产物，例如 ``directory=build`` + ``file=../src/main.cpp``），诊断路径
+    是 ``../src/common.h``、``src/common.h`` 这类相对拼写，绝对路径正则
+    永远匹配不到 → 诊断在 clang-tidy 端就被丢弃，头文件改名静默漏掉，
+    重检同样被架空。
 
-    注意这个正则只能做粗过滤：源文件里的 ``#include "../external/x.h"``
-    会被报成 ``<root>/../external/x.h``，字符串前缀仍然匹配。真正的越界
-    判定在合并阶段按 realpath 做，见 :func:`_scope_verdict`。
+    真正的越界判定放在合并阶段 :func:`_scope_verdict`（按 realpath 与
+    ``scope.files`` 比对）和重检 :func:`verify.detect`（同样按 realpath
+    过滤），所以 ``.*`` 粗放行不会改写工程外文件：工程外/系统头文件的
+    修复会作为 "outside" 整组丢弃。
 
     Args:
-        paths (list[str]): 已解析的配置路径。
+        paths (list[str]): 已解析的配置路径；保留参数是为了让调用点与
+            日志仍能拿到配置的路径集合，不参与正则生成。
 
     Returns:
-        str: 正则表达式。
+        str: 正则表达式（``.*``）。
     """
-    parts = []
-    for path in paths:
-        escaped = re.escape(os.path.normpath(path))
-        if os.path.isdir(path):
-            parts.append("{0}(/|$)".format(escaped))
-        else:
-            parts.append("{0}$".format(escaped))
-    return "^({0})".format("|".join(parts))
+    del paths
+    return ".*"
 
 
 class Scope(object):
@@ -242,6 +242,13 @@ def build_scope(cfg, candidates, database):
         os.path.join(root, ".svn"),
         os.path.join(root, ".hg"),
     ]
+    # 测试工程的构建目录默认是 <主 build_dir>-tests，不在主 build_dir 之下；
+    # 启用 build 后生成 moc_*/qrc_*.cpp 等构建产物，不能当改名候选/未覆盖
+    # 报告处理（与 discover.discover_files 的固定排除口径一致）。
+    test_project = cfg.get("test_project") or {}
+    test_build_dir = test_project.get("build_dir")
+    if test_build_dir:
+        excluded_dirs.append(test_build_dir)
 
     def excluded(path):
         """判断路径是否被配置或固定目录排除。

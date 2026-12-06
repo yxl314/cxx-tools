@@ -13,6 +13,7 @@ from unittest import mock
 from cxx_tools.standardize import process
 from cxx_tools.standardize.errors import StandardizeError
 from tests.support.ci.fakes import FakeTool
+from tests.support.requirements import needs_tool
 
 
 class TestProcess(unittest.TestCase):
@@ -61,6 +62,148 @@ class TestProcess(unittest.TestCase):
             "clang_format": clang_format,
             "stage_dir": str(self.root / ".standardize"),
         }
+
+    def test_header_comment_settings_reads_root_clang_format(self):
+        """缺陷 S9：未显式配置时，项目根 .clang-format 的设置必须生效。"""
+        (self.root / ".clang-format").write_text(
+            "BasedOnStyle: LLVM\nColumnLimit: 100\n"
+            "AlignTrailingComments: false\n", encoding="utf-8")
+        cfg = {"root": str(self.root), "clang_format_config": None}
+        with mock.patch.object(process, "resolve_tool", return_value=None):
+            self.assertEqual(
+                process.header_comment_settings(cfg), (100, False))
+
+    def test_header_comment_settings_uses_dump_config(self):
+        """工具可用时用 --dump-config 读实际生效配置（含继承的默认值）。"""
+        (self.root / ".clang-format").write_text(
+            "BasedOnStyle: LLVM\n", encoding="utf-8")
+        # clang-format 21 的 --dump-config 用嵌套 Kind 表示该选项。
+        dumped = ("ColumnLimit: 120\n"
+                  "AlignTrailingComments:\n"
+                  "  Kind:            Never\n"
+                  "  OverEmptyLines:  0\n")
+        cfg = {"root": str(self.root), "clang_format_config": None}
+        fake_result = mock.Mock(returncode=0, stdout=dumped)
+        with mock.patch.object(
+                process, "resolve_tool", return_value="/fake/clang-format"), \
+                mock.patch.object(
+                    process, "run_command",
+                    return_value=fake_result) as run_command:
+            self.assertEqual(
+                process.header_comment_settings(cfg), (120, False))
+        command = run_command.call_args[0][0]
+        self.assertIn("--dump-config", command)
+        self.assertTrue(
+            any(item.startswith("--assume-filename=") for item in command))
+
+    def test_header_comment_settings_uses_parent_dir_config(self):
+        """R-01：配置在项目根之上（monorepo）时也必须读实际生效配置。
+
+        旧实现先判断"项目根是否存在 .clang-format"，父目录配置会被早退成
+        默认值 (0, False)，导致两个对齐器同时生效。
+        """
+        sub = self.root / "sub"
+        sub.mkdir()
+        dumped = ("ColumnLimit: 100\n"
+                  "AlignTrailingComments:\n  Kind: Always\n")
+        cfg = {"root": str(sub), "clang_format_config": None,
+               "clang_format": "/fake/clang-format"}
+        fake_result = mock.Mock(returncode=0, stdout=dumped)
+        with mock.patch.object(
+                process, "resolve_tool", return_value="/fake/clang-format"), \
+                mock.patch.object(
+                    process, "run_command",
+                    return_value=fake_result) as run_command:
+            self.assertEqual(
+                process.header_comment_settings(cfg), (100, True))
+        # 必须真的调用 dump-config（而不是按"根没有配置文件"早退）。
+        command = run_command.call_args[0][0]
+        self.assertIn("--dump-config", command)
+        self.assertEqual(run_command.call_args[1].get("input_text"), "")
+
+    @needs_tool("clang-format")
+    def test_header_comment_settings_uses_real_parent_dir_config(self):
+        """R-01（真实 clang-format）：父目录 .clang-format 的实际生效值。"""
+        outer = self.root / "mono"
+        (outer / "sub").mkdir(parents=True)
+        (outer / ".clang-format").write_text(
+            "BasedOnStyle: LLVM\nColumnLimit: 100\n"
+            "AlignTrailingComments: false\n", encoding="utf-8")
+        cfg = {"root": str(outer / "sub"), "clang_format_config": None,
+               "clang_format": "clang-format"}
+        self.assertEqual(
+            process.header_comment_settings(cfg), (100, False))
+
+    def test_header_comment_settings_falls_back_when_dump_fails(self):
+        """dump-config 不可执行时降级读根 .clang-format（明确降级路径）。"""
+        (self.root / ".clang-format").write_text(
+            "BasedOnStyle: LLVM\nColumnLimit: 90\n", encoding="utf-8")
+        cfg = {"root": str(self.root), "clang_format_config": None,
+               "clang_format": "/fake/clang-format"}
+        with mock.patch.object(
+                process, "resolve_tool", return_value="/fake/clang-format"), \
+                mock.patch.object(
+                    process, "run_command",
+                    side_effect=OSError("permission denied")):
+            self.assertEqual(
+                process.header_comment_settings(cfg), (90, True))
+
+    def test_parse_comment_settings_accepts_all_align_forms(self):
+        """旧单行/中间 Enabled/21 Kind 三种 dump 写法都要解析出同一语义。"""
+        self.assertEqual(
+            process._parse_comment_settings(
+                "AlignTrailingComments: false\nColumnLimit: 90\n"),
+            (90, False))
+        self.assertEqual(
+            process._parse_comment_settings(
+                "AlignTrailingComments:\n  Enabled: true\n"
+                "ColumnLimit: 90\n"),
+            (90, True))
+        self.assertEqual(
+            process._parse_comment_settings(
+                "AlignTrailingComments:\n  Kind: Never\n"
+                "  OverEmptyLines: 0\nColumnLimit: 90\n"),
+            (90, False))
+        self.assertEqual(
+            process._parse_comment_settings(
+                "AlignTrailingComments:\n  Kind: Always\nColumnLimit: 0\n"),
+            (0, True))
+
+    def test_header_comment_settings_prefers_explicit_config(self):
+        """显式 clang_format_config 优先，且不调用 --dump-config。"""
+        tools = self.root / "tools"
+        tools.mkdir()
+        explicit = tools / "style.yaml"
+        explicit.write_text(
+            "ColumnLimit: 40\nAlignTrailingComments: false\n",
+            encoding="utf-8")
+        (self.root / ".clang-format").write_text(
+            "BasedOnStyle: LLVM\nColumnLimit: 100\n", encoding="utf-8")
+        cfg = {"root": str(self.root),
+               "clang_format_config": str(explicit)}
+        with mock.patch.object(process, "run_command") as run_command:
+            self.assertEqual(
+                process.header_comment_settings(cfg), (40, False))
+        run_command.assert_not_called()
+
+    def test_header_comment_settings_defaults_without_config(self):
+        cfg = {"root": str(self.root), "clang_format_config": None}
+        with mock.patch.object(process, "resolve_tool", return_value=None):
+            self.assertEqual(process.header_comment_settings(cfg), (0, False))
+
+    def test_header_comment_settings_is_cached(self):
+        (self.root / ".clang-format").write_text(
+            "BasedOnStyle: LLVM\nColumnLimit: 100\n", encoding="utf-8")
+        cfg = {"root": str(self.root), "clang_format_config": None}
+        fake_result = mock.Mock(returncode=0, stdout="ColumnLimit: 100\n")
+        with mock.patch.object(
+                process, "resolve_tool", return_value="/fake/clang-format"), \
+                mock.patch.object(
+                    process, "run_command",
+                    return_value=fake_result) as run_command:
+            process.header_comment_settings(cfg)
+            process.header_comment_settings(cfg)
+        self.assertEqual(run_command.call_count, 1)
 
     def test_process_file_runs_header_steps_when_enabled(self):
         header = self.root / "widget.hpp"

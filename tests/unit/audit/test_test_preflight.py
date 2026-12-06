@@ -48,7 +48,7 @@ build_dir = "build/tests"
 """
 
 
-def _all_tools_present(name):
+def _all_tools_present(name, path=None):
     """假 which：任何工具都返回一个路径。"""
     return "/fake/{0}".format(name)
 
@@ -78,7 +78,7 @@ class TestCheckConfig(unittest.TestCase):
         with temp_project() as root:
             cfg = load_config_text(root, QTEST)
 
-            def which(name):
+            def which(name, path=None):
                 return None if name == "cmake" else "/fake/{0}".format(name)
 
             with mock.patch("cxx_tools.common.preflight.which",
@@ -90,7 +90,7 @@ class TestCheckConfig(unittest.TestCase):
         with temp_project() as root:
             cfg = load_config_text(root, CTEST)
 
-            def which(name):
+            def which(name, path=None):
                 return None if name == "ctest" else "/fake/{0}".format(name)
 
             with mock.patch("cxx_tools.common.preflight.which",

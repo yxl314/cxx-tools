@@ -2,12 +2,16 @@
 """ci/preflight 的单元测试。"""
 
 from pathlib import Path
+import contextlib
+import io
+import os
 import tempfile
 import unittest
 from unittest import mock
 
 
 from cxx_tools.ci import config, preflight
+from cxx_tools.common import host
 from cxx_tools.common.errors import ConfigError
 
 
@@ -28,11 +32,67 @@ class TestPreflight(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return config.load_config(str(path))
 
+    def _install_tool(self, directory, name):
+        """在 ``directory`` 生成名为 ``name`` 的可执行假工具（跨平台）。
+
+        工具预检只关心"能不能在 PATH 里找到并执行"，不需要真实工具；
+        POSIX 用 sh 脚本，Windows 用 .cmd（which 按 PATHEXT 查找）。
+        """
+        tool_dir = Path(directory)
+        tool_dir.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            path = tool_dir / (name + ".cmd")
+            path.write_text("@echo off\r\nexit /b 0\r\n",
+                            encoding="utf-8", newline="")
+            return path
+        path = tool_dir / name
+        path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def _merged_env(self, cfg):
+        return host.merge_env(dict(os.environ), cfg["env"])
+
     def test_check_config_missing_tool_raises_config_error(self):
         cfg = self._config("")
         with mock.patch("cxx_tools.common.preflight.which", return_value=None):
             with self.assertRaises(ConfigError):
                 preflight.check_config(cfg)
+
+    def test_check_config_finds_tool_in_merged_env_path(self):
+        """CI-1：只在 [env] PATH 里存在的工具不能在预检阶段被挡下。"""
+        toolbin = self.root / "toolbin"
+        self._install_tool(toolbin, "mycmake")
+        cfg = self._config(
+            '[env]\nPATH = "{0}"\n[tools]\ncmake = "mycmake"\n'
+            '[test]\nframework = "none"\n'.format(str(toolbin).replace("\\", "/")))
+        preflight.check_config(cfg, env=self._merged_env(cfg))
+
+    def test_check_config_respects_env_path_hiding_tools(self):
+        """CI-1：被 [env] PATH 屏蔽的工具必须报错，不能放行到运行期 127。"""
+        empty = self.root / "empty-bin"
+        empty.mkdir()
+        cfg = self._config(
+            '[env]\nPATH = "{0}"\n[tools]\ncmake = "cmake"\n'
+            '[test]\nframework = "none"\n'.format(str(empty).replace("\\", "/")))
+        with self.assertRaises(ConfigError):
+            preflight.check_config(cfg, env=self._merged_env(cfg))
+
+    def test_check_config_test_stage_uses_test_env_path(self):
+        """CI-1：[test].env 的 PATH 同样参与测试阶段工具预检。"""
+        toolbin = self.root / "toolbin"
+        self._install_tool(toolbin, "myctest")
+        cfg = self._config(
+            '[test]\nframework = "ctest"\n'
+            '[test.env]\nPATH = "{0}"\n[tools]\nctest = "myctest"\n'
+            .format(str(toolbin).replace("\\", "/")))
+        env = self._merged_env(cfg)
+        preflight.check_config(cfg, env=env)
+        empty = self.root / "empty-bin"
+        empty.mkdir()
+        cfg["test"]["env"]["PATH"] = str(empty)
+        with self.assertRaises(ConfigError):
+            preflight.check_config(cfg, env=env)
 
     def test_check_config_skipped_stage_does_not_require_tools(self):
         script = self.root / "build.sh"
@@ -95,8 +155,6 @@ class TestPreflight(unittest.TestCase):
                 preflight.check_config(cfg)
 
     def test_print_header_includes_test_project(self):
-        import contextlib
-        import io
         cfg = self._config("")
         cfg["test_project"] = {
             "build_system": "cmake",
@@ -105,8 +163,6 @@ class TestPreflight(unittest.TestCase):
             preflight.print_header(cfg)
 
     def test_print_plan_covers_all_stages(self):
-        import contextlib
-        import io
         cfg = self._config('[build]\nmode = "command"\ncommand = ["./x"]\n'
                            '[test]\nframework = "none"\n'
                            '[gate]\ncommands = [["true"]]\n')
@@ -116,6 +172,19 @@ class TestPreflight(unittest.TestCase):
         self.assertIn("gate 1/1: true", out.getvalue())
         self.assertIn("build", out.getvalue())
         self.assertIn("test: skipped", out.getvalue())
+
+    def test_print_plan_quotes_hook_arguments(self):
+        """CI-4：dry-run 的 hook 行必须按 argv 规则引用，与 gate 行一致。"""
+        cfg = self._config('[hooks]\npost = ["/usr/bin/echo", "a b"]\n'
+                           '[test]\nframework = "none"\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            preflight.print_plan(cfg)
+        text = out.getvalue()
+        if os.name == "nt":
+            self.assertIn('/usr/bin/echo "a b"', text)
+        else:
+            self.assertIn("/usr/bin/echo 'a b'", text)
 
 
 if __name__ == "__main__":

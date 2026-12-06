@@ -215,5 +215,98 @@ class TestCompatRegressions(unittest.TestCase):
             self.assertTrue(_check(text, ("cxx11",)), text)
 
 
+class TestLambdaDetection(unittest.TestCase):
+    """lambda 捕获列表 vs 数组下标的区分（bug-hunt 2026-12-06）。"""
+
+    def test_array_subscript_call_is_not_lambda(self):
+        # C++98 合法：函数指针数组/可调用对象数组的下标调用。
+        for text in (
+                "int run(int i) { return handlers[i](42); }\n",
+                "int run(int i) { return table[idx] (arg); }\n",
+                "int run(int i) { return matrix[i][j](arg); }\n",
+                "int run() { return (handlers[0])(1); }\n"):
+            self.assertEqual(_check(text, ("lambda",)), [], text)
+
+    def test_bare_lambda_without_parameter_list_is_lambda(self):
+        for text in (
+                "auto handler = []{ return 1; };\n",
+                "auto handler = [&]{ return 2; };\n",
+                "auto handler = [value]{ return value; };\n",
+                "void f() { call([]{ return 1; }); }\n"):
+            findings = _check(text, ("lambda",))
+            self.assertTrue(findings, text)
+            self.assertEqual(findings[0].rule, "lambda")
+
+    def test_bare_lambda_after_return_is_lambda(self):
+        self.assertTrue(_check("auto f() { return []{ return 1; }; }\n",
+                               ("lambda",)))
+
+    def test_capture_init_with_subscript_is_lambda(self):
+        # 捕获列表初始化器里可以有下标表达式，配对扫描不能截断。
+        self.assertTrue(_check(
+            "auto f = [n = table[0]]{ return n; };\n", ("lambda",)))
+
+    def test_attribute_is_not_lambda(self):
+        for text in (
+                "class [[nodiscard]] Outer {};\n",
+                "void f [[deprecated]]();\n",
+                "struct __attribute__((packed)) Outer {};\n"):
+            self.assertEqual(_check(text, ("lambda",)), [], text)
+
+    def test_operator_index_overload_is_not_lambda(self):
+        self.assertEqual(
+            _check("struct A { int &operator[](int i) { return data[i]; } };\n",
+                   ("lambda",)), [])
+
+    def test_operator_new_array_is_not_lambda(self):
+        # C++98 的 operator new[]/delete[] 声明形如 `new[](size_t)`，不是
+        # lambda 捕获列表。
+        for text in (
+                "void* operator new[](unsigned long n);\n",
+                "void operator delete[](void* p);\n",
+                "struct A { static void* operator new[](unsigned long); };\n"):
+            self.assertEqual(_check(text, ("lambda",)), [], text)
+
+
+class TestCxx11Facilities(unittest.TestCase):
+    """cxx11 规则对常见 C++11 设施的覆盖（bug-hunt 2026-12-06）。"""
+
+    def test_common_cxx11_facilities_are_reported(self):
+        cases = {
+            "static_assert(sizeof(int) >= 2, \"int\");\n": "static_assert",
+            "static thread_local int counter = 0;\n": "thread_local",
+            "struct alignas(16) Cell { int v; };\n": "alignas",
+            "int n = alignof(Cell);\n": "alignof",
+            "char16_t c = u'a';\n": "char16_t",
+            "char32_t d = U'a';\n": "char32_t",
+            "[[nodiscard]] int f();\n": "C++ 属性",
+        }
+        for text, label in cases.items():
+            findings = _check(text, ("cxx11",))
+            self.assertTrue(findings, text)
+            self.assertIn(label, findings[0].message)
+
+    def test_cxx98_identifiers_are_not_cxx11(self):
+        # 只是名字里含相近前缀的普通标识符不能被当成 C++11 设施。
+        for text in ("int aligned = 1;\n",
+                     "int alignment_of = 2;\n",
+                     "int static_assertions = 3;\n"):
+            self.assertEqual(_check(text, ("cxx11",)), [], text)
+
+
+class TestStdConcurrencyCoverage(unittest.TestCase):
+    """std_concurrency 白名单覆盖（bug-hunt 2026-12-06）。"""
+
+    def test_common_concurrency_components_are_reported(self):
+        for text in ("void f() { std::this_thread::yield(); }\n",
+                     "std::condition_variable_any cv;\n",
+                     "std::timed_mutex mu;\n",
+                     "std::once_flag once;\n",
+                     "void f() { std::call_once(once, g); }\n",
+                     "std::recursive_timed_mutex rmu;\n"):
+            findings = _check(text, ("std_concurrency",))
+            self.assertTrue(findings, text)
+
+
 if __name__ == "__main__":
     unittest.main()

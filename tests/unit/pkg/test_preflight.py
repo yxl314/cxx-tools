@@ -405,6 +405,30 @@ class TestPreflight(unittest.TestCase):
             preflight.print_plan(self._prebuilt(), ["tar.gz"], True, 1, "", commands=self.chain.runner)
         self.assertNotIn("plan install=", output.getvalue())
 
+    def test_print_plan_normalizes_explicit_arch_aliases(self):
+        """计划里的包名用归一化架构：x86_64 → deb 的 amd64。"""
+        config = self._prebuilt('arch= "x86_64"\n')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            preflight.print_plan(config, ["tar.gz", "deb"], True, 1, "",
+                                 commands=self.chain.runner)
+        text = output.getvalue()
+        self.assertIn("demo-1.0.0-x86_64.tar.gz", text)
+        self.assertIn("demo_1.0.0_amd64.deb", text)
+        self.assertNotIn("demo_1.0.0_x86_64.deb", text)
+
+    def test_print_plan_normalizes_arm64_alias_for_tar(self):
+        """计划里的包名用归一化架构：arm64 → tar 的 aarch64。"""
+        config = self._prebuilt('arch= "arm64"\n')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            preflight.print_plan(config, ["tar.gz", "deb"], True, 1, "",
+                                 commands=self.chain.runner)
+        text = output.getvalue()
+        self.assertIn("demo-1.0.0-aarch64.tar.gz", text)
+        self.assertNotIn("demo-1.0.0-arm64.tar.gz", text)
+        self.assertIn("demo_1.0.0_arm64.deb", text)
+
 
 if __name__ == "__main__":
     unittest.main()

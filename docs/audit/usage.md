@@ -112,6 +112,7 @@ target = "demo"
 qmake = "qmake"
 configure_args = []           # 自动生成编译数据库时追加给 cmake/qmake
 jobs = 4                      # 构建与 clang-tidy 共用
+timeout_sec = 1800            # 构建/测试等外部命令超时（秒，正整数）
 ```
 
 `build_system` 缺省：`CMakeLists.txt` → cmake，`*.pro` → qmake，两者同时存在取
@@ -122,6 +123,9 @@ CMake。`sources` 缺省 `["src"]`，该目录不存在时退回项目根。
 `*.pro`（没有或多个时报配置错误）。`configure_args` 只用于自动生成
 `compile_commands.json`，不影响 ASan/UBSan/Debug 构建，且不允许覆盖
 `CMAKE_EXPORT_COMPILE_COMMANDS`（编译数据库由工具负责导出）。
+`timeout_sec` 缺省 1800，作用于构建/测试/编译数据库生成等外部命令；命令超时
+按失败处理（退出码 124）并写进报告，挂起的构建工具或测试不会让 audit 永久
+阻塞。
 
 ### [tidy]
 
@@ -149,6 +153,23 @@ common_bugs = true
 `common_bugs`、`bounds_ub`、`performance`、`compiler_warnings`、`modernize`、
 `style`。不写 `[tidy.groups]` 时只开 `common_bugs`；显式写出后未列出的组关闭，
 且至少打开一个。
+
+`compiler_warnings` 组输出 clang 编译器诊断（`clang-diagnostic-*`）。clang-tidy
+21/22 的检查注册表里没有 `clang-diagnostic-*` 条目，单独启用该组时工具会自动
+补一个默认不产生诊断的内置检查项，保证 clang-tidy 正常运行；若某个工具版本
+仍拒绝检查集，检查会以可操作的错误信息失败（而不是把 usage 文本当诊断）。
+建议与至少一个其它检查组同时启用。
+
+头文件诊断：`HeaderFilterRegex` 同时匹配相对路径（`^(./|../)*(src|include)/`）
+与项目根绝对路径（编译数据库里的 `-I` 通常是绝对路径，clang-tidy 对头文件的
+诊断也打印绝对路径）。框架/系统头（如 `/usr/include`、Qt 安装目录）不匹配，
+不会引入第三方头文件告警。
+
+Ctrl-C 中断：并行 clang-tidy 运行期间按一次 Ctrl-C 会结束正在跑的 clang-tidy
+进程树并尽快退出 130，不等待最慢的任务。该取消能力仅在 POSIX 上实现；
+Windows 上 clang-tidy 退回公共执行器（批处理启动器的引号/进程树清理不能复制
+到 audit），走不可取消路径：中断仍退出 130，但可能要等正在跑的 clang-tidy
+结束（见 [Windows 支持](windows.md)）。
 
 编译数据库来源：`tidy.compile_commands` → 自动生成（CMake 用
 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`；qmake 依次尝试 bear、compiledb，
@@ -178,8 +199,9 @@ CPD 优先请求 PMD 的结构化 XML 输出（`-f xml`）并解析重复组：�
 `lines`、`tokens` 和带文件/起始行的 `occurrences`。XML 无法解析（例如 PMD
 包装脚本改用了文本渲染）时回退到锚定的文本格式解析——逐行匹配
 `Found a N line (M tokens) duplication in the following files:` 与
-`Starting at line X of Y`。判定只认结构化数据或行首完整句式；`Found a` 出现在
-任意位置都不作为重复证据，因此重复代码片段本身含同样字样不会造成误报。
+`Starting at line X of Y`。判定只认结构化数据或"组头句式 + 紧随其后的
+occurrences"；`Found a` 出现在任意位置都不作为重复证据，因此重复代码片段
+本身含同样字样（包括行首恰好是组头句式）不会造成误报或虚增组数。
 
 判定依据是"解析出的重复组数量 + PMD 退出码"：
 
@@ -241,6 +263,24 @@ report = "reports/compat.txt"
 ```
 
 `rules` 不能为空且必须全部是内置规则。
+
+`lambda` 规则同时覆盖带参数表（`[](int x){...}`）与省略参数表的写法
+（`[]{}`、`[&]{}`）；数组/映射下标调用（`handlers[i](42)`、
+`table[idx] (arg)`）、`operator[]` 与 `operator new[]`/`delete[]` 不是 lambda。
+
+`cxx11` 规则是文本启发式（按规则描述"除 auto 外"扫描常见 C++11 设施）：
+覆盖 `nullptr`/`constexpr`/`noexcept`/`override`/`final`、`= delete`/
+`= default`、`decltype`、`using` 别名、范围 `for`、常见 C++11 标准库设施，
+以及 `static_assert`、`thread_local`、`alignas`/`alignof`、`char16_t`/
+`char32_t` 与 `[[属性]]`。字符串/原始字符串字面量在扫描前被剥离，用户自定义
+字面量不作为 `cxx11` 证据；扫描是启发式的，不替代编译器。
+
+`std_concurrency` 覆盖 `std::` 下常用并发/时间组件：`thread`、
+`this_thread`、`mutex`/`recursive_mutex`/`timed_mutex`/
+`recursive_timed_mutex`/`shared_mutex`/`shared_timed_mutex`、
+`condition_variable`/`condition_variable_any`、`atomic`、`future`/`promise`/
+`async`/`packaged_task`、`chrono`、`semaphore`、`once_flag`/`call_once`、
+`latch`/`barrier`，以及对应的 `#include` 头文件。
 
 ### [tools]
 

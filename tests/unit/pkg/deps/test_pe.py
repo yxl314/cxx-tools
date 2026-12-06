@@ -6,6 +6,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 
 from tests.support.pkg.fake_host import fake_host
@@ -228,6 +229,57 @@ class TestPe(unittest.TestCase):
         """空名字不是系统 DLL。"""
         self.assertFalse(pe.is_system_dll(""))
         self.assertFalse(pe.is_system_dll("   "))
+
+    @staticmethod
+    def _patch_import_size(blob, size):
+        """改写导入目录的 SizeOfImportDirectory 字段。"""
+        data = bytearray(blob)
+        pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
+        size_offset = pe_offset + 24 + 112 + 8 + 4
+        struct.pack_into("<I", data, size_offset, size)
+        return bytes(data)
+
+    def _write_blob(self, name, blob):
+        """写入构造的字节并返回路径。"""
+        path = os.path.join(self.tmp, name)
+        with open(path, "wb") as stream:
+            stream.write(blob)
+        return path
+
+    def test_small_import_size_does_not_truncate_imports(self):
+        """SizeOfImportDirectory 偏小时仍读完全部描述符并告警，不静默漏收。"""
+        blob = self._patch_import_size(
+            build_pe(["liba.dll", "libb.dll", "libc.dll"]), 20)
+        path = self._write_blob("smallsize.exe", blob)
+        with mock.patch.object(pe, "warn") as warned:
+            names = pe.read_imports(path)
+        self.assertEqual(["liba.dll", "libb.dll", "libc.dll"], names)
+        messages = [str(call.args[0]) for call in warned.call_args_list]
+        self.assertTrue(any("Size" in item for item in messages), messages)
+
+    def test_honest_import_size_produces_no_warning(self):
+        """正常 PE 的 Size 与实际描述符表一致时不告警。"""
+        path = write_pe(os.path.join(self.tmp, "normal.exe"),
+                        ["KERNEL32.dll", "libgcc_s_seh-1.dll"])
+        with mock.patch.object(pe, "warn") as warned:
+            names = pe.read_imports(path)
+        self.assertEqual(["KERNEL32.dll", "libgcc_s_seh-1.dll"], names)
+        warned.assert_not_called()
+
+    def test_unterminated_import_table_warns(self):
+        """导入表在节内没有全零终止描述符时告警而不是静默结束。"""
+        blob = bytearray(build_pe([]))
+        pe_offset = struct.unpack_from("<I", blob, 0x3C)[0]
+        section_header = pe_offset + 24 + 240
+        raw_size, raw_pointer = struct.unpack_from(
+            "<II", blob, section_header + 16)
+        blob[raw_pointer:raw_pointer + raw_size] = b"\xff" * raw_size
+        path = self._write_blob("unterminated.exe", bytes(blob))
+        with mock.patch.object(pe, "warn") as warned:
+            self.assertEqual([], pe.read_imports(path))
+        messages = [str(call.args[0]) for call in warned.call_args_list]
+        self.assertTrue(any("null terminator" in item for item in messages),
+                        messages)
 
 
 if __name__ == "__main__":

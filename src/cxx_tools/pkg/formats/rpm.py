@@ -119,14 +119,20 @@ def _append_entry(entries, raw):
 
 
 def _uncovered_payload(stage_root, entries):
-    """返回 staging 中未被 ``%files`` 条目覆盖的文件安装路径。
+    """返回 staging 中未被 ``%files`` 条目覆盖的文件/目录安装路径。
+
+    非空目录不需要显式条目：列出目录里的文件时 rpm 会隐式创建目录。但空
+    目录没有任何子条目可以"顺带"创建它，必须自己成为 ``%files`` 条目，
+    否则 rpm 安装后不存在（tar.gz/deb 里仍然存在，三种格式内容不一致）。
+    只收录真正为空的叶子目录：非空目录的子文件条目已经能隐式创建它；
+    整个空目录子树里，最深的叶子目录条目也足以让安装器建出中间目录。
 
     Args:
         stage_root (str): staging 根目录。
         entries (list[str]): 已有的 ``%files`` 条目。
 
     Returns:
-        list[str]: 尚未被覆盖的文件安装路径。
+        list[str]: 尚未被覆盖的文件/空目录安装路径。
     """
     missing = []
     for base, dirs, files in os.walk(stage_root):
@@ -138,6 +144,10 @@ def _uncovered_payload(stage_root, entries):
                 continue        # 整个子树已被条目覆盖
             if os.path.islink(path):
                 # os.walk 不跟随目录链接，链接本身也是载荷的一部分。
+                missing.append(installed)
+                continue
+            if not os.listdir(path):
+                # 空目录无法由任何子条目隐式创建，必须显式收录。
                 missing.append(installed)
                 continue
             kept.append(name)

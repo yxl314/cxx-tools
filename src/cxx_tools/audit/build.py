@@ -121,6 +121,10 @@ def _project_script_patterns(build_system: str) -> tuple[str, ...]:
 def _skipped_dirs(cfg: Config) -> tuple[Path, ...]:
     """返回不参与新鲜度扫描的目录（排除项与各构建目录）。
 
+    ``[test_project]`` 的构建目录同样是构建产物（其下 ``asan``/``ubsan``
+    子目录由 ``_is_under_skipped`` 按父目录覆盖）；不排除它会让测试工程构建
+    出的自动生成 ``*.cmake`` 被当成项目输入文件，编译数据库每次都被判过期。
+
     Args:
         cfg (Config): 完整配置对象。
 
@@ -129,8 +133,11 @@ def _skipped_dirs(cfg: Config) -> tuple[Path, ...]:
     """
     # 各 build_dir 在配置解析阶段已经解析成绝对路径（config.parse._path），
     # 这里不重复解析。
-    return (cfg.project.build_dir, cfg.asan.build_dir,
-            cfg.ubsan.build_dir, cfg.debug.build_dir)
+    dirs = [cfg.project.build_dir, cfg.asan.build_dir,
+            cfg.ubsan.build_dir, cfg.debug.build_dir]
+    if cfg.test_project is not None:
+        dirs.append(cfg.test_project.build_dir)
+    return tuple(dirs)
 
 
 def _is_under_skipped(path: Path, skipped: tuple[Path, ...]) -> bool:
@@ -218,6 +225,29 @@ class Builder:
         except ConfigError as exc:
             raise BuildError(str(exc)) from exc
 
+    def _run(self, command, cwd=None, env=None, timeout=None):
+        """执行外部命令，并统一带上 ``project.timeout_sec`` 超时。
+
+        构建工具（cmake/make/qmake/bear/compiledb）挂起时不能把 audit 永久
+        卡住：超时按公共层约定返回退出码 124，构建阶段随即失败并写报告。
+        调用方显式给出 ``timeout`` 时以调用方为准。
+
+        Args:
+            command (list[str]): 命令及参数。
+            cwd (Path | None): 工作目录。
+            env (dict | None): 环境变量。
+            timeout (int | None): 超时秒数；None 表示用配置里的默认值。
+
+        Returns:
+            CommandResult: 命令执行结果。
+        """
+        if timeout is None:
+            timeout = self.cfg.project.timeout_sec
+        kwargs = {"cwd": cwd, "timeout": timeout}
+        if env is not None:
+            kwargs["env"] = env
+        return run_command(command, **kwargs)
+
     def _cmake_configure(self, build_dir: Path, flags: list[str], ldflags: list[str],
                          extra: list[str] | None = None,
                          compiler: str = "",
@@ -241,7 +271,7 @@ class Builder:
             "cmake", source_root, build_dir, extra=extra or (),
             export_commands=False, build_type="Debug",
             compiler=compiler, flags=flags, ldflags=ldflags)
-        return run_command(command, cwd=source_root)
+        return self._run(command, cwd=source_root)
 
     def _cmake_build(self, build_dir: Path, target: str,
                      root: Path | None = None) -> CommandResult:
@@ -257,7 +287,7 @@ class Builder:
         cmd = ["cmake", "--build", str(build_dir), "-j", str(self.cfg.project.jobs)]
         if target:
             cmd.extend(["--target", target])
-        return run_command(cmd, cwd=root or self.root)
+        return self._run(cmd, cwd=root or self.root)
 
     def _qmake_configure(self, build_dir: Path, flags: list[str], ldflags: list[str],
                          extra: list[str] | None = None, compiler: str = "",
@@ -308,7 +338,7 @@ class Builder:
             arguments.append("TARGET=" + target)
         if extra:
             arguments.extend(extra)
-        return run_command(
+        return self._run(
             qmake_configure_command(
                 self.cfg.project.qmake, project, arguments=arguments),
             cwd=build_dir)
@@ -316,7 +346,7 @@ class Builder:
     def _qmake_build(self, build_dir: Path) -> CommandResult:
         """执行 qmake 项目的 make。"""
         make = make_tool_name(self.cfg.tools.make)
-        return run_command(
+        return self._run(
             [make] + jobs_args([], self.cfg.project.jobs, make),
             cwd=build_dir)
 
@@ -336,7 +366,7 @@ class Builder:
         """
         make = make_tool_name(self.cfg.tools.make)
         path = build_dir / DB_FILENAME
-        result = run_command(
+        result = self._run(
             compiledb_dry_run_command(compiledb, make), cwd=build_dir)
         return result.ok and path.is_file()
 
@@ -352,7 +382,7 @@ class Builder:
         def attempt() -> StepOutcome:
             """执行 make 干跑、解析并写盘。"""
             generated = generate_native_database(
-                make, build_dir, run_command, root=self.root)
+                make, build_dir, self._run, root=self.root)
             return StepOutcome(
                 ok=generated.ok, error=generated.error, detail=generated.detail,
                 result=generated.result, entries=len(generated.entries))
@@ -421,7 +451,7 @@ class Builder:
             [DatabaseGenerator(name="cmake", command=tuple(command),
                                cwd=self.root),
              self._native_generator(build_dir)],
-            build_dir, run_command, validate=validate_database,
+            build_dir, self._run, validate=validate_database,
             discard_existing=True,
             on_failure=note_failure)
         if outcome.database is not None:
@@ -474,7 +504,7 @@ class Builder:
         # 先删旧文件：bear/compiledb 失败时不能把上一次的数据库当成这次
         # 的产物继续使用。
         outcome = run_database_generators(
-            generators, build_dir, run_command, validate=validate_database,
+            generators, build_dir, self._run, validate=validate_database,
             discard_existing=True,
             on_failure=self._note_generation_failure)
         if outcome.database is not None:

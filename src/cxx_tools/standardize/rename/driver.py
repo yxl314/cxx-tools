@@ -9,7 +9,6 @@
 失败都按首次写入前的原始内容整体回滚。
 """
 
-import difflib
 import json
 import os
 import re
@@ -20,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from cxx_tools.common.cpp import strip_cpp_literals
 from cxx_tools.common.process import run_command
 
+from .. import diff as diff_module
 from .. import discover
 from ..compile_db.validate import (prepare_compile_commands,
                                    prepare_tidy_compile_commands)
@@ -48,6 +48,46 @@ def _fixes_for_kind(fixes, kind):
     """只保留某一 kind 的替换，供分 kind 的改名轮次使用。"""
     target = _kind_key(kind)
     return [fix for fix in fixes if _kind_key(fix.kind) == target]
+
+
+def _pass_kinds(declared, raw_fixes):
+    """确定 apply 的 kind 轮次：声明的 kind + 导出结果里出现的全部 kind。
+
+    判卷（``verify.detect_clean``）按**项目原始配置**统计全部 kind 的违规，
+    dry-run 也把全部 kind 的修复写进 diff；apply 若只跑 ``rename_swaps``
+    声明的 kind，dry-run 展示过的修复会在重检时报"仍有违规"，导致整体
+    回滚（S5）。所以 apply 轮次取导出结果里出现的全部 kind：
+
+    * 声明的 kind 保持配置顺序（使用标记前缀轮次）；
+    * 其余 kind 排在后面，用项目原始配置的 clang-tidy 建议直接落成终名。
+
+    ``kind`` 为 None 的替换不参与：这类消息没解析出 kind，无法为它单独
+    派生配置（也从未被声明轮次处理过）。
+
+    Args:
+        declared (list[str]): ``rename_swaps`` 里声明的 kind（可能重复）。
+        raw_fixes (list[RawFix]): 第一次导出得到的全部替换。
+
+    Returns:
+        list[str]: 轮次用的 kind 列表（诊断消息里的 kind 原文）。
+    """
+    known = set()
+    ordered = []
+    for kind in declared:
+        key = _kind_key(kind)
+        if key in known:
+            continue
+        known.add(key)
+        ordered.append(kind)
+    extras = {}
+    for fix in raw_fixes:
+        if not fix.kind:
+            continue
+        key = _kind_key(fix.kind)
+        if key in known or key in extras:
+            continue
+        extras[key] = fix.kind
+    return ordered + [extras[key] for key in sorted(extras)]
 
 
 def _reader():
@@ -103,6 +143,32 @@ def _has_naming_rules(text):
         if key.endswith(_RULE_SUFFIXES):
             return True
     return False
+
+
+def _warn_silent_export(raw, dump_cache):
+    """配置里有命名规则、但 clang-tidy 一条修复都没导出时告警。
+
+    clang-tidy 对"只出现在被展开宏体里的标识符"会静默抑制命名诊断
+    （S11 实测：``#define GET (v_count)`` 让成员 ``v_count`` 完全不报），
+    此时导出为空**不代表**项目已合规。工具侧无法从 clang-tidy 的输出里
+    还原被压制的诊断，只能把这条已知限制明确告诉用户，避免"已合规"的
+    假阴性被当成判卷结论。
+
+    Args:
+        raw (list[RawFix]): 本次导出得到的全部替换。
+        dump_cache (dict[str, str] | None): 目录到 ``--dump-config`` 原始
+            文本的缓存；用来判断项目是否确实配置了命名规则。
+    """
+    if raw:
+        return
+    if not any(_has_naming_rules(text)
+               for text in (dump_cache or {}).values()):
+        return
+    print("[cxx-standardize] warning: readability-identifier-naming rules "
+          "are configured but clang-tidy exported 0 fix(es); identifiers "
+          "referenced only from expanded macro bodies are silently "
+          "suppressed by clang-tidy, so this does NOT prove the project is "
+          "compliant (known limitation, see 改名功能设计说明.md)")
 
 
 def _ensure_marker_absent(scope, read_original, marker):
@@ -704,6 +770,11 @@ def _compile_with_repairs(cfg, renames, callable_renames, member_renames,
 def _display_diff(cfg, changes, read_original):
     """写出改名的统一 diff。
 
+    单个文件的 diff 由 :func:`cxx_tools.standardize.diff.make_diff` 渲染：
+    普通模式已经处理了 CRLF 与"文件末尾没有换行符"（``\\ No newline at
+    end of file``）两种边界，两处共用同一实现，``rename.diff`` 才能被
+    ``patch`` 正确应用、与真实 apply 结果一致。
+
     Args:
         cfg (dict): 完整配置。
         changes (dict[str, bytes]): 文件到新内容。
@@ -722,15 +793,9 @@ def _display_diff(cfg, changes, read_original):
         relative = os.path.relpath(file, root)
         old_text = read_original(file).decode("utf-8", "replace")
         new_text = changes[file].decode("utf-8", "replace")
-        chunks.extend(difflib.unified_diff(
-            old_text.splitlines(True), new_text.splitlines(True),
-            fromfile="a/" + relative, tofile="b/" + relative))
-    # 文件最后一行没有换行符时，splitlines(True) 给出的最后一行也不带换行，
-    # 直接拼接会把下一个文件的 `--- a/...` 粘到上一行行尾，diff 无法解析。
-    body = "".join(chunk if chunk.endswith("\n") else chunk + "\n"
-                   for chunk in chunks)
+        chunks.append(diff_module.make_diff(relative, old_text, new_text))
     with open(path, "w", encoding="utf-8", newline="") as stream:
-        stream.write(body)
+        stream.write("".join(chunks))
     return path
 
 
@@ -973,6 +1038,7 @@ def _dry_run(cfg, scope, tidy, database, work, swaps, read_original,
     configs = _derive_configs(scope, tidy, database, work, swaps,
                               workers, dump_cache)
     raw = _export_all(cfg, scope, tidy, database, configs, work)
+    _warn_silent_export(raw, dump_cache)
     plan = edits.build_plan(raw, scope, read_original, swaps)
     changes = _render_changes(plan, scope, read_original)
     diff_path = _display_diff(cfg, changes, read_original)
@@ -1042,6 +1108,32 @@ def _verify_apply(cfg, scope, tidy, database, work, swaps, skipped_names,
     print("[cxx-standardize] rename: idempotent: yes")
 
 
+def _discover_fixes(cfg, scope, tidy, database, work, swaps, workers,
+                    dump_cache):
+    """导出一次全部 kind 的修复，用来确定 apply 的轮次集合。
+
+    apply 要跑哪些 kind 不能只看 ``rename_swaps``：配置里其余命名规则也在
+    判卷范围内（见 :func:`_pass_kinds`）。先按"全部声明 kind 打标记"的
+    配置导出一次，从诊断消息里收集实际出现的 kind。
+
+    Args:
+        cfg (dict): 完整配置。
+        scope (Scope): 改名作用域。
+        tidy (str): clang-tidy 可执行文件。
+        database (str): 编译数据库目录。
+        work (str): 工作目录。
+        swaps (list[tuple[str, str, str]]): ``(kind, 旧前缀, 新前缀)``。
+        workers (int): 并发数。
+        dump_cache (dict[str, str]): 目录到 ``--dump-config`` 文本的缓存。
+
+    Returns:
+        list[RawFix]: 全部替换（只用于收集 kind 与空导出告警）。
+    """
+    configs = _derive_configs(scope, tidy, database, work, swaps, workers,
+                              dump_cache)
+    return _export_all(cfg, scope, tidy, database, configs, work)
+
+
 def _apply_run(cfg, scope, tidy, database, work, swaps, pass_kinds,
                workers, dump_cache):
     """写源码、判卷并落盘；失败整体回滚。"""
@@ -1052,7 +1144,11 @@ def _apply_run(cfg, scope, tidy, database, work, swaps, pass_kinds,
     shutil.rmtree(_backup_path(cfg), ignore_errors=True)
     _print_scope(scope)
     try:
-        _apply_passes(cfg, scope, tidy, database, work, swaps, pass_kinds,
+        discovered = _discover_fixes(cfg, scope, tidy, database, work, swaps,
+                                     workers, dump_cache)
+        _warn_silent_export(discovered, dump_cache)
+        kinds = _pass_kinds(pass_kinds, discovered)
+        _apply_passes(cfg, scope, tidy, database, work, swaps, kinds,
                       originals, skipped_names, workers, dump_cache)
         if not originals:
             print("[cxx-standardize] rename: already compliant; nothing to do")

@@ -163,10 +163,26 @@ class MachODependencyCollector(object):
                 dependency[len("@executable_path/"):])
             return self._existing(candidate, dependency)
         if dependency.startswith("@loader_path/"):
-            candidate = os.path.join(
-                os.path.dirname(current),
-                dependency[len("@loader_path/"):])
-            return self._existing(candidate, dependency)
+            tail = dependency[len("@loader_path/"):]
+            candidate = os.path.join(os.path.dirname(current), tail)
+            if os.path.isfile(candidate):
+                return os.path.realpath(candidate)
+            # 被复制到 lib/Frameworks 后，@loader_path 指向新目录；依赖可能
+            # 还留在原始目录或配置的 lib_dirs 里（与 @rpath 分支保持一致的
+            # 兜底搜索顺序：新目录 → 原目录 → 配置目录）。
+            origin = self._origins.get(os.path.realpath(current))
+            if origin:
+                candidate = os.path.join(os.path.dirname(origin), tail)
+                if os.path.isfile(candidate):
+                    return os.path.realpath(candidate)
+            for base in self._config_lib_dirs():
+                candidate = os.path.join(base, tail)
+                if os.path.isfile(candidate):
+                    return os.path.realpath(candidate)
+            raise PackError(
+                "unresolved dependency %s (resolved as %s)" % (
+                    dependency,
+                    os.path.join(os.path.dirname(current), tail)))
         if dependency.startswith("@rpath/"):
             tail = dependency[len("@rpath/"):]
             for base in self._rpath_dirs(current, info):

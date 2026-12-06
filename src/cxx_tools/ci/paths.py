@@ -1,10 +1,15 @@
 # -*- coding: utf-8 -*-
-"""clean 路径的边界检查与清理目标计算。路径基础函数在 common.paths。"""
+"""clean 路径的边界检查、加载期校验与执行期展开。路径基础函数在 common.paths。
+
+glob 目标不能在配置加载期冻结：门禁在 clean 之前运行，脚本常生成报告/
+标记文件，加载期展开会把它们当成"不存在"而跳过。因此加载期只校验模式
+本身（含当前匹配的边界），执行 clean 前再展开一次并复用同一套边界校验。
+"""
 
 import os
 
 from cxx_tools.common.pathmatch import expand_glob, has_glob
-from cxx_tools.common.paths import is_within, resolve, same_path
+from cxx_tools.common.paths import is_within, path_key, resolve, same_path
 
 from ..common.errors import ConfigError
 
@@ -63,8 +68,34 @@ def _check_glob_scope(pattern, root_real, source_dirs, allowed_dirs):
     _check_clean_path(prefix, prefix_real, root_real, source_dirs, allowed_dirs)
 
 
-def resolve_clean_targets(raw_paths, root, source_dirs, allowed_dirs=()):
-    """展开并校验所有清理目标。
+def _real_dirs(paths):
+    """把目录列表解析为真实路径列表（去重前不做符号链接解析之外的变换）。"""
+    return [os.path.realpath(item) for item in paths]
+
+
+def _validate_pattern(absolute, root_real, source_dirs, allowed_dirs):
+    """校验一个清理模式及其当前匹配的边界。
+
+    字面路径存在时按字面路径校验；不存在且含通配符时校验模式范围并逐一
+    校验当前匹配；字面路径不存在时仍按 realpath（已存在父目录）校验，避免
+    ``../outside`` 这类越界写法因为没有创建而绕过检查。
+    """
+    if os.path.lexists(absolute):
+        candidates = [absolute]
+    elif has_glob(absolute):
+        candidates = expand_glob(absolute)
+        if not candidates:
+            _check_glob_scope(absolute, root_real, source_dirs, allowed_dirs)
+            return
+    else:
+        candidates = [absolute]
+    for path in candidates:
+        _check_clean_path(path, os.path.realpath(path), root_real,
+                          source_dirs, allowed_dirs)
+
+
+def resolve_clean_patterns(raw_paths, root, source_dirs, allowed_dirs=()):
+    """加载期：校验清理配置并返回绝对模式串（glob 不展开）。
 
     Args:
         raw_paths (list[str]): 配置中的清理路径列表，支持 glob。
@@ -73,37 +104,76 @@ def resolve_clean_targets(raw_paths, root, source_dirs, allowed_dirs=()):
         allowed_dirs (list[str]): 允许清理的构建目录列表（通常传入 build 目录）。
 
     Returns:
-        list[str]: 去重后的清理目标。
+        list[str]: 去重后的绝对清理模式（含 ``*?[`` 的保持未展开）。
 
     Raises:
         ConfigError: 清理路径为空或越过安全边界。
     """
     root_real = os.path.realpath(root)
-    sources_real = [os.path.realpath(item) for item in source_dirs]
-    allowed_real = [os.path.realpath(item) for item in allowed_dirs]
+    sources_real = _real_dirs(source_dirs)
+    allowed_real = _real_dirs(allowed_dirs)
     result = []
     seen = set()
     for raw in raw_paths:
         if not raw:
             raise ConfigError("clean_paths entries must not be empty")
         absolute = resolve(root, raw)
-        # 先看这个字面路径是否存在。存在就以它为准：`build[1]` 是合法目录名，
-        # 当成 glob 会把 `build1` 删掉、真正要删的目录却留着——那是数据丢失。
-        # 只有字面路径不存在时，才按 glob 展开。
+        _validate_pattern(absolute, root_real, sources_real, allowed_real)
+        # 去重键用 path_key（abspath + normcase，不解析符号链接）：两个指向
+        # 同一目标的符号链接是两个不同的待删条目，不能按 realpath 合并。
+        key = path_key(absolute)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(absolute)
+    return result
+
+
+def expand_clean_targets(patterns, root, source_dirs, allowed_dirs=()):
+    """执行期：把清理模式展开成本次实际要删除的目标。
+
+    只返回当前存在的目标（clean 打印 skip）；glob 在当前没有匹配时返回空
+    列表。每个匹配都复用加载期的边界校验，防止加载后出现的符号链接/glob
+    匹配把删除范围带出构建目录或源码目录。
+
+    Args:
+        patterns (list[str]): 绝对清理模式（``resolve_clean_patterns`` 的结果）。
+        root (str): 项目根目录。
+        source_dirs (list[str]): 需要保护的源码目录列表。
+        allowed_dirs (list[str]): 允许清理的构建目录列表。
+
+    Returns:
+        list[str]: 去重后的实际存在目标路径。
+
+    Raises:
+        ConfigError: 某个匹配越过安全边界。
+    """
+    root_real = os.path.realpath(root)
+    sources_real = _real_dirs(source_dirs)
+    allowed_real = _real_dirs(allowed_dirs)
+    result = []
+    seen = set()
+    for pattern in patterns:
+        if not pattern:
+            raise ConfigError("clean_paths entries must not be empty")
+        absolute = resolve(root, pattern)
         if os.path.lexists(absolute):
+            # 字面路径存在时按字面处理：`build[1]` 是合法目录名，当 glob
+            # 展开会删错目标。
             candidates = [absolute]
         elif has_glob(absolute):
             candidates = expand_glob(absolute)
-            if not candidates:
-                _check_glob_scope(
-                    absolute, root_real, sources_real, allowed_real)
         else:
             candidates = [absolute]
         for path in candidates:
+            # 不存在（字面路径缺失或 glob 无匹配）也要做边界校验：越界写法
+            # 不能因为“此刻没匹配”就静默放行。
             real = os.path.realpath(path)
             _check_clean_path(path, real, root_real, sources_real,
-                               allowed_real)
-            key = os.path.normcase(real)
+                              allowed_real)
+            if not os.path.lexists(path):
+                continue
+            key = path_key(path)
             if key in seen:
                 continue
             seen.add(key)

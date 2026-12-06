@@ -6,12 +6,14 @@ import re
 import shlex
 import subprocess
 import sys
+from shutil import which
 
 from cxx_tools.common.exit_codes import EXIT_COMMAND_MISSING
 from cxx_tools.common.paths import display_path, same_path
 from cxx_tools.common.process import run_capture, run_script
 
 from ..common import host
+from .env import get_env
 
 
 WARNING_RE = re.compile(r"\bwarning\b", re.IGNORECASE)
@@ -118,6 +120,35 @@ def write_command_log(log_dir, log_name, command_text, cwd, output,
         return None
 
 
+def _resolved_command(command, env):
+    """Windows 上按即将执行的环境把裸命令名解析为绝对路径。
+
+    POSIX 的 ``execvp`` 用子进程环境里的 PATH 查找命令；Windows 的
+    ``CreateProcess`` 只在**调用方进程**的 PATH 里查找，不读传给子进程的
+    环境块。``[env] PATH`` 提供的工具会因此出现"预检 ok、执行 127"的
+    不一致；先按合并后的 PATH 解析成绝对路径，预检与执行就使用同一份解析
+    结果。找不到时保持原样，由执行层按原语义报告。
+
+    Args:
+        command (str | tuple): 单个命令；shell 字符串原样返回。
+        env (dict): 即将传给子进程的环境变量。
+
+    Returns:
+        str | tuple: 解析后的命令。
+    """
+    if not host.is_windows() or isinstance(command, str) or not command:
+        return command
+    name = command[0]
+    # 绝对路径、驱动盘路径或任何带分隔符的写法都按原样交给执行层。
+    if not name or "/" in name or "\\" in name:
+        return command
+    search_path = get_env(env, "PATH") if env is not None else None
+    found = which(name, path=search_path)
+    if found is None:
+        return command
+    return tuple([found] + list(command[1:]))
+
+
 def run_script_command(command, cwd, timeout_sec, env, *,
                        log_dir, log_name, label):
     """执行一条项目脚本，统一处理输出、失败信息与日志。
@@ -136,7 +167,7 @@ def run_script_command(command, cwd, timeout_sec, env, *,
     """
     print("{0}: {1}".format(label, display_command(command)))
     returncode, stdout, stderr = run_script(
-        command, cwd, timeout_sec, env=env)
+        _resolved_command(command, env), cwd, timeout_sec, env=env)
     if stdout:
         print(stdout.rstrip("\n"))
     if stderr:
@@ -177,7 +208,8 @@ def run_command(command, cwd, env, stage, root, mode="all",
     if not same_path(os.path.abspath(cwd), os.path.abspath(root)):
         note = ' (cwd={0})'.format(display_path(cwd, root))
     try:
-        returncode, output = run_capture(command, cwd=cwd, env=env)
+        returncode, output = run_capture(
+            _resolved_command(command, env), cwd=cwd, env=env)
     except OSError as exc:
         output = "cannot execute: %s\n" % exc
         returncode = EXIT_COMMAND_MISSING
@@ -201,7 +233,14 @@ def run_command(command, cwd, env, stage, root, mode="all",
         if visible:
             print(visible)
     if failed:
-        print('[{0}] command failed with exit code {1}'.format(stage, returncode))
+        if no_tests:
+            # 零用例时 ctest 的退出码仍是 0：这里说明"零测试按失败处理"，
+            # 不能再打 "command failed with exit code 0" 让读者以为退出码解析错了。
+            print('[{0}] command reported no tests (exit code {1})'.format(
+                stage, returncode))
+        else:
+            print('[{0}] command failed with exit code {1}'.format(
+                stage, returncode))
         if log_path:
             print('[{0}] log: {1}'.format(stage, log_path))
     return not failed

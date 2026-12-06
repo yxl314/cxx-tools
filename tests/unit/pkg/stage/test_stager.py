@@ -378,6 +378,64 @@ class TestStager(unittest.TestCase):
         with fake_host(False):
             self.assertIsNone(stager.fix_rpath())
 
+    @posix_only("平台不适用: Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_rewrites_non_executable_dynamic_elf_in_install_dir(self):
+        """install_dir 内、lib/plugins 之外的 0644 动态 ELF 也要重写 RPATH。"""
+        stager, app = self._stager_with_app()
+        self.assertEqual(app, stager.locate_app(["demo"]))
+        vendor = write_elf(os.path.join(stager.app_dir, "vendor", "lib",
+                                        "libvendor.so"))
+        os.chmod(vendor, 0o644)
+        stager.fix_rpath()
+        self.assertTrue(any(
+            "--set-rpath" in command and command[-1] == vendor
+            for command in self.chain.runner.commands()))
+
+    @posix_only("平台不适用: Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_rewrites_non_executable_dynamic_elf_outside_install_dir(self):
+        """install_dir 之外的 0644 动态 ELF（package.files）也重写 RPATH。"""
+        stager, app = self._stager_with_app()
+        self.assertEqual(app, stager.locate_app(["demo"]))
+        helper = write_elf(os.path.join(self.root, "usr", "libexec", "tool"))
+        os.chmod(helper, 0o644)
+        stager.fix_rpath()
+        self.assertTrue(any(
+            "--set-rpath" in command and command[-1] == helper
+            for command in self.chain.runner.commands()))
+
+    @posix_only("平台不适用: Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_skips_static_non_executable_extra(self):
+        """去掉可执行位过滤后，0644 静态 ELF 仍不会调用 patchelf。"""
+        stager, app = self._stager_with_app()
+        self.assertEqual(app, stager.locate_app(["demo"]))
+        helper = write_elf(os.path.join(self.root, "usr", "libexec", "tool"),
+                           dynamic=False)
+        os.chmod(helper, 0o644)
+        stager.fix_rpath()
+        self.assertFalse(any(
+            "--set-rpath" in command and command[-1] == helper
+            for command in self.chain.runner.commands()))
+
+    def test_copy_extra_rejects_source_containing_staging(self):
+        """package.dirs 的源包含 staging（及 out_dir）时报 ConfigError。"""
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\ndirs= [%s]\n'
+            % toml_quote(self.tmp + ":copied"))
+        with self.assertRaises(ConfigError):
+            stager.copy_extra(config)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "copied")))
+
+    def test_copy_extra_rejects_source_equal_to_staging(self):
+        """package.dirs 的源就是 staging 根目录时报 ConfigError。"""
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\ndirs= [%s]\n'
+            % toml_quote(self.root + ":copied"))
+        with self.assertRaises(ConfigError):
+            stager.copy_extra(config)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "copied")))
+
 
 if __name__ == "__main__":
     unittest.main()

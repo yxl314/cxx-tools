@@ -19,15 +19,21 @@ from ..process import split_args
 # ---- latin-1 乱码检测 ----
 #
 # UTF-8 多字节序列被按 latin-1 解码后会落在这些区间，形成
-# "æ¡\x8cé\x9d¢" 一类乱码。单个带重音字符（Café）是合法的，因此：
+# "æ¡\x8cé\x9d¢" 一类乱码。单凭字符分布无法区分"合法的拉丁补充字符"与
+# "被解码的续字节"，因此强信号直接判定，弱信号加权判定：
 #   * 出现 C1 控制字符（0x80-0x9F）直接判定损坏；
-#   * 0xA0-0xBF 连续两个及以上（UTF-8 续字节被解码的典型特征）判定损坏；
-#   * 0xC2/0xC3 后紧跟高位字符（UTF-8 双字节字符被解码）判定损坏；
-#   * U+FFFD 说明解码时已发生替换，同样判定损坏。
+#   * U+FFFD 说明解码时已发生替换，直接判定损坏；
+#   * 0xC2/0xC3 后紧跟高位字符（UTF-8 双字节字符被解码）直接判定损坏；
+#   * 连续 0xA0-0xBF 是 UTF-8 续字节被解码的典型特征，但合法的 ``°±``/
+#     ``«»``/``µ¶`` 也落在这个区间，所以只在连续 >= 3 个、或紧跟在 UTF-8
+#     首字节形态（0xC2-0xF4，如 "æ¡£" 的 E6）之后连续 >= 2 个时判定损坏。
 _MOJIBAKE_C1_MAX = 0x9F
 _MOJIBAKE_CONTINUATION_LOW = 0xA0
 _MOJIBAKE_CONTINUATION_HIGH = 0xBF
 _MOJIBAKE_CONTINUATION_MIN = 2
+_MOJIBAKE_CONTINUATION_STRONG_MIN = 3
+_MOJIBAKE_LEAD_LOW = 0xC2
+_MOJIBAKE_LEAD_HIGH = 0xF4
 _MOJIBAKE_DOUBLE_BYTE_LEADS = (0xC2, 0xC3)
 
 
@@ -35,7 +41,9 @@ def looks_like_mojibake(text: str) -> bool:
     """判断文本是否带有 latin-1 乱码特征。
 
     只看字符分布，不猜原文编码：错按 latin-1 解码的 UTF-8 多字节序列会留下
-    C1 控制字符与连续的 0xA0-0xBF 续字节字符，正常路径几乎不会出现。
+    C1 控制字符、U+FFFD 或"UTF-8 首字节形态 + 续字节字符"的组合。连续
+    0xA0-0xBF 本身只是弱信号（合法 ``°±``/``«»``/``µ¶`` 也在该区间），必须
+    有首字节形态或足够长的连续段才判定损坏，避免合法数据库被判乱码。
 
     Args:
         text (str): 待检查的值；传入非字符串时返回 False。
@@ -46,6 +54,7 @@ def looks_like_mojibake(text: str) -> bool:
     if not isinstance(text, str):
         return False
     continuation = 0
+    run_has_lead = False
     previous = 0
     for character in text:
         code = ord(character)
@@ -55,10 +64,18 @@ def looks_like_mojibake(text: str) -> bool:
             return True
         if _MOJIBAKE_CONTINUATION_LOW <= code <= _MOJIBAKE_CONTINUATION_HIGH:
             continuation += 1
-            if continuation >= _MOJIBAKE_CONTINUATION_MIN:
+            if continuation == 1:
+                # 连续段起点之前是 UTF-8 首字节形态时，两个续字节字符就足以
+                # 判定（"æ¡£"：E6 A1 A3）；否则要更长的连续段。
+                run_has_lead = (_MOJIBAKE_LEAD_LOW <= previous
+                                <= _MOJIBAKE_LEAD_HIGH)
+            if continuation >= _MOJIBAKE_CONTINUATION_STRONG_MIN or (
+                    run_has_lead
+                    and continuation >= _MOJIBAKE_CONTINUATION_MIN):
                 return True
         else:
             continuation = 0
+            run_has_lead = False
         if previous in _MOJIBAKE_DOUBLE_BYTE_LEADS and code >= 0x80:
             return True
         previous = code

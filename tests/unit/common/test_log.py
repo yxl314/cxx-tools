@@ -4,9 +4,12 @@
 import io
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import contextlib
+from pathlib import Path
 from unittest import mock
 
 
@@ -127,6 +130,68 @@ class TestLog(unittest.TestCase):
             close_log_file()
         self.assertIn("cannot close log file", err.getvalue())
         self.assertIsNone(log_module._LOG_STREAM)
+
+
+class TestBrokenPipe(unittest.TestCase):
+    """下游管道提前关闭（``| head``、``| grep -q``）时输出层必须容忍。"""
+
+    def setUp(self):
+        configure("[cxx-test]")
+        self.addCleanup(configure, "")
+        set_quiet(False)
+
+    @staticmethod
+    def _broken_stream():
+        """构造写/flush 都抛 BrokenPipeError 的文本流。"""
+        class BrokenStream:
+            def write(self, text):
+                raise BrokenPipeError(32, "Broken pipe")
+
+            def flush(self):
+                raise BrokenPipeError(32, "Broken pipe")
+
+        return BrokenStream()
+
+    def test_log_tolerates_broken_pipe(self):
+        """log 的 write 与 flush 都抛 BrokenPipeError 时不能向上传播。"""
+        with mock.patch.object(log_module.sys, "stdout",
+                               self._broken_stream()):
+            log("hello")
+            warn("careful")
+
+    def test_emit_tolerates_broken_pipe(self):
+        """emit 的结果行写到断开的 stdout 时同样静默。"""
+        with mock.patch.object(log_module.sys, "stdout",
+                               self._broken_stream()):
+            emit("result\n")
+
+    def test_write_stream_tolerates_broken_pipe(self):
+        """write_stream 直接面对断开的流也不抛（纯函数层回归）。"""
+        log_module.write_stream(self._broken_stream(), "text")
+
+    @unittest.skipIf(os.name == "nt", "POSIX 管道语义")
+    def test_pipeline_with_closed_stdout_exits_cleanly(self):
+        """真实管道：``| head`` 式提前关闭后子进程返回 0 且无 traceback。"""
+        root = Path(__file__).resolve().parents[3]
+        code = (
+            "import sys, time\n"
+            "sys.path.insert(0, {root!r})\n"
+            "from cxx_tools.common import log\n"
+            "log.configure('[cxx-test]')\n"
+            "log.log('line 0')\n"
+            "time.sleep(0.3)\n"
+            "for index in range(2000):\n"
+            "    log.log('line %d' % index)\n"
+        ).format(root=str(root / "src"))
+        process = subprocess.Popen(
+            [sys.executable, "-c", code],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        process.stdout.readline()
+        process.stdout.close()
+        _out, err = process.communicate()
+        self.assertEqual(0, process.returncode)
+        self.assertNotIn(b"Traceback", err)
+        self.assertNotIn(b"BrokenPipeError", err)
 
 
 if __name__ == "__main__":

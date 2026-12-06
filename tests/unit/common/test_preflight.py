@@ -92,6 +92,50 @@ class TestRequireTool(unittest.TestCase):
             with self.assertRaises(OwnError):
                 preflight.require_tool("x", "tool", error_cls=OwnError)
 
+    def test_env_path_is_used_for_lookup(self):
+        """传入 env 时用其中的 PATH 探测（供 CI 使用合并后的 PATH）。"""
+        with mock.patch("cxx_tools.common.preflight.which",
+                        return_value="/opt/tools/cmake") as which:
+            self.assertEqual(
+                "cmake",
+                preflight.require_tool("cmake", "cmake",
+                                       env={"PATH": "/opt/tools"}))
+        which.assert_called_once_with("cmake", path="/opt/tools")
+
+    def test_default_env_keeps_process_path(self):
+        """env 为 None 时沿用进程环境（保持原有的 ``which(name)`` 调用形状）。"""
+        with mock.patch("cxx_tools.common.preflight.which",
+                        return_value="/usr/bin/cmake") as which:
+            preflight.require_tool("cmake", "cmake")
+        which.assert_called_once_with("cmake")
+
+    def test_windows_path_key_is_case_insensitive(self):
+        """Windows 上合并环境里的 ``Path`` 键也要当成 PATH。"""
+        with mock.patch("cxx_tools.common.preflight.which",
+                        return_value="C:/tools/cmake.exe") as which, \
+                mock.patch("cxx_tools.common.preflight.host.is_windows",
+                           return_value=True):
+            preflight.require_tool("cmake", "cmake",
+                                   env={"Path": "C:/tools"})
+        which.assert_called_once_with("cmake", path="C:/tools")
+
+    @unittest.skipIf(os.name == "nt", "POSIX 可执行位用于构造假工具")
+    def test_env_path_finds_tool_only_in_that_directory(self):
+        """工具只在 env 的 PATH 里时也能探测到（真实 which 行为）。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = Path(tmp) / "cxx-tool"
+            tool.write_text("#!/bin/sh\n", encoding="utf-8")
+            os.chmod(str(tool), 0o755)
+            self.assertEqual(
+                "cxx-tool",
+                preflight.require_tool("cxx-tool", "tool",
+                                       env={"PATH": tmp}))
+            missing = os.path.join(tempfile.gettempdir(),
+                                   "no-such-dir-for-cxx-tools")
+            with self.assertRaises(ConfigError):
+                preflight.require_tool("cxx-tool", "tool",
+                                       env={"PATH": missing})
+
 
 if __name__ == "__main__":
     unittest.main()

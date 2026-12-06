@@ -5,7 +5,11 @@
 不需要动打包流程本身。
 """
 
+import os
+
 from ...common.errors import ConfigError
+from ...common.log import warn
+from .common import output_path
 from .deb import validate_metadata as validate_deb_metadata
 from .deb import write_deb
 from .dmg import write_dmg
@@ -66,8 +70,33 @@ def validate_metadata(config, formats):
             validator(config)
 
 
+def _discard_packages(paths):
+    """删除本次运行已写出的包文件（失败回滚用）。
+
+    删除失败只告警：不能让清理阶段的 OSError 盖掉真正的打包错误。
+
+    Args:
+        paths (set[str]): 待删除的文件路径。
+    """
+    for path in sorted(paths):
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+        except OSError as exc:
+            warn("cannot remove partial package %s: %s" % (path, exc))
+
+
 def write_packages(ctx, formats):
     """按请求生成所有包。
+
+    一次运行可能请求多个格式：后面的格式失败时，前面已经写出的包会留在
+    ``out_dir`` 里，但本次运行整体失败、``SHA256SUMS`` 也不会生成，自动化
+    脚本若只看目录里的文件会把半成品当成成功产物。因此在失败时回滚本次
+    新写出的文件（含正在写的当前格式的输出）；本次运行开始前就已存在的
+    同名旧产物不动——删掉上一次成功的结果比留下半成品更糟。
+
+    格式名先整体校验再开始写：``formats=["tar.gz", "msi"]`` 在动手前就报
+    配置错误，不会先写出 tar.gz 再失败。
 
     Args:
         ctx (PackageContext): 打包上下文。
@@ -79,10 +108,24 @@ def write_packages(ctx, formats):
     Raises:
         ConfigError: 请求了不支持的格式。
     """
-    created = []
+    writers = []
+    outputs = []
     for name in formats:
         writer = FORMATS.get(name)
         if writer is None:
             raise ConfigError("unsupported package format: %s" % name)
-        created.append(writer(ctx))
+        writers.append(writer)
+        # 所有输出路径在任何写出动作之前算好：中途失败时才知道哪些路径是
+        # 本次才开始存在的（见下）。
+        outputs.append(output_path(ctx, name))
+    preexisting = set(path for path in outputs if os.path.exists(path))
+    created = []
+    try:
+        for writer in writers:
+            created.append(writer(ctx))
+    except BaseException:
+        # created 覆盖已完成的格式；outputs 覆盖"正在写但尚未返回"的当前
+        # 格式，直接写输出文件的 writer 中途失败时靠它清理。
+        _discard_packages((set(created) | set(outputs)) - preexisting)
+        raise
     return created

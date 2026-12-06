@@ -297,6 +297,21 @@ class TestCli(unittest.TestCase):
         self.assertEqual(cli.run(self._run_cfg(formatter)), 0)
         self.assertEqual(diff_path.read_text(encoding="utf-8"), "")
 
+    def test_run_without_source_files_writes_empty_meta_for_apply(self):
+        """缺陷 S15：无源文件时 --apply 应按"无改动"退出 0。"""
+        from tests.support.ci.fakes import FakeTool
+        from cxx_tools.standardize import staging
+        self._write_project()
+        (self.root / "src" / "main.cpp").unlink()
+        formatter = FakeTool.clang_format(str(self.root))
+        cfg = self._run_cfg(formatter)
+        self.assertEqual(cli.run(cfg), 0)
+        self.assertIsNotNone(staging.read_meta(cfg))
+        out = io_module.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.apply(cfg, False), 0)
+        self.assertIn("applied: 0", out.getvalue())
+
     def test_run_reports_changes_in_check_mode(self):
         from tests.support.ci.fakes import FakeTool
         self._write_project()

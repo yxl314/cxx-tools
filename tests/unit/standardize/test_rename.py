@@ -98,9 +98,15 @@ class TestRenameConfig(RenameTestCase):
                 '[standardize]\nrename_swaps = [["Member", "m_", "t_"], '
                 '["Member", "s_", "t_"]]\n')
 
-    def test_identical_prefixes_are_rejected(self):
-        with self.assertRaises(ConfigError):
-            self._load('[standardize]\nrename_swaps = [["Member", "m_", "m_"]]\n')
+    def test_identical_prefixes_enable_kind_without_prefix_change(self):
+        # 旧前缀 == 新前缀表示"仅启用该 kind、不迁移前缀"（纯大小写/后缀
+        # 规则用；apply 会为该 kind 追加轮次）。含两者都为空的情况。
+        cfg = self._load(
+            '[standardize]\nrename_swaps = [["Member", "m_", "m_"]]\n')
+        self.assertEqual(cfg["rename_swaps"], [("Member", "m_", "m_")])
+        cfg = self._load(
+            '[standardize]\nrename_swaps = [["Function", "", ""]]\n')
+        self.assertEqual(cfg["rename_swaps"], [("Function", "", "")])
 
     def test_reserved_marker_is_rejected(self):
         with self.assertRaises(ConfigError):
@@ -434,6 +440,54 @@ class TestRender(RenameTestCase):
             source.encode("utf-8"), [], {"v_msg": "a_msg"})
         self.assertEqual(rendered.decode("utf-8"), source)
 
+    def test_object_like_macro_with_parenthesized_body_is_renamed(self):
+        # S13：`#define X (name)` 是对象式宏（宏名与 `(` 之间有空白），
+        # 宏体整体是括号表达式；不能按函数式宏把 `name` 当宏参数跳过。
+        source = ("#define VALUE (v_count)\n"
+                  "#define PAIR (v_a, v_b)\n"
+                  "int x = VALUE;\n")
+        rendered = edits.render(
+            source.encode("utf-8"), [],
+            {"v_count": "t_count", "v_a": "t_a", "v_b": "t_b"})
+        result = rendered.decode("utf-8")
+        self.assertIn("#define VALUE (t_count)", result)
+        self.assertIn("#define PAIR (t_a, t_b)", result)
+
+    def test_function_like_macro_still_skips_parameters(self):
+        # S13 的另一半：宏名与 `(` 之间无空白才是函数式宏，参数不改。
+        source = "#define VALUE(v_count) (v_count)\n"
+        rendered = edits.render(
+            source.encode("utf-8"), [],
+            {"v_count": "t_count"})
+        self.assertEqual(rendered.decode("utf-8"), source)
+
+    def test_raw_string_literal_contents_are_not_rewritten(self):
+        # S2：C++ 原始字符串里可以含未转义的引号，简易状态机会在内容里的
+        # 第一个 `"` 处提前结束，把后面的宏名当代码改掉。
+        source = ('#define M_LIMIT 10\n'
+                  'static const char *kJson = '
+                  'R"({"macro": "M_LIMIT"})";\n'
+                  'int limit = M_LIMIT;\n')
+        rendered = edits.render(
+            source.encode("utf-8"), [], {},
+            macro_renames={"M_LIMIT": "LIMIT"})
+        result = rendered.decode("utf-8")
+        self.assertIn('R"({"macro": "M_LIMIT"})"', result)
+        self.assertIn("int limit = LIMIT;", result)
+
+    def test_raw_string_prefixes_are_not_rewritten(self):
+        # S2：u8R/LR/uR/UR 前缀的原始字符串与 R 一样要整段跳过。
+        for prefix in ("R", "u8R", "LR", "uR", "UR"):
+            source = ('#define M_LIMIT 10\n'
+                      'static const char *s = {0}"tag(M_LIMIT)tag";\n'
+                      'int limit = M_LIMIT;\n').format(prefix)
+            rendered = edits.render(
+                source.encode("utf-8"), [], {},
+                macro_renames={"M_LIMIT": "LIMIT"})
+            result = rendered.decode("utf-8")
+            self.assertIn('{0}"tag(M_LIMIT)tag"'.format(prefix), result)
+            self.assertIn("int limit = LIMIT;", result)
+
     def test_include_lines_are_untouched(self):
         source = ("#include <QString>\n#include \"logger.h\"\n"
                   "#define A QString\n")
@@ -486,6 +540,25 @@ class TestKindScopedPasses(unittest.TestCase):
         ]
         selected = driver._fixes_for_kind(fixes, "LocalVariable")
         self.assertEqual([item.kind for item in selected], ["local variable"])
+
+    def test_pass_kinds_include_all_exported_kinds(self):
+        # S5：apply 的轮次必须覆盖导出结果里出现的全部 kind，否则 dry-run
+        # 展示、判卷也会统计的其它规则修复在 apply 时被丢弃，重检必回滚。
+        from cxx_tools.standardize.rename import driver, export
+        fixes = [
+            export.RawFix("member", "a.cpp", 0, 3, "x", "a.cpp"),
+            export.RawFix("function", "a.cpp", 4, 3, "y", "a.cpp"),
+            export.RawFix("member", "a.cpp", 8, 3, "z", "a.cpp"),
+        ]
+        self.assertEqual(driver._pass_kinds(["Member"], fixes),
+                         ["Member", "function"])
+
+    def test_pass_kinds_keep_declared_order_and_drop_duplicates(self):
+        from cxx_tools.standardize.rename import driver, export
+        fixes = [export.RawFix("member", "a.cpp", 0, 3, "x", "a.cpp")]
+        self.assertEqual(
+            driver._pass_kinds(["Parameter", "Member", "Parameter"], fixes),
+            ["Parameter", "Member"])
 
     def test_incremental_backup_keeps_previous_entries(self):
         from cxx_tools.standardize.rename import driver
@@ -751,6 +824,17 @@ class TestDisplayColumns(unittest.TestCase):
         # 13 是同一行第二个 key（参数）。
         self.assertEqual(verify.repair_offset(data, 2, 13, "key"), 15)
 
+    def test_repair_offset_does_not_trust_byte_shortcut_with_cjk(self):
+        # S6：CJK 双宽字符让显示列小于字节偏移，column-1 可能恰好等于
+        # 另一个同名 token 的字节偏移；必须按显示列精确比对。
+        from cxx_tools.standardize.rename import verify
+        data = '    foo(u8"一二三四五", key, key);\n'.encode("utf-8")
+        # 第二个 key 的显示列是 30，字节偏移是 34；第一个 key 的字节偏移
+        # 恰好是 29（= column-1），旧实现会选中它。
+        self.assertEqual(verify.repair_offset(data, 1, 30, "key"), 34)
+        # 显示列对不上任何候选时返回 None，交给"唯一出现才修"的兜底。
+        self.assertIsNone(verify.repair_offset(data, 1, 19, "key"))
+
 
 class TestCompileRepairs(RenameTestCase):
     """编译器建议的定点修复。"""
@@ -791,6 +875,26 @@ class TestCompileRepairs(RenameTestCase):
                             "_registered": "t_registered"})
         self.assertEqual([item[3] for item in repairs],
                          ["_keyCode", "_registered"])
+
+    def test_clang_no_member_in_message_uses_member_name(self):
+        # S7：Clang 措辞 ``no member named 'x' in 'T'`` 的类型名在旧名之后，
+        # 取最后一个引号名会把 T 当成旧名、把可修复项判成不可修复。
+        output = ("a.cpp:1:5: error: no member named 'is_active' in 'Goo'; "
+                  "did you mean 't_is_active'?\n")
+        repairs = verify.parse_repairs(
+            output, {"is_active": "t_is_active"}, None,
+            {"is_active": "t_is_active"}, {"is_active": {"t_is_active"}})
+        self.assertEqual(repairs[0][3:], ("is_active", "t_is_active"))
+
+    def test_clang_no_member_in_message_skips_type_name(self):
+        # 旧名不在计划里时应按旧名拒绝，而不是把类型名当旧名拒绝。
+        output = ("a.cpp:1:5: error: no member named 'is_active' in 'Goo'; "
+                  "did you mean 't_is_active'?\n")
+        rejected = []
+        repairs = verify.parse_repairs(
+            output, {}, None, None, None, rejected)
+        self.assertEqual(repairs, [])
+        self.assertEqual(rejected[0][2], "is_active")
 
     def test_ambiguous_line_is_skipped_instead_of_guessed(self):
         from cxx_tools.standardize.rename import driver
@@ -918,17 +1022,79 @@ class TestRelativeDatabase(RenameTestCase):
         self.assertEqual(built.tus, [source])
 
 
-class TestHeaderFilter(RenameTestCase):
-    """header-filter 正则必须兼容 LLVM 的 POSIX ERE 子集。"""
+class TestTestProjectBuildDir(RenameTestCase):
+    """测试工程构建目录不能被当改名候选/未覆盖源码（S17 同源）。
 
-    def test_directory_and_file_paths(self):
+    ``[test_project].build_dir`` 默认是 ``<主 build_dir>-tests``，不在主
+    build_dir 之下；``paths = ["."]`` 时其中的 moc/rcc 生成文件会进入
+    discover 的候选列表，rename 的固定排除必须与 discover 口径一致。
+    """
+
+    def test_test_project_build_dir_is_excluded_from_scope(self):
+        source = self._write("src/main.cpp",
+                             "#include \"gen.h\"\nint main() { return 0; }\n")
+        generated = self._write("build/standardize-tests/moc_gen.cpp",
+                                "// generated\n")
+        database = self.root / "build" / "standardize"
+        database.mkdir(parents=True)
+        (database / "compile_commands.json").write_text(
+            json.dumps([{
+                "directory": str(database),
+                "file": "../../src/main.cpp",
+                "arguments": ["g++", "-c", "../../src/main.cpp"],
+            }]), encoding="utf-8")
+        cfg = {
+            "root": str(self.root),
+            "paths": [str(self.root)],
+            "exclude": [],
+            "build_dir": str(database),
+            "stage_dir": str(self.root / ".standardize"),
+            "test_project": {
+                "build_dir": str(self.root / "build"
+                                 / "standardize-tests"),
+            },
+        }
+        built = scope.build_scope(cfg, [source, generated], str(database))
+        real = {os.path.realpath(item) for item in built.files}
+        self.assertIn(os.path.realpath(source), real)
+        self.assertNotIn(os.path.realpath(generated), real)
+        self.assertEqual(built.uncovered, [])
+
+
+class TestHeaderFilter(RenameTestCase):
+    """header-filter 放行全部头文件，作用域交给合并/重检的 realpath 判定。"""
+
+    def test_relative_spellings_are_not_filtered_out(self):
+        # S4：clang-tidy 报的头文件路径可能是相对条目 directory 的拼写
+        # （../src/common.h），绝对路径正则永远匹配不到，诊断在 clang-tidy
+        # 端就被丢弃。统一放行，越界由合并阶段/重检按 realpath 收敛。
         directory = self.root / "src"
         directory.mkdir()
         file_path = self._write("main.cpp", "")
-        pattern = scope._header_filter([str(directory), file_path])
-        self.assertTrue(pattern.startswith("^("))
-        self.assertNotIn("(?:", pattern)
-        self.assertIn(r"main\.cpp$", pattern)
+        self.assertEqual(scope._header_filter([str(directory)]), ".*")
+        self.assertEqual(scope._header_filter([file_path]), ".*")
+
+    def test_build_scope_uses_unfiltered_header_regex(self):
+        # 相对 file 的编译数据库：作用域照常解析出 TU，header-filter 必须
+        # 放行 clang-tidy 的相对拼写，否则头文件改名静默漏掉。
+        source = self._write("src/a.cpp", "int m_x;\n")
+        database = self.root / "build"
+        database.mkdir()
+        (database / "compile_commands.json").write_text(
+            json.dumps([{
+                "directory": str(database),
+                "file": "../src/a.cpp",
+                "arguments": ["g++", "-c", "../src/a.cpp"],
+            }]), encoding="utf-8")
+        cfg = {
+            "root": str(self.root),
+            "paths": [str(self.root / "src")],
+            "exclude": [],
+            "build_dir": str(database),
+            "stage_dir": str(self.root / ".standardize"),
+        }
+        built = scope.build_scope(cfg, [source], str(database))
+        self.assertEqual(built.header_filter, ".*")
 
     def test_excluded_directories_are_not_in_scope(self):
         matcher = ExcludeMatcher(str(self.root), ["third_party"],
@@ -950,6 +1116,55 @@ class TestVerifyHelpers(RenameTestCase):
         self.assertEqual(match.group("file"), "/p/src/a.cpp")
         self.assertEqual(match.group("line"), "12")
 
+
+
+class TestRenameDiff(RenameTestCase):
+    """rename.diff 复用普通模式的 diff 渲染（含 No newline 标记）。"""
+
+    def test_no_newline_at_end_of_file_is_marked(self):
+        # S14：源文件末尾没有换行时，diff 必须写 ``\ No newline at end of
+        # file``，否则 patch 会凭空补一个换行，与真实 apply 结果不一致。
+        from cxx_tools.standardize.rename import driver
+        source = self._write("src/a.cpp", "int old_name;")
+        cfg = {"root": str(self.root),
+               "diff": str(self.root / "reports" / "x.diff")}
+        path = driver._display_diff(
+            cfg, {str(source): b"int t_name;"}, lambda item: b"int old_name;")
+        with open(path, encoding="utf-8") as stream:
+            body = stream.read()
+        self.assertIn("--- a/src/a.cpp", body)
+        self.assertIn("+++ b/src/a.cpp", body)
+        self.assertEqual(body.count("\\ No newline at end of file"), 2)
+
+
+class TestSilentExportWarning(RenameTestCase):
+    """S11：配置有命名规则但导出 0 修复时要告警。"""
+
+    _DUMP = ("CheckOptions:\n"
+             "  readability-identifier-naming.MemberPrefix: 't_'\n")
+
+    def _warning(self, raw, dump_cache):
+        import io
+        from contextlib import redirect_stdout
+        from cxx_tools.standardize.rename import driver
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            driver._warn_silent_export(raw, dump_cache)
+        return buffer.getvalue()
+
+    def test_warns_when_rules_configured_but_no_fix(self):
+        warning = self._warning([], {".": self._DUMP})
+        self.assertIn("exported 0 fix", warning)
+        self.assertIn("macro", warning)
+
+    def test_no_warning_without_rules(self):
+        self.assertEqual(self._warning([], {".": "CheckOptions:\n"}), "")
+        self.assertEqual(self._warning([], None), "")
+
+    def test_no_warning_when_fixes_exist(self):
+        from cxx_tools.standardize.rename import export
+        fix = export.RawFix("member", "a.cpp", 0, 3, "t_x", "a.cpp")
+        self.assertEqual(self._warning([fix], {".": self._DUMP}), "")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 """``cxx_tools.audit.preflight`` 的单元测试。"""
 
 import io
+import os
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
@@ -265,6 +266,84 @@ class TestPreflight(unittest.TestCase):
             with mock.patch("cxx_tools.audit.registry.CHECKS", (spec,)), \
                  redirect_stdout(io.StringIO()):
                 print_plan(cfg, "compat")
+
+
+class TestPreflightReportPaths(unittest.TestCase):
+    """--check-config 与运行期对报告路径的校验一致（bug-hunt P2-6）。"""
+
+    def test_compat_report_that_is_existing_file_is_config_error(self):
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, COMPAT_ONLY_BODY.replace(
+                    'rules = ["nested_class"]',
+                    'rules = ["nested_class"]\n'
+                    'report = "src/a.cpp/compat.txt"'))
+            with self.assertRaises(ConfigError) as context:
+                check_config(cfg, "compat")
+        self.assertIn("compat.report", str(context.exception))
+
+    def test_tidy_report_parent_that_is_file_is_config_error(self):
+        with temp_project() as root:
+            write_text(root / "compile_commands.json", "[]\n")
+            cfg = load_config_text(
+                root, TIDY.replace(
+                    'compile_commands = "compile_commands.json"',
+                    'compile_commands = "compile_commands.json"\n'
+                    'report = "src/a.cpp/clang-tidy.txt"'))
+            with mock.patch("cxx_tools.common.tools.which",
+                            return_value="/fake/clang-tidy"), \
+                 self.assertRaises(ConfigError) as context:
+                check_config(cfg, "tidy")
+        self.assertIn("tidy.report", str(context.exception))
+
+    def test_cpd_report_that_is_existing_file_is_config_error(self):
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, CPD_ONLY.replace(
+                    'dirs = ["src"]',
+                    'dirs = ["src"]\n'
+                    'report = "src/a.cpp/cpd.txt"'))
+            with mock.patch(
+                    "cxx_tools.audit.preflight.which",
+                    return_value="/fake/pmd"), \
+                 mock.patch("cxx_tools.audit.registry.cpd_missing_tool",
+                            return_value=None), \
+                 redirect_stdout(io.StringIO()), \
+                 self.assertRaises(ConfigError) as context:
+                check_config(cfg, "cpd")
+        self.assertIn("cpd.report", str(context.exception))
+
+    def test_reports_dir_that_is_existing_file_is_config_error(self):
+        with temp_project() as root:
+            body = COMPAT_ONLY_BODY.replace(
+                '[project]\nname = "demo"',
+                '[reports]\ndir = "src/a.cpp"\n\n[project]\nname = "demo"')
+            cfg = load_config_text(root, body)
+            with self.assertRaises(ConfigError) as context:
+                check_config(cfg, "compat")
+        self.assertIn("reports.dir", str(context.exception))
+
+    @unittest.skipIf(
+        os.name == "nt",
+        "平台不适用: Windows 上 asan/ubsan 整体 SKIPPED，预检不校验构建路径")
+    def test_asan_output_that_is_existing_directory_is_config_error(self):
+        with temp_project() as root:
+            (root / "out").mkdir()
+            cfg = load_config_text(
+                root, ASAN_ONLY + '\noutput = "out"\n')
+            with self.assertRaises(ConfigError) as context:
+                check_config(cfg, "asan")
+        self.assertIn("asan.output", str(context.exception))
+
+    def test_valid_report_paths_pass(self):
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, COMPAT_ONLY_BODY.replace(
+                    'rules = ["nested_class"]',
+                    'rules = ["nested_class"]\n'
+                    'report = "artifacts/compat/report.txt"'))
+            check_config(cfg, "compat")
+
 
 if __name__ == "__main__":
     unittest.main()

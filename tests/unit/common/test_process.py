@@ -6,8 +6,10 @@
 脚本执行器（argv 校验/超时/进程树收尾）与结果解码。
 """
 
+import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -116,6 +118,34 @@ class TestRunCommand(unittest.TestCase):
         result = run_command([sys.executable, "-c", script], timeout=1)
         self.assertEqual(result.returncode, EXIT_TIMEOUT)
 
+    @unittest.skipIf(os.name == "nt", "POSIX 路径语义")
+    def test_run_command_missing_cwd_returns_126(self):
+        """cwd 不存在属于"无法执行"（126），不是"命令不存在"（127）。"""
+        result = run_command([sys.executable, "--version"],
+                             cwd="/no/such/dir-for-cxx-tools")
+        self.assertEqual(EXIT_CANNOT_EXECUTE, result.returncode)
+        self.assertIn("working directory does not exist", result.stderr)
+        self.assertNotIn("command not found", result.stderr)
+
+    def test_run_command_file_cwd_message_is_not_directory(self):
+        """cwd 是已存在的普通文件时，文案要区分"不是目录"（回归）。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            blocker = os.path.join(tmp, "blocker")
+            with open(blocker, "w", encoding="utf-8") as stream:
+                stream.write("x")
+            result = run_command([sys.executable, "--version"], cwd=blocker)
+        self.assertEqual(EXIT_CANNOT_EXECUTE, result.returncode)
+        self.assertIn("is not a directory", result.stderr)
+        self.assertNotIn("does not exist", result.stderr)
+
+    def test_run_command_timeout_with_input_returns_124(self):
+        """带 stdin 文本超时也正常收敛（重试通信时不能再传 input）。"""
+        script = "import sys, time; sys.stdin.read(); time.sleep(5)"
+        result = run_command([sys.executable, "-c", script],
+                             input_text="payload", timeout=1)
+        self.assertEqual(EXIT_TIMEOUT, result.returncode)
+        self.assertIn("[timeout]", result.stderr)
+
 
 class TestRunScript(unittest.TestCase):
     """扩展脚本执行器：argv 校验、无 shell、结果解码。"""
@@ -175,6 +205,123 @@ class TestRunCapture(unittest.TestCase):
         with self.assertRaises(OSError) as caught:
             run_capture([sys.executable + "\0"])
         self.assertIn("null", str(caught.exception).lower())
+
+    @unittest.skipIf(os.name == "nt", "POSIX shell 与进程组语义")
+    def test_run_capture_does_not_wait_for_background_child(self):
+        """正常结束不等命令留下的后台进程关闭 stdout（曾白等 3 秒）。"""
+        started = time.monotonic()
+        code, _output = run_capture("sh -c 'sleep 3 & exit 0'")
+        self.assertEqual(0, code)
+        self.assertLess(time.monotonic() - started, 2.0)
+
+    def test_run_capture_interrupt_terminates_process_group(self):
+        """被打断时按进程组收掉整棵树，再原样抛出 KeyboardInterrupt。
+
+        验证的是 POSIX 进程组分支（``fake_host(False)`` 模拟）；Windows 宿主
+        上 ``signal.SIGKILL`` 不存在，用 ``create=True`` 补齐常量后本用例仍能
+        跑同一段收尾逻辑。真实 Windows 分支（taskkill 进程树）由
+        :meth:`test_run_capture_interrupt_uses_taskkill_tree` 覆盖。
+        """
+        class InterruptProcess(object):
+            """第一次 communicate 模拟 Ctrl-C，之后正常返回。"""
+
+            pid = 4242
+            returncode = -9
+
+            def __init__(self):
+                self.communicate_calls = 0
+                self.killed = False
+
+            def communicate(self):
+                self.communicate_calls += 1
+                if self.communicate_calls == 1:
+                    raise KeyboardInterrupt()
+                return b"", None
+
+            def poll(self):
+                return None
+
+            def kill(self):
+                self.killed = True
+
+        fake = InterruptProcess()
+        with fake_host(False), \
+                mock.patch.object(process.subprocess, "Popen",
+                                  return_value=fake), \
+                mock.patch.object(process.os, "getpgid", return_value=4242,
+                                  create=True), \
+                mock.patch.object(process.os, "killpg", create=True) as killpg, \
+                mock.patch.object(process.signal, "SIGKILL", 9,
+                                  create=True):
+            with self.assertRaises(KeyboardInterrupt):
+                run_capture(["sh", "-c", "sleep 30"])
+        killpg.assert_called_once_with(4242, 9)
+        self.assertFalse(fake.killed)
+
+    def test_run_capture_interrupt_uses_taskkill_tree(self):
+        """Windows 分支被打断时按 PID 调 taskkill 收进程树，不走进程组。"""
+        class InterruptProcess(object):
+            """第一次 communicate 模拟 Ctrl-C，之后正常返回。"""
+
+            pid = 5353
+            returncode = -1
+
+            def __init__(self):
+                self.communicate_calls = 0
+
+            def communicate(self):
+                self.communicate_calls += 1
+                if self.communicate_calls == 1:
+                    raise KeyboardInterrupt()
+                return b"", None
+
+            def poll(self):
+                return None
+
+            def kill(self):
+                pass
+
+        fake = InterruptProcess()
+        with fake_host(True), \
+                mock.patch.object(process.subprocess, "Popen",
+                                  return_value=fake), \
+                mock.patch.object(process, "_kill_tree_windows",
+                                  return_value=True) as taskkill, \
+                mock.patch.object(process.os, "killpg",
+                                  create=True) as killpg:
+            with self.assertRaises(KeyboardInterrupt):
+                run_capture(["sh", "-c", "sleep 30"])
+        taskkill.assert_called_once_with(5353)
+        killpg.assert_not_called()
+
+
+class TestRunCommandTermination(unittest.TestCase):
+    """run_command 超时/中断的进程树收尾（与 run_script 语义一致）。"""
+
+    @unittest.skipUnless(sys.platform.startswith("linux"),
+                         "Linux /proc 检查孙进程是否残留")
+    def test_run_command_timeout_kills_process_tree(self):
+        """超时不只杀直接子进程：脚本拉起的 sleep 也不能残留（回归）。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = os.path.join(tmp, "child.pid")
+            result = run_command(
+                ["/bin/sh", "-c",
+                 "sleep 30 & echo $! > {0}; wait".format(marker)],
+                timeout=1)
+            self.assertEqual(EXIT_TIMEOUT, result.returncode)
+            with open(marker, "r", encoding="utf-8") as stream:
+                child_pid = int(stream.read().strip())
+            for _ in range(100):
+                try:
+                    with open("/proc/{0}/stat".format(child_pid), "r",
+                              encoding="utf-8") as stream:
+                        state = stream.read().rsplit(") ", 1)[1][0]
+                except OSError:
+                    return
+                if state == "Z":
+                    return
+                time.sleep(0.05)
+            self.fail("孙进程仍然存活: {0}".format(child_pid))
 
 
 class TestScriptTermination(unittest.TestCase):

@@ -95,6 +95,35 @@ class TestStripCppLiterals(unittest.TestCase):
         self.assertEqual(len(out), len(text))
         self.assertEqual(out.count("\n"), text.count("\n"))
 
+    def test_digit_separator_is_code_not_char_literal(self):
+        """C++14 ``1'000`` 的数字分隔符是代码，后续代码不能被当字面量屏蔽。"""
+        text = "int a = 1'000;\nstd::move(x);\nchar c = 'z';\n"
+        out = strip_cpp_literals(text)
+        self.assertIn("1'000", out)
+        self.assertIn("std::move", out)
+        self.assertNotIn("'z'", out)
+        self.assertEqual(len(out), len(text))
+        self.assertEqual(out.count("\n"), text.count("\n"))
+
+    def test_digit_separator_in_hex_and_multiple_groups(self):
+        """``0xAB'CD`` 与 ``1'000'000`` 都是数字字面量，后续代码保持可见。"""
+        text = "int a = 0xAB'CD;\nint b = 1'000'000;\nstd::move(x);\n"
+        out = strip_cpp_literals(text)
+        self.assertIn("0xAB'CD", out)
+        self.assertIn("1'000'000", out)
+        self.assertIn("std::move", out)
+        self.assertEqual(len(out), len(text))
+
+    def test_prefixed_char_literal_still_masked(self):
+        """``L'a'``/``u8'b'`` 等带前缀字符字面量仍按字面量屏蔽。"""
+        text = "wchar_t w = L'a';\nchar8_t c = u8'b';\nint y;\nint a = 1'000;\n"
+        out = strip_cpp_literals(text)
+        self.assertNotIn("L'a'", out)
+        self.assertNotIn("u8'b'", out)
+        self.assertIn("int y;", out)
+        self.assertIn("1'000", out)
+        self.assertEqual(len(out), len(text))
+
 
 if __name__ == "__main__":
     unittest.main()

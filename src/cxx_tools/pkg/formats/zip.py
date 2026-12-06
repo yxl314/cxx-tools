@@ -3,14 +3,24 @@
 
 条目按路径排序、时间戳固定，便于产物可复现；文件权限写进
 ``external_attr``，在 Unix 上解压时保留可执行位。使用标准库 ``zipfile``。
+
+目录同样写条目：空目录在 zip 里没有隐式表示（不像 tar 可以先写子文件再让
+解包器补目录），不显式写入就会从包里消失。目录条目的 zip 内路径以 ``/``
+结尾，``external_attr`` 高 16 位写 ``S_IFDIR | mode``、低 16 位写 DOS 目录
+标志，与 ``zipfile.ZipFile.mkdir`` 的约定一致。
+
+文件内容流式写入（``ZipFile.open(info, "w")`` + ``shutil.copyfileobj``）：
+``writestr`` 需要完整的 ``bytes``，大文件会把整个文件读进内存，峰值 RSS
+随 staging 里最大文件增长。
 """
 
 import os
+import shutil
 import stat
 import zipfile
 
 from ...common.log import log
-from .common import archive_entry_mode, output_path
+from .common import archive_directory_mode, archive_entry_mode, output_path
 
 # 固定时间戳（zip 能表示的最早时间），保证同样输入产生同样字节。
 _FIXED_DATE_TIME = (1980, 1, 1, 0, 0, 0)
@@ -32,7 +42,9 @@ def _stage_entries(stage_root):
 
     Returns:
         list[tuple[str, str, str or None]]: ``(源路径, zip 内相对路径,
-        符号链接目标)``；普通文件的第三项为 None。按 zip 内路径排序。
+        符号链接目标)``；普通文件的第三项为 None。目录条目的路径以 ``/``
+        结尾、第三项为 None（与普通文件靠结尾 ``/`` 区分）。按 zip 内路径
+        排序。
     """
     entries = []
 
@@ -49,6 +61,9 @@ def _stage_entries(stage_root):
             if os.path.islink(path):
                 entries.append((path, arcname, os.readlink(path)))
             elif os.path.isdir(path):
+                # 目录自身也要写条目：空目录只能靠它保留，非空目录的权限位
+                # 也靠它记录（解包器会按条目创建目录）。
+                entries.append((path, arcname + "/", None))
                 visit(path, arcname + "/")
             else:
                 entries.append((path, arcname, None))
@@ -69,6 +84,25 @@ def _symlink_info(arcname):
     """
     info = _zip_info(arcname, 0o777)
     info.external_attr = ((stat.S_IFLNK | 0o777) << 16) | 0
+    return info
+
+
+def _directory_info(arcname, mode):
+    """构造目录条目的 zip 元信息。
+
+    目录条目不压缩（内容为空），``external_attr`` 高 16 位写
+    ``S_IFDIR | mode``，低 16 位写 DOS 目录属性，解包器才会按目录恢复。
+
+    Args:
+        arcname (str): 以 ``/`` 结尾的 zip 内相对路径。
+        mode (int): 目录权限位。
+
+    Returns:
+        zipfile.ZipInfo: 权限位为 ``S_IFDIR | mode`` 的目录条目信息。
+    """
+    info = _zip_info(arcname, mode)
+    info.compress_type = zipfile.ZIP_STORED
+    info.external_attr = ((stat.S_IFDIR | mode) << 16) | 0x10
     return info
 
 
@@ -105,8 +139,13 @@ def write_zip(ctx):
                 archive.writestr(_symlink_info(arcname),
                                  os.fsencode(link_target))
                 continue
-            mode = archive_entry_mode(path, arcname)
-            with open(path, "rb") as stream:
-                archive.writestr(_zip_info(arcname, mode), stream.read())
+            if arcname.endswith("/"):
+                archive.writestr(
+                    _directory_info(arcname, archive_directory_mode(path)), b"")
+                continue
+            info = _zip_info(arcname, archive_entry_mode(path, arcname))
+            # 流式写入：内存占用是固定大小的缓冲区，不随文件大小增长。
+            with open(path, "rb") as source, archive.open(info, "w") as target:
+                shutil.copyfileobj(source, target)
     log("created %s" % output)
     return output

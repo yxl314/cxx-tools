@@ -213,11 +213,12 @@ def _resolve_path(base: Path, value: str) -> Path:
 def inspect_database(path: Path) -> DatabaseReport:
     """校验编译数据库并返回结构化报告。
 
-    检查项：条目 ``file`` 存在、``-I``/``-isystem`` 等目录存在、路径/命令
-    是否带 latin-1 乱码特征、条目是否缺 ``command``/``arguments``。空数据库
-    不算损坏；``missing_files``/``missing_include_dirs`` 只作为样例收集，
-    是否致命由各工具按自己的策略决定（audit 对显式数据库报配置错误，
-    standardize 只告警并在编码损坏时回退重新生成）。
+    检查项：条目 ``directory``/``file`` 必填、``file`` 存在、
+    ``-I``/``-isystem`` 等目录存在、路径/命令是否带 latin-1 乱码特征、
+    条目是否缺 ``command``/``arguments``。空数据库不算损坏；
+    ``missing_files``/``missing_include_dirs`` 只作为样例收集，是否致命由
+    各工具按自己的策略决定（audit 对显式数据库报配置错误，standardize 只
+    告警并在编码损坏时回退重新生成）。
 
     Args:
         path (Path): compile_commands.json 路径。
@@ -242,6 +243,12 @@ def inspect_database(path: Path) -> DatabaseReport:
                 break
             continue
         base = entry_directory(entry, path)
+        # compile_commands 规范要求 directory 必填（相对 file/-I 都按它解析）；
+        # entry_directory 的 docstring 承诺校验层会另外报出，这里落实该承诺。
+        raw_directory = entry.get("directory")
+        if not isinstance(raw_directory, str) or not raw_directory.strip():
+            report.problems.append(
+                "{0}缺少 directory 字段（或不是非空字符串）".format(label))
         if entry_is_encoding_damaged(entry):
             report.encoding_damaged = True
             report.problems.append(
@@ -318,6 +325,10 @@ def describe_db_problems(path: Path, problems: list[str]) -> str:
         "另一台机器（源文件移动、构建目录变化后旧数据库即失效）；请重新生成，"
         "或删除 tidy.compile_commands 让 cxx-audit 自动生成（回退到内置 "
         "make -n 解析器）。")
+    lines.append(
+        "  - 条目缺 directory 或 command/arguments、或类型不正确：数据库不是"
+        "标准 compile_commands 生成物（规范要求 directory 必填）；请用 CMake "
+        "或本工具重新生成。")
     lines.append(
         "  - 路径/命令疑似 latin-1 乱码：工作区路径含非 ASCII 字符时，"
         "compiledb 等外部工具可能按非 UTF-8 解码（PYTHONUTF8=1 无法修复）；"

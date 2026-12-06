@@ -775,6 +775,90 @@ class TestProjectInputFiles(unittest.TestCase):
             files = {path.resolve() for path in project_input_files(cfg)}
         self.assertNotIn(generated.resolve(), files)
 
+    def test_project_input_files_skip_test_project_build_dir(self):
+        # [test_project].build_dir 是构建目录；其下 asan/ubsan 构建产生的
+        # 自动生成 *.cmake 不能让编译数据库每次都被判过期（bug-hunt P2-4）。
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare_project(root)
+            write_text(root / "tests" / "CMakeLists.txt",
+                       "project(tests CXX)\n")
+            cfg = load_config_text(
+                root,
+                '[project]\nname = "demo"\nroot = "."\n'
+                'build_system = "cmake"\nsources = ["src"]\n'
+                '[tidy]\n[test]\nframework = "ctest"\n'
+                '[test_project]\nsource_dir = "tests"\n'
+                'build_dir = "out/audit-tests"\n')
+            generated = (root / "out" / "audit-tests" / "asan" / "CMakeFiles"
+                         / "Makefile.cmake")
+            write_text(generated, "# generated\n")
+            files = {path.resolve() for path in project_input_files(cfg)}
+        self.assertNotIn(generated.resolve(), files)
+
+
+class TestBuildCommandTimeout(unittest.TestCase):
+    """构建命令使用 [project].timeout_sec 超时（bug-hunt P3-3）。"""
+
+    def test_build_commands_pass_configured_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _touch_executable(root / "build/asan/demo")
+            cfg = load_config_text(
+                root, CMAKE.replace(
+                    'build_dir = "build/audit"',
+                    'build_dir = "build/audit"\ntimeout_sec = 120'))
+            calls = []
+
+            def fake_run(command, **kwargs):
+                calls.append(kwargs)
+                return OK
+
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=fake_run):
+                Builder(cfg).run_build("asan")
+        self.assertTrue(calls)
+        for kwargs in calls:
+            self.assertEqual(kwargs.get("timeout"), 120)
+
+    def test_default_timeout_is_used_when_not_configured(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _touch_executable(root / "build/asan/demo")
+            cfg = load_config_text(root, CMAKE)
+            calls = []
+
+            def fake_run(command, **kwargs):
+                calls.append(kwargs)
+                return OK
+
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=fake_run):
+                Builder(cfg).run_build("asan")
+        self.assertTrue(calls)
+        for kwargs in calls:
+            self.assertEqual(kwargs.get("timeout"), cfg.project.timeout_sec)
+
+    def test_compile_db_generation_uses_timeout(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, CMAKE_GENERATE_DB)
+            calls = []
+
+            def fake_run(command, **kwargs):
+                calls.append(kwargs)
+                return OK
+
+            with mock.patch("cxx_tools.audit.build.which",
+                            return_value=None), \
+                 mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=fake_run):
+                # 没有外部生成器时走内置 make -n 解析器，同样要带超时。
+                with self.assertRaises(BuildError):
+                    Builder(cfg).ensure_compile_commands()
+        self.assertTrue(calls)
+        for kwargs in calls:
+            self.assertEqual(kwargs.get("timeout"), cfg.project.timeout_sec)
+
 
 if __name__ == "__main__":
     unittest.main()

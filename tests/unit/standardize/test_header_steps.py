@@ -198,6 +198,91 @@ class TestHeaderSteps(unittest.TestCase):
         self.assertIn("Q_OBJECT", result)
         self.assertIn("Q_PROPERTY(int value READ value)", result)
 
+    def test_order_header_sections_keeps_trailing_multiline_block_comment(self):
+        # 端到端缺陷 S1：成员声明行尾开始的跨行块注释曾被拆成两个单元，
+        # 注释续行随下一条声明进了函数桶，重排后 "*/" 跑到 "/*" 前面。
+        source = (
+            "class Foo : public QObject {\n"
+            "    Q_OBJECT\n"
+            "public:\n"
+            "    int m_x; /* note\n"
+            "                more note */\n"
+            "    void bar();\n"
+            "private:\n"
+            "    int m_y;\n"
+            "};\n")
+        expected = (
+            "class Foo : public QObject {\n"
+            "    Q_OBJECT\n\n"
+            "public:\n"
+            "    void bar();\n\n"
+            "public:\n"
+            "    int m_x; /* note\n"
+            "                more note */\n\n"
+            "private:\n"
+            "    int m_y;\n"
+            "};\n")
+        result = order_header_sections(source)
+        self.assertEqual(result, expected)
+        # 块注释必须保持完整且顺序正确：/* 在 */ 之前，续行不会被搬走。
+        self.assertLess(result.index("/* note"), result.index("more note */"))
+        self.assertEqual(result.count("/*"), 1)
+        self.assertEqual(result.count("*/"), 1)
+        # 幂等：对重排结果再跑一次不再变化。
+        self.assertEqual(order_header_sections(result), result)
+
+    def test_order_header_sections_keeps_standalone_block_comment_without_star(
+            self):
+        # 续行不以 "*" 开头的独立块注释也不能被当成下一条声明的一部分。
+        source = (
+            "class Foo\n{\npublic:\n"
+            "  /* data group\n"
+            "     second line\n"
+            "     third line */\n"
+            "  int m_x;\n"
+            "  void run();\n};\n")
+        result = order_header_sections(source)
+        self.assertEqual(result.count("/*"), 1)
+        self.assertEqual(result.count("*/"), 1)
+        # 注释块的三行必须仍是一个整体，紧随其后的数据成员不能被拆开。
+        self.assertIn("  /* data group\n     second line\n     third line */\n"
+                      "  int m_x;", result)
+        self.assertLess(result.index("/* data group"), result.index("*/"))
+        self.assertEqual(order_header_sections(result), result)
+
+    def test_order_header_sections_keeps_block_comment_after_macro(self):
+        # 独立宏行尾开始的跨行块注释：旧实现把注释续行拆进下一条声明，
+        # 重排后 "*/" 落在别的访问区，"void run();" 被卷进注释里。
+        source = (
+            "class Foo\n{\npublic:\n"
+            "  Q_PROPERTY(int value) /* property note\n"
+            "                            more */\n"
+            "  int m_x;\n"
+            "  void run();\n};\n")
+        result = order_header_sections(source)
+        self.assertEqual(result.count("/*"), 1)
+        self.assertEqual(result.count("*/"), 1)
+        # 注释必须闭在自己所属的宏单元里，不能把后面的函数声明吞进注释。
+        self.assertLess(result.index("*/"), result.index("void run();"))
+        self.assertIn(
+            "  Q_PROPERTY(int value) /* property note\n"
+            "                            more */", result)
+        self.assertEqual(order_header_sections(result), result)
+
+    def test_order_header_sections_skips_class_when_self_check_fails(self):
+        # 写回前自检兜底：类体代码区的括号不配平时（例如宏里塞了半个
+        # 括号），声明单元切分不可信，整个类保持原样并计入 skipped。
+        source = (
+            "class Widget\n{\npublic:\n"
+            "#define BEGIN_CALL (\n"
+            "  void run();\n"
+            "private:\n"
+            "  int count = 0;\n};\n")
+        result, stats = _order_header_sections(source)
+        self.assertEqual(result, source)
+        self.assertEqual(stats["classes"], 0)
+        self.assertEqual(stats["skipped"], 1)
+
     def test_align_comments_respects_column_limit(self):
         source = (
             "class Widget\n{\npublic:\n"
@@ -405,6 +490,65 @@ class TestHeaderSteps(unittest.TestCase):
             "};\n")
         self.assertEqual(align_comments(source), expected)
         self.assertEqual(align_comments(expected), expected)
+
+    def test_align_comments_keeps_slash_slash_inside_raw_string(self):
+        # 端到端缺陷 S3：原始字符串里以 /// 开头的行不是 Doxygen 注释，
+        # 不得被重排/插入对齐空格（否则字符串常量内容改变）。
+        source = (
+            "class Widget\n{\npublic:\n"
+            "  /// \\brief run.\n"
+            "  void run();\n};\n\n"
+            "static const char kUsage[] = R\"(\n"
+            "/// \\brief embedded example\n"
+            "  run --help\n"
+            ")\";\n")
+        result = align_comments(source)
+        self.assertIn(
+            "/// \\brief embedded example\n  run --help\n)\";", result)
+        self.assertIn("/// \\brief            run.", result)
+        self.assertEqual(align_comments(result), result)
+
+    def test_align_comments_keeps_block_comment_markers_inside_raw_string(self):
+        # 原始字符串里形如 Doxygen 块注释的内容同样不是注释。
+        source = (
+            "class Widget\n{\npublic:\n"
+            "  /// \\brief run.\n"
+            "  void run();\n};\n\n"
+            "static const char kDoc[] = R\"(\n"
+            "/**\n"
+            " * \\brief example\n"
+            " */\n"
+            ")\";\n")
+        result = align_comments(source)
+        self.assertIn("/**\n * \\brief example\n */\n)\";", result)
+        self.assertEqual(align_comments(result), result)
+
+    def test_align_comments_keeps_slash_slash_inside_plain_block_comment(self):
+        """普通块注释里以 /// 开头的行不是 Doxygen 行注释，不得改写。"""
+        source = (
+            "class Widget\n{\npublic:\n"
+            "  /*\n"
+            "/// \\brief not a doxygen line\n"
+            "   */\n"
+            "  void run();\n};\n")
+        result = align_comments(source)
+        self.assertIn("  /*\n/// \\brief not a doxygen line\n   */\n", result)
+        self.assertEqual(align_comments(result), result)
+
+    def test_align_comments_keeps_block_continuation_star_prefix(self):
+        # 缺陷 S12：块注释里的标签续行不能被改写成 "///"，必须保留 "*"。
+        source = (
+            "class Widget\n{\npublic:\n"
+            "  /**\n"
+            "   * \\param x the value\n"
+            "   *   more details about x.\n"
+            "   */\n"
+            "  void run(int x);\n};\n")
+        result = align_comments(source)
+        self.assertNotIn("///", result)
+        self.assertIn("   *                    more details about x.\n", result)
+        self.assertIn("   * \\param x           the value\n", result)
+        self.assertEqual(align_comments(result), result)
 
     def test_transforms_preserve_crlf(self):
         source = "class Widget\n{\npublic:\n  void run();\n\n  int value = 0;\n};\n".replace(

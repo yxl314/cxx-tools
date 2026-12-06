@@ -18,8 +18,11 @@ cxx-ci [-c CONFIG] [--check-config] [--dry-run]
 
 `--check-config` 与 `--dry-run` 互斥。正常执行、`--check-config`、`--dry-run`
 都先做同一份只读预检：配置、输出目录、显式测试 cwd、gate 命令、hook 命令或
-工具非法时退出 2，不会先清理构建目录。gtest/qtest 的 `executables` 是构建
-产物，预检不会声称它们已验证；`--dry-run` 会明确打印这一点。
+工具非法时退出 2，不会先清理构建目录。工具预检在合并 `[env]` 后的环境里查找
+（test 阶段的工具再合并 `[test].env`），与真实执行一致：只有 `[env] PATH` 里
+才有的工具同样能被认到，被 `[env] PATH` 屏蔽的工具也会在预检阶段报错。
+gtest/qtest 的 `executables` 是构建产物，预检不会声称它们已验证；`--dry-run`
+会明确打印这一点。
 `--dry-run` 额外打印并行度、clean 目标、gate 命令与超时、各阶段命令与 cwd。
 
 配置文件可放在别处，用 `[project].root` 指向项目根；只有 `root`
@@ -72,6 +75,8 @@ cxx-ci [-c CONFIG] [--check-config] [--dry-run]
 | `ctest` | `ctest` |
 
 不配置时按平台探测（POSIX 为 `qmake`/`make`）；显式配置原样使用，不做跨名称替换。
+值只能是命令名或绝对路径；含路径分隔符的相对路径在配置加载阶段报错——命令
+执行的 cwd 是构建目录，相对路径没有稳定含义（预检的 cwd 与执行时不同）。
 
 ### `[build]`
 
@@ -110,7 +115,7 @@ ctest 成功退出但输出 `No tests were found` 时按测试失败处理，零
 | 键 | 说明 |
 | --- | --- |
 | `framework` | 必填：`none`、`ctest`、`gtest`、`qtest`、`custom` |
-| `executables` | gtest/qtest 测试程序，支持 `*`、`?`、`[]`，不支持 `**` |
+| `executables` | gtest/qtest 测试程序，支持 `*`、`?`、`[]`，不支持 `**`（含 `**` 在配置加载阶段报错） |
 | `args` | 追加给 ctest 或每个 gtest/qtest 程序 |
 | `commands` | custom 命令；字符串走 shell，数组直接执行 argv |
 | `cwd` | 显式指定时相对项目根且必须在根内，执行时必须存在；未指定时 ctest 用构建目录（有 `test_project` 时用它），其他框架用项目根 |
@@ -190,7 +195,7 @@ timeout_sec = 300
 | gate | 按 `[gate].commands` 顺序执行用户脚本 |
 | configure（CMake） | `cmake <project_file 所在目录> [configure_args]`，cwd 为 build_dir |
 | configure（qmake） | `qmake <project_file> [configure_args]`，cwd 为 build_dir |
-| build（CMake） | `cmake --build . --parallel N [-- build_args]`，cwd 为 build_dir |
+| build（CMake） | `cmake --build . --parallel N [-- build_args]`，cwd 为 build_dir；`--parallel` 要求 CMake ≥ 3.12 |
 | build（qmake） | `make [build_args] [-jN]`，cwd 为 build_dir；`-jN` 只对 make 系工具（make/gmake/mingw32-make/jom）追加 |
 | test（ctest） | `ctest --output-on-failure --parallel N [args]` |
 | test（gtest/qtest） | 逐个执行展开后的测试程序并追加 `args` |
@@ -199,6 +204,10 @@ timeout_sec = 300
 存在 `test_project` 时，configure/build 先主项目、后测试工程，分别写
 `configure.log`/`configure-test.log`、`build.log`/`build-test.log`。其他日志：
 `test-ctest.log`、`test-<N>.log`、`hooks/post.log`；目录由 `[output].dir` 指定。
+
+CMake 项目的 build 阶段固定使用 `cmake --build --parallel`，该选项自
+CMake 3.12 起提供；更旧的 CMake 请用 `[build].mode = "command"` 直接调用
+原生构建工具（或省略并行参数）。
 
 ## 路径与 clean
 
@@ -211,6 +220,8 @@ timeout_sec = 300
 - `clean_paths` 必须在项目根内，拒绝项目根、源码目录及其内部内容（构建目录
   除外）、`.git` 元数据以及项目根之外的路径。
 - 字面路径存在时按字面路径处理，不做 glob 展开；不存在且含 `*?[` 时按 glob 展开。
+  glob 在 clean 执行前重新展开（门禁等步骤在配置加载之后生成的文件同样会被
+  清理），每个匹配都重新做边界校验；`--dry-run` 显示模式串与当前匹配数。
 - clean 只删除配置列出的路径（文件或目录），不是 `git clean`，不会改动源码。
 
 ## 退出码
@@ -228,6 +239,8 @@ gate→clean→configure→build→test 顺序执行；门禁全部通过才进�
 
 ## 限制
 
+- CMake 项目要求 CMake ≥ 3.12：build 阶段使用 `cmake --build --parallel`；
+  更旧版本请用自定义 `[build]` 命令。
 - 不内置 sanitizer 或 Valgrind 集成；需要时通过 `configure_args`、
   `build_args` 或自定义 `[build]` 命令接入。
 - 输出过滤是基于文本的近似规则，不是编译器级分类。

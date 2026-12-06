@@ -562,6 +562,32 @@ class TestCpdParsers(unittest.TestCase):
         groups = _parse_text_report(output)
         self.assertEqual(len(groups), 2)
 
+    def test_parse_text_ignores_header_like_line_inside_code_fragment(self):
+        # PMD 文本渲染器会在 occurrences 之后原样打印重复代码片段；片段里
+        # 如果有一行列 0 恰好是组头句式（注释/字符串文本），旧实现会新建
+        # 一个 0 occurrences 的重复组、虚增组数。
+        output = (_text_group(2, 9, [("src/a.cpp", 1), ("src/b.cpp", 3)])
+                  + "\n// duplicated snippet follows\n"
+                  + "Found a 2 line (9 tokens) duplication in the following "
+                    "files: \n"
+                  + "    return 1;\n")
+        groups = _parse_text_report(output)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual([(item.file, item.start_line)
+                          for item in groups[0].occurrences],
+                         [("src/a.cpp", 1), ("src/b.cpp", 3)])
+
+    def test_parse_text_ignores_header_between_groups_without_occurrences(self):
+        # 两个真实组之间的代码片段里出现组头句式，不能多出一组。
+        output = (_text_group(2, 9, [("src/a.cpp", 1), ("src/b.cpp", 3)])
+                  + "\nFound a 2 line (9 tokens) duplication in the following "
+                    "files: \n"
+                  + "code();\n"
+                  + "=====================================================\n"
+                  + _text_group(3, 12, [("src/c.cpp", 1), ("src/d.cpp", 2)]))
+        groups = _parse_text_report(output)
+        self.assertEqual(len(groups), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

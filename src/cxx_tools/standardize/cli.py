@@ -326,6 +326,10 @@ def run(cfg, check=False):
             print("[cxx-standardize] no source files found")
             # 清掉上一次运行留下的 diff：否则读者会把旧改动当成这一次的结果。
             diff.write_diff(cfg["diff"], [])
+            # 写空 meta：本次运行确实没有待处理文件，后续 --apply 应按
+            # "无改动"退出 0；否则同一配置下 --check 退出 0、--apply 却报
+            # "no staged result" 退出 2，语义不一致。
+            staging.write_meta(cfg, [], [])
         else:
             compile_dir = None
             if cfg["tidy"]:

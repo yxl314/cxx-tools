@@ -12,6 +12,7 @@ import shutil
 import sys
 import unittest
 
+from cxx_tools.common.exit_codes import EXIT_COMMAND_MISSING
 from cxx_tools.common.process import run_command
 from tests.support.requirements import needs_any_tool, needs_tool
 
@@ -54,6 +55,13 @@ def make_probe_case(spec):
     def test(self):
         """运行探针并断言边界可用。"""
         result = run_command(spec["argv"]())
+        if result.returncode == EXIT_COMMAND_MISSING:
+            # ``shutil.which`` 找到了名字、实际却启动不了（Windows 上的
+            # shim/PATHEXT 差异）：这是环境不具备，不是产品缺陷，按 BLOCKED
+            # 上报，由 tests/run.py 单独计数。
+            raise AssertionError(
+                "BLOCKED: probe command could not run: %r"
+                % (spec["argv"](),))
         self.assertTrue(checker(result),
                         "probe failed: rc=%s output=%r"
                         % (result.returncode, result.output[:400]))

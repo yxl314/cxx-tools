@@ -227,6 +227,13 @@ def _rename_swaps(table):
     等价于"只加新前缀"，与不声明该项的区别仅是前者要求对应 kind 的
     ``Prefix`` 被显式覆盖。
 
+    **允许旧前缀 == 新前缀**（含两者都为空串）：表示"仅启用该 kind，前缀
+    不变"。这种声明不迁移前缀，只让该 kind 参与标记轮次，用于纯大小写/后缀
+    等非前缀规则（例如 ``["Function", "", ""]`` 让 ``FunctionCase`` 的修复
+    进入 apply 的 kind 轮次）。不声明也不影响：apply 会为导出结果里出现的
+    全部 kind 追加轮次（见 ``rename.driver._pass_kinds``）；显式声明的作用是
+    固定轮次顺序、并把该 kind 排在其它未声明 kind 之前。
+
     Args:
         table (Reader): ``[standardize]`` 表。
 
@@ -261,10 +268,8 @@ def _rename_swaps(table):
                 "duplicate naming kind {0!r} in {1}".format(
                     kind, table.where))
         seen.add(kind)
-        if old_prefix == new_prefix:
-            raise ConfigError(
-                "{0}: old and new prefix are identical ({1!r})".format(
-                    where, old_prefix))
+        # 旧前缀 == 新前缀是合法的："仅启用该 kind、不迁移前缀"（含两者都
+        # 为空，即纯大小写/后缀规则）。具体语义见本函数 docstring。
         for prefix in (old_prefix, new_prefix):
             if _RENAME_MARKER in prefix:
                 raise ConfigError(
@@ -404,7 +409,7 @@ def _load_standardize_raw(path, depth=1, stack=None):
     return merged
 
 
-def _test_project_config(raw, root, main_build_dir):
+def _test_project_config(raw, root, main_build_dir, protected_paths=()):
     """解析 ``[test_project]`` 并补充 standardize 私有开关。
 
     字段、默认值、路径解析与根内校验全部复用
@@ -412,10 +417,17 @@ def _test_project_config(raw, root, main_build_dir):
     对同一份配置得到相同的规范化结果。standardize 只准备编译数据库/生成物，
     不执行测试；``build`` 决定生成数据库后是否构建测试工程。
 
+    standardize 没有 ci 的"单一主源码目录"字段，但 ``[standardize].paths``
+    里的显式源码目录起同样的作用：测试工程构建目录不能等于它们，否则构建
+    产物/编译数据库会被写进主源码目录（同一个 ``[test_project]`` 表在 cxx-ci
+    下会被拒绝，两个工具的语义必须一致）。
+
     Args:
         raw (dict | None): ``[test_project]`` 原始表；未配置时为 None。
         root (str): 项目根绝对路径。
         main_build_dir (str): 主工程构建目录，用于推导默认测试构建目录。
+        protected_paths (list[str]): 不允许被测试构建目录占用的额外目录
+            （``[standardize].paths`` 解析后的绝对路径）。
 
     Returns:
         dict | None: 测试工程配置；未配置时为 None。
@@ -428,8 +440,9 @@ def _test_project_config(raw, root, main_build_dir):
     table = Reader(raw, "test_project")
     build = table.boolean("build", True)
     data = {key: value for key, value in raw.items() if key != "build"}
+    protected = [(path, "standardize.paths") for path in protected_paths]
     parsed = common_test_project.parse_test_project(
-        {"test_project": data}, root, main_build_dir)
+        {"test_project": data}, root, main_build_dir, protected)
     result = parsed.as_dict()
     result["build"] = build
     return result
@@ -518,8 +531,11 @@ def load_config(path, require_paths=True):
             "rename_compile", _DEFAULTS["rename_compile"]),
     }
     # 测试工程默认构建目录依赖主工程 build_dir，只能在 result 建好后再解析。
+    # paths 尚未做"必须存在"校验，但 protected_build_dirs 只需要解析后的
+    # 绝对路径，所以这里先用同一解析规则预览一份，保证与最终 paths 一致。
     result["test_project"] = _test_project_config(
-        test_project, root, result["build_dir"])
+        test_project, root, result["build_dir"],
+        [resolve(root, item) for item in result["paths"]])
     if result["header_steps"] and not result["format"]:
         raise ConfigError(
             "standardize.header_steps requires format = true")

@@ -6,6 +6,7 @@
 负责平台差异的只有 :mod:`cxx_tools.common.host`。
 """
 
+import glob
 import os
 from pathlib import Path
 
@@ -174,7 +175,9 @@ def find_executable(build_dir: Path, target: str) -> Path | None:
 
     Windows 的构建产物是 ``<target>.exe``；候选名因此按 :func:`host.exe_suffix`
     补一次后缀（target 已带 ``.exe`` 时不重复补）。POSIX 上后缀为空串，
-    候选只有原始目标名。
+    候选只有原始目标名。``target`` 是字面文件名（可以含相对路径），即使它
+    带 ``[]*?`` 之类的字符也不按 glob 解释：``demo[1]`` 只找名为
+    ``demo[1]`` 的产物，不会匹配到 ``demo1``。
 
     Args:
         build_dir (Path): 构建目录。
@@ -199,8 +202,11 @@ def find_executable(build_dir: Path, target: str) -> Path | None:
     if target:
         matches = []
         for name_suffix in suffixes:
+            # rglob 的模式语法会把 target 里的 []*? 当通配符；按字面文件名
+            # 转义后再递归查找。
+            pattern = glob.escape(target + name_suffix)
             matches.extend(
-                path for path in build_dir.rglob(target + name_suffix)
+                path for path in build_dir.rglob(pattern)
                 if path.is_file() and os.access(path, os.X_OK))
         if matches:
             return sorted(matches, key=lambda path: len(path.parts))[0]

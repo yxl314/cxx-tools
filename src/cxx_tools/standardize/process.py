@@ -5,6 +5,8 @@ import os
 import re
 
 from ..common.errors import ToolError
+from ..common.process import run_command
+from ..common.tools import resolve_tool
 from . import staging
 from .errors import StandardizeError
 from .header_steps.align_comments import transform_with_stats as align_comments
@@ -110,12 +112,123 @@ def _is_header(path):
     return path.lower().endswith(HEADER_SUFFIXES)
 
 
+def _parse_comment_settings(text):
+    """从 clang-format 配置文件/``--dump-config`` 输出解析两个设置。
+
+    Args:
+        text (str): YAML 文本。
+
+    Returns:
+        tuple[int | None, bool | None]: ``(ColumnLimit, AlignTrailingComments)``；
+        配置里没有对应键时返回 None（由调用方决定默认值）。
+    """
+    limit = None
+    aligns = None
+    match = re.search(r"^\s*ColumnLimit\s*:\s*(\d+)", text, re.M)
+    if match:
+        limit = int(match.group(1))
+    # AlignTrailingComments 的写法随 clang-format 版本变化：旧版本是单行
+    # 标量（``AlignTrailingComments: true``），中间版本是嵌套的
+    # ``Enabled: true``，clang-format 21 起是嵌套的 ``Kind: Always/Never``。
+    # 三种写法都要能解析，否则 --dump-config 会静默回退成默认值。
+    match = re.search(
+        r"^\s*AlignTrailingComments\s*:\s*(true|false)\b",
+        text, re.M | re.I)
+    if match:
+        aligns = match.group(1).lower() == "true"
+    else:
+        match = re.search(
+            r"^\s*AlignTrailingComments\s*:\s*\n"
+            r"\s+(?:Enabled|Kind)\s*:\s*(\w+)",
+            text, re.M | re.I)
+        if match:
+            aligns = match.group(1).lower() in ("true", "always")
+    return limit, aligns
+
+
+def _dump_config_settings(cfg):
+    """用 ``clang-format --dump-config`` 读取实际生效的注释设置。
+
+    未显式配置 ``clang_format_config`` 时，clang-format 按项目根/源文件位置
+    查找 ``.clang-format``；只读某个猜测路径会漏掉 BasedOnStyle 的默认值。
+    dump-config 给出的是解析、继承之后真正生效的配置（含默认值）。
+
+    Args:
+        cfg (dict): 完整配置。
+
+    Returns:
+        tuple[int, bool] | None: 工具不可用/执行失败/输出无法解析时返回 None，
+        由调用方降级（先读根 ``.clang-format``，再退回默认值）。
+    """
+    root = cfg.get("root") or os.getcwd()
+    executable = resolve_tool(cfg.get("clang_format", "clang-format"))
+    if executable is None:
+        return None
+    # 不按"项目根是否存在 .clang-format"早退：配置文件可以在项目根之上
+    # （monorepo 常见布局），clang-format 自己会从 --assume-filename 所在
+    # 目录逐级向上查找。以它的实际生效配置为准，才能保证
+    # AlignTrailingComments/ColumnLimit 与 formatter 看到的一致。
+    probe = os.path.join(root, "__cxx_standardize_probe.cpp")
+    try:
+        # --dump-config 不读 stdin：显式传空串，避免继承调用方的 stdin
+        # （交互式测试/终端下会等待输入）。
+        result = run_command(
+            [executable, "--assume-filename=" + probe, "--dump-config"],
+            root, input_text="")
+    except OSError:
+        # 工具存在但无法执行（权限/中断等）：降级到读根配置，再退默认值。
+        return None
+    if result.returncode != 0:
+        return None
+    limit, aligns = _parse_comment_settings(result.stdout)
+    if limit is None and aligns is None:
+        return None
+    # clang-format 默认对齐行尾注释（dump-config 通常会给出显式值）。
+    return (0 if limit is None else limit,
+            True if aligns is None else aligns)
+
+
+def _root_format_config_settings(cfg):
+    """读取项目根 ``.clang-format`` 的注释设置（dump-config 不可用时的退路）。
+
+    只作为 :func:`_dump_config_settings` 的降级路径：不能替代 dump-config，
+    因为它不会向上级目录查找（配置在 monorepo 上层时读不到）。仅在
+    clang-format 不可执行/执行失败/输出无法解析时使用。
+
+    Args:
+        cfg (dict): 完整配置。
+
+    Returns:
+        tuple[int, bool] | None: 根目录没有配置文件时返回 None。
+    """
+    root = cfg.get("root") or os.getcwd()
+    for name in (".clang-format", "_clang-format"):
+        path = os.path.join(root, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as stream:
+                limit, aligns = _parse_comment_settings(stream.read())
+        except OSError:
+            continue
+        # 文件里没写 ColumnLimit 时真实值取决于 BasedOnStyle，保守按"不限宽"
+        # 处理；AlignTrailingComments 的 clang-format 默认值是 true。
+        return (0 if limit is None else limit,
+                True if aligns is None else aligns)
+    return None
+
+
 def header_comment_settings(cfg):
     """读取注释对齐需要的两个配置，并缓存到 cfg 里。
 
     ``align_comments`` 必须知道 clang-format 的列宽上限，才能保证产出的行不超
     列宽；同时成员行尾注释只能有一个拥有者——formatter 开启
     ``AlignTrailingComments`` 时交给它，否则才由对齐步骤负责。
+
+    显式配置 ``clang_format_config`` 时沿用该文件；未显式配置时按 clang-format
+    的真实查找规则读项目根（及上溯）``.clang-format`` 的实际生效配置，不能
+    只看显式配置——否则项目根 ``.clang-format`` 的 ``AlignTrailingComments``/
+    ``ColumnLimit`` 会被忽略，两个对齐器同时生效。
 
     Args:
         cfg (dict): 完整配置；缓存写回 ``cfg["_header_comment_settings"]``。
@@ -134,19 +247,20 @@ def header_comment_settings(cfg):
         try:
             with open(config_path, encoding="utf-8", errors="ignore") as stream:
                 text = stream.read()
-            match = re.search(r"^\s*ColumnLimit\s*:\s*(\d+)", text, re.M)
-            if match:
-                limit = int(match.group(1))
-            match = re.search(
-                r"^\s*AlignTrailingComments\s*:\s*(true|false)\b",
-                text, re.M | re.I)
-            if match:
-                fmt_aligns = match.group(1).lower() == "true"
-            else:
+            limit, fmt_aligns = _parse_comment_settings(text)
+            if limit is None:
+                limit = 0
+            if fmt_aligns is None:
                 # clang-format 的默认值就是 true。
                 fmt_aligns = True
         except OSError:
             limit, fmt_aligns = 0, False
+    else:
+        settings = _dump_config_settings(cfg)
+        if settings is None:
+            settings = _root_format_config_settings(cfg)
+        if settings is not None:
+            limit, fmt_aligns = settings
     cfg["_header_comment_settings"] = (limit, fmt_aligns)
     return limit, fmt_aligns
 

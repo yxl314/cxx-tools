@@ -344,9 +344,13 @@ def build_plan(raw_fixes, scope, read_original, swaps):
     return plan
 
 
+# 函数式宏的判定必须按 C++ 规则：宏名与 ``(`` 之间不能有空白。
+# ``#define VALUE (v_count)`` 是对象式宏（宏体是括号表达式），把里面的
+# ``v_count`` 当宏参数跳过会漏改宏体。空白只在宏名与 ``(`` 之间有意义；
+# ``#define F(a)`` 无空白才是函数式宏。
 _DEFINE_RE = re.compile(
     r"^[ \t]*#[ \t]*define[ \t]+(?P<name>[A-Za-z_]\w*)"
-    r"(?P<params>[ \t]*\((?P<list>[^)]*)\))?")
+    r"(?P<params>\((?P<list>[^)]*)\))?")
 
 
 def _macro_parameters(line):
@@ -503,38 +507,6 @@ def _rewrite_code(text, renames):
     return "".join(result)
 
 
-def _line_comment_end(text, index):
-    """返回行注释的结束偏移（不含换行符）。"""
-    end = text.find("\n", index)
-    return len(text) if end < 0 else end
-
-
-def _block_comment_end(text, index):
-    """返回块注释的结束偏移；没有闭合时到文本末尾。"""
-    end = text.find("*/", index + 2)
-    return len(text) if end < 0 else end + 2
-
-
-def _quoted_end(text, index, size):
-    """返回字符串/字符字面量的结束偏移。
-
-    反斜杠转义的下一个字符不算结束；未闭合时在行尾停止，避免把后面的
-    代码整段当成字面量。
-    """
-    quote = text[index]
-    end = index + 1
-    while end < size:
-        if text[end] == "\\":
-            end += 2
-            continue
-        if text[end] == quote:
-            return end + 1
-        if text[end] == "\n":
-            return end
-        end += 1
-    return end
-
-
 def _property_arguments_end(text, index):
     """返回 ``Q_PROPERTY(...)`` 实参的结束偏移；没有括号时返回 None。
 
@@ -566,7 +538,12 @@ def _rename_macro_tokens(text, mapping):
     宏是 token 级替换，clang-tidy 对"定义在头文件、在别的 TU 里展开"的宏
     常常只报定义、不给展开点 fix-it（同一头文件在不同 TU 里表现不一致），
     只按 fix-it 改会留下"定义改了、使用没改"的半截状态。这里按 token 扫
-    一遍：跳过字符串/字符字面量与注释，只替换宏的旧名字。
+    一遍：跳过字符串/字符字面量、C++ 原始字符串与注释，只替换宏的旧名字。
+
+    字面量与注释的识别直接复用 :func:`cxx_tools.common.cpp.strip_cpp_literals`
+    的掩码状态机：掩码文本与原文等长，注释/字符串/原始字符串被抹成空格，
+    在掩码上找标识符既不会把 ``R"(...)"`` 的内容当成代码（它可能包含
+    引号，简易状态机会提前结束），也不会漏掉普通字符串。
 
     ``Q_PROPERTY`` 的整段括号实参原样保留，理由见
     :func:`_property_arguments_end`。
@@ -580,42 +557,30 @@ def _rename_macro_tokens(text, mapping):
     """
     if not mapping:
         return text
+    masked = strip_cpp_literals(text)
     result = []
+    last = 0
     index = 0
-    size = len(text)
+    size = len(masked)
     while index < size:
-        char = text[index]
-        if text.startswith("//", index):
-            end = _line_comment_end(text, index)
-            result.append(text[index:end])
-            index = end
-            continue
-        if text.startswith("/*", index):
-            end = _block_comment_end(text, index)
-            result.append(text[index:end])
-            index = end
-            continue
-        if char in ("\"", "'"):
-            end = _quoted_end(text, index, size)
-            result.append(text[index:end])
-            index = end
-            continue
-        if char.isalpha() or char == "_":
-            end = index + 1
-            while end < size and (text[end].isalnum() or text[end] == "_"):
-                end += 1
-            word = text[index:end]
-            if word == "Q_PROPERTY":
-                cursor = _property_arguments_end(text, end)
-                if cursor is not None:
-                    result.append(text[index:cursor])
-                    index = cursor
-                    continue
-            result.append(mapping.get(word, word))
-            index = end
-            continue
-        result.append(char)
-        index += 1
+        match = _IDENTIFIER_RE.search(masked, index)
+        if match is None:
+            break
+        word = match.group(0)
+        if word == "Q_PROPERTY":
+            cursor = _property_arguments_end(masked, match.end())
+            if cursor is not None:
+                index = cursor
+                continue
+        replacement = mapping.get(word)
+        if replacement is not None and replacement != word:
+            result.append(text[last:match.start()])
+            result.append(replacement)
+            last = match.end()
+        index = match.end()
+    if not result:
+        return text
+    result.append(text[last:])
     return "".join(result)
 
 

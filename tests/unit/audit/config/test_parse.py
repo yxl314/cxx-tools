@@ -37,6 +37,21 @@ class TestParse(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 load_config_text(Path(tmp), BASE + "[project]\njobs = 0\n")
 
+    def test_timeout_sec_is_parsed(self):
+        with temp_project() as root:
+            cfg = load_config_text(Path(root), BASE + "timeout_sec = 90\n")
+        self.assertEqual(cfg.project.timeout_sec, 90)
+
+    def test_timeout_sec_zero_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ConfigError):
+                load_config_text(Path(tmp), BASE + "timeout_sec = 0\n")
+
+    def test_timeout_sec_must_be_integer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ConfigError):
+                load_config_text(Path(tmp), BASE + 'timeout_sec = "fast"\n')
+
     def test_load_config_min_tokens_zero_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ConfigError):

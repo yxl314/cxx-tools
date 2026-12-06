@@ -6,13 +6,16 @@ import shutil
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 
 from tests.support.pkg.fake_host import fake_host
+from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fs import write_text
 from tests.support.pkg.platform import posix_only
 
-from cxx_tools.pkg.formats import write_packages
+from cxx_tools.pkg import ConfigError, PackError
+from cxx_tools.pkg.formats import FORMATS, write_packages
 from cxx_tools.pkg.formats.common import add_stage, archive_entry_mode, payload_tar
 from tests.support.pkg.fake_command import FakeCommandRunner
 
@@ -69,6 +72,30 @@ class TestCommon(unittest.TestCase):
         with tarfile.open(payload, "r:gz") as archive:
             self.assertIn("app", archive.getnames())
 
+    @posix_only("属主来自 POSIX stat；Windows 没有 uid/gid 语义")
+    def test_payload_tar_normalizes_owner_to_root(self):
+        """.run 的安装 payload 记录 root:root，不带构建用户 uid/gid。"""
+        payload = payload_tar(self._context())
+        with tarfile.open(payload, "r:gz") as archive:
+            members = archive.getmembers()
+        self.assertTrue(members)
+        for member in members:
+            self.assertEqual(0, member.uid, member.name)
+            self.assertEqual(0, member.gid, member.name)
+            self.assertEqual("root", member.uname, member.name)
+            self.assertEqual("root", member.gname, member.name)
+
+    @posix_only("属主来自 POSIX stat；Windows 没有 uid/gid 语义")
+    def test_add_stage_keeps_source_owner_by_default(self):
+        """普通 tar.gz 归档保留源属主（只有 .run payload 才归一为 root）。"""
+        archive_path = os.path.join(self.tmp, "plain.tar")
+        with tarfile.open(archive_path, "w") as archive:
+            add_stage(self._context(), archive)
+        with tarfile.open(archive_path, "r") as archive:
+            member = archive.getmember("app")
+        self.assertEqual(
+            os.stat(os.path.join(self.stage, "app")).st_uid, member.uid)
+
 
     def test_write_packages_unsupported_format_raises_config_error(self):
         """请求不支持的格式时收敛为 ConfigError。"""
@@ -76,6 +103,71 @@ class TestCommon(unittest.TestCase):
 
         with self.assertRaises(ConfigError):
             write_packages(self._context(), ["msi"])
+
+
+class TestWritePackagesRollback(unittest.TestCase):
+    """多格式写出失败时回滚本次产物（P3-3）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-rollback-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.stage = os.path.join(self.tmp, "stage")
+        os.makedirs(os.path.join(self.stage, "opt", "demo"))
+        write_text(os.path.join(self.stage, "opt", "demo", "app"), "app\n")
+        self.out = os.path.join(self.tmp, "dist")
+        os.makedirs(self.out)
+        self.work = os.path.join(self.tmp, "work")
+        os.makedirs(self.work)
+        self.chain = use_fake_toolchain(self, self.tmp)
+        old_path = os.environ.get("PATH", "")
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        os.environ["PATH"] = self.chain.bin.bindir
+
+    def _context(self):
+        """构造指向独立 out/work 的打包上下文。"""
+        return PackageContext("demo", "1.0.0", self.stage, self.work,
+                              self.out, "/opt/demo",
+                              ("x86_64", "amd64", "x86_64"),
+                              commands=self.chain.runner)
+
+    def test_write_packages_removes_outputs_when_later_format_fails(self):
+        """后面的格式失败时，前面已写出的包会被删除。"""
+        self.chain.bin.remove("rpmbuild")
+        tar_path = os.path.join(self.out, "demo-1.0.0-x86_64.tar.gz")
+        with self.assertRaises(ConfigError):
+            write_packages(self._context(), ["tar.gz", "rpm"])
+        self.assertFalse(os.path.exists(tar_path))
+        self.assertEqual([], os.listdir(self.out))
+
+    def test_write_packages_removes_partially_written_current_output(self):
+        """正在写的格式中途失败时，其半成品输出也会被删除。"""
+
+        def exploding_writer(ctx):
+            """写一个半成品文件后失败，模拟写到一半的格式。"""
+            write_text(os.path.join(ctx.out_dir,
+                                    "demo-1.0.0-x86_64.zip"), "partial")
+            raise PackError("boom")
+
+        with mock.patch.dict(FORMATS, {"zip": exploding_writer}):
+            with self.assertRaises(PackError):
+                write_packages(self._context(), ["tar.gz", "zip"])
+        self.assertEqual([], os.listdir(self.out))
+
+    def test_write_packages_keeps_preexisting_artifacts(self):
+        """本次运行前已存在的同名旧产物在失败时保留，不被回滚误删。"""
+        self.chain.bin.remove("rpmbuild")
+        tar_path = os.path.join(self.out, "demo-1.0.0-x86_64.tar.gz")
+        write_text(tar_path, "previous-run")
+        with self.assertRaises(ConfigError):
+            write_packages(self._context(), ["rpm", "tar.gz"])
+        with open(tar_path, encoding="utf-8") as stream:
+            self.assertEqual("previous-run", stream.read())
+
+    def test_write_packages_rejects_unsupported_format_before_writing(self):
+        """格式名先整体校验：不支持的格式出现在列表里时不写任何文件。"""
+        with self.assertRaises(ConfigError):
+            write_packages(self._context(), ["tar.gz", "msi"])
+        self.assertEqual([], os.listdir(self.out))
 
 
 if __name__ == "__main__":

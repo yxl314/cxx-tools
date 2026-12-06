@@ -418,7 +418,10 @@ def render_report(kind: str, cfg: Config, build: TestBuildResult,
     lines.append("## 汇总")
     lines.append("- 执行测试命令: {0}".format(len(runs)))
     lines.append("- 失败: {0}".format(len(failed)))
-    if no_tests:
+    if no_tests and not any(
+            "ctest 没有找到任何测试" in note for note in notes):
+        # 同一句提示已经在"测试运行"的 [问题] 与汇总的 notes 里出现过，
+        # 不再单独追加一行，避免报告重复。
         lines.append("- ctest 没有找到任何测试（0 个用例）")
     for note in notes:
         lines.append("- {0}".format(note))
@@ -513,6 +516,9 @@ def run_test_check(cfg: Config, kind: str) -> CheckResult:
     framework = cfg.test.framework
     env = test_env(cfg, kind)
     cwd = default_cwd(cfg, build)
+    # 测试命令同样受 project.timeout_sec 保护：挂起的测试会让检查失败并写
+    # 报告，而不是把 audit 永久阻塞。
+    timeout = cfg.project.timeout_sec
     runs: list[TestRun] = []
     notes: list[str] = []
     if framework in DIRECT_TEST_FRAMEWORKS:
@@ -523,18 +529,19 @@ def run_test_check(cfg: Config, kind: str) -> CheckResult:
             command = [str(executable)] + list(cfg.test.args)
             runs.append(TestRun(
                 display_path(executable, cfg.project.root),
-                run_command(command, cwd=cwd, env=env), cwd))
+                run_command(command, cwd=cwd, env=env, timeout=timeout), cwd))
     elif framework == "ctest":
         command = [cfg.tools.ctest, "--output-on-failure"] + list(
             cfg.test.args)
         runs.append(TestRun(
-            "ctest", run_command(command, cwd=cwd, env=env), cwd))
+            "ctest", run_command(command, cwd=cwd, env=env,
+                                 timeout=timeout), cwd))
     else:
         for index, item in enumerate(cfg.test.commands, start=1):
             argv = split_args(item) if isinstance(item, str) else list(item)
             runs.append(TestRun(
                 "custom-{0}".format(index),
-                run_command(argv, cwd=cwd, env=env), cwd))
+                run_command(argv, cwd=cwd, env=env, timeout=timeout), cwd))
 
     failed = [run for run in runs if run.result.returncode != 0]
     no_tests = framework == "ctest" and any(

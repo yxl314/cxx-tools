@@ -10,6 +10,7 @@ import sys
 
 from . import host
 from .exit_codes import EXIT_INTERRUPTED
+from .log import _discard_broken_stream
 
 # 并行度没有 CLI 参数；各工具的配置默认值统一从这里取，避免同一个
 # 数字在审计/CI/打包/标准化四处各写一份。
@@ -73,7 +74,7 @@ def validate_mode(parser, args):
 
 
 def run_main(entry, argv=None, prefix="[cxx-tools]"):
-    """运行子工具入口：Windows stdio 与 Ctrl-C 收口。
+    """运行子工具入口：Windows stdio 与 Ctrl-C/管道关闭收口。
 
     Args:
         entry (callable): 子工具的 ``main`` 函数。
@@ -81,7 +82,7 @@ def run_main(entry, argv=None, prefix="[cxx-tools]"):
         prefix (str): 中断提示前缀，例如 ``[cxx-ci]``。
 
     Returns:
-        int: 子工具退出码；用户中断返回 130。
+        int: 子工具退出码；用户中断返回 130；下游管道提前关闭返回 0。
     """
     host.configure_stdio()
     try:
@@ -89,3 +90,9 @@ def run_main(entry, argv=None, prefix="[cxx-tools]"):
     except KeyboardInterrupt:
         sys.stdout.write("\n%s interrupted\n" % prefix)
         return EXIT_INTERRUPTED
+    except BrokenPipeError:
+        # ``cxx-audit ... | head``、``... | grep -q`` 这类下游提前退出是正常
+        # 场景：输出已经或不再需要写出，按正常结束返回。把 stdout 重定向到
+        # 空设备，避免解释器退出时再报一次 "Exception ignored"。
+        _discard_broken_stream(sys.stdout)
+        return 0

@@ -64,6 +64,13 @@ def parse_test(data, root, build, test_project=None):
     test = root_reader.table("test")
     test.check_keys(TEST_KEYS)
     section = parse_test_section(test, TEST_FRAMEWORKS)
+    # 文档声明 executables 只支持 `*`、`?`、`[]`，不支持 `**`。glob 模块在
+    # recursive=False 时把 `**` 静默当成单个 `*`，会让模式只在运行期报
+    # "matched no file"（退出码 1）；这里在加载期按配置错误（退出码 2）拒绝。
+    for pattern in section.executables:
+        if "**" in pattern:
+            raise ConfigError(
+                "test.executables does not support '**': {0}".format(pattern))
 
     cwd_explicit = section.cwd_explicit
     if cwd_explicit:

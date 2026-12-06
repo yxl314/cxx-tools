@@ -13,8 +13,24 @@ from cxx_tools.common.compile_db.make import (parse_make_compile_commands,
 from cxx_tools.common.compile_db import make as compile_db_make
 from cxx_tools.common.compile_db.make import (_compile_command_tokens,
                                               _recipe_tokens)
-from tests.support.audit.project import temp_project
+from tests.support.audit.project import temp_project, write_text
 from tests.support.common import temp_root
+
+
+def _normalized_path(value) -> str:
+    """测试断言用：按平台归一化路径分隔符与大小写。
+
+    目录条目保留 make 日志里的原始写法（POSIX ``/`` 或 Windows ``\\`` 都可能，
+    见模块契约）；断言不能写死某平台的分隔符，归一化后比较，Windows 与 POSIX
+    跑同一套用例。
+
+    Args:
+        value (object): 路径值（str 或 Path）。
+
+    Returns:
+        str: ``os.path.normcase(os.path.normpath(...))`` 归一化后的路径。
+    """
+    return os.path.normcase(os.path.normpath(str(value)))
 
 
 class TestParseMakeDryRun(unittest.TestCase):
@@ -124,6 +140,49 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(Path(entries[0]["file"]),
                          (root / "src" / "a.cpp").resolve())
 
+    def test_english_directory_hints_track_subdirectories(self):
+        with temp_project() as root:
+            build_dir = root / "build"
+            nested = build_dir / "sub"
+            nested.mkdir(parents=True)
+            entries = parse_make_dry_run(
+                "make[1]: Entering directory '{0}'\n"
+                "g++ -c ../../src/a.cpp\n"
+                "make[1]: Leaving directory '{0}'\n".format(
+                    nested.as_posix()), build_dir, root)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(Path(entries[0]["directory"]), nested.resolve())
+
+    def test_non_english_locale_directory_hints_are_parsed(self):
+        # D1：中文 locale 下 make 输出「进入目录“...”/离开目录“...”」；目录
+        # 跟踪不能依赖英文动词（也不能依赖具体翻译文案）。
+        with temp_project() as root:
+            build_dir = root / "build"
+            nested = build_dir / "sub"
+            nested.mkdir(parents=True)
+            entries = parse_make_dry_run(
+                "make[1]: \u8fdb\u5165\u76ee\u5f55\u201c{0}\u201d\n"
+                "g++ -c ../../src/a.cpp\n"
+                "make[1]: \u79bb\u5f00\u76ee\u5f55\u201c{0}\u201d\n".format(
+                    nested.as_posix()), build_dir, root)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(Path(entries[0]["directory"]), nested.resolve())
+
+    def test_localized_directory_hint_with_quotes_inside_sentence(self):
+        # 不依赖翻译文案：德语等 locale 把动词放在句尾，引号路径在句中；
+        # 按「引号路径 + 目录栈」也能跟踪。
+        with temp_project() as root:
+            build_dir = root / "build"
+            nested = build_dir / "sub"
+            nested.mkdir(parents=True)
+            entries = parse_make_dry_run(
+                "make[1]: Verzeichnis \u201e{0}\u201c wird betreten\n"
+                "g++ -c ../../src/a.cpp\n"
+                "make[1]: Verzeichnis \u201e{0}\u201c wird verlassen\n".format(
+                    nested.as_posix()), build_dir, root)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(Path(entries[0]["directory"]), nested.resolve())
+
 
 class TestParseMakeCompileCommands(unittest.TestCase):
     """make -n -B 日志的宽松口径解析（保留命令行原始源文件写法）。"""
@@ -144,6 +203,30 @@ class TestParseMakeCompileCommands(unittest.TestCase):
         self.assertEqual(entries[1]["file"], "cont.cpp")
         self.assertEqual(entries[2]["file"], "sub.c")
         self.assertEqual(entries[2]["directory"], "/proj/sub")
+
+    def test_loose_mode_strips_shell_redirections(self):
+        # D5：宽松口径不能把 shell 重定向 token 留在 arguments 里，否则
+        # clang-tidy 消费数据库时报 "no such file or directory: '2>&1'"。
+        output = (
+            "g++ -c -o a.o ../src/a.cpp > /dev/null 2>&1\n"
+            "g++ -c -o b.o ../src/b.cpp 2> err.log\n")
+        entries = parse_make_compile_commands(output, "/proj")
+        self.assertEqual(entries[0]["arguments"],
+                         ["g++", "-c", "-o", "a.o", "../src/a.cpp"])
+        self.assertEqual(entries[1]["arguments"],
+                         ["g++", "-c", "-o", "b.o", "../src/b.cpp"])
+
+    def test_loose_mode_parses_non_english_directory_hints(self):
+        # D1：非英文 locale 的目录提示也要能跟踪子目录（不依赖翻译文案）。
+        output = (
+            "make[1]: \u8fdb\u5165\u76ee\u5f55\u201c/proj/sub\u201d\n"
+            "gcc -c -O2 sub.c\n"
+            "make[1]: \u79bb\u5f00\u76ee\u5f55\u201c/proj/sub\u201d\n"
+            "gcc -c -O2 top.c\n")
+        entries = parse_make_compile_commands(output, "/proj")
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0]["directory"], "/proj/sub")
+        self.assertEqual(entries[1]["directory"], "/proj")
 
     def test_parse_make_dry_run_handles_cd_prefix(self):
         # make -n 会把 cd <目录> && g++ ... 原样打印：编译命令的实际 cwd 是
@@ -207,6 +290,86 @@ class TestParseMakeCompileCommands(unittest.TestCase):
                          ["g++", "-c", "-IC:\\Qt\\include", "-o",
                           "out\\a.o", "src\\a.cpp"])
         self.assertEqual(entries[1]["directory"], "C:\\build\\sub")
+
+
+class TestMakeMessageHintRobustness(unittest.TestCase):
+    """R3：非英文目录提示兜底不能把带引号绝对路径的 make 警告当目录提示。"""
+
+    def test_c_locale_clock_skew_warning_is_not_a_directory_hint(self):
+        # GNU make 时钟偏移警告也带"绝对引号路径"，但它是文件不是目录；
+        # 误判会让后续条目的 directory 变成该文件、严格口径丢条目。
+        with temp_project() as root:
+            build = root / "build"
+            build.mkdir()
+            write_text(build / "obj" / "foo.o", "")
+            source = root / "src" / "a.cpp"
+            output = (
+                "make[1]: Entering directory '{0}'\n"
+                "make: Warning: File '{1}' has modification time "
+                "1.7e+09 s in the future\n"
+                "g++ -c {2} -o a.o\n").format(
+                    build.as_posix(), (build / "obj" / "foo.o").as_posix(),
+                    source.as_posix())
+            loose = parse_make_compile_commands(output, build)
+            strict = parse_make_dry_run(output, build, root)
+        self.assertEqual(len(loose), 1)
+        # 日志与返回值保留原始分隔符写法，断言按平台归一化（Windows 上
+        # 日志是 C:/...、build 是 C:\\...，两者是同一目录）。
+        self.assertEqual(_normalized_path(loose[0]["directory"]),
+                         _normalized_path(build))
+        self.assertEqual(len(strict), 1)
+        self.assertEqual(_normalized_path(strict[0]["directory"]),
+                         _normalized_path(build))
+        self.assertEqual(Path(strict[0]["file"]), source.resolve())
+
+    def test_localized_warning_with_absolute_file_path_is_not_a_hint(self):
+        # 非英文 locale 的同类警告：行内是非 ASCII 文案，靠"路径不是目录"
+        # 排除（不能只靠 C-locale 文案黑名单）。
+        with temp_project() as root:
+            build = root / "build"
+            build.mkdir()
+            write_text(build / "obj" / "foo.o", "")
+            source = root / "src" / "a.cpp"
+            output = (
+                "make[1]: \u8fdb\u5165\u76ee\u5f55\u201c{0}\u201d\n"
+                "make: \u8b66\u544a\uff1a\u6587\u4ef6\u201c{1}\u201d"
+                "\u7684\u4fee\u6539\u65f6\u95f4\u5728\u5c06\u6765\n"
+                "g++ -c {2} -o a.o\n").format(
+                    build.as_posix(), (build / "obj" / "foo.o").as_posix(),
+                    source.as_posix())
+            loose = parse_make_compile_commands(output, build)
+        self.assertEqual(len(loose), 1)
+        self.assertEqual(_normalized_path(loose[0]["directory"]),
+                         _normalized_path(build))
+
+    def test_localized_directory_hint_with_nonexistent_dirs_still_parsed(self):
+        # 外部捕获日志时目录可能已不存在：非 ASCII 文案（这里靠本地化引号
+        # „“）与栈顶的父子关系足以识别，不能因目录不存在而丢目录跟踪。
+        output = (
+            "make[1]: Verzeichnis \u201e/proj/sub\u201c wird betreten\n"
+            "gcc -c -O2 sub.c\n"
+            "make[1]: Verzeichnis \u201e/proj/sub\u201c wird verlassen\n"
+            "gcc -c -O2 top.c\n")
+        entries = parse_make_compile_commands(output, "/proj")
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0]["directory"], "/proj/sub")
+        self.assertEqual(entries[1]["directory"], "/proj")
+
+    def test_directory_hint_path_may_contain_message_words(self):
+        # 黑名单只看引号路径之外的文案：目录名含 "Error " 等子串时仍是目录提示。
+        with temp_project() as root:
+            build = root / "build"
+            nested = build / "Error dir"
+            nested.mkdir(parents=True)
+            source = root / "src" / "a.cpp"
+            output = (
+                "make[1]: \u8fdb\u5165\u76ee\u5f55\u201c{0}\u201d\n"
+                "g++ -c {1} -o a.o\n"
+                "make[1]: \u79bb\u5f00\u76ee\u5f55\u201c{0}\u201d\n").format(
+                    nested.as_posix(), source.as_posix())
+            strict = parse_make_dry_run(output, build, root)
+        self.assertEqual(len(strict), 1)
+        self.assertEqual(Path(strict[0]["directory"]), nested.resolve())
 
 
 class TestRecipeTokenizationPlatform(unittest.TestCase):

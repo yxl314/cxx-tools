@@ -2,6 +2,7 @@
 """``cxx_tools.common.pathmatch`` 的单元测试。"""
 
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -105,6 +106,67 @@ class TestExcludeMatcher(unittest.TestCase):
         if os.name == "nt":
             self.skipTest("Windows 文件系统大小写不敏感")
         self.assertEqual(self._matched(["BUILD"]), [])
+
+    def test_dot_relative_patterns_are_normalized(self):
+        """``./build``、``src/./gen``、``src//gen`` 与裸路径写法等价（回归）。"""
+        self.assertEqual(self._matched(["./build"]), ["build/a.cpp"])
+        self.assertEqual(self._matched(["src/./gen"]),
+                         ["src/gen/x.generated.cpp"])
+        self.assertEqual(self._matched(["src//gen"]),
+                         ["src/gen/x.generated.cpp"])
+
+    def test_dot_relative_pattern_keeps_path_semantics(self):
+        """``./build`` 归一化后仍按路径匹配，不退化成任意层级同名目录。"""
+        self.assertEqual(self._matched(["./build"]), ["build/a.cpp"])
+
+    def test_leading_slash_pattern_is_root_anchored(self):
+        """项目根外的前导 ``/`` 按根锚定解释：``/build`` 等价 ``build``。"""
+        self.assertEqual(self._matched(["/build"]), ["build/a.cpp"])
+        self.assertEqual(self._matched(["/src//gen"]),
+                         ["src/gen/x.generated.cpp"])
+
+    def test_expand_and_matches_agree_on_normalized_patterns(self):
+        """``expand`` 与 ``matches`` 对同一归一化模式给出同一组路径。"""
+        matcher = ExcludeMatcher(self.root, ["./build", "src/./gen", "/src"])
+        expanded = {os.path.relpath(path, str(self.root)).replace(os.sep, "/")
+                    for path in matcher.expand()}
+        self.assertEqual(expanded, {"build", "src", "src/gen"})
+        for relative in ("build/a.cpp", "src/gen/x.generated.cpp",
+                         "src/a.cpp"):
+            self.assertTrue(matcher.matches(self.root / relative))
+
+    def _external_dir(self, name="external"):
+        """在项目根外创建真实目录并登记清理。
+
+        Args:
+            name (str): 目录名后缀，避免同用例内碰撞。
+
+        Returns:
+            Path: 项目根外的真实目录。
+        """
+        external = self.root.parent / (self.root.name + "-" + name)
+        external.mkdir()
+        self.addCleanup(shutil.rmtree, str(external), ignore_errors=True)
+        return external
+
+    def test_existing_external_absolute_pattern_keeps_absolute_semantics(self):
+        """项目根外真实存在的绝对路径按绝对语义匹配，expand 不伪造根内路径。"""
+        external = self._external_dir()
+        (external / "a.cpp").write_text("int a;\n", encoding="utf-8")
+        matcher = ExcludeMatcher(self.root, [str(external)])
+        self.assertTrue(matcher.matches(external / "a.cpp"))
+        self.assertFalse(matcher.matches(self.root / "build" / "a.cpp"))
+        self.assertEqual([str(external)], matcher.expand())
+
+    def test_existing_external_absolute_glob_keeps_absolute_semantics(self):
+        """项目根外能展开出路径的绝对 glob 同样保持绝对语义。"""
+        external = self._external_dir("glob")
+        matched = external / "b.cpp"
+        matched.write_text("int b;\n", encoding="utf-8")
+        pattern = str(external / "*.cpp")
+        matcher = ExcludeMatcher(self.root, [pattern])
+        self.assertTrue(matcher.matches(matched))
+        self.assertEqual([str(matched)], matcher.expand())
 
 
 class TestExpandGlob(unittest.TestCase):

@@ -299,6 +299,14 @@ class TestConfig(unittest.TestCase):
             os.chdir(old)
         self.assertEqual(cfg["root"], str(self.root))
 
+    def test_load_config_accepts_identical_rename_swap_prefixes(self):
+        """S5 后半：旧前缀 == 新前缀 = 仅启用该 kind、不迁移前缀。"""
+        cfg = self._load(
+            "[standardize]\n"
+            'rename_swaps = [["Function", "", ""], ["Member", "t_", "t_"]]\n')
+        self.assertEqual(cfg["rename_swaps"],
+                         [("Function", "", ""), ("Member", "t_", "t_")])
+
     def test_load_config_accepts_test_project(self):
         tests = self.root / "tests"
         tests.mkdir()
@@ -518,6 +526,30 @@ class TestConfig(unittest.TestCase):
             self._load(
                 "[standardize]\n[test_project]\n"
                 'source_dir = "' + outside + '"\n')
+
+    def test_load_config_rejects_test_project_build_dir_in_source_paths(self):
+        """缺陷 S16：测试构建目录不能占用 [standardize].paths 源码目录。"""
+        self._make_tests_dir(cmake=True, pro=False)
+        (self.root / "src").mkdir()
+        with self.assertRaises(ConfigError) as caught:
+            self._load(
+                "[standardize]\npaths = [\"src\"]\n"
+                "[test_project]\n"
+                'source_dir = "tests"\n'
+                'build_dir = "src"\n')
+        self.assertIn("standardize.paths", str(caught.exception))
+
+    def test_load_config_accepts_test_project_build_dir_outside_paths(self):
+        """构建目录不是任何源码目录时仍按原语义接受。"""
+        self._make_tests_dir(cmake=True, pro=False)
+        (self.root / "src").mkdir()
+        cfg = self._load(
+            "[standardize]\npaths = [\"src\"]\n"
+            "[test_project]\n"
+            'source_dir = "tests"\n'
+            'build_dir = "build/tests"\n')
+        self.assertEqual(str(self.root / "build" / "tests"),
+                         cfg["test_project"]["build_dir"])
 
     def test_load_config_rejects_test_project_build_dir_outside_root(self):
         self._make_tests_dir()

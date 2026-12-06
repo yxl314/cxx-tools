@@ -18,7 +18,6 @@ from tests.support.pkg.platform import posix_only
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fs import write_text
 
-from cxx_tools.pkg import PackError
 from cxx_tools.pkg.deps import elf
 
 
@@ -71,19 +70,22 @@ class TestElf(unittest.TestCase):
         self.chain.runner.ldd_output = (
             "\tlibfoo.so.1 => /usr/lib/libfoo.so.1 (0x00007f00)\n")
         self.assertEqual({"libfoo.so.1": "/usr/lib/libfoo.so.1"},
-                         elf.ldd_map("app", commands=self.chain.runner))
+                         elf.ldd_map("app", commands=self.chain.runner)[0])
 
     def test_ldd_map_returns_empty_for_static_executable(self):
         """非动态可执行文件返回空映射。"""
         self.chain.runner.ldd_output = "not a dynamic executable\n"
-        self.assertEqual({}, elf.ldd_map("app", commands=self.chain.runner))
+        self.assertEqual(({}, set()),
+                         elf.ldd_map("app", commands=self.chain.runner))
 
-    def test_ldd_map_raises_on_unresolved_dependency(self):
-        """ldd 报告 not found 时收敛为 PackError。"""
+    def test_ldd_map_reports_missing_dependencies(self):
+        """ldd 报告 not found 的 soname 收进 missing 集合，不直接抛错。"""
         self.chain.runner.ldd_output = (
-            "\tlibmissing.so => not found\n")
-        with self.assertRaises(PackError):
-            elf.ldd_map("app", commands=self.chain.runner)
+            "\tlibmissing.so => not found\n"
+            "\tlibfoo.so.1 => /usr/lib/libfoo.so.1 (0x00007f00)\n")
+        mapping, missing = elf.ldd_map("app", commands=self.chain.runner)
+        self.assertEqual({"libfoo.so.1": "/usr/lib/libfoo.so.1"}, mapping)
+        self.assertEqual({"libmissing.so"}, missing)
 
     def test_machine_arch_maps_aarch64(self):
         """readelf Machine 字段映射为三套架构名。"""
@@ -215,7 +217,7 @@ class TestElf(unittest.TestCase):
             "\tlibfoo.so.1 => /tmp/a (b)/libfoo.so.1 (0x00007f00)\n")
         self.assertEqual(
             {"libfoo.so.1": "/tmp/a (b)/libfoo.so.1"},
-            elf.ldd_map("app", commands=self.chain.runner))
+            elf.ldd_map("app", commands=self.chain.runner)[0])
 
     def test_ldd_map_keeps_absolute_path_with_parentheses(self):
         """无 soname 的绝对路径行同样保留路径里的括号。"""
@@ -223,14 +225,14 @@ class TestElf(unittest.TestCase):
             "/opt/lib (x86)/libfoo.so.1 (0x00007f00)\n")
         self.assertEqual(
             {"libfoo.so.1": "/opt/lib (x86)/libfoo.so.1"},
-            elf.ldd_map("app", commands=self.chain.runner))
+            elf.ldd_map("app", commands=self.chain.runner)[0])
 
     def test_ldd_map_not_found_with_extra_spaces(self):
-        """not found 行带多余空白仍按未解析依赖报错。"""
+        """not found 行带多余空白仍识别为 missing。"""
         self.chain.runner.ldd_output = (
             "\tlibmissing.so  =>\tnot found\n")
-        with self.assertRaises(PackError):
-            elf.ldd_map("app", commands=self.chain.runner)
+        self.assertEqual(({}, {"libmissing.so"}),
+                         elf.ldd_map("app", commands=self.chain.runner))
 
     def test_ldd_map_accepts_absolute_and_unresolved_lines(self):
         """无 soname 的绝对路径行记入映射，右侧无法解析的条目被忽略。"""
@@ -240,7 +242,7 @@ class TestElf(unittest.TestCase):
             "/lib64/ld-linux-x86-64.so.2 (0x00007f01)\n")
         self.assertEqual(
             {"ld-linux-x86-64.so.2": "/lib64/ld-linux-x86-64.so.2"},
-            elf.ldd_map("app", commands=self.chain.runner))
+            elf.ldd_map("app", commands=self.chain.runner)[0])
 
     def test_machine_arch_skips_lines_before_machine(self):
         """Machine 之前的无关行被跳过，仍能映射架构。"""
@@ -279,6 +281,31 @@ class TestIsElfExecutable(unittest.TestCase):
         data[16:18] = (3).to_bytes(2, "little")      # e_type = ET_DYN
         data[64:68] = (3 if interp else 1).to_bytes(4, "little")
         return bytes(data)
+
+    @staticmethod
+    def _static_pie(entry=0x401000):
+        """构造静态 PIE 形态：ET_DYN + PT_LOAD + 非零 e_entry、无解释器。"""
+        data = bytearray(build_elf_with_program_headers(dynamic=False))
+        data[16:18] = (3).to_bytes(2, "little")      # e_type = ET_DYN
+        data[24:32] = entry.to_bytes(8, "little")    # e_entry
+        return bytes(data)
+
+    def test_static_pie_with_entry_and_load_is_executable(self):
+        """ET_DYN + 无 PT_INTERP + 非零入口 + PT_LOAD（static-pie）可执行。"""
+        self.assertTrue(elf.is_elf_executable(
+            self._write("staticpie", self._static_pie())))
+
+    def test_et_dyn_without_load_is_not_executable(self):
+        """ET_DYN 有入口地址但没有 PT_LOAD 时仍不是可执行程序。"""
+        data = bytearray(self._static_pie())
+        data[64:68] = (2).to_bytes(4, "little")      # PT_DYNAMIC
+        self.assertFalse(elf.is_elf_executable(
+            self._write("weird", bytes(data))))
+
+    def test_et_dyn_with_zero_entry_is_not_executable(self):
+        """e_entry 为 0 的 ET_DYN 即便有 PT_LOAD 也按共享库处理。"""
+        self.assertFalse(elf.is_elf_executable(
+            self._write("zeroentry", self._static_pie(entry=0))))
 
     def test_et_exec_is_executable(self):
         """ET_EXEC 是可执行程序。"""

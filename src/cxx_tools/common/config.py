@@ -60,14 +60,17 @@ def require_file_target(path, label):
 
     报告/日志/补丁等配置项指向工具主动写出的文件：路径本身不能已经是目录；
     父目录允许不存在（写方会创建），但最近的已存在祖先必须是目录，否则父目录
-    根本创建不出来。``--check-config`` 只校验，不产生副作用。
+    根本创建不出来。悬空的符号链接虽然 ``exists()`` 为 False，却占着路径——
+    把它当"不存在"继续上溯会放行一份写不出来的配置，所以用 ``lexists`` 找
+    最近的占位祖先。``--check-config`` 只校验，不产生副作用。
 
     Args:
         path (str | os.PathLike): 目标路径。
         label (str): 错误信息里的配置项名。
 
     Raises:
-        ConfigError: 路径是已有目录，或最近的已存在祖先不是目录。
+        ConfigError: 路径是已有目录，或最近的已存在祖先不是目录（含悬空
+            符号链接）。
     """
     target = os.path.abspath(str(path))
     if os.path.isdir(target):
@@ -75,12 +78,12 @@ def require_file_target(path, label):
             "{0} must be a file path, not a directory: {1}".format(
                 label, path))
     ancestor = os.path.dirname(target)
-    while ancestor and not os.path.exists(ancestor):
+    while ancestor and not os.path.lexists(ancestor):
         parent = os.path.dirname(ancestor)
         if parent == ancestor:
             break
         ancestor = parent
-    if ancestor and os.path.exists(ancestor) and not os.path.isdir(ancestor):
+    if ancestor and os.path.lexists(ancestor) and not os.path.isdir(ancestor):
         raise ConfigError(
             "{0} parent is not a directory: {1}".format(label, ancestor))
 

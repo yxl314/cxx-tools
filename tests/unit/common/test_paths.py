@@ -156,6 +156,15 @@ class TestPathHelpers(TempRootCase):
         exe = self._write_executable(self.root / "nested" / "demo")
         self.assertEqual(find_executable(self.root, "demo"), exe)
 
+    def test_find_executable_target_with_glob_chars_is_literal(self):
+        """target 里的 ``[]`` 是字面文件名，不能按 glob 展开（回归）。"""
+        decoy = self._write_executable(self.root / "demo1")
+        self.assertIsNone(find_executable(self.root, "demo[1]"))
+        (self.root / "nested").mkdir()
+        literal = self._write_executable(self.root / "nested" / "demo[1]")
+        self.assertEqual(find_executable(self.root, "demo[1]"), literal)
+        self.assertNotEqual(find_executable(self.root, "demo[1]"), decoy)
+
 
 if __name__ == "__main__":
     unittest.main()

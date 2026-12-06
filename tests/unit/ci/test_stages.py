@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 
-from cxx_tools.ci import stages
+from cxx_tools.ci import config, stages
 from cxx_tools.ci.errors import StageError
 from tests.support.ci.fakes import StubCommand
 
@@ -110,6 +110,41 @@ class TestTestEnvironment(unittest.TestCase):
             env = stages.prepare_stage("test", cfg, {"PATH": "base"}, 2)
         self.assertEqual("cfg-path", env["PATH"])
         self.assertNotIn("Path", env)
+
+    def _test_stage_env(self, base_env, framework="custom", test_env=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        cfg = {
+            "root": str(root),
+            "build": str(root / "build"),
+            "test": {"framework": framework, "args": [], "executables": [],
+                     "commands": [], "cwd": str(root),
+                     "env": test_env or {}},
+        }
+        with mock.patch("cxx_tools.common.host.is_windows",
+                        return_value=True):
+            return stages.prepare_stage("test", cfg, base_env, 2)
+
+    def test_windows_injected_jobs_reuses_case_variant_key(self):
+        """CI-3：注入 JOBS 时复用用户写下的大小写变体键名。"""
+        env = self._test_stage_env({"jobs": "8", "PATH": "/bin"})
+        self.assertEqual("2", env["jobs"])
+        self.assertEqual(["jobs"],
+                         [key for key in env if key.casefold() == "jobs"])
+
+    def test_windows_injected_qt_platform_keeps_case_variant(self):
+        """CI-3：QTest 的 QT_QPA_PLATFORM 默认值不能产生重复键。"""
+        env = self._test_stage_env({"PATH": "/bin"}, framework="qtest",
+                                   test_env={"qt_qpa_platform": "minimal"})
+        self.assertEqual("minimal", env["qt_qpa_platform"])
+        self.assertEqual(["qt_qpa_platform"],
+                         [key for key in env
+                          if key.casefold() == "qt_qpa_platform"])
+
+    def test_windows_injected_qt_platform_adds_default_when_absent(self):
+        env = self._test_stage_env({"PATH": "/bin"}, framework="qtest")
+        self.assertEqual("offscreen", env["QT_QPA_PLATFORM"])
 
 class TestStageNames(unittest.TestCase):
     """阶段顺序是 dry-run 与执行循环的单一事实来源。"""
@@ -417,6 +452,83 @@ class TestExecuteClean(_StageTestCase):
         self.assertFalse(ok)
         self.assertIn("[clean] cannot remove", output)
 
+    def test_run_stage_expands_glob_after_config_load(self):
+        """CI-2：加载后才生成的文件（门禁产物）也必须被 clean 清理。"""
+        artifacts = self.root / "artifacts"
+        artifacts.mkdir()
+        pattern = str(artifacts / "*.log")
+        cfg = {"root": str(self.root), "clean_targets": [pattern]}
+        generated = artifacts / "generated.log"
+        generated.write_text("generated\n", encoding="utf-8")
+        ok, output = self._stdout(self._run, "clean", cfg)
+        self.assertTrue(ok)
+        self.assertFalse(generated.exists())
+        self.assertIn("[clean] removed {0}".format(
+            os.path.join("artifacts", "generated.log")), output)
+
+    def test_run_stage_glob_without_matches_is_skipped(self):
+        cfg = {"root": str(self.root),
+               "clean_targets": [str(self.root / "artifacts" / "*.log")]}
+        ok, output = self._stdout(self._run, "clean", cfg)
+        self.assertTrue(ok)
+        self.assertIn("[clean] skip {0} (no matches)".format(
+            os.path.join("artifacts", "*.log")), output)
+
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 创建符号链接需要额外权限")
+    def test_run_stage_removes_symlinks_given_direct_config(self):
+        """执行器层行为：直接给定两个同目标链接时都要删除。
+
+        注意：本用例直接构造 cfg，绕过了加载期去重，**不是 CI-5 的回归
+        证据**；CI-5 由
+        :meth:`test_loaded_config_clean_removes_all_symlinks_sharing_one_realpath`
+        覆盖。
+        """
+        target = self.root / "build"
+        target.mkdir()
+        link_a = self.root / "linkA"
+        link_b = self.root / "linkB"
+        os.symlink(str(target), str(link_a))
+        os.symlink(str(target), str(link_b))
+        cfg = {"root": str(self.root),
+               "clean_targets": [str(link_a), str(link_b)]}
+        self.assertTrue(self._run("clean", cfg))
+        self.assertFalse(os.path.lexists(str(link_a)))
+        self.assertFalse(os.path.lexists(str(link_b)))
+
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 创建符号链接需要额外权限")
+    def test_loaded_config_clean_removes_all_symlinks_sharing_one_realpath(self):
+        """CI-5 回归：经真实配置加载（加载期去重）后，同目标链接都要删。
+
+        旧实现按 realpath 做加载期去重，两个指向 build 目录的符号链接只会
+        留下一个；本用例因此必须经由 ``load_config`` 构造，直接拼 cfg 无法
+        覆盖加载期逻辑。
+        """
+        source = self.root / "src"
+        source.mkdir()
+        (source / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.12)\nproject(x CXX)\n",
+            encoding="utf-8")
+        build = self.root / "build" / "ci"
+        build.mkdir(parents=True)
+        link_a = self.root / "linkA"
+        link_b = self.root / "linkB"
+        os.symlink(str(build), str(link_a))
+        os.symlink(str(build), str(link_b))
+        config_path = self.root / "ci.toml"
+        config_path.write_text(
+            'source_dir = "src"\nbuild_dir = "build/ci"\n'
+            'clean_paths = ["linkA", "linkB"]\n'
+            '[test]\nframework = "none"\n', encoding="utf-8")
+        cfg = config.load_config(str(config_path))
+        # 加载期不能按 realpath 丢掉第二个链接。
+        self.assertIn(str(link_a), cfg["clean_targets"])
+        self.assertIn(str(link_b), cfg["clean_targets"])
+        self.assertTrue(self._run("clean", cfg))
+        self.assertFalse(os.path.lexists(str(link_a)))
+        self.assertFalse(os.path.lexists(str(link_b)))
+
 
 class TestExecuteConfigure(_StageTestCase):
     """configure 执行：逐单元建目录、失败中止。"""
@@ -594,6 +706,19 @@ class TestRunStageDryRun(_StageTestCase):
         self.assertTrue(ok)
         self.assertIn("[dry-run] clean: build", output)
         self.assertTrue(target.is_dir())
+
+    def test_dry_run_clean_shows_glob_pattern_and_match_count(self):
+        """CI-2：dry-run 显示模式串+当前匹配数，而不是冻结的列表。"""
+        artifacts = self.root / "artifacts"
+        artifacts.mkdir()
+        (artifacts / "generated.log").write_text("x\n", encoding="utf-8")
+        cfg = {"root": str(self.root),
+               "clean_targets": [str(artifacts / "*.log")]}
+        ok, output = self._stdout(self._run, "clean", cfg, dry_run=True)
+        self.assertTrue(ok)
+        self.assertIn("[dry-run] clean: {0} (1 match)".format(
+            os.path.join("artifacts", "*.log")), output)
+        self.assertTrue((artifacts / "generated.log").is_file())
 
     def test_dry_run_does_not_run_commands(self):
         cfg = self._auto_cfg()

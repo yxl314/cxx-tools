@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.pkg.formats.run`` 的单元测试：自解压脚本结构。"""
 
+import io
 import os
+import tarfile
 import unittest
 
 
@@ -44,6 +46,21 @@ class TestRun(FormatTestCase):
         output = write_run(self._context())
         self.assertEqual("demo-1.0.0-x86_64.run",
                          os.path.basename(output))
+
+    def test_write_run_payload_owner_is_root(self):
+        """.run 的安装 payload 记录 root:root（0:0），不带构建用户属主。"""
+        output = write_run(self._context())
+        with open(output, "rb") as stream:
+            content = stream.read()
+        payload = content.split(b"__CXX_PKG_PAYLOAD__\n", 1)[1]
+        with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as archive:
+            members = archive.getmembers()
+        self.assertTrue(members)
+        for member in members:
+            self.assertEqual(0, member.uid, member.name)
+            self.assertEqual(0, member.gid, member.name)
+            self.assertEqual("root", member.uname, member.name)
+            self.assertEqual("root", member.gname, member.name)
 
 if __name__ == "__main__":
     unittest.main()

@@ -148,6 +148,34 @@ class TestRpm(FormatTestCase):
         write_rpm(self._context())
         self.assertIn("/usr/bin/helper", self._spec_text())
 
+    def test_write_rpm_includes_empty_directory_outside_install_dir(self):
+        """安装目录之外的空目录显式进 %files（文件条目无法隐式创建它）。"""
+        os.makedirs(os.path.join(self.stage, "var", "log", "demo"))
+        self.chain.runner.expect(
+            tool("rpmbuild"),
+            effect=write_rpm_effect("x86_64"))
+        write_rpm(self._context())
+        entries = [line for line in self._spec_text().splitlines()
+                   if line.startswith("/")]
+        self.assertIn("/var/log/demo", entries)
+        # 只收录真正为空的叶子目录，不把上级目录整棵收进 %files。
+        self.assertNotIn("/var", entries)
+        self.assertNotIn("/var/log", entries)
+
+    def test_write_rpm_does_not_list_non_empty_directory(self):
+        """非空目录不需要显式条目：子文件条目已经能隐式创建它。"""
+        config_path = os.path.join(self.stage, "etc", "demo", "app.conf")
+        ensure_parent(config_path)
+        write_text(config_path, "config\n")
+        self.chain.runner.expect(
+            tool("rpmbuild"),
+            effect=write_rpm_effect("x86_64"))
+        write_rpm(self._context())
+        entries = [line for line in self._spec_text().splitlines()
+                   if line.startswith("/")]
+        self.assertIn("/etc/demo/app.conf", entries)
+        self.assertNotIn("/etc/demo", entries)
+
     def test_write_rpm_without_output_raises_pack_error(self):
         """rpmbuild 成功但没有产物时按打包失败报出。"""
         with self.assertRaises(PackError):

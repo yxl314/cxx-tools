@@ -151,6 +151,27 @@ class TestValidateCompileDb(unittest.TestCase):
         self.assertTrue(any("缺少 command 或非空 arguments" in item
                             for item in problems), problems)
 
+    def test_entry_without_directory_is_reported(self):
+        # D9：compile_commands 规范要求 directory 必填；entry_directory 的
+        # docstring 承诺校验层会报出，不能悄悄回退到数据库所在目录。
+        with temp_root() as root:
+            write_text(root / "src" / "a.cpp", "int a;\n")
+            path = root / "compile_commands.json"
+            path.write_text(json.dumps([
+                {"file": "src/a.cpp",
+                 "arguments": ["g++", "-c", "src/a.cpp"]},
+                {"directory": 123, "file": "src/a.cpp",
+                 "arguments": ["g++", "-c", "src/a.cpp"]},
+                {"directory": str(root), "file": "src/a.cpp",
+                 "arguments": ["g++", "-c", "src/a.cpp"]},
+            ]), encoding="utf-8")
+            problems = validate_database(path)
+        self.assertTrue(any("缺少 directory 字段" in item
+                            for item in problems), problems)
+        # 正常条目不应被误报。
+        self.assertEqual(
+            sum(1 for item in problems if "缺少 directory 字段" in item), 2)
+
 
 class TestCompileDbBom(unittest.TestCase):
     """Windows 工具可能给 compile_commands.json 加 UTF-8 BOM（bug-hunt task-18）。"""

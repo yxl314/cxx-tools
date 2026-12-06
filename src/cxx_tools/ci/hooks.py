@@ -7,6 +7,7 @@ from ..common.config import Reader
 from ..common.errors import ConfigError
 from .command import run_script_command
 from .constants import SCRIPT_TIMEOUT_DEFAULT
+from .env import get_env, set_env
 
 
 _HOOK_KEYS = frozenset(("post", "timeout_sec"))
@@ -54,13 +55,14 @@ def run_post_hook(cfg, base_env, pipeline_failed):
         return 0
     command = hook["post"]
     env = dict(base_env)
-    env["CXX_CI_RESULT"] = "failure" if pipeline_failed else "success"
-    env["CXX_CI_EXIT_CODE"] = "1" if pipeline_failed else "0"
-    env["CXX_CI_ROOT"] = cfg["root"]
-    env["CXX_CI_BUILD_DIR"] = cfg["build"]
-    env["CXX_CI_LOG_DIR"] = cfg["output"]["dir"]
-    env["CXX_CI_JOBS"] = env.get("JOBS", "")
-    env["CXX_CI_HOOK_NAME"] = "post"
+    # Windows 上复用大小写变体的已有键名，避免同一变量出现两个键。
+    set_env(env, "CXX_CI_RESULT", "failure" if pipeline_failed else "success")
+    set_env(env, "CXX_CI_EXIT_CODE", "1" if pipeline_failed else "0")
+    set_env(env, "CXX_CI_ROOT", cfg["root"])
+    set_env(env, "CXX_CI_BUILD_DIR", cfg["build"])
+    set_env(env, "CXX_CI_LOG_DIR", cfg["output"]["dir"])
+    set_env(env, "CXX_CI_JOBS", get_env(env, "JOBS", ""))
+    set_env(env, "CXX_CI_HOOK_NAME", "post")
 
     return run_script_command(
         command, cfg["root"], hook["timeout_sec"], env,

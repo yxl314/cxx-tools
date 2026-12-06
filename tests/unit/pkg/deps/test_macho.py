@@ -5,6 +5,9 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from tests.support.pkg.macho import build_fat_macho
 
 from cxx_tools.pkg.deps import macho
 
@@ -101,24 +104,59 @@ class TestMachO(unittest.TestCase):
 
     def test_fat_binary_selects_host_slice(self):
         thin = _thin([_dylib("<", "@rpath/libfoo.dylib")])
-        # 一个 arm64 slice + 一个 x86_64 slice；host 在 CI 上通常是 x86_64。
+        # 一个 arm64 slice + 一个 x86_64 slice；固定宿主架构，保证在任意
+        # 宿主（x86_64/aarch64）上断言的是同一个 slice。
         arm = _thin([], cputype=0x0100000C)
         x86 = thin
-        count = 2
-        table_size = 8 + count * 20
-        arm_offset = table_size
-        x86_offset = table_size + len(arm)
-        table = struct.pack(">II", 0xCAFEBABE, count)
-        table += struct.pack(">IIIII", 0x0100000C, 0, arm_offset,
-                             len(arm), 0)
-        table += struct.pack(">IIIII", 0x01000007, 0, x86_offset,
-                             len(x86), 0)
-        path = self._write(table + arm + x86)
-        info = macho.macho_info(path)
-        self.assertIn(info.arch, ("x86_64", "arm64"))
+        data = build_fat_macho([(0x0100000C, arm), (0x01000007, x86)])
+        path = self._write(data)
+        with mock.patch("cxx_tools.pkg.deps.macho._host_arch",
+                        return_value="x86_64"):
+            info = macho.macho_info(path)
+        self.assertEqual(info.arch, "x86_64")
         self.assertEqual(set(macho.macho_architectures(path)),
                          {"x86_64", "arm64"})
         self.assertEqual(info.dependencies, ("@rpath/libfoo.dylib",))
+
+    def test_fat_binary_falls_back_when_host_arch_absent(self):
+        """宿主架构不在 fat 里时取第一个已知架构的 slice。"""
+        arm = _thin([_dylib("<", "@rpath/libarm.dylib")],
+                    cputype=0x0100000C)
+        data = build_fat_macho([(0x0100000C, arm)])
+        path = self._write(data)
+        with mock.patch("cxx_tools.pkg.deps.macho._host_arch",
+                        return_value="x86_64"):
+            info = macho.macho_info(path)
+        self.assertEqual(info.arch, "arm64")
+        self.assertEqual(info.dependencies, ("@rpath/libarm.dylib",))
+
+    def test_fat64_cigam_is_recognized(self):
+        """fat64 小端（CIGAM_64，文件头 BF BA FE CA）按 32 字节项解析。"""
+        arm = _thin([], cputype=0x0100000C)
+        x86 = _thin([_dylib("<", "@rpath/libfoo.dylib")])
+        data = build_fat_macho([(0x0100000C, arm), (0x01000007, x86)],
+                               is_64=True, big_endian=False)
+        self.assertTrue(data.startswith(b"\xbf\xba\xfe\xca"))
+        path = self._write(data)
+        self.assertTrue(macho.is_macho(path))
+        self.assertEqual(set(macho.macho_architectures(path)),
+                         {"x86_64", "arm64"})
+        with mock.patch("cxx_tools.pkg.deps.macho._host_arch",
+                        return_value="x86_64"):
+            info = macho.macho_info(path)
+        self.assertEqual(info.arch, "x86_64")
+        self.assertEqual(info.dependencies, ("@rpath/libfoo.dylib",))
+
+    def test_fat64_big_endian_is_recognized(self):
+        """fat64 大端（FAT_MAGIC_64）同样按 32 字节项解析。"""
+        x86 = _thin([_dylib("<", "@rpath/libfoo.dylib")])
+        data = build_fat_macho([(0x01000007, x86)], is_64=True,
+                               big_endian=True)
+        self.assertTrue(data.startswith(b"\xca\xfe\xba\xbf"))
+        path = self._write(data)
+        self.assertEqual(macho.macho_arch(path), "x86_64")
+        self.assertEqual(macho.macho_info(path).dependencies,
+                         ("@rpath/libfoo.dylib",))
 
     def test_fat_slice_outside_file_is_rejected(self):
         table = struct.pack(">II", 0xCAFEBABE, 1)

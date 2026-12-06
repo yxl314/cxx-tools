@@ -291,6 +291,27 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(("armv7l", "armhf", "armv7hl"),
                          layout.detect_arch(config, "ignored", commands=self.chain.runner))
 
+    def test_planned_arch_normalizes_explicit_aliases(self):
+        """--dry-run 计划的三元组与 detect_arch 的显式架构归一化一致。"""
+        config = self._config('[package]\narch= "x86_64"\n')
+        self.assertEqual(("x86_64", "amd64", "x86_64"),
+                         layout.planned_arch(config))
+        config = self._config('[package]\narch= "arm64"\n')
+        self.assertEqual(("aarch64", "arm64", "aarch64"),
+                         layout.planned_arch(config))
+
+    def test_planned_arch_without_override_uses_placeholder(self):
+        """未配置显式架构时计划只能用占位符（真实架构打包时才探测）。"""
+        self.assertEqual(("<target-arch>", "<target-arch>", "<target-arch>"),
+                         layout.planned_arch(self._config("")))
+
+    def test_planned_arch_uses_cross_arch_when_enabled(self):
+        """启用交叉编译时计划使用 [cross].arch 并同样归一化。"""
+        config = self._config(
+            '[cross]\nenabled= true\narch= "armhf"\n')
+        self.assertEqual(("armv7l", "armhf", "armv7hl"),
+                         layout.planned_arch(config))
+
     def test_detect_arch_uses_readelf_machine_on_posix(self):
         """POSIX 上按 readelf Machine 映射三套架构名。"""
         self.chain.runner.machine = "AArch64"

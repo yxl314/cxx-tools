@@ -33,4 +33,7 @@ qmake PCH 冲突可从源头关闭：`[project].configure_args = ["-after",
 - ASan/UBSan 的 Windows 构建路径未实现，asan-test/ubsan-test 因此也无法运行；
 - 不自动运行主程序；测试运行仅限 Linux 上的 asan-test/ubsan-test，不收集其它
   运行期日志；
+- Ctrl-C 取消正在跑的 clang-tidy 仅 POSIX 实现；Windows 上 clang-tidy 走公共
+  `run_command`（批处理启动器的引号/进程树清理不能复制到 audit），该路径不可
+  取消：中断仍退出 130，但可能等待正在跑的 clang-tidy 结束；
 - PMD 的 `.bat`/`.cmd` 启动器依赖 PATH 中的 `java`。

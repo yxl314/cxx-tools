@@ -92,6 +92,19 @@ class TestRunMain(unittest.TestCase):
             cli.run_main(entry)
         self.assertEqual(["stdio", "entry"], calls)
 
+    def test_broken_pipe_returns_zero(self):
+        """下游管道提前关闭（``| head``）属正常结束，返回 0 而不是 traceback。"""
+        def entry(argv):
+            """模拟输出时管道已断开。"""
+            raise BrokenPipeError(32, "Broken pipe")
+
+        with mock.patch("cxx_tools.common.cli.host.configure_stdio"), \
+                mock.patch(
+                    "cxx_tools.common.cli._discard_broken_stream") as discard:
+            code = cli.run_main(entry)
+        self.assertEqual(0, code)
+        discard.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

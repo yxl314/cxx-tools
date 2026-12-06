@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.common.fs`` 的单元测试：复制/删除/可执行文件扫描与符号链接策略。"""
 
+import errno
 import os
 import shutil
 import tempfile
@@ -187,6 +188,93 @@ class TestFs(unittest.TestCase):
         app = write_text(os.path.join(self.tmp, "app"), "app\n")
         os.chmod(app, 0o755)
         self.assertEqual([app], fs.find_executables(self.tmp))
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_copy_tree_dereferences_absolute_directory_symlink(self):
+        """指向目录的绝对链接复制实体树，不再抛 IsADirectoryError（打包主路径）。"""
+        real = os.path.join(self.tmp, "real")
+        paths.ensure_dir(real)
+        write_text(os.path.join(real, "inner.txt"), "payload\n")
+        source = os.path.join(self.tmp, "tree")
+        paths.ensure_dir(source)
+        os.symlink(real, os.path.join(source, "abs_link"))
+        destination = os.path.join(self.tmp, "out")
+        fs.copy_tree(source, destination)
+        copied = os.path.join(destination, "abs_link")
+        self.assertFalse(os.path.islink(copied))
+        with open(os.path.join(copied, "inner.txt"), "r",
+                  encoding="utf-8") as stream:
+            self.assertEqual("payload\n", stream.read())
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_copy_tree_keeps_self_contained_relative_directory_symlink(self):
+        """相对目录链接在目标位置能解开时保留为链接，不展开成实体。"""
+        source = os.path.join(self.tmp, "tree")
+        paths.ensure_dir(os.path.join(source, "lib"))
+        write_text(os.path.join(source, "lib", "libdemo.so"), "lib\n")
+        os.symlink("lib", os.path.join(source, "lib64"))
+        destination = os.path.join(self.tmp, "out")
+        # 链接目标先放到目标位置，结果与 os.listdir 的枚举顺序无关。
+        paths.ensure_dir(os.path.join(destination, "lib"))
+        fs.copy_tree(source, destination)
+        link = os.path.join(destination, "lib64")
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual("lib", os.readlink(link))
+        self.assertTrue(os.path.isfile(os.path.join(link, "libdemo.so")))
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_copy_tree_dereferences_relative_directory_symlink_outside_tree(self):
+        """相对目录链接的目标不在被复制树里时复制实体（顺序无关）。"""
+        shared = os.path.join(self.tmp, "src", "inner", "shared")
+        paths.ensure_dir(shared)
+        write_text(os.path.join(shared, "data.txt"), "payload\n")
+        source = os.path.join(self.tmp, "src", "inner", "tree")
+        paths.ensure_dir(source)
+        os.symlink(os.path.join(os.pardir, "shared"),
+                   os.path.join(source, "data_link"))
+        destination = os.path.join(self.tmp, "out")
+        fs.copy_tree(source, destination)
+        copied = os.path.join(destination, "data_link")
+        self.assertFalse(os.path.islink(copied))
+        with open(os.path.join(copied, "data.txt"), "r",
+                  encoding="utf-8") as stream:
+            self.assertEqual("payload\n", stream.read())
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_remove_tree_trailing_separator_link_removes_only_link(self):
+        """带尾斜杠的目录链接只删链接，不能清空链接目标（越界删除回归）。"""
+        target = os.path.join(self.tmp, "target")
+        paths.ensure_dir(target)
+        write_text(os.path.join(target, "important.txt"), "keep\n")
+        link = os.path.join(self.tmp, "link")
+        os.symlink(target, link)
+        fs.remove_tree(link + os.sep)
+        self.assertFalse(os.path.lexists(link))
+        self.assertTrue(os.path.isdir(target))
+        self.assertEqual(["important.txt"], sorted(os.listdir(target)))
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_copy_tree_rejects_absolute_directory_link_self_cycle(self):
+        """绝对目录链接指回源树自身时报 ELOOP，不能无限递归（回归）。"""
+        source = os.path.join(self.tmp, "tree")
+        paths.ensure_dir(source)
+        write_text(os.path.join(source, "payload.txt"), "x\n")
+        os.symlink(source, os.path.join(source, "self"))
+        with self.assertRaises(OSError) as caught:
+            fs.copy_tree(source, os.path.join(self.tmp, "out"))
+        self.assertEqual(errno.ELOOP, caught.exception.errno)
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_copy_tree_rejects_absolute_directory_link_ancestor_cycle(self):
+        """绝对目录链接指向源树祖先（包含源树）时同样立即报环（回归）。"""
+        ancestor = os.path.join(self.tmp, "ancestor")
+        source = os.path.join(ancestor, "tree")
+        paths.ensure_dir(source)
+        write_text(os.path.join(source, "payload.txt"), "x\n")
+        os.symlink(ancestor, os.path.join(source, "up"))
+        with self.assertRaises(OSError) as caught:
+            fs.copy_tree(source, os.path.join(self.tmp, "out"))
+        self.assertEqual(errno.ELOOP, caught.exception.errno)
 
 
 if __name__ == "__main__":

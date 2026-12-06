@@ -35,9 +35,13 @@ def main(argv=None):
         int: 子工具退出码；用法错误 2；用户中断 130。
     """
     args = list(sys.argv[1:] if argv is None else argv)
-    if not args or args[0] in ("-h", "--help"):
+    if not args:
+        # 漏给子命令属于用法错误：提示走 stderr，避免被管道/重定向当成正常输出。
+        sys.stderr.write(USAGE)
+        return 2
+    if args[0] in ("-h", "--help"):
         sys.stdout.write(USAGE)
-        return 0 if args else 2
+        return 0
     if args[0] in ("-V", "--version"):
         from cxx_tools import __version__
         sys.stdout.write("cxx-tools %s\n" % __version__)

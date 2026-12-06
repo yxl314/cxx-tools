@@ -34,14 +34,20 @@ class Finding:
 
 
 STD_CONCURRENCY = re.compile(
-    r"\bstd::(?:thread|mutex|recursive_mutex|condition_variable|atomic|future|"
-    r"promise|async|packaged_task|chrono|shared_mutex|semaphore)\b"
+    r"\bstd::(?:thread|this_thread|mutex|recursive_mutex|timed_mutex|"
+    r"recursive_timed_mutex|shared_mutex|shared_timed_mutex|"
+    r"condition_variable(?:_any)?|atomic|future|promise|async|"
+    r"packaged_task|chrono|semaphore|once_flag|call_once|latch|barrier)\b"
 )
 STD_HEADERS = re.compile(
     r"#\s*include\s*<(thread|mutex|atomic|condition_variable|future|chrono|shared_mutex|semaphore)>"
 )
 ENUM_CLASS = re.compile(r"\benum\s+(class|struct)\b")
-LAMBDA = re.compile(r"\[[^\]]*\]\s*\(")
+# lambda 捕获列表前可以出现的关键字：它们后面是表达式位置（return []{...};
+# throw []{...}; 等），不能按"前面是标识符就是下标"排斥。new/delete 不在此列：
+# 它们只出现在 `operator new[]` 这类声明里，`[` 后也不会跟 `(`/`{`。
+_LAMBDA_PRECEDING_KEYWORDS = frozenset((
+    "return", "co_return", "throw", "co_yield"))
 MOVE = re.compile(r"\bstd::(move|forward)\s*\(")
 # 类型 token 限定在"看起来确实是类型"的形态：内建类型、限定名
 # （std::string）、模板实例（vector<int>）或首字母大写的类型名。
@@ -71,6 +77,15 @@ CXX11_PATTERNS = [
     (re.compile(r"\bdecltype\s*\("), "decltype"),
     (re.compile(r"\busing\s+[A-Za-z_]\w*\s*="), "using 类型别名"),
     (re.compile(r"\bfor\s*\([^;()]*:[^;()]*\)"), "范围 for"),
+    # 常见 C++11 设施：关键字/语法形式没有歧义或歧义很小，按词边界/函数式
+    # 语法识别；C++98 里恰好同名的标识符极少，作为兼容性扫描接受这种启发式。
+    (re.compile(r"\bstatic_assert\s*\("), "static_assert"),
+    (re.compile(r"\bthread_local\b"), "thread_local"),
+    (re.compile(r"\balignas\s*\("), "alignas"),
+    (re.compile(r"\balignof\s*\("), "alignof"),
+    (re.compile(r"\bchar16_t\b"), "char16_t"),
+    (re.compile(r"\bchar32_t\b"), "char32_t"),
+    (re.compile(r"\[\[[A-Za-z_]"), "C++ 属性"),
     (re.compile(r"\bstd::(unique_ptr|shared_ptr|weak_ptr|function|array|unordered_map|unordered_set|to_string)\b"),
      "C++11 标准库设施"),
 ]
@@ -273,11 +288,77 @@ def _iter_regex(text: str, regex: re.Pattern[str]) -> list[int]:
     return [m.start() for m in regex.finditer(text)]
 
 
+def _skip_bracket_group(text: str, start: int) -> int:
+    """返回从 ``start`` 处 ``[`` 起配对 ``]`` 之后的位置（支持嵌套）。
+
+    捕获列表初始化器里可能有下标表达式（``[x = arr[0]]``），按配对扫描而
+    不是 ``[^]]*`` 正则，避免在第一个 ``]`` 处截断。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+        start (int): ``[`` 的下标。
+
+    Returns:
+        int: 配对 ``]`` 之后的位置；未配对时返回文本末尾。
+    """
+    depth = 0
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == "[":
+            depth += 1
+        elif char == "]":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return len(text)
+
+
+def _lambda_context_ok(text: str, start: int) -> bool:
+    """判断 ``start`` 处的 ``[...]`` 是否可能出现在表达式位置。
+
+    区分 lambda 捕获列表与数组/映射下标：
+
+    * ``handlers[i](42)``、``table[idx] (arg)``、``arr[i][j](...)`` 的 ``[``
+      前面是标识符或 ``]``/``)``，是下标表达式，不是 lambda；
+    * ``= []{}``、``return []{}``、``(..., []{}, ...)`` 的 ``[`` 前面是运算
+      符、分隔符或 ``return`` 等关键字，是表达式起始位置；
+    * ``operator[](...)`` 是下标运算符重载，C++98 合法，单独排除。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+        start (int): ``[`` 的下标。
+
+    Returns:
+        bool: 可能位于表达式位置时返回 True。
+    """
+    index = start - 1
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    if index < 0:
+        return True
+    char = text[index]
+    if _is_identifier_char(char):
+        word_end = index + 1
+        while index >= 0 and _is_identifier_char(text[index]):
+            index -= 1
+        word = text[index + 1:word_end]
+        # operator[] 的重载声明：[](...)，不是 lambda。
+        if word == "operator":
+            return False
+        return word in _LAMBDA_PRECEDING_KEYWORDS
+    # 下标表达式后面跟调用（handlers[i](42)、table[idx] (arg)）不是 lambda。
+    return char not in ")]"
+
+
 def _lambda_positions(text: str) -> list[int]:
     """返回 lambda 捕获列表的起始位置。
 
-    ``LAMBDA`` 正则也会命中 ``operator[]`` 的下标运算符重载（``[](...)``
-    形态），C++98 工程里这很常见；匹配前一个标识符是 ``operator`` 时跳过。
+    同时覆盖带参数表（``[](int x){...}``）与省略参数表的写法
+    （``[]{...}``、``[&]{...}``）：按配对 ``[]`` 扫描后，只要后面是 ``(``
+    或 ``{`` 且处于表达式位置就是 lambda。C++ 属性（``[[nodiscard]]``）
+    不是捕获列表，显式跳过。
 
     Args:
         text (str): 已剥离注释/字面量的源码。
@@ -286,16 +367,25 @@ def _lambda_positions(text: str) -> list[int]:
         list[int]: lambda 起始位置。
     """
     positions: list[int] = []
-    for match in LAMBDA.finditer(text):
-        index = match.start() - 1
-        while index >= 0 and text[index].isspace():
-            index -= 1
-        word_end = index + 1
-        while index >= 0 and _is_identifier_char(text[index]):
-            index -= 1
-        if text[index + 1:word_end] == "operator":
+    index = 0
+    length = len(text)
+    while index < length:
+        start = text.find("[", index)
+        if start < 0:
+            break
+        if text.startswith("[[", start):
+            # C++11 属性（[[nodiscard]]、[[deprecated]] 等）不是 lambda；
+            # 跳到属性结束的 ]] 之后继续扫描。
+            index = _skip_bracket_group(text, start)
             continue
-        positions.append(match.start())
+        end = _skip_bracket_group(text, start)
+        if end <= start:
+            break
+        following = _skip_space(text, end)
+        if (following < length and text[following] in "({"
+                and _lambda_context_ok(text, start)):
+            positions.append(start)
+        index = end
     return positions
 
 

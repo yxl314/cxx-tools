@@ -65,7 +65,7 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 | `header_steps` | `false` | 是否执行头文件内部步骤；为 `true` 时必须同时 `format = true`，否则配置错误 |
 | `tidy_apply` | `true` | tidy 修正是否进入可应用暂存 |
 | `extensions` | `[]` | 外部命令扩展列表（按声明顺序执行） |
-| `rename_swaps` | `[]` | 改名模式的前缀迁移，`[kind, 旧前缀, 新前缀]` 数组 |
+| `rename_swaps` | `[]` | 改名模式的 kind 声明与前缀迁移，`[kind, 旧前缀, 新前缀]` 数组；旧前缀 == 新前缀表示"仅启用该 kind、不迁移前缀"（含两者都为空，用于纯大小写/后缀规则） |
 | `rename_compile` | `[]` | 改名模式的编译判卷命令（argv，不经 shell） |
 
 `make` 的缺省值以及显式写 `make` 时，Windows 上都会映射为平台实际实现
@@ -119,9 +119,23 @@ clang-tidy -> clang-format
     `align_comments` 对齐注释；`align_comments` 之后不运行 formatter。
   - `order_header_sections` 输出 `classes`/`skipped` 统计，会改变成员顺序，
     可能影响 ABI；公共库等对 ABI 敏感的头文件启用前应人工确认。
+  - 重排按声明单元整块移动，附在成员声明末尾的跨行块注释（行尾 `/* ...`）
+    与独立块注释都随所属单元移动；写回前还有一道自检：类体代码区的块注释
+    开启/关闭次数必须不变且花括号/圆括号/方括号局部配平，不满足时整个类
+    保持原样并计入 `skipped`，宁可不重排也不写出不可编译的头文件。
   - `align_comments` 对齐成员行尾注释与 Doxygen 注释；预处理指令的行尾注释
     只归一化为一个空格，不参与列对齐。固定 `tab_width = 4, use_tabs = false`，
-    不读取配置。
+    不读取配置。它只对齐注释文字，不改变注释结构与代码：原始字符串等字面量
+    内部以 `///` 开头的行不是注释（整行保持原样），块注释里的标签续行仍用
+    `*` 前缀重建，不会被改写成 `///`。
+  - 成员行尾注释只有一方负责：按 clang-format 实际生效配置（未显式配置
+    `clang_format_config` 时执行 `clang-format --dump-config`，由 clang-format
+    自己的查找规则读项目根**及上溯目录**的 `.clang-format`，monorepo 里配置在
+    项目根之上同样生效）判断 `AlignTrailingComments`，开启时交给 formatter，
+    否则由 `align_comments` 负责；`ColumnLimit` 同样取自实际生效配置，用于
+    保证对齐结果不会被下一次 formatter 折行。clang-format 不可执行/执行失败/
+    输出无法解析时降级读项目根 `.clang-format`（不向上查找），仍无配置则退回
+    默认值 `(不限制列宽, 不接管行尾注释对齐)`。
   - 执行统计打印为 `header step <name>: ...`，阶段归因记录在
     `stages.header_steps`（未开启时没有该阶段）。
 - 外部命令扩展项：`{ name, check, apply, timeout_sec = 300 }`；`check`/`apply`
@@ -175,7 +189,13 @@ clang-tidy -> clang-format
 `meta.json` 的 `stages` 记录 tidy/format/header_steps 各自的 `changed`、
 `before_sha256`、`after_sha256`、`applied`（只有开启 `header_steps` 时才记录
 该阶段）。apply 前校验源文件原始 hash 与暂存内容 hash，任一冲突整体拒绝；
-暂存内容被篡改或上次运行有失败文件也拒绝。
+暂存内容被篡改或上次运行有失败文件也拒绝。写回采用两阶段提交：先为全部文件
+准备好同目录临时文件（此阶段失败不触碰任何源文件），全部就绪后统一
+`os.replace`；提交阶段极少数失败会按已替换文件逆序用应用前的原始字节回滚，
+不会留下"一部分文件已改、一部分没改"的半应用状态。
+
+本次运行没有发现任何源文件时也会写一份空 `meta.json`（并清空 diff），因此
+随后执行 `--apply` 按"无改动"退出 0，而不是报 `no staged result`。
 
 ## 改名模式（`--rename`）
 
@@ -201,7 +221,9 @@ clang-tidy -> clang-format
    `__cxx_rn_<Kind>_`，其余选项（大小写、后缀、忽略规则）原样保留。
    **应用时按 `rename_swaps` 的书写顺序分 kind 逐轮执行**：每一轮只导出、
    合并、应用当前 kind，然后编译判卷；这样同名成员与参数（`key` →
-   `t_key` / `a_key`）不会在同一轮的终名映射里互相干扰。
+   `t_key` / `a_key`）不会在同一轮的终名映射里互相干扰。旧前缀 == 新前缀的
+   声明（含 `["Function", "", ""]`）同样进入标记轮次，但终名前缀不变，只让该
+   kind 的其它规则（大小写、后缀等）落地。
 3. 导出：`clang-tidy --config-file=... --header-filter=... --export-fixes=...
    -p <build> <TU>`，并行度复用 `jobs`；任一 TU 解析失败即整体失败（该 TU
    的引用点没有补丁，继续做就是半截改名）。
@@ -244,6 +266,13 @@ clang-tidy -> clang-format
 前缀为空串表示去掉旧前缀。去/换前缀无法从 `.clang-tidy` 反推：没有前缀约束
 时 clang-tidy 根本不报，必须显式声明。
 
+旧前缀与新前缀**允许相同**（含两者都为空串），语义是"仅启用该 kind、不迁移
+前缀"：例如 `.clang-tidy` 只有 `FunctionCase: CamelCase` 时，
+`rename_swaps = [["Function", "", ""]]` 让 `Function` 走标记轮次、按大小写
+规则改名而前缀不变；`["Member", "t_", "t_"]` 同理。该声明不是必需的——apply
+会给"导出结果里出现、但未声明"的 kind 追加轮次（原始配置直落终名）；显式
+声明只是固定它在其它未声明 kind 之前的轮次顺序。
+
 `rename_compile` 是编译判卷命令（argv 数组，不经过 shell），`--rename --apply`
 未配置时拒绝执行。
 
@@ -253,8 +282,10 @@ clang-tidy -> clang-format
   路径及其下内容；带前导/尾随 `/` 的模式也按路径处理（`build/` 只匹配根下
   `build`，不退化成任意层级的同名目录）；glob（`*`、`?`、`[…]`）匹配相对
   路径并覆盖其下内容；绝对路径匹配自身及子树。
-- 扫描不跟随符号链接；固定排除 `build_dir`、`stage_dir`，以及任意层级的
-  `.git`、`.svn`、`.hg` 元数据目录。
+- 扫描不跟随符号链接；固定排除 `build_dir`、`stage_dir`、配置了
+  `[test_project]` 时的测试工程 `build_dir`，以及任意层级的 `.git`、
+  `.svn`、`.hg` 元数据目录。测试工程构建目录（默认 `<主 build_dir>-tests`）
+  不在主 `build_dir` 之下，其中的 moc/rcc 等生成源文件不会被当源码处理。
 - clang-tidy 侧用 `.clang-tidy` 的 `HeaderFilterRegex`/`SystemHeaders` 限制报告范围。
 - 不支持按代码行范围禁改；用 `// clang-format off/on` 或 `NOLINT`。
 
@@ -313,7 +344,7 @@ build = true
 | --- | --- | --- |
 | `build_system` | `auto` | `auto`/`qmake`/`cmake`；`auto` 先按 `project_file` 文件名判断，未配置时按 `source_dir` 里的 `CMakeLists.txt` 或唯一 `.pro` 检测；两种入口同时存在或都没有时报错 |
 | `source_dir` | `tests` | 测试源码目录，相对项目根且必须在根内；`project_file` 省略时从这里查找入口 |
-| `build_dir` | `<主 build_dir>-tests` | 测试工程构建目录与编译数据库位置，相对项目根且必须在根内；不能等于项目根、测试源码目录或主构建目录 |
+| `build_dir` | `<主 build_dir>-tests` | 测试工程构建目录与编译数据库位置，相对项目根且必须在根内；不能等于项目根、测试源码目录、主构建目录或 `[standardize].paths` 里的源码目录（与 cxx-ci 禁止占用主源码目录的规则对齐） |
 | `project_file` | 自动检测 | 构建入口，相对项目根且必须在根内；CMake 必须是 `CMakeLists.txt`，qmake 必须是 `.pro` |
 | `configure_args` | `[]` | configure 阶段参数：CMake 追加在 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` 之后；qmake 排在工程文件之前 |
 | `build_args` | `[]` | build 阶段参数：CMake 原样追加给 `cmake --build`（可直接写 `["--config", "Debug"]`；透传给底层构建工具时自己加 `--`）；qmake 原样传给 `make`。不继承 `[standardize]` 的主工程参数 |
@@ -367,7 +398,8 @@ CMake 数据库生成细节：
 - 不提供按阶段选择 apply 的参数；用 `tidy_apply` 与配置中的 `tidy`/`format`
   组合。
 - `order_header_sections` 为文本启发式：公共库等对 ABI 敏感的头文件在开启
-  `header_steps = true` 前需要评估（默认关闭，见"流水线"）。
+  `header_steps = true` 前需要评估（默认关闭，见"流水线"）。无法可靠切分的
+  类（写回前自检不通过）会被跳过并计入 `skipped`，不会写出损坏的头文件。
 - `align_comments` 的结果可能不满足单独的 `clang-format --dry-run`。
 - `--apply` 使用已有暂存区，不要求源码路径仍存在；纯外部命令扩展且没有暂存区时仍会执行 apply 命令。
 - 开启 `header_steps` 时，头文件内部步骤处理混合行尾（同一文件 CRLF 与 LF

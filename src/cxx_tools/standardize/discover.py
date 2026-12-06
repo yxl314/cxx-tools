@@ -67,6 +67,12 @@ def discover_files(cfg):
         os.path.join(root, ".svn"),
         os.path.join(root, ".hg"),
     ]
+    # 测试工程的构建目录默认是 <主 build_dir>-tests，不在主 build_dir 之下；
+    # 启用 build 后会生成 moc_*/qrc_*.cpp，这些构建产物不能被当源码处理。
+    test_project = cfg.get("test_project") or {}
+    test_build_dir = test_project.get("build_dir")
+    if test_build_dir:
+        fixed_dirs.append(test_build_dir)
     matcher = ExcludeMatcher(root, patterns, component_names=True)
     found = []
     seen = set()

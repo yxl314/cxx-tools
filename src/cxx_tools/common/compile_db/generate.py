@@ -206,6 +206,12 @@ def run_database_generators(generators, build_dir, run, *,
 
 # ---- 原生 make -n -B 生成 ----
 
+# make 的目录提示是 gettext 翻译文案（中文 ``进入目录“...”``），解析器以英文
+# ``Entering/Leaving directory`` 为契约，因此这里强制 C locale；run_command
+# 会把它们与当前环境合并。非英文形态在解析层只有不依赖文案的兜底，不作为
+# 契约（否则系统 locale 一变就会悄悄丢条目）。
+_MAKE_LOCALE_ENV = {"LC_ALL": "C", "LANG": "C"}
+
 
 def make_tool_name(name: str) -> str:
     """返回本平台实际使用的 make 工具名。
@@ -255,10 +261,15 @@ def generate_native_database(make: str, build_dir, run, root=None,
     :func:`cxx_tools.common.process.run_command`），本函数只负责执行、解析与
     写盘，不打印任何提示。
 
+    make 以 ``LC_ALL=C``/``LANG=C`` 运行：递归 make 的目录提示是 gettext 翻译
+    文案，解析器只把英文 ``Entering/Leaving directory`` 当契约，固定 locale
+    才能保证中文等环境下目录栈仍被正确跟踪（否则严格口径在递归构建里会丢掉
+    全部条目的 directory）。
+
     Args:
         make (str): make 可执行文件路径或命令名。
         build_dir (str | Path): make 的工作目录，也是数据库输出目录。
-        run (callable): ``run(command, cwd=...) -> CommandResult``。
+        run (callable): ``run(command, cwd=..., env=...) -> CommandResult``。
         root (Path | None): 项目根目录；严格口径解析相对源文件时使用。
         mode (str): ``strict`` 用 :func:`parse_make_dry_run`（要求源文件已
             存在、输出绝对路径）；``loose`` 用
@@ -267,7 +278,8 @@ def generate_native_database(make: str, build_dir, run, root=None,
     Returns:
         NativeDatabase: 生成结果；失败时 ``error`` 说明原因。
     """
-    result = run([make, "-n", "-B"], cwd=build_dir)
+    result = run([make, "-n", "-B"], cwd=build_dir,
+                 env=dict(_MAKE_LOCALE_ENV))
     if result.returncode != 0:
         return NativeDatabase(False, result=result, error="command")
     if mode == "loose":

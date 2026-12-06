@@ -54,6 +54,181 @@ def apply_preserving_newlines(text, callback):
     return restore_newlines(callback(normalized), newline)
 
 
+def _is_digit_separator(text, index):
+    """判断代码态遇到的 ``'`` 是否是 C++14 数字分隔符。
+
+    与 :func:`cxx_tools.common.cpp.strip_cpp_literals` 的口径一致：
+    ``1'000``/``0xAB'CD`` 里的 ``'`` 属于 pp-number，不是字符字面量的
+    开头。行状态扫描必须做同样的区分，否则 ``int x = 1'000; /* ...``
+    会被当成"未闭合字符字面量"，漏掉后面的块注释。
+
+    Args:
+        text (str): 源码文本。
+        index (int): ``'`` 字符的下标。
+
+    Returns:
+        bool: 属于数字字面量时返回 True。
+    """
+    start = index
+    while start > 0:
+        previous = text[start - 1]
+        if not (previous.isalnum() or previous in "_."):
+            break
+        start -= 1
+    token = text[start:index]
+    if not token:
+        return False
+    if token[0].isdigit():
+        return True
+    return len(token) > 1 and token[0] == "." and token[1].isdigit()
+
+
+def _scan_line_states(text):
+    """扫描文本，逐行记录跨行字面量/块注释状态和块注释统计。
+
+    Args:
+        text (str): 源码文本。
+
+    Returns:
+        tuple[list[tuple[bool, bool, bool]], int, int]: 每行状态、块注释开启
+        次数、块注释关闭次数。每行状态为 ``(行首在未闭合字面量内, 行首在
+        未闭合块注释内, 行末在未闭合块注释内)``；行数与
+        ``text.split("\\n")`` 一致。
+    """
+    flags = []
+    opens = 0
+    closes = 0
+    literal_start = False
+    block_start = False
+    state = "code"
+    raw_closing = ""
+    index = 0
+    length = len(text)
+
+    def record():
+        """记录当前行状态。"""
+        flags.append((literal_start, block_start, state == "block"))
+
+    while index < length:
+        char = text[index]
+        if char == "\n":
+            record()
+            literal_start = state in ("string", "char", "raw")
+            block_start = state == "block"
+            if state == "line":
+                state = "code"
+            index += 1
+            continue
+        if state == "block":
+            if char == "*" and index + 1 < length and text[index + 1] == "/":
+                closes += 1
+                state = "code"
+                index += 2
+                continue
+            index += 1
+            continue
+        if state == "line":
+            if char == "\\" and index + 1 < length and text[index + 1] == "\n":
+                # 预处理器的行拼接：续行仍属于这条行注释，但它是新的一行。
+                record()
+                literal_start = False
+                block_start = False
+                index += 2
+                continue
+            index += 1
+            continue
+        if state == "raw":
+            if text.startswith(raw_closing, index):
+                index += len(raw_closing)
+                state = "code"
+            else:
+                index += 1
+            continue
+        if state in ("string", "char"):
+            if char == "\\":
+                if index + 1 < length and text[index + 1] == "\n":
+                    record()
+                    literal_start = True
+                    block_start = False
+                    index += 2
+                else:
+                    index += 2
+                continue
+            if ((state == "string" and char == "\"")
+                    or (state == "char" and char == "'")):
+                state = "code"
+            index += 1
+            continue
+        # code 态：识别注释、字面量与原始字符串的起点。
+        if char == "/" and index + 1 < length and text[index + 1] == "/":
+            state = "line"
+            index += 2
+            continue
+        if char == "/" and index + 1 < length and text[index + 1] == "*":
+            opens += 1
+            state = "block"
+            index += 2
+            continue
+        if char == "R" and index + 1 < length and text[index + 1] == "\"":
+            cursor = index + 2
+            delimiter_start = cursor
+            valid = True
+            while cursor < length and text[cursor] != "(":
+                if (text[cursor] in " \\\t\r\n()"
+                        or cursor - delimiter_start > 16):
+                    valid = False
+                    break
+                cursor += 1
+            if valid and cursor < length:
+                raw_closing = ")" + text[delimiter_start:cursor] + "\""
+                state = "raw"
+                index = cursor + 1
+                continue
+        if char == "\"":
+            state = "string"
+            index += 1
+            continue
+        if char == "'":
+            if not _is_digit_separator(text, index):
+                state = "char"
+            index += 1
+            continue
+        index += 1
+    record()
+    return flags, opens, closes
+
+
+def line_states(text):
+    """逐行标记"行首是否仍在跨行字面量/块注释中"。
+
+    头文件内部步骤按行处理时必须区分"这一行是代码"与"这一行是上一行开始
+    的原始字符串/块注释的续行"：例如原始字符串里的 ``///`` 不是 Doxygen
+    注释，尾随块注释的续行也不是新声明的开始。行数与
+    ``text.split("\\n")`` 一致。
+
+    Args:
+        text (str): 源码文本。
+
+    Returns:
+        list[tuple[bool, bool, bool]]: 每行 ``(行首在未闭合字面量内,
+        行首在未闭合块注释内, 行末在未闭合块注释内)``。
+    """
+    return _scan_line_states(text)[0]
+
+
+def block_comment_stats(text):
+    """返回块注释的开启/关闭次数和结尾状态。
+
+    Args:
+        text (str): 源码文本。
+
+    Returns:
+        tuple[int, int, bool]: ``(开启次数, 关闭次数, 结尾是否仍在块注释内)``。
+    """
+    flags, opens, closes = _scan_line_states(text)
+    return opens, closes, flags[-1][2]
+
+
 def split_line_comment(line):
     """拆分行尾注释。
 

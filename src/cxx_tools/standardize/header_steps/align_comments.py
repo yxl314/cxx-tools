@@ -31,7 +31,7 @@ from ._doxygen import (CODE_END_RE, CODE_START_RE, _clean_description,
                        _next_code_line, collect_block_doxygen,
                        parse_doxygen_line)
 from ._text import (apply_preserving_newlines, in_template_parameter_list,
-                    split_line_comment)
+                    line_states, split_line_comment)
 
 DEFAULT_TAB_WIDTH = 4
 MIN_TABS = 3
@@ -265,29 +265,41 @@ def process_text(text, tab_width, use_tabs=False, column_limit=0,
     trailing_newlines = re.search(r'\n*$', text).group(0)
     body = text[:-len(trailing_newlines)] if trailing_newlines else text
     cleaned = strip_cpp_literals(body)
-    lines = body.splitlines()
-    clean_lines = cleaned.splitlines()
+    # body 是 LF 文本；用 split("\n") 与 line_states 的行边界保持一致，
+    # 避免 splitlines() 把 \f 等字符也当换行导致行号错位。
+    lines = body.split("\n")
+    clean_lines = cleaned.split("\n")
+    literal_states = line_states(body)
     if len(clean_lines) < len(lines):
         clean_lines.extend([""] * (len(lines) - len(clean_lines)))
+    while len(literal_states) < len(lines):
+        literal_states.append((False, False, False))
 
     tracker = ClassScopeTracker()
     member_records = []   # (line_index, code, marker, text)
     preprocessor_records = []  # (line_index, code, marker, text)
     dox_records = []      # (line_index, prefix, desc)
-    cont_records = []     # (line_index, indent, text) —— 标签说明的续行
+    cont_records = []     # (line_index, indent, text, 是否来自块注释)
     last_was_tag = False
 
     next_code_lines = [
         _next_code_line(lines, index) for index in range(len(lines))]
     (block_records, block_continuations,
      block_single_records, block_skip) = collect_block_doxygen(
-        lines, next_code_lines)
+        lines, next_code_lines,
+        [state[0] for state in literal_states])
     dox_records.extend(block_records)
     cont_records.extend(block_continuations)
 
     in_code_block = False
     for i, line in enumerate(lines):
         if i in block_skip:
+            tracker.feed(clean_lines[i])
+            continue
+        if literal_states[i][0] or literal_states[i][1]:
+            # 行首位于跨行字面量（原始/普通字符串）或未被收集的块注释内：
+            # 这一行是字面量/注释内容，即使以 /// 开头也不是 Doxygen 行注释，
+            # 整行保持原样（改写会改变字符串常量或注释结构）。
             tracker.feed(clean_lines[i])
             continue
         if CODE_START_RE.match(line):
@@ -318,7 +330,7 @@ def process_text(text, tab_width, use_tabs=False, column_limit=0,
                 if not cont_text:
                     last_was_tag = False
                 elif last_was_tag and len(cont_text) > 1:
-                    cont_records.append((i, m.group(1), cont_text))
+                    cont_records.append((i, m.group(1), cont_text, False))
             else:
                 last_was_tag = False
                 sc = split_line_comment(line)
@@ -351,9 +363,11 @@ def process_text(text, tab_width, use_tabs=False, column_limit=0,
             # 预算内无法对齐时退回一个空格：行不超列宽，产出仍然稳定。
             out[i] = (prefix + " " + desc if target is None
                       else pad_to(prefix, target, tab_width, use_tabs) + desc)
-        # \brief / \param / \return 的换行说明：续行文字与首行说明同列
-        for i, indent, text in cont_records:
-            head = indent + "///"
+        # \brief / \param / \return 的换行说明：续行文字与首行说明同列。
+        # 行注释续行用 "///"，块注释续行必须保留 "*" 前缀（改写会改变注释
+        # 结构/渲染）。
+        for i, indent, text, from_block in cont_records:
+            head = indent + (" *" if from_block else "///")
             out[i] = (head + " " + text if target is None
                       else pad_to(head, target, tab_width, use_tabs) + text)
         for i, prefix, desc, suffix in block_single_records:

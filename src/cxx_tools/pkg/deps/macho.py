@@ -32,6 +32,7 @@ _THIN_MAGIC = {
 _FAT_MAGIC = b"\xca\xfe\xba\xbe"
 _FAT_MAGIC_64 = b"\xca\xfe\xba\xbf"
 _FAT_CIGAM = b"\xbe\xba\xfe\xca"
+_FAT_CIGAM_64 = b"\xbf\xba\xfe\xca"
 
 # Mach-O header 的 filetype。
 MH_EXECUTE = 2
@@ -65,6 +66,31 @@ _FAT_ARCH_SIZE = 20
 _FAT_ARCH64_SIZE = 32
 _MAX_LOAD_COMMANDS = 100000
 _MAX_LOAD_COMMAND_BYTES = 16 * 1024 * 1024
+
+
+def _fat_layout(magic):
+    """返回 fat 头的字节序与 arch 项大小。
+
+    4 种 fat magic 都要支持：大端 ``FAT_MAGIC``/``FAT_MAGIC_64`` 与小端
+    （CIGAM）变体；64 位头的 arch 项是 32 字节，32 位头是 20 字节。
+
+    Args:
+        magic (bytes): 文件开头的 4 字节。
+
+    Returns:
+        tuple[str, int] | None: ``(字节序, 单个 arch 项字节数)``；不是 fat
+        magic 时返回 None。
+    """
+    if magic in (_FAT_MAGIC, _FAT_MAGIC_64):
+        order = ">"
+    elif magic in (_FAT_CIGAM, _FAT_CIGAM_64):
+        order = "<"
+    else:
+        return None
+    entry_size = (_FAT_ARCH64_SIZE
+                  if magic in (_FAT_MAGIC_64, _FAT_CIGAM_64)
+                  else _FAT_ARCH_SIZE)
+    return order, entry_size
 
 
 class MachOInfo(object):
@@ -176,15 +202,14 @@ def _fat_slice(path):
     header = _read_at(path, 0, 8)
     if len(header) < 8:
         return None
-    magic = header[:4]
-    if magic not in (_FAT_MAGIC, _FAT_MAGIC_64, _FAT_CIGAM):
+    layout = _fat_layout(header[:4])
+    if layout is None:
         return None
     # fat 头按大端存储；CIGAM 是它的字节序变体。
-    order = ">" if magic in (_FAT_MAGIC, _FAT_MAGIC_64) else "<"
+    order, entry_size = layout
     count = struct.unpack_from(order + "I", header, 4)[0]
     if count == 0 or count > 64:
         return None
-    entry_size = _FAT_ARCH64_SIZE if magic == _FAT_MAGIC_64 else _FAT_ARCH_SIZE
     table = _read_at(path, 8, count * entry_size)
     if len(table) < count * entry_size:
         return None
@@ -230,7 +255,7 @@ def macho_info(path):
         header = _read_at(path, 0, 4)
         if header in _THIN_MAGIC:
             return _parse_thin(path, 0)
-        if header in (_FAT_MAGIC, _FAT_MAGIC_64, _FAT_CIGAM):
+        if _fat_layout(header) is not None:
             selected = _fat_slice(path)
             if selected is None:
                 return None
@@ -247,8 +272,7 @@ def is_macho(path):
             magic = stream.read(4)
     except OSError:
         return False
-    return magic in _THIN_MAGIC or magic in (
-        _FAT_MAGIC, _FAT_MAGIC_64, _FAT_CIGAM)
+    return magic in _THIN_MAGIC or _fat_layout(magic) is not None
 
 
 def macho_architectures(path):
@@ -270,16 +294,16 @@ def macho_architectures(path):
     if magic in _THIN_MAGIC:
         info = macho_info(path)
         return (info.arch,) if info is not None else ()
-    if magic not in (_FAT_MAGIC, _FAT_MAGIC_64, _FAT_CIGAM):
+    layout = _fat_layout(magic)
+    if layout is None:
         return ()
-    order = ">" if magic in (_FAT_MAGIC, _FAT_MAGIC_64) else "<"
+    order, entry_size = layout
     try:
         count = struct.unpack_from(order + "I", header, 4)[0]
     except struct.error:
         return ()
     if count == 0 or count > 64:
         return ()
-    entry_size = _FAT_ARCH64_SIZE if magic == _FAT_MAGIC_64 else _FAT_ARCH_SIZE
     try:
         table = _read_at(path, 8, count * entry_size)
     except OSError:

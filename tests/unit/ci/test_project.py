@@ -45,6 +45,58 @@ class TestProject(unittest.TestCase):
         with self.assertRaises(ConfigError):
             project.parse_tools({"tools": {"cmake": ""}})
 
+    def test_parse_tools_rejects_blank_tool_name(self):
+        """CI-8：纯空白值按"空"报配置错误，而不是预检输出 not found:   。"""
+        for value in ("   ", "\t\t", " \t "):
+            with self.subTest(value=value):
+                with self.assertRaises(ConfigError):
+                    project.parse_tools({"tools": {"cmake": value}})
+
+    def test_parse_tools_strips_surrounding_whitespace(self):
+        tools = project.parse_tools({"tools": {"cmake": "  cmake-custom  "}})
+        self.assertEqual(tools["cmake"], "cmake-custom")
+
+    def test_parse_tools_rejects_relative_path(self):
+        """CI-1：执行 cwd 是构建目录，相对路径工具在加载期报配置错误。"""
+        for value in ("toolbin/cmake", "./cmake", "../cmake"):
+            with self.subTest(value=value):
+                with self.assertRaises(ConfigError):
+                    project.parse_tools({"tools": {"cmake": value}})
+
+    def test_parse_tools_accepts_absolute_path(self):
+        path = os.path.join(os.sep, "opt", "tools", "cmake")
+        tools = project.parse_tools({"tools": {"cmake": path}})
+        self.assertEqual(tools["cmake"], path)
+
+    def test_parse_tools_probes_default_qmake_in_merged_env_path(self):
+        """CI-1：Windows 默认 qmake 探测必须使用合并后的 PATH。"""
+        from unittest import mock
+        from tests.support.ci.fakes import FakeWindowsHost
+
+        def fake_which(name, path=None):
+            if name == "qmake" and path == "envbin":
+                return os.path.join("envbin", "qmake")
+            return None
+
+        with FakeWindowsHost(project.host, True), \
+                mock.patch.object(project, "which", side_effect=fake_which):
+            tools = project.parse_tools({"tools": {}}, env={"PATH": "envbin"})
+        self.assertEqual("qmake", tools["qmake"])
+
+    def test_parse_tools_probes_default_make_in_merged_env_path(self):
+        from unittest import mock
+        from tests.support.ci.fakes import FakeWindowsHost
+
+        def fake_which(name, path=None):
+            if name == "jom" and path == "envbin":
+                return os.path.join("envbin", "jom.exe")
+            return None
+
+        with FakeWindowsHost(project.host, True), \
+                mock.patch.object(project, "which", side_effect=fake_which):
+            tools = project.parse_tools({"tools": {}}, env={"PATH": "envbin"})
+        self.assertEqual("jom", tools["make"])
+
     def test_parse_tools_rejects_invalid_shapes(self):
         with self.assertRaises(ConfigError):
             project.parse_tools({"tools": ["cmake"]})

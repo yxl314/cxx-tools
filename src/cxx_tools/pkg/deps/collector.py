@@ -26,6 +26,21 @@ _SYSTEM_PREFIXES = (
     "libutil.so", "libcrypt.so",
 )
 
+# 解析 sysroot 内符号链接时的最大跳数：防止畸形/恶意链接环把打包挂住。
+_MAX_SYMLINK_HOPS = 64
+
+
+def _is_shared_library_name(name):
+    """判断文件名是否像 ELF 共享库。
+
+    Args:
+        name (str): 文件名。
+
+    Returns:
+        bool: 形如 ``libfoo.so`` / ``libfoo.so.1`` 时返回 True。
+    """
+    return ".so" in name
+
 
 def is_system_library(name):
     """判断依赖是否属于不应打包的系统库。
@@ -69,6 +84,17 @@ class DependencyCollector(object):
         self.needed = set()
         self.readelf = readelf_command(config)
         self.cross = config.get_bool("cross", "enabled")
+        # 主程序所在目录也是依赖搜索目录：有的安装规则把共享库放在
+        # bin/ 旁边（$ORIGIN 解析的库在 staging 里尚未被 ldd 找到时更明显）。
+        self.app_dir = os.path.dirname(app_path) if app_path else ""
+        # 交叉模式的 sysroot：构建机根目录与目标机根目录不同，sysroot 内的
+        # 绝对符号链接必须按 sysroot 根解析，不能回落到宿主机文件。
+        self.sysroot = (config.path("cross", "sysroot", "")
+                        if self.cross else "")
+        # 构建目录推导要遍历整棵构建树，代价与依赖数量无关而只与树大小有关：
+        # 收集一个闭包内的多个依赖时不能每个对象都重扫一遍。
+        self._build_lib_dirs_cache = None
+        self._native_library_paths_cache = None
 
     def collect(self):
         """收集目标可执行文件的全部依赖。
@@ -136,14 +162,25 @@ class DependencyCollector(object):
     def _native_library_paths(self):
         """返回 native 依赖解析使用的库搜索目录。
 
+        staging 里已安装的库（``lib_dir``）、主程序所在目录与构建目录都要
+        参与搜索：项目自身的共享库可能已被安装规则放进 staging，或留在
+        CMake 的构建子目录里，而不是 ``build/lib``。
+
+        结果缓存：闭包内每分析一个 ELF 都要构造一次 ``ldd`` 环境，但整棵树
+        只需扫描一次。
+
         Returns:
             list[str]: 去重后的库搜索目录列表。
         """
-        dirs = self._build_lib_dirs()
+        if self._native_library_paths_cache is not None:
+            return list(self._native_library_paths_cache)
+        dirs = [self.lib_dir, self.app_dir]
+        dirs.extend(self._build_lib_dirs())
         dirs.extend(config_lib_dirs(self.config, "build"))
         dirs.extend(config_lib_dirs(self.config, "package"))
         dirs.extend(self._qt_library_paths())
-        return unique_dirs(dirs)
+        self._native_library_paths_cache = unique_dirs(dirs)
+        return list(self._native_library_paths_cache)
 
     def _qt_library_paths(self):
         """返回 Qt 安装目录下的库搜索目录。
@@ -157,29 +194,61 @@ class DependencyCollector(object):
         return [os.path.join(prefix, "lib"), os.path.join(prefix, "lib64")]
 
     def _build_lib_dirs(self):
-        """返回构建目录及其下的 lib/lib64 子目录。
+        """返回构建目录及其下存放共享库的子目录。
 
-        搜索构建期依赖和打包期依赖都要看同一批目录；两处各写一遍时，谁漏了
-        lib64 谁就少收一个库。
+        构建产物不一定在 ``build/lib``：CMake 的 ``add_subdirectory`` 会把
+        共享库放在 ``build/<sub>/``。这里只收集真正含共享库的子目录，避免把
+        整棵构建树都塞进 ``LD_LIBRARY_PATH``。
 
         Returns:
             list[str]: 目录列表。
         """
+        if self._build_lib_dirs_cache is not None:
+            return list(self._build_lib_dirs_cache)
         dirs = []
         build_dir = self.config.path("build", "build_dir", "build")
         if not build_dir or not os.path.isdir(build_dir):
-            return dirs
+            self._build_lib_dirs_cache = dirs
+            return list(dirs)
         dirs.append(build_dir)
         for base, _dirs, _files in os.walk(build_dir):
-            if os.path.basename(base) in ("lib", "lib64"):
+            if base == build_dir:
+                continue
+            if any(_is_shared_library_name(name) for name in _files):
                 dirs.append(base)
-        return dirs
+        self._build_lib_dirs_cache = dirs
+        return list(dirs)
+
+    def _native_environment(self, current):
+        """构造 native ldd 的受控环境变量。
+
+        除固定的项目搜索目录外，把当前分析对象所在目录放在最前面：闭包中
+        的库可能只在它自己的目录里找得到兄弟依赖（暂无 RPATH 或 staging 中
+        的额外 ELF），这是 ``$ORIGIN`` 语义的兜底。
+
+        Args:
+            current (str): 当前分析的 ELF 文件路径。
+
+        Returns:
+            dict: 传给子进程的环境变量覆盖。
+        """
+        paths = self._native_library_paths()
+        current_dir = os.path.dirname(os.path.abspath(current))
+        if current_dir:
+            paths = [current_dir] + [item for item in paths
+                                     if item != current_dir]
+        return {
+            "LD_PRELOAD": "",
+            "LD_LIBRARY_PATH": os.pathsep.join(paths),
+            "LC_ALL": "C",
+            "LANG": "C",
+        }
 
     def _collect_native(self, start):
         """以 readelf/ldd 收集 native 依赖并复制到 lib 目录。
 
         ldd 只用于建立 soname 到宿主路径的映射；LD_LIBRARY_PATH 限定在项目
-        构建产物和配置的库目录，避免把宿主预加载库误打包。
+        构建产物、staging 与配置的库目录，避免把宿主预加载库误打包。
 
         Args:
             start (str): 起始 ELF 文件路径。
@@ -190,12 +259,6 @@ class DependencyCollector(object):
         Raises:
             PackError: 依赖无法解析或复制失败。
         """
-        environment = {
-            "LD_PRELOAD": "",
-            "LD_LIBRARY_PATH": os.pathsep.join(self._native_library_paths()),
-            "LC_ALL": "C",
-            "LANG": "C",
-        }
         cache = {}
 
         def resolve(name, current):
@@ -209,8 +272,10 @@ class DependencyCollector(object):
                 str: 解析到的库路径；解析不到时返回空字符串。
             """
             if current not in cache:
-                cache[current] = ldd_map(
-                    current, env=environment, commands=self._commands)
+                mapping, _missing = ldd_map(
+                    current, env=self._native_environment(current),
+                    commands=self._commands)
+                cache[current] = mapping
             return cache[current].get(name, "")
 
         self._collect_closure(start, resolve)
@@ -218,11 +283,14 @@ class DependencyCollector(object):
     def _cross_library_paths(self):
         """返回 cross 依赖解析使用的 sysroot 和目标库目录。
 
+        native 与 cross 对 ``[package].lib_dirs`` 的语义应一致：目标库只放在
+        package 段配置的目录里时，交叉打包同样要能找到。
+
         Returns:
             list[str]: 去重后的目标库目录列表。
         """
         dirs = [self.lib_dir] + self._build_lib_dirs()
-        sysroot = self.config.path("cross", "sysroot", "")
+        sysroot = self.sysroot
         if sysroot and os.path.isdir(sysroot):
             dirs.extend([
                 os.path.join(sysroot, "lib"),
@@ -233,19 +301,27 @@ class DependencyCollector(object):
                     dirs.append(os.path.join(sysroot, "lib", name))
                     dirs.append(os.path.join(sysroot, "usr", "lib", name))
         dirs.extend(config_lib_dirs(self.config, "cross"))
+        dirs.extend(config_lib_dirs(self.config, "package"))
         dirs.extend(self._qt_library_paths())
         return unique_dirs(dirs)
 
-    def _resolve_cross(self, name):
+    def _resolve_cross(self, name, current=""):
         """在 sysroot 和目标库目录中解析一个 soname。
 
         Args:
             name (str): 依赖的 soname。
+            current (str): 当前分析的 ELF 文件路径；其所在目录优先搜索。
 
         Returns:
             str: 解析到的路径；不存在时返回空字符串。
         """
-        for folder in self._cross_library_paths():
+        dirs = self._cross_library_paths()
+        current_dir = (os.path.dirname(os.path.abspath(current))
+                       if current else "")
+        if current_dir:
+            dirs = [current_dir] + [item for item in dirs
+                                    if item != current_dir]
+        for folder in dirs:
             candidate = os.path.join(folder, name)
             if os.path.isfile(candidate) or os.path.islink(candidate):
                 return candidate
@@ -260,8 +336,7 @@ class DependencyCollector(object):
         Raises:
             PackError: 交叉依赖无法解析或复制失败。
         """
-        self._collect_closure(
-            start, lambda name, _current: self._resolve_cross(name))
+        self._collect_closure(start, self._resolve_cross)
 
     def _collect_closure(self, start, resolve):
         """按 DT_NEEDED 遍历依赖闭包，把库复制进 lib 目录。
@@ -312,8 +387,7 @@ class DependencyCollector(object):
             self.needed.add(name)
         queue.append(destination)
 
-    @staticmethod
-    def _copy_real_file(source, destination):
+    def _copy_real_file(self, source, destination):
         """复制 soname 符号链接指向的真实文件。
 
         Args:
@@ -321,13 +395,115 @@ class DependencyCollector(object):
             destination (str): 暂存目录中的目标路径。
 
         Raises:
-            PackError: 源文件不是常规文件。
+            PackError: 源文件无法解析为常规文件；cross 模式下 sysroot 内的
+                绝对符号链接不能回落到宿主机文件。
         """
         ensure_dir(os.path.dirname(destination))
-        real = os.path.realpath(source)
+        real = self._real_dependency_file(source)
         if not os.path.isfile(real):
+            # 只有 sysroot 内的绝对链接才按"目标机根目录解析失败"报错；
+            # staging/build/lib_dirs 里的坏链接仍是普通的非常规文件问题，
+            # 不能冠以 inside cross sysroot 误导排查。
+            if (self.sysroot and os.path.islink(source)
+                    and _inside_sysroot(source, self.sysroot)):
+                raise PackError(
+                    "cannot resolve dependency symlink inside cross sysroot "
+                    "%s: %s -> %s" % (
+                        self.sysroot, source, os.readlink(source)))
             raise PackError("dependency is not a regular file: %s" % source)
         shutil.copy2(real, destination)
+
+    def _real_dependency_file(self, source):
+        """把依赖源路径解析为可复制的真实文件路径。
+
+        native 模式按宿主根解析（原行为）；cross 且配置了 sysroot 时，
+        sysroot 内的路径按 sysroot 语义解析——绝对符号链接的目标是目标机的
+        根目录，不能按构建机根解析（否则会把宿主机上的同名库静默打进包）。
+
+        Args:
+            source (str): 依赖源路径，可能是符号链接。
+
+        Returns:
+            str: 真实文件路径。
+        """
+        if self.sysroot:
+            resolved = _resolve_inside_sysroot(source, self.sysroot)
+            if resolved is not None:
+                return resolved
+        return os.path.realpath(source)
+
+
+def _inside_sysroot(path, sysroot):
+    """判断路径字符串是否位于 sysroot 内（不做符号链接解析）。
+
+    Args:
+        path (str): 待判断路径。
+        sysroot (str): sysroot 根目录。
+
+    Returns:
+        bool: 路径等于 sysroot 根或位于其下时返回 True。
+    """
+    root = os.path.abspath(sysroot)
+    candidate = os.path.abspath(path)
+    return candidate == root or candidate.startswith(root + os.sep)
+
+
+def _resolve_inside_sysroot(source, sysroot):
+    """按 sysroot 语义解析路径中的符号链接。
+
+    sysroot 里常见以目标机绝对路径为目标的符号链接（如
+    ``usr/lib/libfoo.so.1 -> /usr/lib/libfoo.so.1.2.3``）。逐段解析路径组件：
+    绝对链接从 sysroot 根重新开始，相对链接按链接所在目录解析；``..`` 最多
+    退到 sysroot 根，因此结果按构造不会指到 sysroot 之外。
+
+    Args:
+        source (str): sysroot 内的路径。
+        sysroot (str): sysroot 根目录。
+
+    Returns:
+        str | None: sysroot 内的解析结果；``source`` 不在 sysroot 内时返回
+            None。
+
+    Raises:
+        PackError: 符号链接层数超过 ``_MAX_SYMLINK_HOPS``（疑似链接环）。
+    """
+    if not _inside_sysroot(source, sysroot):
+        return None
+    root = os.path.abspath(sysroot)
+    path = os.path.abspath(source)
+    relative = os.path.relpath(path, root)
+    stack = []
+    pending = [] if relative == "." else relative.split(os.sep)
+    pending.reverse()
+    hops = 0
+    while pending:
+        part = pending.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if stack:
+                stack.pop()
+            continue
+        stack.append(part)
+        candidate = os.path.join(root, *stack)
+        if not os.path.islink(candidate):
+            continue
+        hops += 1
+        if hops > _MAX_SYMLINK_HOPS:
+            raise PackError(
+                "too many levels of symbolic links in cross sysroot: %s"
+                % source)
+        target = os.readlink(candidate)
+        stack.pop()
+        if os.path.isabs(target):
+            # 绝对链接的目标是目标机根目录：从 sysroot 根重新开始。
+            stack = []
+            parts = [item for item in target.split(os.sep)
+                     if item not in ("", ".")]
+        else:
+            parts = target.split(os.sep)
+        pending.extend(reversed(parts))
+    return os.path.join(root, *stack) if stack else root
 
 
 def _validate_dependency_name(name, owner):

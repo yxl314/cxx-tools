@@ -190,6 +190,46 @@ _MISSING_MEMBER = re.compile(
     r"(?:does not have any field named|has no member named|no member named) "
     r"['\u2018\u2019\"](?P<name>[A-Za-z_]\w*)['\u2018\u2019\"]")
 
+# Clang 风格：``no member named 'x' in 'T'``。旧名在类型名**前面**，不能
+# 像 GCC 的 ``'T' has no member named 'x'`` 那样取最后一个引号名，否则会把
+# 类型名当成旧名、把本可修复的成员访问判成"不可修复"。
+_NO_MEMBER_IN = re.compile(
+    r"no member named ['\u2018\u2019\"](?P<name>[A-Za-z_]\w*)"
+    r"['\u2018\u2019\"] in ")
+
+
+def _old_name(message, quoted, renames=None, member_renames=None, finals=None):
+    """从 "did you mean" 之前的引号名里挑出被改名的旧名。
+
+    ``quoted`` 是消息里按出现顺序排列的候选名。三种取法按精确度递降：
+
+    1. 按消息形状：``no member named 'x' in 'T'`` 取 ``x``（Clang）；
+    2. 从右往左取第一个出现在改名计划（renames/finals/member_renames）
+       里的名字：GCC 的 ``'T' has no member named 'x'`` 与
+       ``'x' was not declared in this scope`` 都适用；
+    3. 都不命中时退回最后一个引号名（历史行为）。
+
+    Args:
+        message (str): 编译器错误消息（已截到 "did you mean" 之前）。
+        quoted (list[str]): 消息里的引号标识符（按出现顺序）。
+        renames (dict[str, str] | None): 改名计划（全部 kind）。
+        member_renames (dict[str, str] | None): 成员/字段改名子集。
+        finals (dict[str, set[str]] | None): 旧名的全部可能终名。
+
+    Returns:
+        str: 旧名。
+    """
+    shape = _NO_MEMBER_IN.search(message)
+    if shape is not None:
+        return shape.group("name")
+    known = set(renames or ())
+    known.update(member_renames or ())
+    known.update(finals or ())
+    for name in reversed(quoted):
+        if name in known:
+            return name
+    return quoted[-1]
+
 
 def parse_repairs(output, renames, callable_renames=None,
                   member_renames=None, finals=None, rejected=None):
@@ -251,7 +291,8 @@ def parse_repairs(output, renames, callable_renames=None,
                   for item in _QUOTED.finditer(message[:mean.start()])]
         if not quoted:
             continue
-        old = quoted[-1]
+        old = _old_name(message[:mean.start()], quoted, renames,
+                        member_renames, finals)
         suggested = mean.group("name")
         candidates = None if finals is None else finals.get(old)
         if candidates is not None:
@@ -360,8 +401,10 @@ def _line_span(data, line, starts):
 def repair_offset(data, line, column, old, starts=None):
     """把编译器行列号换算成字节偏移。
 
-    编译器列号在不同实现/编码下可能按字节或按字符计；这里以"该行里旧名
-    的唯一出现"为准，多义时才退回列号并校验切片。
+    同一行有多个同名标识符时按显示列（Tab 展开、CJK 双宽）逐个比对，不能
+    把 ``column - 1`` 直接当字节偏移用：行内有 CJK 时显示列小于字节偏移，
+    快捷判断可能命中**另一个**同名 token。匹配不到就返回 None，由调用方
+    决定是否跳过（宁可不改也不按最近列盲改）。
 
     Args:
         data (bytes): 文件当前内容。
@@ -391,8 +434,6 @@ def repair_offset(data, line, column, old, starts=None):
         index = content.find(needle, index + 1)
     if len(offsets) == 1:
         return start + offsets[0]
-    if column - 1 in offsets:
-        return start + column - 1
     # GCC 默认按显示列报位置；缩进用 Tab 或行内有中文时，显示列与字节列
     # 不同。逐个候选比显示列，命中即可精确到具体那一个同名标识符。
     for offset in offsets:

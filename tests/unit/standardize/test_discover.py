@@ -44,6 +44,24 @@ class TestDiscover(unittest.TestCase):
             for path in files)
         self.assertEqual(relatives, ["src/a.cpp", "src/b.h"])
 
+    def test_discover_files_excludes_test_project_build_dir(self):
+        """缺陷 S17：测试工程构建目录里的生成源文件不能被当源码发现。"""
+        self._write("src/main.cpp")
+        self._write("build/standardize-tests/moc_gen.cpp")
+        cfg = {
+            "root": str(self.root),
+            "paths": [str(self.root)],
+            "exclude": [],
+            "build_dir": str(self.root / "build" / "standardize"),
+            "stage_dir": str(self.root / ".standardize"),
+            "test_project": {
+                "build_dir": str(self.root / "build" / "standardize-tests")},
+        }
+        relatives = sorted(
+            os.path.relpath(path, str(self.root)).replace(os.sep, "/")
+            for path in discover.discover_files(cfg))
+        self.assertEqual(relatives, ["src/main.cpp"])
+
     def test_discover_files_applies_glob_blacklist(self):
         self._write("src/a.cpp")
         self._write("src/a.generated.cpp")

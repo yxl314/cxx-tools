@@ -125,15 +125,20 @@ def parse_doxygen_line(line, declaration=""):
 BLOCK_OPEN_RE = re.compile(r'^(\s*)/\*(?:\*|!)')
 
 
-def collect_block_doxygen(lines, next_code_lines):
+def collect_block_doxygen(lines, next_code_lines, literal_starts=None):
     """收集多行 ``/** ... */`` Doxygen 块中的待对齐行。
 
     Args:
         lines (list[str]): 文件所有行。
         next_code_lines (list[str]): 每行之后的第一条代码行。
+        literal_starts (list[bool] | None): 每行行首是否位于跨行字面量内。
+            原始字符串里以 ``/**`` 开头的行不是注释，必须跳过；None 表示
+            调用方没有提供该信息。
 
     Returns:
         tuple[list, list, list, set]: 多行记录、续行记录、单行记录和跳过行号。
+        续行记录为 ``(行号, 缩进, 说明文字, 是否来自块注释)``：块注释的续行
+        必须用 ``*`` 前缀重建，不能改写成 ``///``。
     """
     records = []
     continuations = []
@@ -141,6 +146,9 @@ def collect_block_doxygen(lines, next_code_lines):
     skipped = set()
     index = 0
     while index < len(lines):
+        if literal_starts is not None and literal_starts[index]:
+            index += 1
+            continue
         opening = BLOCK_OPEN_RE.match(lines[index])
         if opening is None:
             index += 1
@@ -196,7 +204,7 @@ def collect_block_doxygen(lines, next_code_lines):
             if parsed is None:
                 if last_was_tag and len(body.strip()) > 1:
                     continuations.append(
-                        (line_index, indent, _clean_description(body)))
+                        (line_index, indent, _clean_description(body), True))
                 else:
                     last_was_tag = False
                 continue

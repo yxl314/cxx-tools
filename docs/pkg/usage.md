@@ -270,9 +270,9 @@ Linux 默认 `install_dir = /opt/<name>`：
 
 | 格式 | 文件名 | 平台 | 外部工具 | 要点 |
 | --- | --- | --- | --- | --- |
-| tar.gz | `<name>-<version>-<arch>.tar.gz` | 全部 | 无 | staging 原样打包 |
-| zip | `<name>-<version>-<arch>.zip` | 全部 | 无 | 条目排序、固定时间戳 1980-01-01；Windows 按扩展名固定权限，POSIX 保留源文件权限；符号链接写标准链接条目 |
-| run | `<name>-<version>-<arch>.run` | Linux | 无 | shell + gzip 自解压，默认安装到 `/opt/<name>`（写 `/opt` 需相应权限），支持 `DESTDIR` |
+| tar.gz | `<name>-<version>-<arch>.tar.gz` | 全部 | 无 | staging 原样打包（保留构建用户属主，按归档惯例） |
+| zip | `<name>-<version>-<arch>.zip` | 全部 | 无 | 条目排序、固定时间戳 1980-01-01；文件流式写入（内存不随文件大小增长）；目录（含空目录）显式写目录条目；Windows 按扩展名固定权限，POSIX 保留源文件权限；符号链接写标准链接条目 |
+| run | `<name>-<version>-<arch>.run` | Linux | 无 | shell + gzip 自解压，默认安装到 `/opt/<name>`（写 `/opt` 需相应权限），支持 `DESTDIR`；安装 payload 记录 `root:root`（0:0），以 root 安装后文件属主为 root |
 | deb | `<name>_<version>_<arch>.deb` | Linux | `dpkg-deb`（`fakeroot` 可选；缺失时用 `--root-owner-group`） | `Depends` 来自 `[package].depends` |
 | rpm | `<name>-<version>-1.<arch>.rpm` | Linux | `rpmbuild` | `%files` 覆盖 staging 全部内容；`Summary` 取 description 首个非空行并截断 80 字符；`License` 取 `[package].license`；关闭 debuginfo 子包 |
 | dmg | `<name>-<version>-<arch>.dmg` | macOS | `hdiutil` | 以整个 staging 为源生成 UDZO 镜像；卷名用 `[project].name`；不做签名/公证 |
@@ -284,6 +284,9 @@ ELF 机器类型得到 `x86_64`、`aarch64` 等，Windows 按 PE 机器类型得
 记为 `universal2`；配置 `[package].arch` 时按格式
 归一化常见别名（`x86_64→amd64` deb、`armhf→armv7hl` rpm），未知值原样
 使用。`[package].checksums = true` 时为生成的安装包写出 `SHA256SUMS`。
+一次运行请求多个格式时，任一格式失败会删除本次运行已写出的包文件（运行
+开始前就存在的同名旧产物不动），失败运行不会在 `out_dir` 留下没有
+`SHA256SUMS` 的半成品。
 
 ## 工具探测
 

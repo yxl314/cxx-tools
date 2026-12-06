@@ -10,9 +10,13 @@
   供 standardize 之后按构建目录约定回填。
 
 本模块只做纯文本解析，不执行命令：``make`` 由调用方运行后把输出文本传进来。
+递归 make 的目录跟踪以英文 ``Entering/Leaving directory`` 提示为契约，调用方
+应用 ``LC_ALL=C``/``LANG=C`` 运行 make（:func:`.generate.generate_native_database`
+已这样做）；解析器对已捕获的非英文日志另有不依赖翻译文案的兜底。
 """
 
 import os
+import posixpath
 import re
 from pathlib import Path
 
@@ -24,8 +28,32 @@ from .constants import SOURCE_SUFFIXES, TRANSLATION_UNIT_SUFFIXES
 # ---- make -n -B 日志解析 ----
 #
 # GNU make -n 下递归 make 会打印进入/离开子目录的提示，用来跟踪编译目录。
+# 英文 locale 的形态是解析契约：``make[1]: Entering directory '/path'``。
+# 其它 locale 的动词是 gettext 翻译文案（中文 ``进入目录“/path”``），不能当
+# 契约，因此调用方运行 make 时固定 LC_ALL/LANG=C（见
+# :func:`.generate.generate_native_database`）。对已经捕获的非英文日志保留
+# 一个不依赖翻译文案的兜底：``make[N]:`` 消息里带绝对引号路径时，按目录栈
+# 推断方向（与栈顶相同即 Leaving，否则 Entering）。兜底必须排除 C-locale 的
+# 普通消息（时钟偏移警告等也带引号绝对路径，但不是目录提示），否则目录栈被
+# 污染、后续条目 directory 写错。
 _MAKE_DIRECTORY_RE = re.compile(
-    r"^make(?:\[\d+\])?: (Entering|Leaving) directory [`'](.*)['`]$")
+    r"^make(?:\[\d+\])?: (?P<direction>Entering|Leaving) directory "
+    r"['\"`\u2018\u201c\u201e\u00ab](?P<path>.*?)"
+    r"['\"`\u2019\u201d\u201c\u201e\u00bb]$")
+_MAKE_MESSAGE_RE = re.compile(r"^make(?:\[\d+\])?: ")
+_QUOTED_PATH_RE = re.compile(
+    r"['\"`\u2018\u201c\u201e\u00ab](?P<path>[^'\"`\u2018\u2019\u201c\u201d"
+    r"\u201e\u00ab\u00bb]+)['\"`\u2019\u201d\u201c\u201e\u00bb]")
+
+# C-locale 的 make 普通消息（msgid 固定为英文，不随翻译变化）不是目录提示：
+# 时钟偏移警告 ``Warning: File '/abs/x.o' has modification time ...`` 同样带
+# 引号绝对路径。兜底只服务非英文 locale 的目录提示，命中这些文案直接排除。
+_MAKE_NON_DIRECTORY_MARKERS = (
+    "***", "Warning:", "warning:", "Error ", "Stop.",
+    "Nothing to be done", "is up to date", "No rule to make target",
+    "modification time", "Clock skew", "Circular", "Deleting file",
+    "recipe for target", "jobserver", "unterminated variable reference",
+)
 
 # 编译器 token 的包装器；ccache 等后面跟的才是真正的编译命令。
 _COMPILER_WRAPPERS = ("ccache", "distcc", "sccache", "icecc", "env")
@@ -156,12 +184,142 @@ def _apply_cd(tokens: list[str], directory: str) -> str | None:
     return os.path.normpath(os.path.join(directory, target))
 
 
+def _truncate_shell_tokens(tokens: list[str]) -> list[str]:
+    """截掉命令之后的 shell 控制符与重定向 token。
+
+    ``g++ -c a.cpp > /dev/null 2>&1`` 这类 recipe 既会进严格口径、也会进宽松
+    口径；重定向之后的内容不是编译器 argv（``>``/``2>&1`` 会让 clang-tidy
+    当成非法参数），两个口径共用这一份截断逻辑。
+
+    Args:
+        tokens (list[str]): 一段命令的 token 列表。
+
+    Returns:
+        list[str]: 截断后的 token 列表（可能为空）。
+    """
+    for index, token in enumerate(tokens):
+        if token in _TRUNCATE_TOKENS or _REDIRECT_PATTERN.match(token):
+            return tokens[:index]
+    return list(tokens)
+
+
+def _as_posix_directory(value) -> str:
+    """把目录提示值归一化成正斜杠路径（兜底方向推断用）。
+
+    不依赖 ``os.path`` 的平台语义：make 日志里的路径风格随平台/驱动方式变化，
+    POSIX 上也可能要比较 Windows 风格路径。
+
+    Args:
+        value (object): 目录提示值（POSIX/Windows 混合风格）。
+
+    Returns:
+        str: 归一化后的正斜杠路径。
+    """
+    return posixpath.normpath(str(value).strip().replace("\\", "/"))
+
+
+def _same_directory(left, right) -> bool:
+    """判断两个 make 目录提示值是否指向同一目录。
+
+    只用于非英文 locale 的兜底方向推断：目录字符串可能一个带尾分隔符、
+    一个不带，归一化后按大小写不敏感比较（Windows 语义；POSIX 上误配概率可忽略）。
+
+    Args:
+        left (object): 目录提示值。
+        right (object): 另一个目录提示值。
+
+    Returns:
+        bool: 归一化后相同时返回 True。
+    """
+    try:
+        return _as_posix_directory(left).casefold() == _as_posix_directory(
+            right).casefold()
+    except (OSError, ValueError):
+        return False
+
+
+def _is_child_directory(path, parent) -> bool:
+    """判断 ``path`` 是否是 ``parent`` 的子目录（兜底方向推断用）。
+
+    Args:
+        path (object): 候选目录路径。
+        parent (object): 父目录路径。
+
+    Returns:
+        bool: ``path`` 位于 ``parent`` 之下时返回 True。
+    """
+    try:
+        child = _as_posix_directory(path).casefold()
+        base = _as_posix_directory(parent).casefold().rstrip("/")
+    except (OSError, ValueError):
+        return False
+    if not base or base == ".":
+        return False
+    return child.startswith(base + "/")
+
+
+def _quoted_message_path(line: str, current=None) -> str | None:
+    """从 ``make[N]:`` 消息里取引号路径（非英文目录提示的通用兜底）。
+
+    GNU make 的目录提示在非英文 locale 下只有动词是翻译文案，引号路径本身
+    仍是绝对目录。兜底不能把所有带引号绝对路径的 make 消息都当目录提示：
+    C-locale 的时钟偏移警告 ``Warning: File '/abs/x.o' has modification time
+    ...`` 同样带引号绝对路径，误判会污染目录栈（后续条目 directory 被写成
+    该文件、严格口径丢条目）。因此依次排除：
+
+    1. C-locale 已知普通消息（``_MAKE_NON_DIRECTORY_MARKERS``，msgid 固定英文，
+       时钟偏移/up to date/No rule to make target/*** 错误等；只检查引号路径
+       之外的文案，避免目录名含 "Error " 等子串时误杀）；
+    2. 路径存在但不是目录（文件类警告引用的是文件）；
+    3. 路径不存在（日志来自别处）时，只有行内含非 ASCII 翻译文案/本地化引号、
+       且与当前目录是同一/子孙关系才作为弱信号接受。
+
+    Args:
+        line (str): 一行 ``make -n`` 输出（已 strip）。
+        current (object | None): 当前目录栈顶；None 时跳过父子关系检查。
+
+    Returns:
+        str | None: 消息里的绝对目录路径；不是目录提示时返回 None。
+    """
+    if not _MAKE_MESSAGE_RE.match(line):
+        return None
+    match = _QUOTED_PATH_RE.search(line)
+    if not match:
+        return None
+    path = match.group("path").strip()
+    # 黑名单只看引号路径之外的文案，避免目录名恰好含 "Warning:"/"Error " 等
+    # 子串时误杀真实目录提示。
+    message_text = line[:match.start()] + line[match.end():]
+    if any(marker in message_text
+           for marker in _MAKE_NON_DIRECTORY_MARKERS):
+        return None
+    absolute = (path.startswith(("/", "\\"))
+                or (len(path) > 2 and path[1] == ":" and path[2] in "/\\"))
+    if not absolute:
+        return None
+    # 目录提示引用的路径是目录；已存在但不是目录时一定是文件类消息。
+    if os.path.exists(path):
+        return path if os.path.isdir(path) else None
+    # 路径已不存在（日志来自别的机器/构建目录已删除）：只接受非英文文案
+    # （翻译动词或本地化引号，够成非 ASCII 行）+ 与当前目录同一/子孙关系的
+    # 弱信号。
+    if line.isascii():
+        return None
+    if current is not None and not (
+            _same_directory(path, current)
+            or _is_child_directory(path, current)):
+        return None
+    return path
+
+
 def _iter_recipe_commands(text: str, start_directory):
     """按 make 语义逐条产出编译候选命令段。
 
     统一处理续行合并、``make[1]: Entering/Leaving directory`` 目录跟踪、
-    recipe 前缀剥离、``cd`` 前缀与 shell 分隔符，两个工具的解析器共用这套
-    迭代逻辑，只在"怎样从命令段生成条目"上不同。
+    recipe 前缀剥离、``cd`` 前缀、shell 控制符与重定向截断；两个工具的解析器
+    共用这套迭代逻辑，只在"怎样从命令段生成条目"上不同。目录跟踪以英文
+    提示为契约（调用方固定 LC_ALL=C），非英文日志按引号路径 + 目录栈兜底
+    （C-locale 警告等"引号绝对路径"消息由 :func:`_quoted_message_path` 排除）。
 
     Args:
         text (str): ``make -n -B`` 的输出文本。
@@ -177,16 +335,27 @@ def _iter_recipe_commands(text: str, start_directory):
             continue
         match = _MAKE_DIRECTORY_RE.match(stripped)
         if match:
-            if match.group(1) == "Entering":
-                directories.append(match.group(2))
+            if match.group("direction") == "Entering":
+                directories.append(match.group("path"))
             elif len(directories) > 1:
                 directories.pop()
+            continue
+        hint = _quoted_message_path(stripped, directories[-1])
+        if hint is not None:
+            # 非英文 locale 的目录提示：翻译文案不可用，按目录栈推断方向
+            # （与栈顶相同即离开，否则进入）。调用方固定 LC_ALL=C 时走不到这里。
+            if (len(directories) > 1
+                    and _same_directory(directories[-1], hint)):
+                directories.pop()
+            else:
+                directories.append(hint)
             continue
         tokens = _recipe_tokens(stripped)
         if not tokens:
             continue
         line_directory = directories[-1]
         for segment in _split_segments(tokens):
+            segment = _truncate_shell_tokens(segment)
             updated = _apply_cd(segment, line_directory)
             if updated is not None:
                 line_directory = updated
@@ -266,11 +435,8 @@ def _compile_command_tokens(tokens: list[str]) -> list[str] | None:
     start = _command_start(tokens)
     if start is None:
         return None
-    command = tokens[start:]
-    for index, token in enumerate(command):
-        if token in _TRUNCATE_TOKENS or _REDIRECT_PATTERN.match(token):
-            return command[:index]
-    return command
+    command = _truncate_shell_tokens(tokens[start:])
+    return command or None
 
 
 def _resolve_source(token: str, cwd: Path, root: Path | None) -> Path | None:

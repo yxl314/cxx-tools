@@ -7,6 +7,7 @@ from ..common.config import Reader
 from ..common.errors import ConfigError
 from .command import run_script_command
 from .constants import GATE_KEYS, SCRIPT_TIMEOUT_DEFAULT
+from .env import get_env, set_env
 
 
 def parse_gate(data):
@@ -68,14 +69,14 @@ def run_gate(cfg, base_env):
     log_dir = os.path.join(cfg["output"]["dir"], "gate")
     for index, command in enumerate(commands, 1):
         env = dict(base_env)
-        env.update({
-            "CXX_CI_ROOT": cfg["root"],
-            "CXX_CI_BUILD_DIR": cfg["build"],
-            "CXX_CI_LOG_DIR": cfg["output"]["dir"],
-            "CXX_CI_JOBS": env.get("JOBS", ""),
-            "CXX_CI_GATE_INDEX": str(index),
-            "CXX_CI_GATE_TOTAL": str(total),
-        })
+        # Windows 上环境变量名大小写不敏感：用户可能已用大小写变体写了
+        # CXX_CI_*，注入必须复用已有键名而不是产生重复键。
+        set_env(env, "CXX_CI_ROOT", cfg["root"])
+        set_env(env, "CXX_CI_BUILD_DIR", cfg["build"])
+        set_env(env, "CXX_CI_LOG_DIR", cfg["output"]["dir"])
+        set_env(env, "CXX_CI_JOBS", get_env(env, "JOBS", ""))
+        set_env(env, "CXX_CI_GATE_INDEX", str(index))
+        set_env(env, "CXX_CI_GATE_TOTAL", str(total))
         returncode = run_script_command(
             command, cfg["root"], gate["timeout_sec"], env,
             log_dir=log_dir,

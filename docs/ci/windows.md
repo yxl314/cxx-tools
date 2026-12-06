@@ -4,6 +4,7 @@
 
 - 原生 CPython 3.11+，不需要 POSIX shell。
 - 项目所需的 CMake 或 qmake、编译器、make。
+- CMake 项目：CMake ≥ 3.12（build 阶段固定使用 `cmake --build --parallel`）。
 
 ## 工具查找
 
@@ -23,6 +24,11 @@ Qt5 的 `qmake`/`qmake-qt5`）。预检失败时错误信息列出已试候选�
   脚本无法启动时在运行期失败。解释器脚本用 `mode = "command"` 指定 argv。
 - 自定义构建/测试的字符串命令通过 `cmd.exe` 执行；gate 与 hooks 的 argv 命令不经过 shell。
 - `[env]` 合并按 Windows 大小写不敏感：配置写 `Path` 会覆盖已有的 `PATH`。
+  流水线注入的 `JOBS`、`QT_QPA_PLATFORM`、`CXX_CI_*` 也按同一规则写入：
+  用户写成大小写变体时复用已有键名，不会产生大小写重复键。
+- Windows 的 `CreateProcess` 只在调用方进程的 PATH 里查找可执行文件，不读
+  传给子进程的环境块；因此执行阶段先按合并后的 PATH 把 argv 中的裸命令名
+  解析成绝对路径，`[env] PATH` 里的工具与预检使用同一套查找结果。
 - 标准输出/错误重定向时切到 UTF-8（errors=replace）。
 - 超时的 gate/hook/扩展脚本以独立进程组启动，用 `taskkill /T /F` 清理进程树。
 - 子进程输出按 UTF-8 逐行解码，失败时回退系统编码；日志行尾统一为 LF。

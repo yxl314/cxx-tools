@@ -2,7 +2,10 @@
 """ci/command 的单元测试。"""
 
 from pathlib import Path
+import contextlib
+import io
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -51,9 +54,54 @@ class TestCommand(unittest.TestCase):
     def test_display_command_returns_shell_string(self):
         self.assertEqual(command.display_command("make all"), "make all")
 
+    def test_resolved_command_uses_merged_path_on_windows(self):
+        """CI-1：Windows 的 CreateProcess 不读子进程 PATH，执行前先解析绝对路径。"""
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True), mock.patch.object(
+                command, "which",
+                return_value="C:\\tools\\fake-cmake.cmd") as which_mock:
+            resolved = command._resolved_command(
+                ("fake-cmake", "src"), {"Path": "bin\\tools"})
+        self.assertEqual(("C:\\tools\\fake-cmake.cmd", "src"), resolved)
+        self.assertEqual("bin\\tools", which_mock.call_args.kwargs["path"])
+
+    def test_resolved_command_keeps_name_when_not_found_on_windows(self):
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True), mock.patch.object(
+                command, "which", return_value=None):
+            self.assertEqual(("missing", "-x"),
+                             command._resolved_command(
+                                 ("missing", "-x"), {"PATH": "bin"}))
+
+    def test_resolved_command_does_not_resolve_on_posix(self):
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, False), mock.patch.object(
+                command, "which") as which_mock:
+            self.assertEqual(("cmake", "-S"),
+                             command._resolved_command(("cmake", "-S"),
+                                                       {"PATH": "bin"}))
+        which_mock.assert_not_called()
+
+    def test_resolved_command_keeps_shell_string_and_paths(self):
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True), mock.patch.object(
+                command, "which") as which_mock:
+            self.assertEqual("cmake --build .",
+                             command._resolved_command("cmake --build .",
+                                                       {"PATH": "bin"}))
+            self.assertEqual(("C:\\tools\\cmake.exe",),
+                             command._resolved_command(
+                                 ("C:\\tools\\cmake.exe",), {"PATH": "bin"}))
+            self.assertEqual(("toolbin\\cmake.exe",),
+                             command._resolved_command(
+                                 ("toolbin\\cmake.exe",), {"PATH": "bin"}))
+        which_mock.assert_not_called()
+
     def test_run_command_notes_working_directory_outside_root(self):
-        import contextlib
-        import io
         with tempfile.TemporaryDirectory() as tmp:
             sub = os.path.join(tmp, "sub")
             os.makedirs(sub)
@@ -72,13 +120,24 @@ class TestCommand(unittest.TestCase):
 
     def test_run_command_ctest_no_tests_is_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
-            process = FakeProcess(returncode=0,
-                                  stdout=b"No tests were found!!!\n")
-            with mock.patch("subprocess.Popen", return_value=process):
-                ok = command.run_command(
-                    ["ctest"], tmp, {}, "test", tmp,
-                    fail_on_no_tests=True)
+            ok = command.run_command(
+                [sys.executable, "-c", "print('No tests were found!!!')"],
+                tmp, {}, "test", tmp, fail_on_no_tests=True)
         self.assertFalse(ok)
+
+    def test_run_command_ctest_no_tests_message_is_not_exit_code_failure(self):
+        """CI-6：零用例判失败时不能打印 "command failed with exit code 0"。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ok = command.run_command(
+                    [sys.executable, "-c",
+                     "print('No tests were found!!!')"],
+                    tmp, {}, "test", tmp, fail_on_no_tests=True)
+            text = out.getvalue()
+        self.assertFalse(ok)
+        self.assertIn("command reported no tests (exit code 0)", text)
+        self.assertNotIn("command failed with exit code 0", text)
 
     def test_run_command_failure_writes_log_and_returns_false(self):
         with tempfile.TemporaryDirectory() as tmp:

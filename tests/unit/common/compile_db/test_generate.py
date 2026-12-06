@@ -34,8 +34,8 @@ class TestGenerateNativeDatabase(unittest.TestCase):
         """返回记录 ``run`` 调用参数的桩函数。"""
         calls = []
 
-        def run(command, cwd=None):
-            calls.append((command, cwd))
+        def run(command, cwd=None, env=None):
+            calls.append((command, cwd, env))
             return result
 
         return run, calls
@@ -55,7 +55,20 @@ class TestGenerateNativeDatabase(unittest.TestCase):
                              build_dir / "compile_commands.json")
             self.assertEqual(load_entries(generated.database),
                              generated.entries)
-        self.assertEqual(calls, [(["make", "-n", "-B"], build_dir)])
+        self.assertEqual(
+            calls, [(["make", "-n", "-B"], build_dir,
+                     {"LC_ALL": "C", "LANG": "C"})])
+
+    def test_make_runs_with_forced_c_locale(self):
+        # D1：递归 make 的目录提示是翻译文案；必须强制 C locale 让解析器
+        # 拿到英文 Entering/Leaving（否则中文环境下严格口径丢全部条目）。
+        with temp_project() as root:
+            build_dir = root / "build"
+            build_dir.mkdir()
+            run, calls = self._run(
+                build_dir, _result("g++ -c ../src/a.cpp\n"))
+            generate_native_database("make", build_dir, run, root)
+        self.assertEqual(calls[0][2], {"LC_ALL": "C", "LANG": "C"})
 
     def test_loose_mode_keeps_source_spelling(self):
         with temp_project() as root:

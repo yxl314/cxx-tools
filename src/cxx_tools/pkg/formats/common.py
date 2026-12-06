@@ -75,6 +75,23 @@ def archive_entry_mode(path, arcname):
     return stat.S_IMODE(os.stat(path).st_mode)
 
 
+def archive_directory_mode(path):
+    """返回目录条目应记录的权限位。
+
+    与 :func:`archive_entry_mode` 同一套口径：POSIX 上取源目录真实权限，
+    Windows 上没有 POSIX 权限位，固定 0755（与 tar 目录条目一致）。
+
+    Args:
+        path (str): 源目录路径。
+
+    Returns:
+        int: 目录权限位。
+    """
+    if host.is_windows():
+        return _WINDOWS_MODE_EXECUTABLE
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
 def _archive_filter(tarinfo):
     """tar 条目的权限过滤器：Windows 上固定权限位，POSIX 原样透传。
 
@@ -97,21 +114,62 @@ def _archive_filter(tarinfo):
     return tarinfo
 
 
-def add_stage(ctx, archive, prefix=""):
+def _owner_filter(tarinfo):
+    """把 tar 条目的属主/属组归一为 root:root。
+
+    tar 归档默认记录构建用户的 uid/gid。``.run`` 是安装器：以 root 运行时
+    解包器会按归档恢复属主，目标文件会归到构建机用户（例如 1000:1000），
+    而不是系统安装应有的 0:0，也可能在目标机上误归给同 uid 的无关用户。
+    payload 在生成时就写成 ``root:root``，比依赖解包器的
+    ``--no-same-owner``/``--owner`` 参数更可移植（POSIX tar 实现对这些
+    GNU 扩展参数支持不一致），也保证 payload 本身与构建用户无关、可复现。
+
+    Args:
+        tarinfo (tarfile.TarInfo): tarfile 正在加入的条目。
+
+    Returns:
+        tarfile.TarInfo: 属主/属组已归一为 0:0 的条目。
+    """
+    tarinfo.uid = 0
+    tarinfo.gid = 0
+    tarinfo.uname = "root"
+    tarinfo.gname = "root"
+    return tarinfo
+
+
+def _payload_filter(tarinfo):
+    """``.run`` payload 的条目过滤器：权限规则 + 属主归一。
+
+    Args:
+        tarinfo (tarfile.TarInfo): tarfile 正在加入的条目。
+
+    Returns:
+        tarfile.TarInfo: 处理后的条目。
+    """
+    return _owner_filter(_archive_filter(tarinfo))
+
+
+def add_stage(ctx, archive, prefix="", *, normalize_owner=False):
     """把 staging 根目录内容加入 tar 归档。
 
     Args:
         ctx (PackageContext): 打包上下文。
         archive (tarfile.TarFile): 目标 tar 归档对象。
         prefix (str): 归档内的路径前缀，例如 ``myapp-1.0.0/``；空表示根目录。
+        normalize_owner (bool): True 时把条目属主/属组归一为 ``root:root``
+            （``.run`` 的安装 payload 用）；普通 tar.gz 归档保真记录源属主。
     """
+    archive_filter = _payload_filter if normalize_owner else _archive_filter
     for name in sorted(os.listdir(ctx.stage_root)):
         archive.add(os.path.join(ctx.stage_root, name),
-                    arcname=prefix + name, filter=_archive_filter)
+                    arcname=prefix + name, filter=archive_filter)
 
 
 def payload_tar(ctx):
     """生成 .run 使用的内部 payload 压缩包。
+
+    属主/属组归一为 ``root:root``：``.run`` 作为系统安装器，安装出的文件
+    必须是 0:0（与 deb/rpm 的 root:root 一致），不能带上构建用户。
 
     Args:
         ctx (PackageContext): 打包上下文。
@@ -121,5 +179,5 @@ def payload_tar(ctx):
     """
     payload = os.path.join(ctx.work_dir, "payload.tar.gz")
     with tarfile.open(payload, "w:gz") as archive:
-        add_stage(ctx, archive)
+        add_stage(ctx, archive, normalize_owner=True)
     return payload

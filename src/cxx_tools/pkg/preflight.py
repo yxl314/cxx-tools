@@ -28,8 +28,9 @@ from .formats import MACOS_FORMATS, WINDOWS_FORMATS
 from .layout import (cmake_install_prefix_override, configured_arch,
                      configured_install_prefix, detect_system, find_cmake,
                      find_make, find_qmake, find_windeployqt, install_mode,
-                     package_names, qmake_project_file, readelf_command,
-                     resolve_install_prefix, validate_install_prefix)
+                     package_names, planned_arch, qmake_project_file,
+                     readelf_command, resolve_install_prefix,
+                     validate_install_prefix)
 from .stage.stager import validate_extra
 from ..common.log import log, warn
 
@@ -480,5 +481,7 @@ def print_plan(config, formats, no_build, jobs, install_dir, *, commands):
     # 不是确定路径；写死旧路径会是假话。
     log("plan staging=%s" % os.path.join(
         out_dir, ".cxx_pkg-work-<run>", "stage"))
-    for name in package_names(config, (arch, arch, arch), formats):
+    # 显式架构别名要按格式归一化（arm64 → tar 的 aarch64、x86_64 → deb 的
+    # amd64），否则计划打印的包名与真实产物不一致；未配置时用占位符。
+    for name in package_names(config, planned_arch(config), formats):
         log("plan package=%s" % os.path.join(out_dir, name))

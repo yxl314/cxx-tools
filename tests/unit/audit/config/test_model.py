@@ -29,6 +29,10 @@ class TestModel(unittest.TestCase):
     def test_project_config_default_jobs(self):
         self.assertEqual(ProjectConfig().jobs, 4)
 
+    def test_project_config_default_timeout(self):
+        # 构建/测试命令的默认超时；挂起的外部命令不会永久阻塞 audit。
+        self.assertEqual(ProjectConfig().timeout_sec, 1800)
+
     def test_report_config_default_dir_is_reports(self):
         self.assertEqual(ReportConfig().dir, Path("reports"))
 

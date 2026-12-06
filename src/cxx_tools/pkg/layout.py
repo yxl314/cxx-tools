@@ -492,6 +492,27 @@ def _explicit_arch_tuple(value):
         value.lower(), (value, value, value))
 
 
+def planned_arch(config):
+    """返回 ``--dry-run`` 计划使用的架构三元组。
+
+    计划必须打印真实产物名：显式架构走与 :func:`detect_arch` 相同的
+    :func:`_explicit_arch_tuple` 归一化（``arm64`` → tar 的 ``aarch64``、
+    ``x86_64`` → deb 的 ``amd64``）。没有显式配置时打包阶段要按实际产物
+    探测，计划阶段无法预知，用占位符标出三个槽位。
+
+    Args:
+        config (Config): 项目配置。
+
+    Returns:
+        tuple[str, str, str]: 依次为 tar、deb、rpm 架构名。
+    """
+    explicit = configured_arch(config)
+    if explicit:
+        return _explicit_arch_tuple(explicit)
+    placeholder = "<target-arch>"
+    return (placeholder, placeholder, placeholder)
+
+
 def detect_arch(config, app_path, *, commands):
     """确定 tar、deb、rpm、zip 使用的架构标识。
 

@@ -273,6 +273,27 @@ def _parse_sections(section_table, section_count):
     return sections
 
 
+def _file_region(sections, rva):
+    """把 RVA 映射为文件偏移与所在节剩余的可读字节数。
+
+    Args:
+        sections (list[tuple[int, int, int, int]]): 节布局信息。
+        rva (int): 相对虚拟地址。
+
+    Returns:
+        tuple[int, int] | None: ``(文件偏移, 从该点起到本节可读末尾的字节数)``；
+            RVA 不在任何节的可读原始数据内时返回 None。
+    """
+    for virtual_address, virtual_size, raw_size, raw_pointer in sections:
+        span = virtual_size if virtual_size > raw_size else raw_size
+        if virtual_address <= rva < virtual_address + span:
+            offset = rva - virtual_address
+            if offset >= raw_size:
+                return None
+            return raw_pointer + offset, raw_size - offset
+    return None
+
+
 def _file_offset(sections, rva):
     """把 RVA 映射为文件偏移。
 
@@ -283,24 +304,23 @@ def _file_offset(sections, rva):
     Returns:
         int: 文件偏移；RVA 不在任何节内时返回 None。
     """
-    for virtual_address, virtual_size, raw_size, raw_pointer in sections:
-        span = virtual_size if virtual_size > raw_size else raw_size
-        if virtual_address <= rva < virtual_address + span:
-            offset = rva - virtual_address
-            if offset >= raw_size:
-                return None
-            return raw_pointer + offset
-    return None
+    region = _file_region(sections, rva)
+    return region[0] if region is not None else None
 
 
 def _read_descriptor_names(stream, sections, descriptor_offset, size,
                            name_offset, label, path, limit,
-                           truncation_is_error):
+                           truncation_is_error, size_hint=None):
     """遍历导入描述符表并读出 DLL 名称。
 
     普通导入表与 delay-load 导入表结构相同（描述符大小、DLL 名 RVA 偏移
     不同），遍历/截断/告警逻辑只有这一份：``label`` 决定告警文案里的表名，
     ``truncation_is_error`` 决定描述符被截断是抛错还是告警后返回已解析结果。
+
+    数据目录里的 ``Size``（``size_hint``）只作提示，不作硬上限：畸形/被
+    packer 改写的 PE 可能把它报小，按它截断会静默漏收依赖。遍历以全零终止
+    描述符、所在节边界（由 ``limit`` 折算）为准；越过 ``size_hint`` 或到
+    边界仍未见终止符时告警。
 
     Args:
         stream: 已打开的二进制文件对象。
@@ -310,9 +330,10 @@ def _read_descriptor_names(stream, sections, descriptor_offset, size,
         name_offset (int): DLL 名 RVA 在描述符内的偏移。
         label (str): 告警文案里的表名（``import`` / ``delay import``）。
         path (str): 文件路径，用于告警/报错。
-        limit (int): 最多遍历的描述符数量。
+        limit (int): 最多遍历的描述符数量（已按节边界折算）。
         truncation_is_error (bool): 描述符被截断时抛 :class:`PackError`
             （普通导入表）还是告警并停止（delay-load 表）。
+        size_hint (int): 数据目录声明的字节数；仅用于告警，0 表示未知。
 
     Returns:
         list[str]: DLL 文件名列表。
@@ -320,8 +341,18 @@ def _read_descriptor_names(stream, sections, descriptor_offset, size,
     Raises:
         PackError: ``truncation_is_error`` 为真且描述符被截断。
     """
+    if limit < 1:
+        warn("cannot read Windows %s table in %s (no room for a descriptor); "
+             "dependencies may be missing" % (label, path))
+        return []
     names = []
     for index in range(limit):
+        if size_hint and (index + 1) * size > size_hint:
+            warn("Windows %s table in %s is larger than its data directory "
+                 "Size (%d bytes); reading until a null descriptor or the end "
+                 "of the section; dependencies may be incomplete"
+                 % (label, path, size_hint))
+            size_hint = None
         stream.seek(descriptor_offset + index * size)
         if truncation_is_error:
             descriptor = _read_exact(stream, size, path)
@@ -332,7 +363,7 @@ def _read_descriptor_names(stream, sections, descriptor_offset, size,
                      "may be missing" % (label, path))
                 break
         if descriptor == b"\0" * size:
-            break
+            return names
         name_rva = struct.unpack_from("<I", descriptor, name_offset)[0]
         if not name_rva:
             continue
@@ -346,17 +377,22 @@ def _read_descriptor_names(stream, sections, descriptor_offset, size,
                  "dependencies may be missing" % (label, index, path))
             continue
         names.append(name)
+    warn("Windows %s table in %s has no null terminator before the end of "
+         "its section; dependencies may be missing" % (label, path))
     return names
 
 
 def _read_import_descriptors(stream, sections, import_rva, import_size, path):
     """遍历导入描述符并读出 DLL 名称。
 
+    ``SizeOfImportDirectory`` 不可信（可能被畸形/加壳 PE 报小），只按全零
+    描述符与所在节边界终止遍历；越过声明的大小时告警。
+
     Args:
         stream: 已打开的二进制文件对象。
         sections (list[tuple[int, int, int, int]]): 节布局信息。
         import_rva (int): 导入表 RVA。
-        import_size (int): 导入表大小（字节）。
+        import_size (int): 导入表大小（数据目录声明值，仅作提示）。
         path (str): 文件路径，用于报错。
 
     Returns:
@@ -365,17 +401,16 @@ def _read_import_descriptors(stream, sections, import_rva, import_size, path):
     Raises:
         PackError: 导入表结构损坏。
     """
-    descriptor_offset = _file_offset(sections, import_rva)
-    if descriptor_offset is None:
+    region = _file_region(sections, import_rva)
+    if region is None:
         warn("cannot locate Windows import directory in %s (rva=0x%x); "
              "dependencies may be missing" % (path, import_rva))
         return []
-    limit = _MAX_IMPORT_DESCRIPTORS
-    if import_size:
-        limit = min(limit, import_size // 20 + 1)
+    descriptor_offset, available = region
+    limit = min(_MAX_IMPORT_DESCRIPTORS, available // 20)
     return _read_descriptor_names(
         stream, sections, descriptor_offset, 20, 12, "import", path, limit,
-        truncation_is_error=True)
+        truncation_is_error=True, size_hint=import_size)
 
 
 def _read_dll_name(stream, sections, name_rva):
@@ -429,18 +464,17 @@ def _read_delay_import_descriptors(stream, optional, directories, sections,
         "<II", optional, directories + _DELAY_IMPORT_DIRECTORY_OFFSET)
     if not delay_rva:
         return []
-    descriptor_offset = _file_offset(sections, delay_rva)
-    if descriptor_offset is None:
+    region = _file_region(sections, delay_rva)
+    if region is None:
         warn("cannot locate Windows delay import directory in %s "
              "(rva=0x%x); dependencies may be missing" % (path, delay_rva))
         return []
-    limit = _MAX_IMPORT_DESCRIPTORS
-    if delay_size:
-        limit = min(limit, delay_size // _DELAY_DESCRIPTOR_SIZE + 1)
+    descriptor_offset, available = region
+    limit = min(_MAX_IMPORT_DESCRIPTORS, available // _DELAY_DESCRIPTOR_SIZE)
     return _read_descriptor_names(
         stream, sections, descriptor_offset, _DELAY_DESCRIPTOR_SIZE,
         _DELAY_NAME_OFFSET, "delay import", path, limit,
-        truncation_is_error=False)
+        truncation_is_error=False, size_hint=delay_size)
 
 
 def _dedupe_names(names):

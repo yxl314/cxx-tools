@@ -4,8 +4,11 @@
 import dataclasses
 import json
 import os
+import re
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,8 +18,13 @@ from cxx_tools.audit.checks.tidy import resolve_clang_tidy, run_tidy
 from cxx_tools.common.compile_db.tidy import (framework_header_advice,
                                               is_inside_project)
 # 私有函数直接测：数据库清洗的编排细节比只走 run_tidy 清晰。
-from cxx_tools.audit.checks.tidy import (_limit_to_database,
-                                          _prepare_tidy_compile_db)
+from cxx_tools.audit.checks.tidy import (_ACTIVE_TIDY_PROCESSES,
+                                          _cancel_running_tidy,
+                                          _count_tidy_diagnostics,
+                                          _limit_to_database,
+                                          _prepare_tidy_compile_db,
+                                          _run_tidy_command, tidy_checks,
+                                          tidy_header_filter)
 from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.process import CommandResult
@@ -82,7 +90,7 @@ class TestTidy(unittest.TestCase):
         cfg = _prepare(root, fail_on_warnings)
         with mock.patch("cxx_tools.common.tools.which",
                         return_value="/fake/clang-tidy"), \
-             mock.patch("cxx_tools.audit.checks.tidy.run_command",
+             mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                         return_value=result):
             return run_tidy(cfg)
 
@@ -117,7 +125,7 @@ class TestTidy(unittest.TestCase):
             cfg = _prepare(root)
             with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.run_command",
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                             return_value=_result("")):
                 result = run_tidy(cfg)
         self.assertTrue(result.ok)
@@ -130,7 +138,7 @@ class TestTidy(unittest.TestCase):
             write_text(root / ".clang-tidy", "not: [valid\n")
             with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.run_command",
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                             return_value=_result("")):
                 result = run_tidy(cfg)
         self.assertTrue(result.ok)
@@ -152,7 +160,7 @@ class TestTidy(unittest.TestCase):
 
             with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.run_command",
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                             side_effect=fake_run):
                 result = run_tidy(cfg)
         self.assertTrue(result.ok)
@@ -250,7 +258,7 @@ class TestTidy(unittest.TestCase):
             write_text(root / "src" / "b.cpp", "int b;\n")
             with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.run_command",
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                             return_value=_result("")):
                 result = run_tidy(cfg)
             self.assertTrue((root / "reports" / "clang-tidy.txt").is_file())
@@ -270,7 +278,7 @@ class TestTidy(unittest.TestCase):
             write_text(root / "compile_commands.json", json.dumps(entry))
             with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.run_command",
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                             return_value=_result("")):
                 result = run_tidy(cfg)
             prepared = json.loads(
@@ -303,7 +311,7 @@ class TestTidy(unittest.TestCase):
         write_text(root / "compile_commands.json", json.dumps(entry))
         with mock.patch("cxx_tools.common.tools.which",
                         return_value="/fake/clang-tidy"), \
-             mock.patch("cxx_tools.audit.checks.tidy.run_command",
+             mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                         return_value=_result("")):
             return run_tidy(cfg)
 
@@ -463,7 +471,7 @@ class TestTidy(unittest.TestCase):
                             return_value=fake_builder), \
                  mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.run_command",
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                             return_value=_result("")):
                 result = run_tidy(cfg)
             report = (root / "reports" / "clang-tidy.txt").read_text(
@@ -484,7 +492,7 @@ class TestTidy(unittest.TestCase):
             os.utime(database, (old, old))
             with mock.patch("cxx_tools.common.tools.which",
                             return_value="/fake/clang-tidy"), \
-                 mock.patch("cxx_tools.audit.checks.tidy.run_command",
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                             return_value=_result("")):
                 result = run_tidy(cfg)
             report = (root / "reports" / "clang-tidy.txt").read_text(
@@ -559,7 +567,7 @@ class TestTidy(unittest.TestCase):
 
             with mock.patch("cxx_tools.common.tools.which",
                             side_effect=fake_which), \
-                 mock.patch("cxx_tools.audit.checks.tidy.run_command",
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                             side_effect=fake_run):
                 result = run_tidy(cfg)
         self.assertTrue(result.ok)
@@ -794,6 +802,222 @@ class TestPrepareCompileDb(unittest.TestCase):
         self.assertIn("-Iinc dir", cleaned["arguments"])
         self.assertNotIn("-include", cleaned["arguments"])
         self.assertNotIn("release/pch.h", cleaned["arguments"])
+
+
+class TestHeaderFilter(unittest.TestCase):
+    """HeaderFilterRegex 同时匹配相对路径与项目根绝对路径（bug-hunt P1-1）。"""
+
+    def test_relative_source_paths_match(self):
+        regex = tidy_header_filter(["src", "include"], Path("/tmp/proj"))
+        self.assertTrue(re.search(regex, "src/a.h"))
+        self.assertTrue(re.search(regex, "./src/a.h"))
+        self.assertTrue(re.search(regex, r"src\a.h"))
+        self.assertTrue(re.search(regex, "include/sub/b.hpp"))
+        self.assertTrue(re.search(regex, r"include\sub\b.hpp"))
+
+    def test_absolute_path_under_project_root_matches(self):
+        # CMake 生成的 -I 通常是绝对路径，clang-tidy 对头文件的诊断也打印
+        # 绝对路径；只匹配相对路径时这些诊断会被静默丢弃。
+        regex = tidy_header_filter(["src"], Path("/tmp/proj"))
+        self.assertTrue(re.search(regex, "/tmp/proj/src/b.h"))
+        self.assertTrue(re.search(
+            regex, "/tmp/proj/src/nested/deep/b.h"))
+
+    def test_windows_path_separators_match(self):
+        # Windows 上 str(Path) 是反斜杠，而 clang 诊断路径可能混用 / 与 \；
+        # 生成的正则必须两种分隔符都接受（POSIX 上也要能跑同一份实现）。
+        root = Path(r"C:\proj")
+        regex = tidy_header_filter(["src"], root)
+        for candidate in (r"C:\proj\src\b.h",
+                          "C:/proj/src/b.h",
+                          r"C:\proj/src\b.h"):
+            self.assertTrue(re.search(regex, candidate), candidate)
+        self.assertIsNone(re.search(regex, r"C:\other\src\b.h"))
+        self.assertIsNone(re.search(regex, "D:/proj/src/b.h"))
+
+    def test_framework_and_system_headers_do_not_match(self):
+        regex = tidy_header_filter(["src", "include"], Path("/tmp/proj"))
+        self.assertIsNone(re.search(regex, "/usr/include/c++/12/bits/x.h"))
+        self.assertIsNone(re.search(
+            regex, "/opt/qt-5.6.3/include/QtCore/qflags.h"))
+        self.assertIsNone(re.search(regex, "/other/project/src/b.h"))
+
+    def test_root_none_keeps_relative_only_behavior(self):
+        regex = tidy_header_filter(["src"])
+        self.assertTrue(re.search(regex, "src/a.h"))
+        self.assertIsNone(re.search(regex, "/tmp/proj/src/a.h"))
+
+    def test_dot_source_dir_falls_back_to_any(self):
+        self.assertEqual(tidy_header_filter(["."], Path("/tmp/proj")), ".*")
+
+    def test_generated_regex_is_posix_ere_compatible(self):
+        # clang-tidy 用 llvm::Regex（POSIX ERE）匹配 HeaderFilterRegex，
+        # 不支持 (?:...) 非捕获组；混进去会让整条正则失配。
+        regex = tidy_header_filter(["src", "include"], Path("/tmp/proj"))
+        self.assertNotIn("(?:", regex)
+
+    def test_generated_config_uses_root_absolute_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = _prepare(root)
+            commands = []
+
+            def fake_run(command, **kwargs):
+                commands.append(list(command))
+                return _result("")
+
+            with mock.patch("cxx_tools.common.tools.which",
+                            return_value="/fake/clang-tidy"), \
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
+                            side_effect=fake_run):
+                run_tidy(cfg)
+            config_arg = next(arg for arg in commands[0]
+                              if arg.startswith("--config="))
+            payload = json.loads(config_arg[len("--config="):])
+        absolute = str(root / "src" / "a.h")
+        regex = payload["HeaderFilterRegex"]
+        # Windows 的 str(Path) 用反斜杠；POSIX 用正斜杠。两种都要匹配。
+        for candidate in (absolute, absolute.replace("\\", "/")):
+            self.assertTrue(re.search(regex, candidate), candidate)
+
+
+class TestDiagnosticCounting(unittest.TestCase):
+    """只统计诊断头行，不把源码上下文行当诊断（bug-hunt P1-2）。"""
+
+    def _count(self, output):
+        return _count_tidy_diagnostics(
+            [(Path("a.cpp"), _result(output))])
+
+    def test_diagnostic_header_lines_are_counted(self):
+        errors, warnings, failed = self._count(
+            "src/a.cpp:1:5: error: bad [check]\n"
+            "src/a.cpp:2:5: warning: meh [check]\n")
+        self.assertEqual((errors, warnings, failed), (1, 1, 0))
+
+    def test_source_context_lines_are_not_counted(self):
+        # clang-tidy 默认打印源码上下文行；行里出现 error:/warning: 字样
+        # （注释、字符串）不能被当成新的诊断。
+        output = (
+            "src/a.cpp:3:5: warning: identical branches [bugprone-branch-clone]\n"
+            "    3 |     return x;  // error: identical branches\n"
+            "      |     ^~~~~~~~~\n"
+            "src/a.cpp:9:5: warning: fake [check]\n"
+            "    9 |     const char* s = \"warning: text\";\n"
+            "      |     ^~~~~~~~~~~~~~\n")
+        errors, warnings, _failed = self._count(output)
+        self.assertEqual(errors, 0)
+        self.assertEqual(warnings, 2)
+
+    def test_note_lines_are_not_counted(self):
+        errors, warnings, _failed = self._count(
+            "src/a.cpp:1:1: note: informational\n"
+            "src/a.cpp:1:1: warning: real [check]\n")
+        self.assertEqual(errors, 0)
+        self.assertEqual(warnings, 1)
+
+    def test_fail_on_warnings_false_passes_with_context_error_text(self):
+        # 复现：告警所在行的上下文里含 "// error:"，旧实现计为 error
+        # → fail_on_warnings=false 也 FAIL。
+        output = (
+            "src/a.cpp:3:5: warning: identical branches "
+            "[bugprone-branch-clone]\n"
+            "    3 |     if (x) return 1;  // error: identical branches\n"
+            "      |     ^~~~~~~~~\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            result = TestTidy()._run(Path(tmp), _result(output),
+                                     fail_on_warnings=False)
+        self.assertTrue(result.ok)
+        self.assertIn("0 个错误，1 个警告", result.summary)
+
+    def test_context_line_error_still_fails_fail_on_warnings_true(self):
+        output = (
+            "src/a.cpp:3:5: warning: identical branches "
+            "[bugprone-branch-clone]\n"
+            "    3 |     if (x) return 1;  // error: identical branches\n"
+            "      |     ^~~~~~~~~\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            result = TestTidy()._run(Path(tmp), _result(output))
+        self.assertFalse(result.ok)
+
+
+class TestCompilerWarningsGroup(unittest.TestCase):
+    """compiler_warnings 组在 clang-tidy 21/22 上可用（bug-hunt P2-3）。"""
+
+    def test_only_group_gets_sentinel_check_for_nonempty_registry(self):
+        checks = tidy_checks({"compiler_warnings": True})
+        self.assertEqual(checks[0], "-*")
+        self.assertIn("clang-diagnostic-*", checks)
+        # clang-tidy 21/22 的 clang-diagnostic-* 不匹配注册检查项，单独打开
+        # 该组时需要一个真实检查项让 clang-tidy 进入正常流程。
+        self.assertGreater(len([c for c in checks
+                                if c not in ("-*", "clang-diagnostic-*")]), 0)
+
+    def test_combined_groups_use_regular_checks(self):
+        checks = tidy_checks({"common_bugs": True,
+                              "compiler_warnings": True})
+        self.assertIn("bugprone-*", checks)
+        self.assertIn("clang-diagnostic-*", checks)
+        self.assertNotIn("readability-identifier-naming", checks)
+
+    def test_run_tidy_reports_actionable_error_on_no_checks_enabled(self):
+        # 兜底：即使某个工具版本仍拒绝检查集，也不能把 usage 转储当诊断写进
+        # 报告，而是给出可操作错误。
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = _prepare(root)
+            usage = ("USAGE: clang-tidy [options] <source0> [... <sourceN>]\n"
+                     "Error: no checks enabled.\n")
+            with mock.patch("cxx_tools.common.tools.which",
+                            return_value="/fake/clang-tidy"), \
+                 mock.patch(
+                     "cxx_tools.audit.checks.tidy._run_tidy_command",
+                     return_value=_result(usage, returncode=1)):
+                result = run_tidy(cfg)
+            report = (root / "reports" / "clang-tidy.txt").read_text(
+                encoding="utf-8")
+        self.assertFalse(result.ok)
+        self.assertIn("no checks enabled", report)
+        self.assertIn("clang-tidy 21+", report)
+        self.assertNotIn("USAGE: clang-tidy", report)
+
+
+@unittest.skipIf(os.name == "nt",
+                 "Windows 控制台中断语义不同，取消由进程树清理兜底")
+class TestTidyInterruptCancellation(unittest.TestCase):
+    """Ctrl-C 时取消正在跑的 clang-tidy 进程（bug-hunt P2-5）。"""
+
+    def test_cancel_running_tidy_processes_ends_worker_quickly(self):
+        event = threading.Event()
+        result_box = {}
+
+        def worker():
+            result_box["result"] = _run_tidy_command(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                cwd=Path(tempfile.gettempdir()), cancel_event=event)
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not _ACTIVE_TIDY_PROCESSES and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(_ACTIVE_TIDY_PROCESSES, "子进程未启动")
+        started = time.monotonic()
+        _cancel_running_tidy(event)
+        thread.join(timeout=10)
+        elapsed = time.monotonic() - started
+        self.assertFalse(thread.is_alive(), "取消后 worker 仍被慢命令阻塞")
+        self.assertLess(elapsed, 5)
+        self.assertNotEqual(result_box["result"].returncode, 0)
+
+    def test_cancelled_event_skips_new_process(self):
+        event = threading.Event()
+        event.set()
+        started = time.monotonic()
+        result = _run_tidy_command(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            cwd=Path(tempfile.gettempdir()), cancel_event=event)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(result.returncode, 130)
 
 
 if __name__ == "__main__":

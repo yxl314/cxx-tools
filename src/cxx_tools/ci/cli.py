@@ -12,6 +12,7 @@ from ..common.cli import (add_config_argument, add_mode_arguments,
 from .config import load_config
 from .. import __version__
 from ..common.errors import ConfigError
+from .env import set_env
 from .errors import StageError
 from .gate import run_gate
 from .hooks import run_post_hook
@@ -77,10 +78,14 @@ def _run(argv=None):
 
     try:
         cfg = load_config(config_path)
+        # [env] 合并交给 host：Windows 变量名大小写不敏感，配置写 Path 时要
+        # 覆盖已有的 PATH 而不是产生两个键。预检必须用同一份合并环境查工具，
+        # 否则 --check-config 与真实执行会对 PATH 给出相反结论。
+        base_env = host.merge_env(dict(os.environ), cfg["env"])
         # 正常执行、--check-config、--dry-run 都先做同一份只读预检：缺失的工具
         # 和非法路径属于"这份配置本身不能用"，无论从哪个入口进来都归退出码 2；
         # 也避免先 clean 掉构建目录、再报一个本可以在产生副作用前发现的问题。
-        check_config(cfg)
+        check_config(cfg, env=base_env)
     except ConfigError as exc:
         print('[cxx-ci] error: {0}'.format(exc), file=sys.stderr)
         return 2
@@ -92,10 +97,9 @@ def _run(argv=None):
         print_plan(cfg)
         return 0
 
-    # [env] 合并交给 host：Windows 变量名大小写不敏感，配置写 Path 时要
-    # 覆盖已有的 PATH 而不是产生两个键。
-    base_env = host.merge_env(dict(os.environ), cfg["env"])
-    base_env["JOBS"] = str(cfg["jobs"])
+    # Windows 上 [env] 写了 jobs 等大小写变体时，注入必须复用已有键名，
+    # 否则子进程环境里会出现两个仅大小写不同的 JOBS。
+    set_env(base_env, "JOBS", str(cfg["jobs"]))
 
     print_header(cfg)
 

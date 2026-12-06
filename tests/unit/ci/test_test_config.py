@@ -99,6 +99,25 @@ class TestParseTest(_TestConfigCase):
                 {"test": {"framework": "gtest", "executables": [""]}},
                 str(self.root), "build")
 
+    def test_parse_test_rejects_recursive_glob_executables(self):
+        """CI-7：文档声明不支持 ``**``，加载期必须报配置错误。"""
+        for pattern in ("art/**/tst_x", "**/tst_*.exe", "build/**"):
+            with self.subTest(pattern=pattern):
+                with self.assertRaises(ConfigError):
+                    test_config.parse_test(
+                        {"test": {"framework": "gtest",
+                                  "executables": [pattern]}},
+                        str(self.root), "build")
+
+    def test_parse_test_accepts_supported_glob_executables(self):
+        parsed = test_config.parse_test(
+            {"test": {"framework": "gtest",
+                      "executables": ["build/tst_*", "build/tst_[ab].exe",
+                                      "build/tst_?.exe"]}},
+            str(self.root), "build")
+        self.assertEqual(["build/tst_*", "build/tst_[ab].exe",
+                          "build/tst_?.exe"], parsed["executables"])
+
     def test_parse_test_cwd_branches(self):
         test_config.parse_test(
             {"test": {"framework": "custom",

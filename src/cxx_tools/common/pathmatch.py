@@ -4,6 +4,7 @@
 import fnmatch
 import glob
 import os
+import posixpath
 from typing import Iterable
 
 from . import host
@@ -54,6 +55,25 @@ def _is_under(absolute: str, pattern: str) -> bool:
             or folded.startswith(folded_pattern + os.sep))
 
 
+def _normalize_pattern(pattern: str) -> str:
+    """归一化相对排除模式，让等价写法命中同一路径。
+
+    ``./build``、``src/./gen``、``src//gen``、``build//`` 都是标准相对路径
+    写法，但直接拿原字符串比较永远匹配不上；统一按 POSIX 规则做词法归一
+    （去掉 ``.`` 段与重复/末尾分隔符），前导 ``/`` 也在这里去掉（根锚定）。
+
+    Args:
+        pattern (str): 已把分隔符统一为 ``/`` 的模式。
+
+    Returns:
+        str: 裸相对模式；空模式（``""``、``"."``、``"/"``）返回空串。
+    """
+    normalized = posixpath.normpath(pattern).strip("/")
+    if normalized in ("", "."):
+        return ""
+    return normalized
+
+
 def _matches_glob(folded: str, folded_pattern: str) -> bool:
     """判断已折叠路径是否命中 glob 模式或其祖先目录。
 
@@ -81,11 +101,20 @@ class ExcludeMatcher:
 
     模式规则：
 
-    - 绝对路径：匹配该路径及其下的内容；
+    - 绝对路径：匹配该路径及其下的内容。项目根外的前导 ``/`` 写法有歧义
+      （``/build`` 既是合法绝对路径，也常被写成"项目根下的 build"）：该绝对
+      路径真实存在（字面路径存在，或 glob 当前能展开出路径）时按绝对路径
+      处理，否则按"项目根锚定"的相对写法处理（``/build`` ≡ ``build``）；
     - 含 ``*``、``?``、``[`` 的 glob：匹配相对路径，也匹配其祖先目录；
     - 含 ``/`` 的相对路径：匹配该路径及其下的内容；
     - 不含 ``/`` 的普通名称：``component_names=True`` 时匹配任意层级的
       同名目录/文件，否则只匹配项目根下的同名路径。
+
+    相对模式先做词法归一化，``./build``、``src/./gen``、``src//gen``、
+    ``build/`` 与 ``build``/``src/gen`` 等价（尾随 ``/`` 只表达"按路径而不是
+    裸名称处理"的意图）。项目根内的绝对路径始终按绝对路径匹配自身及子树；
+    ``expand()`` 对根外真实存在的绝对模式返回该绝对路径本身，不会改写成
+    项目根下的伪路径。
     """
 
     def __init__(self, root, patterns: Iterable[str],
@@ -101,6 +130,12 @@ class ExcludeMatcher:
         self.patterns = [str(item) for item in patterns
                          if str(item).strip()]
         self.component_names = component_names
+        # 每条模式按"绝对路径"还是"相对/根锚定"语义处理只取决于项目根与
+        # 文件系统当前状态，构造时判定一次（matches 对每个文件都要调用，
+        # 不能在那里做 glob 探测）。
+        self._absolute_patterns = frozenset(
+            raw for raw in self.patterns
+            if self._is_absolute_semantics(raw))
 
     def matches(self, path) -> bool:
         """判断路径是否命中任一排除模式。
@@ -125,25 +160,66 @@ class ExcludeMatcher:
                            or relative.startswith(os.pardir + "/")))
         for raw in self.patterns:
             text = _to_posix(raw)
-            if os.path.isabs(raw):
+            if raw in self._absolute_patterns:
                 if has_glob(text):
                     if _matches_glob(_fold(_to_posix(absolute)), _fold(text)):
                         return True
                 elif _is_under(absolute, raw):
                     return True
                 continue
-            pattern = text.strip("/")
+            # 相对模式（含"根锚定"写法的前导 `/`）：归一化后再比对。
+            pattern = _normalize_pattern(text)
             if not pattern:
                 continue
             # 保留“这是路径而不是裸名称”的意图：generated/ 只匹配项目根下
             # 的 generated，不能退化成任意层级同名目录。
-            path_like = (text.startswith("/") or text.endswith("/")
-                         or "/" in pattern)
+            path_like = "/" in text
             if not inside:
                 continue
             if self._match(relative, pattern, path_like):
                 return True
         return False
+
+    def _is_under_root(self, value) -> bool:
+        """判断绝对路径是否位于项目根内（含根目录本身）。
+
+        Args:
+            value (str | os.PathLike): 待判断的路径。
+
+        Returns:
+            bool: 位于项目根内时返回 True。
+        """
+        try:
+            rel = os.path.relpath(os.path.abspath(str(value)), self.root)
+        except ValueError:
+            return False
+        return not (rel == os.pardir or rel.startswith(os.pardir + os.sep))
+
+    def _is_absolute_semantics(self, raw) -> bool:
+        """判断模式是否按绝对路径语义处理（构造时判定一次）。
+
+        项目根内的绝对路径（含 glob）保持绝对语义。POSIX 上根外前导 ``/``
+        写法有歧义（``/build`` 既是合法绝对路径，又常被写成"项目根下的
+        build"）：真实存在的（字面路径 ``lexists``，或 glob 当前能展开出
+        路径）按绝对路径处理，否则按根锚定相对写法处理。Windows 盘符/UNC
+        等非 POSIX 前导斜杠写法没有这种歧义，一律按绝对路径处理。
+
+        Args:
+            raw (str): 原始排除模式。
+
+        Returns:
+            bool: 按绝对路径语义处理时返回 True。
+        """
+        if not os.path.isabs(raw):
+            return False
+        if self._is_under_root(raw):
+            return True
+        text = _to_posix(raw)
+        if not (text.startswith("/") and not text.startswith("//")):
+            return True
+        if has_glob(text):
+            return bool(glob.glob(raw, recursive=True))
+        return os.path.lexists(os.path.abspath(str(raw)))
 
     def _match(self, relative: str, pattern: str,
                path_like: bool = False) -> bool:
@@ -165,7 +241,9 @@ class ExcludeMatcher:
 
         字面模式（不含 glob）即使当前不存在也会返回，因为调用方要把它原样
         交给外部工具（例如 pmd 的 ``--exclude``）做匹配；glob 模式只返回
-        实际命中的路径。
+        实际命中的路径。按绝对路径语义处理的模式（项目根内、或根外真实存在
+        的绝对路径）返回其绝对路径本身，不会改写成项目根下的伪路径；根外
+        不存在的前导 ``/`` 模式按根锚定解释，展开为项目根下的对应路径。
 
         Returns:
             list[str]: 排序后的绝对路径列表。
@@ -173,14 +251,15 @@ class ExcludeMatcher:
         found: set[str] = set()
         for raw in self.patterns:
             literal = True
-            if os.path.isabs(raw):
-                if has_glob(_to_posix(raw)):
+            text = _to_posix(raw)
+            if raw in self._absolute_patterns:
+                if has_glob(text):
                     literal = False
                     candidates = glob.glob(raw, recursive=True)
                 else:
                     candidates = [raw]
             else:
-                pattern = _to_posix(raw).strip("/")
+                pattern = _normalize_pattern(text)
                 if not pattern:
                     continue
                 if has_glob(pattern):

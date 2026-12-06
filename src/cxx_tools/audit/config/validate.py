@@ -17,17 +17,48 @@ from .model import Config
 
 
 def check_project_root(cfg: Config) -> None:
-    """要求项目根目录存在且是目录。
+    """要求项目根目录存在且是目录，报告目录可用。
 
     Args:
         cfg (Config): 已加载配置。
 
     Raises:
-        ConfigError: 项目根目录不存在或不是目录。
+        ConfigError: 项目根目录不存在、不是目录，或 ``[reports].dir`` 不是
+            可创建的目录路径。
     """
     if not cfg.project.root.is_dir():
         raise ConfigError(
             "project root is not a directory: {0}".format(cfg.project.root))
+    check_report_dir(cfg.reports.dir, "reports.dir")
+
+
+def check_report_dir(path: Path, label: str) -> None:
+    """校验报告目录是"可创建的目录路径"。
+
+    ``[reports].dir`` 是各检查默认报告目录，也是 summary 文件目录；它必须
+    是目录（可以尚不存在，写入方会创建），不能是已有文件，且最近的已存在
+    祖先必须是目录。否则 --check-config 说 ok、运行时才在 ensure_dir 处抛
+    OSError 退出 2，预检与运行期不一致。
+
+    Args:
+        path (Path): 报告目录路径。
+        label (str): 错误信息里的配置项名。
+
+    Raises:
+        ConfigError: 路径是已有文件，或父路径无法创建。
+    """
+    if path.exists() and not path.is_dir():
+        raise ConfigError(
+            "{0} must be a directory: {1}".format(label, path))
+    ancestor = path.parent
+    while ancestor and not ancestor.exists():
+        parent = ancestor.parent
+        if parent == ancestor:
+            break
+        ancestor = parent
+    if ancestor and ancestor.exists() and not ancestor.is_dir():
+        raise ConfigError(
+            "{0} parent is not a directory: {1}".format(label, ancestor))
 
 
 def require_paths(root: Path, items: Iterable[str], label: str) -> None:

@@ -213,6 +213,8 @@ def _project_config(root: Reader, base: Path) -> ProjectConfig:
         qmake=table.string("qmake", host.default_qmake(), empty=False),
         configure_args=configure_args,
         jobs=table.integer("jobs", defaults.jobs, minimum=1),
+        timeout_sec=table.integer(
+            "timeout_sec", defaults.timeout_sec, minimum=1),
     )
 
 

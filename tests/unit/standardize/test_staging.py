@@ -188,6 +188,110 @@ class TestStaging(unittest.TestCase):
         self.assertEqual(staging.apply_stage(self.cfg), 0)
         self.assertEqual(self.source.read_bytes(), b"int a;\n")
 
+    def _stage_pair(self):
+        """暂存 a.cpp / b.cpp 两个可应用文件，返回 (a 路径, b 路径)。"""
+        targets = []
+        entries = []
+        for name in ("a.cpp", "b.cpp"):
+            target = self.root / name
+            target.write_bytes(("int {0};\n".format(name[0])).encode())
+            original = target.read_bytes()
+            entry = staging.save_result(
+                self.cfg, name, original.replace(b"int ", b"int  "),
+                staging.sha256_hex(original),
+                os.stat(str(target)).st_mode)
+            targets.append(target)
+            entries.append(entry)
+        staging.write_meta(self.cfg, entries, [])
+        return targets
+
+    def test_apply_stage_prepare_failure_keeps_all_sources(self):
+        # 缺陷 S8：写入阶段中途失败不能留下半应用源码。准备临时文件阶段
+        # 失败时一个源码都不应被改动，临时文件必须清理干净。
+        from unittest import mock
+        a_source, b_source = self._stage_pair()
+        real_write = staging._write_temp_file
+
+        def failing_write(path, data, mode):
+            if path == str(b_source):
+                raise OSError("denied")
+            return real_write(path, data, mode)
+
+        with mock.patch.object(staging, "_write_temp_file",
+                               side_effect=failing_write):
+            with self.assertRaises(StandardizeError):
+                staging.apply_stage(self.cfg)
+        self.assertEqual(a_source.read_bytes(), b"int a;\n")
+        self.assertEqual(b_source.read_bytes(), b"int b;\n")
+        leftovers = [name for name in os.listdir(str(self.root))
+                     if ".cxx-standardize-" in name]
+        self.assertEqual(leftovers, [])
+
+    def test_apply_stage_replace_failure_rolls_back_written_files(self):
+        # 提交阶段第二个文件失败：第一个已替换的文件必须按原始字节回滚。
+        from unittest import mock
+        a_source, b_source = self._stage_pair()
+        real_replace = os.replace
+        calls = []
+
+        def failing_replace(source, target):
+            calls.append(target)
+            if len(calls) == 2:
+                raise OSError("read-only mount")
+            real_replace(source, target)
+
+        with mock.patch("os.replace", side_effect=failing_replace):
+            with self.assertRaises(StandardizeError) as caught:
+                staging.apply_stage(self.cfg)
+        self.assertIn("rolled back", str(caught.exception))
+        self.assertEqual(a_source.read_bytes(), b"int a;\n")
+        self.assertEqual(b_source.read_bytes(), b"int b;\n")
+        leftovers = [name for name in os.listdir(str(self.root))
+                     if ".cxx-standardize-" in name]
+        self.assertEqual(leftovers, [])
+
+    def test_apply_stage_reports_rollback_failure(self):
+        # 回滚本身失败时错误信息必须点出哪些文件没能恢复，不能静默吞掉。
+        from unittest import mock
+        a_source, _b_source = self._stage_pair()
+        real_replace = os.replace
+        calls = []
+
+        def failing_replace(source, target):
+            calls.append(target)
+            if len(calls) == 2:
+                raise OSError("read-only mount")
+            real_replace(source, target)
+
+        with mock.patch("os.replace", side_effect=failing_replace), \
+                mock.patch.object(staging, "write_file_atomic",
+                                  side_effect=OSError("rollback denied")):
+            with self.assertRaises(StandardizeError) as caught:
+                staging.apply_stage(self.cfg)
+        self.assertIn("rollback failed for: a.cpp", str(caught.exception))
+
+    def test_materialize_check_view_does_not_follow_symlinks(self):
+        # 缺陷 S10：copytree 默认跟随符号链接，会把链接目标内容复制进视图。
+        os.makedirs(str(self.root / "real"))
+        (self.root / "real" / "src.cpp").write_text(
+            "int a;\n", encoding="utf-8")
+        if not self._symlink(self.root / "real", self.root / "link"):
+            return
+        cfg = {"root": str(self.root),
+               "stage_dir": str(self.root / ".standardize"),
+               "build_dir": str(self.root / "build"),
+               "diff": str(self.root / "standardize.diff")}
+        temp_dir, view_root = staging.materialize_check_view(cfg, [])
+        try:
+            copied = os.path.join(view_root, "link")
+            # 以符号链接形式复制（symlinks=False 时会被替换成实体目录）。
+            self.assertTrue(os.path.islink(copied))
+            self.assertEqual(os.path.realpath(copied),
+                             os.path.realpath(str(self.root / "real")))
+        finally:
+            import shutil
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
     def test_apply_stage_rejects_meta_from_another_project(self):
         self._stage()
         path = os.path.join(self.cfg["stage_dir"], "meta.json")

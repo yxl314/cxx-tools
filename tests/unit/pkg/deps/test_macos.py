@@ -16,7 +16,13 @@ from cxx_tools.pkg.deps.macos import (MachODependencyCollector,
 class FakeConfig(object):
     """依赖收集器需要的最小配置替身。"""
 
+    def __init__(self, lib_dirs=(), root=""):
+        self._lib_dirs = list(lib_dirs)
+        self.root = root
+
     def get_list(self, section, key):
+        if key == "lib_dirs":
+            return list(self._lib_dirs)
         return []
 
     def path(self, section, key, default=""):
@@ -104,6 +110,34 @@ class TestMacOSCollector(unittest.TestCase):
         self.assertTrue(any("-change @rpath/libbar.dylib" in item
                             for item in joined), joined)
         self.assertTrue(any("-id " in item for item in joined), joined)
+
+    def test_loader_path_dependency_falls_back_to_origin_dir(self):
+        """@loader_path 依赖在包内目录找不到时回看被复制库的原始目录。"""
+        self.foo.write_bytes(_macho([
+            _dylib("@loader_path/libbar.dylib"),
+        ], filetype=6))
+        commands = FakeCommands()
+        collector = MachODependencyCollector(
+            FakeConfig(), str(self.lib_dir), str(self.app),
+            commands=commands)
+        collector.collect()
+        self.assertTrue((self.lib_dir / "libbar.dylib").is_file())
+        self.assertEqual(collector.needed, {"libfoo.dylib", "libbar.dylib"})
+
+    def test_loader_path_dependency_falls_back_to_config_lib_dirs(self):
+        """@loader_path 依赖也会在配置的 lib_dirs 中搜索（与 @rpath 一致）。"""
+        self.foo.write_bytes(_macho([
+            _dylib("@loader_path/libthird.dylib"),
+        ], filetype=6))
+        third = self.root / "thirdparty"
+        third.mkdir()
+        (third / "libthird.dylib").write_bytes(_macho([], filetype=6))
+        commands = FakeCommands()
+        collector = MachODependencyCollector(
+            FakeConfig(lib_dirs=[str(third)]), str(self.lib_dir),
+            str(self.app), commands=commands)
+        collector.collect()
+        self.assertTrue((self.lib_dir / "libthird.dylib").is_file())
 
     def test_unresolved_dependency_raises(self):
         self.app.write_bytes(_macho([_dylib("@rpath/missing.dylib")]))

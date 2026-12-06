@@ -6,13 +6,14 @@ import os
 from cxx_tools.common.cli import DEFAULT_JOBS
 from cxx_tools.common.paths import is_within, resolve
 
+from ..common import host
 from ..common.buildtools import BUILD_SYSTEMS
 from .constants import PROJECT_KEYS, TOP_KEYS
 from ..common.config import Reader, load_toml, reject_jobs_args
 from ..common.errors import ConfigError
 from .hooks import parse_hooks
 from .gate import parse_gate
-from .paths import resolve_clean_targets
+from .paths import resolve_clean_patterns
 from ..common.test_project import (checked_build_dir, detect_build_system,
                                    resolve_project_file)
 from .project import parse_build, parse_output, parse_tools
@@ -135,7 +136,8 @@ def load_config(path):
 
     # clean 目标：主构建目录 + 顶层 clean_paths + 测试工程构建目录与
     # test_project.clean_paths。test_project 的路径已在公共解析中做过根内
-    # 校验，这里再统一做 clean 特有的源码目录/.git 保护。
+    # 校验，这里再统一做 clean 特有的源码目录/.git 保护。glob 只保留模式串，
+    # 由 clean 阶段在执行前展开（门禁等会生成新文件）。
     raw_clean = [build] + root_reader.string_list("clean_paths", [])
     protected_sources = [source]
     allowed_clean = [build]
@@ -147,14 +149,19 @@ def load_config(path):
         raw_clean.append(test_project["build_dir"])
         protected_sources.append(test_project["source_dir"])
         allowed_clean.append(test_project["build_dir"])
-    clean_targets = resolve_clean_targets(
+    clean_targets = resolve_clean_patterns(
         raw_clean, root, protected_sources, allowed_clean)
 
     # test_project 保留规范化后的只读字段（source_dir/build_dir/...），
     # 与 cxx-standardize 的同名字段含义一致；clean/build 边界已在加载期校验。
+    env_config = root_reader.string_map("env")
+    # 默认工具探测（Windows 的 qmake/make 候选链）必须与预检、执行使用同一份
+    # PATH：[env] 可能提供或屏蔽工具目录。
+    tools_env = host.merge_env(dict(os.environ), env_config)
     return {
         "name": name,
         "root": root,
+        "source": source,
         "build": build,
         "build_system": build_system,
         "project_file": project_file,
@@ -164,8 +171,8 @@ def load_config(path):
         "build_config": build_config,
         "jobs": root_reader.integer("jobs", DEFAULT_JOBS, minimum=1),
         "output": output_config,
-        "env": root_reader.string_map("env"),
-        "tools": parse_tools(data),
+        "env": env_config,
+        "tools": parse_tools(data, env=tools_env),
         "test": test,
         "test_project": test_project,
         "hooks": parse_hooks(data),

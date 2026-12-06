@@ -5,21 +5,29 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 
-from tests.support.pkg.elf import write_elf
+from tests.support.pkg.elf import build_elf, write_elf
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fake_stager import StubStager
-from tests.support.pkg.fs import toml_quote, write_text
+from tests.support.pkg.fs import toml_quote, write_bytes, write_text
+from tests.support.pkg.platform import posix_only
 
 from cxx_tools.pkg import Config, ConfigError, PackError
 from cxx_tools.pkg.deps import collector
 from cxx_tools.pkg.deps.windows import WindowsDependencyCollector
 
 
-class TestCollector(unittest.TestCase):
-    """DependencyCollector 的收集行为；readelf/ldd 由替身返回受控输出。"""
+def _read_file(path):
+    """读取文件全部字节（测试断言用）。"""
+    with open(path, "rb") as stream:
+        return stream.read()
+
+
+class _CollectorFixture(unittest.TestCase):
+    """收集器用例的公共夹具：临时目录、假工具链与 staging 布局。"""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-collector-")
@@ -39,6 +47,10 @@ class TestCollector(unittest.TestCase):
         old_path = os.environ.get("PATH", "")
         self.addCleanup(os.environ.__setitem__, "PATH", old_path)
         os.environ["PATH"] = self.chain.bin.bindir
+
+
+class TestCollector(_CollectorFixture):
+    """DependencyCollector 的收集行为；readelf/ldd 由替身返回受控输出。"""
 
     def test_is_system_library_matches_system_prefixes(self):
         """常见系统库判为系统库，业务库不判。"""
@@ -188,6 +200,261 @@ class TestCollector(unittest.TestCase):
         self.assertEqual({"libdep.so.1"}, target.collect_path(plugin))
         self.assertTrue(os.path.isfile(
             os.path.join(self.lib_dir, "libdep.so.1")))
+
+
+class _SearchingRunner(object):
+    """按 ``LD_LIBRARY_PATH`` 模拟 ldd 搜索的替身命令端口。
+
+    只实现依赖收集需要的 ``readelf -d`` 与 ``ldd``：readelf 按路径返回
+    ``needed`` 表里登记的 DT_NEEDED，ldd 按环境变量里的搜索目录查找同名库，
+    从而验证"收集器到底把哪些目录交给了 ldd"。
+
+    Args:
+        needed (dict[str, list[str]]): 绝对路径 → DT_NEEDED 列表。
+        extra_dirs (iterable[str]): 额外的库搜索目录（模拟系统默认路径）。
+    """
+
+    def __init__(self, needed, extra_dirs=()):
+        self.needed = dict(needed)
+        self.extra_dirs = list(extra_dirs)
+        self.calls = []
+
+    def run(self, command, cwd=None, env=None, check=True):
+        """记录调用并返回受控输出（签名同 CommandPort.run）。"""
+        self.calls.append((list(command), dict(env or {})))
+        tool = os.path.basename(command[0])
+        path = os.path.abspath(command[-1])
+        if tool == "readelf":
+            return 0, "".join(
+                " 0x1 (NEEDED)  Shared library: [%s]\n" % name
+                for name in self.needed.get(path, []))
+        if tool == "ldd":
+            search = list(self.extra_dirs)
+            env_paths = (env or {}).get("LD_LIBRARY_PATH", "")
+            search.extend(item for item in env_paths.split(os.pathsep) if item)
+            lines = []
+            for name in self.needed.get(path, []):
+                found = ""
+                for folder in search:
+                    candidate = os.path.join(folder, name)
+                    if os.path.isfile(candidate):
+                        found = os.path.realpath(candidate)
+                        break
+                if found:
+                    lines.append("\t%s => %s (0x00007f00)" % (name, found))
+                else:
+                    lines.append("\t%s => not found" % name)
+            return 0, "\n".join(lines) + "\n"
+        raise AssertionError("unexpected command: %r" % (command,))
+
+
+class TestCollectorSearchPaths(_CollectorFixture):
+    """P1-1/P2-4：依赖搜索目录必须覆盖 staging、构建子目录与配置的 lib_dirs。"""
+
+    def test_collect_native_searches_staging_lib_dir(self):
+        """staging 已安装的项目共享库（不在构建目录）能被解析并收集。"""
+        app = write_elf(os.path.join(self.stage, "opt", "demo", "bin", "demo"))
+        lib_dir = os.path.join(self.stage, "opt", "demo", "lib")
+        os.makedirs(lib_dir)
+        installed = write_elf(os.path.join(lib_dir, "libcore.so.1"))
+        runner = _SearchingRunner({os.path.abspath(app): ["libcore.so.1"]})
+        target = collector.DependencyCollector(
+            self._config(), lib_dir, app, commands=runner)
+        self.assertEqual({"libcore.so.1"}, target.collect())
+        self.assertTrue(os.path.isfile(os.path.join(lib_dir, "libcore.so.1")))
+        self.assertEqual(_read_file(installed),
+                         _read_file(os.path.join(lib_dir, "libcore.so.1")))
+
+    def test_collect_native_searches_build_subdirectories(self):
+        """CMake add_subdirectory 布局（build/src/libcore.so）也被搜索。"""
+        build = os.path.join(self.tmp, "build")
+        os.makedirs(os.path.join(build, "src"))
+        write_elf(os.path.join(build, "src", "libcore.so.1"))
+        app = write_elf(os.path.join(self.stage, "demo"))
+        runner = _SearchingRunner({os.path.abspath(app): ["libcore.so.1"]})
+        config = self._config(
+            '[project]\nname= "demo"\n[build]\nbuild_dir= %s\n'
+            % toml_quote(build))
+        target = collector.DependencyCollector(
+            config, self.lib_dir, app, commands=runner)
+        self.assertEqual({"libcore.so.1"}, target.collect())
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.lib_dir, "libcore.so.1")))
+
+    def test_collect_path_searches_object_directory(self):
+        """额外分析对象自己的目录也参与依赖搜索（同级共享库）。"""
+        plugins = os.path.join(self.stage, "plugins")
+        os.makedirs(plugins)
+        plugin = write_elf(os.path.join(plugins, "libplug.so"))
+        write_elf(os.path.join(plugins, "libhelper.so.1"))
+        runner = _SearchingRunner({
+            os.path.abspath(plugin): ["libhelper.so.1"]})
+        target = collector.DependencyCollector(
+            self._config(), self.lib_dir, self.app, commands=runner)
+        self.assertEqual({"libhelper.so.1"}, target.collect_path(plugin))
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.lib_dir, "libhelper.so.1")))
+
+    def test_collect_cross_honors_package_lib_dirs(self):
+        """cross 模式也从 [package].lib_dirs 解析依赖（与 native 一致）。"""
+        libonly = os.path.join(self.tmp, "libonly")
+        os.makedirs(libonly)
+        write_elf(os.path.join(libonly, "libfoo.so.1"))
+        self.chain.runner.needed_output = (
+            " 0x1 (NEEDED)  Shared library: [libfoo.so.1]\n")
+        config = self._config(
+            '[project]\nname= "demo"\n[package]\nlib_dirs= ["libonly"]\n'
+            '\n[cross]\nenabled= true\n')
+        target = collector.DependencyCollector(
+            config, self.lib_dir, self.app, commands=self.chain.runner)
+        self.assertEqual({"libfoo.so.1"}, target.collect())
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.lib_dir, "libfoo.so.1")))
+
+    def test_multi_dependency_closure_walks_build_tree_once(self):
+        """R4：同一闭包内多个依赖只扫描构建树一次（性能回退回归）。"""
+        build = os.path.join(self.tmp, "build")
+        for index, name in enumerate(
+                ("liba.so.1", "libb.so.1", "libz.so.1")):
+            folder = os.path.join(build, "src%d" % index)
+            os.makedirs(folder)
+            write_elf(os.path.join(folder, name))
+        runner = _SearchingRunner({
+            os.path.abspath(self.app): ["liba.so.1"],
+            os.path.abspath(os.path.join(self.lib_dir, "liba.so.1")):
+                ["libb.so.1"],
+            os.path.abspath(os.path.join(self.lib_dir, "libb.so.1")):
+                ["libz.so.1"],
+        })
+        config = self._config(
+            '[project]\nname= "demo"\n[build]\nbuild_dir= %s\n'
+            % toml_quote(build))
+        target = collector.DependencyCollector(
+            config, self.lib_dir, self.app, commands=runner)
+        real_walk = os.walk
+        walks = []
+
+        def counting_walk(*args, **kwargs):
+            walks.append(args[0])
+            return real_walk(*args, **kwargs)
+
+        with mock.patch("cxx_tools.pkg.deps.collector.os.walk",
+                        side_effect=counting_walk):
+            self.assertEqual({"liba.so.1", "libb.so.1", "libz.so.1"},
+                             target.collect())
+        self.assertEqual(1, len(walks), walks)
+
+
+class TestCollectorCrossSysrootLinks(unittest.TestCase):
+    """P1-2：cross 模式下 sysroot 内的绝对符号链接按 sysroot 根解析。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-crosslink-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.chain = use_fake_toolchain(self, self.tmp)
+        self.stage = os.path.join(self.tmp, "stage")
+        self.app = write_elf(os.path.join(self.stage, "demo"))
+        self.lib_dir = os.path.join(self.stage, "lib")
+        os.makedirs(self.lib_dir)
+        self.sysroot = os.path.join(self.tmp, "sysroot")
+        os.makedirs(os.path.join(self.sysroot, "usr", "lib"))
+
+    def _config(self, extra=""):
+        return Config(write_text(
+            os.path.join(self.tmp, "cxx_pkg.toml"),
+            '[project]\nname= "demo"\n\n[cross]\nenabled= true\n'
+            'sysroot= %s\n%s' % (toml_quote(self.sysroot), extra)))
+
+    def _collect(self, needed="libfoo.so.1", extra=""):
+        self.chain.runner.needed_output = (
+            " 0x1 (NEEDED)  Shared library: [%s]\n" % needed)
+        target = collector.DependencyCollector(
+            self._config(extra), self.lib_dir, self.app,
+            commands=self.chain.runner)
+        return target.collect()
+
+    @posix_only("Windows 无 POSIX 符号链接语义")
+    def test_absolute_symlink_resolves_inside_sysroot(self):
+        """绝对符号链接指向目标机根：按 sysroot 根解析并复制真实文件。"""
+        target_bytes = build_elf() + b"sysroot-target"
+        write_bytes(os.path.join(self.sysroot, "usr", "lib",
+                                 "libfoo.so.1.2.3"), target_bytes)
+        os.symlink("/usr/lib/libfoo.so.1.2.3",
+                   os.path.join(self.sysroot, "usr", "lib", "libfoo.so.1"))
+        self.assertEqual({"libfoo.so.1"}, self._collect())
+        copied = os.path.join(self.lib_dir, "libfoo.so.1")
+        self.assertEqual(target_bytes, _read_file(copied))
+
+    @posix_only("Windows 无 POSIX 符号链接语义")
+    def test_absolute_symlink_never_falls_back_to_host_file(self):
+        """绝对链接目标只在宿主存在时必须报错，不能静默打包宿主库。"""
+        host = os.path.join(self.tmp, "host", "libz.so.1")
+        write_bytes(host, build_elf() + b"host-file")
+        os.symlink(os.path.abspath(host),
+                   os.path.join(self.sysroot, "usr", "lib", "libfoo.so.1"))
+        with self.assertRaises(PackError) as caught:
+            self._collect()
+        self.assertIn("sysroot", str(caught.exception))
+        self.assertFalse(os.path.exists(
+            os.path.join(self.lib_dir, "libfoo.so.1")))
+
+    @posix_only("Windows 无 POSIX 符号链接语义")
+    def test_relative_symlink_still_resolves_inside_sysroot(self):
+        """相对符号链接保持原行为：按链接所在目录解析。"""
+        target_bytes = build_elf() + b"relative-target"
+        write_bytes(os.path.join(self.sysroot, "usr", "lib",
+                                 "libfoo.so.1.2.3"), target_bytes)
+        os.symlink("libfoo.so.1.2.3",
+                   os.path.join(self.sysroot, "usr", "lib", "libfoo.so.1"))
+        self.assertEqual({"libfoo.so.1"}, self._collect())
+        self.assertEqual(target_bytes, _read_file(
+            os.path.join(self.lib_dir, "libfoo.so.1")))
+
+
+    @posix_only("Windows 无 POSIX 符号链接语义")
+    def test_broken_symlink_outside_sysroot_keeps_generic_message(self):
+        """R6：sysroot 外的坏链接不能报成 inside cross sysroot。"""
+        crosslibs = os.path.join(self.tmp, "crosslibs")
+        os.makedirs(crosslibs)
+        os.symlink("/nonexistent/libfoo.so.1.2.3",
+                   os.path.join(crosslibs, "libfoo.so.1"))
+        with self.assertRaises(PackError) as caught:
+            self._collect(extra='lib_dirs = ["crosslibs"]\n')
+        message = str(caught.exception)
+        self.assertIn("dependency is not a regular file", message)
+        self.assertNotIn("cross sysroot", message)
+
+
+class TestCollectorMissingLibraries(_CollectorFixture):
+    """P3-5：ldd 报告 not found 时只对需要打包的非系统依赖报错。"""
+
+    def test_missing_system_library_is_skipped(self):
+        """系统过滤名单内的库在构建机缺失时跳过，不影响其余依赖收集。"""
+        source = os.path.join(self.tmp, "libs", "libfoo.so.1")
+        write_elf(source)
+        self.chain.runner.needed_output = (
+            " 0x1 (NEEDED)  Shared library: [libnsl.so.1]\n"
+            " 0x1 (NEEDED)  Shared library: [libfoo.so.1]\n")
+        self.chain.runner.ldd_output = (
+            "\tlibnsl.so.1 => not found\n"
+            "\tlibfoo.so.1 => %s (0x00007f00)\n" % source)
+        target = collector.DependencyCollector(
+            self._config(), self.lib_dir, self.app,
+            commands=self.chain.runner)
+        self.assertEqual({"libfoo.so.1"}, target.collect())
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.lib_dir, "libfoo.so.1")))
+
+    def test_missing_non_system_library_raises(self):
+        """需要随包分发的库缺失时仍然报 PackError。"""
+        self.chain.runner.needed_output = (
+            " 0x1 (NEEDED)  Shared library: [libmissing.so]\n")
+        self.chain.runner.ldd_output = "\tlibmissing.so => not found\n"
+        target = collector.DependencyCollector(
+            self._config(), self.lib_dir, self.app,
+            commands=self.chain.runner)
+        with self.assertRaises(PackError):
+            target.collect()
 
 
 if __name__ == "__main__":

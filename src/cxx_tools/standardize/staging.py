@@ -18,6 +18,43 @@ META_VERSION = 1
 STAGE_NAME = "stage"
 
 
+def _write_temp_file(path, data, mode):
+    """在目标文件同目录写入唯一临时文件并返回其路径。
+
+    Args:
+        path (str): 目标文件路径（只用来确定临时文件目录）。
+        data (bytes): 要写入的字节。
+        mode (int): 临时文件权限位（与目标文件一致）。
+
+    Returns:
+        str: 临时文件路径。
+
+    Raises:
+        OSError: 临时文件无法创建、写入或设置权限；失败后临时文件已删除。
+    """
+    directory = os.path.dirname(path) or os.curdir
+    handle, temporary = tempfile.mkstemp(
+        prefix=".cxx-standardize-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        # Windows 的 chmod 只有只读位有意义，失败只影响属性、不影响内容；
+        # 平台差异集中在 host.set_file_mode。
+        host.set_file_mode(temporary, mode)
+    except BaseException:
+        _remove_file(temporary)
+        raise
+    return temporary
+
+
+def _remove_file(path):
+    """尽力删除文件，忽略不存在/无权限等错误。"""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
 def write_file_atomic(path, data, mode):
     """原子写回文件：同目录唯一临时文件 + ``os.replace``。
 
@@ -35,21 +72,11 @@ def write_file_atomic(path, data, mode):
         OSError: 临时文件无法创建/写入、权限设置失败或原子替换失败；失败后
             临时文件已删除，目标文件保持原样。
     """
-    directory = os.path.dirname(path) or os.curdir
-    handle, temporary = tempfile.mkstemp(
-        prefix=".cxx-standardize-", suffix=".tmp", dir=directory)
+    temporary = _write_temp_file(path, data, mode)
     try:
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(data)
-        # Windows 的 chmod 只有只读位有意义，失败只影响属性、不影响内容；
-        # 平台差异集中在 host.set_file_mode。
-        host.set_file_mode(temporary, mode)
         os.replace(temporary, path)
     except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
+        _remove_file(temporary)
         raise
 
 
@@ -224,19 +251,6 @@ def read_meta(cfg):
     return data
 
 
-def _current_hash(path):
-    """读取当前源文件并返回 SHA-256。
-
-    Args:
-        path (str): 源文件路径。
-
-    Returns:
-        str: 十六进制摘要。
-    """
-    with open(path, "rb") as stream:
-        return sha256_hex(stream.read())
-
-
 def materialize_check_view(cfg, entries):
     """复制项目并把暂存结果覆盖进去，供外部扩展的 check 使用。
 
@@ -271,7 +285,10 @@ def materialize_check_view(cfg, entries):
         return result
 
     try:
-        shutil.copytree(root, view_root, ignore=ignore)
+        # symlinks=True：与 discover 的"扫描不跟随符号链接"口径一致。默认的
+        # symlinks=False 会把链接目标内容复制进来（链接环直接报错、指向大
+        # 目录时拷贝爆炸），还会让 check 视图与项目真实结构不一致。
+        shutil.copytree(root, view_root, ignore=ignore, symlinks=True)
         for entry in entries:
             relative = entry["path"]
             staged = _result_path(cfg, relative)
@@ -382,20 +399,64 @@ def apply_stage(cfg):
         if not os.path.isfile(target):
             conflicts.append(relative + " (missing)")
             continue
-        if _current_hash(target) != original_hash:
+        with open(target, "rb") as stream:
+            original_data = stream.read()
+        if sha256_hex(original_data) != original_hash:
             conflicts.append(relative + " (modified)")
             continue
-        payload.append((relative, target, data, mode))
+        original_mode = os.stat(target).st_mode
+        payload.append(
+            (relative, target, data, mode, original_data, original_mode))
 
     if conflicts:
         raise StandardizeError(
             "source changed after staging; refusing to apply:\n  " +
             "\n  ".join(conflicts))
 
-    for relative, target, data, mode in payload:
-        try:
-            write_file_atomic(target, data, mode)
-        except OSError as exc:
+    # 两阶段写回：先为全部文件准备好同目录临时文件（只写新内容，不动源码），
+    # 全部成功后再统一 os.replace。这样"准备"阶段失败不会碰源码；提交阶段
+    # 极少数失败（权限/只读挂载在 replace 时才暴露）按已替换文件逆序用
+    # apply 前读到的原始字节回滚，避免留下半应用状态。
+    prepared = []
+    try:
+        for relative, target, data, mode, _old, _old_mode in payload:
+            prepared.append(
+                (relative, target, data, mode,
+                 _write_temp_file(target, data, mode)))
+    except BaseException as exc:
+        for _relative, _target, _data, _mode, temporary in prepared:
+            _remove_file(temporary)
+        if not isinstance(exc, OSError):
+            raise
+        relative = payload[len(prepared)][0]
+        raise StandardizeError(
+            "cannot write {0}: {1}".format(relative, exc))
+
+    try:
+        for index, item in enumerate(prepared):
+            os.replace(item[4], item[1])
+    except BaseException as exc:
+        # prepared 与 payload 顺序一一对应：前 index 个已经替换成功。
+        relative = payload[index][0]
+        failures = []
+        for done in reversed(range(index)):
+            original = payload[done]
+            try:
+                write_file_atomic(original[1], original[4], original[5])
+            except OSError as rollback_exc:
+                failures.append("{0} ({1})".format(
+                    original[0], rollback_exc))
+        for item in prepared:
+            if os.path.isfile(item[4]):
+                _remove_file(item[4])
+        if not isinstance(exc, OSError):
+            # 中断（Ctrl-C 等）：已回滚，按原异常继续向上传播。
+            raise
+        if failures:
             raise StandardizeError(
-                "cannot write {0}: {1}".format(relative, exc))
+                "cannot write {0}: {1}; rollback failed for: {2}".format(
+                    relative, exc, ", ".join(failures)))
+        raise StandardizeError(
+            "cannot write {0}: {1}; already written files were rolled "
+            "back".format(relative, exc))
     return len(payload)

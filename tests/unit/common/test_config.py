@@ -8,9 +8,10 @@ import unittest.mock as mock
 
 
 from cxx_tools.common.config import (Reader, _command_value, load_toml,
-                                     reject_jobs_args)
+                                     reject_jobs_args, require_file_target)
 from cxx_tools.common.errors import ConfigError
 from tests.support.pkg.fs import write_text
+from tests.support.pkg.platform import posix_only
 
 
 class TestLoadToml(unittest.TestCase):
@@ -205,6 +206,52 @@ class TestReader(unittest.TestCase):
         for value in ("-j", "-j4", "-j=4", "--jobs", "--jobs=4"):
             with self.assertRaises(ConfigError):
                 reject_jobs_args([value], "build_args")
+
+
+class TestRequireFileTarget(unittest.TestCase):
+    """require_file_target：无法写出的文件路径要在 --check-config 阶段报出。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-target-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(
+            self.tmp, ignore_errors=True))
+
+    def test_missing_parent_is_allowed(self):
+        """父目录还不存在是允许的（写方会创建）。"""
+        require_file_target(os.path.join(self.tmp, "out", "report.txt"),
+                            "reports.dir")
+
+    def test_existing_directory_target_is_rejected(self):
+        with self.assertRaises(ConfigError) as caught:
+            require_file_target(self.tmp, "reports.dir")
+        self.assertIn("must be a file path", str(caught.exception))
+
+    def test_file_ancestor_is_rejected(self):
+        blocker = write_text(os.path.join(self.tmp, "blocked"), "x")
+        with self.assertRaises(ConfigError) as caught:
+            require_file_target(os.path.join(blocker, "report.txt"),
+                                "reports.dir")
+        self.assertIn("parent is not a directory", str(caught.exception))
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_dangling_symlink_ancestor_is_rejected(self):
+        """悬空符号链接祖先 exists() 为 False 但占着路径，必须报配置错误。"""
+        dangling = os.path.join(self.tmp, "dangling")
+        os.symlink(os.path.join(self.tmp, "missing-target"), dangling)
+        with self.assertRaises(ConfigError) as caught:
+            require_file_target(os.path.join(dangling, "report.txt"),
+                                "reports.dir")
+        self.assertIn("parent is not a directory", str(caught.exception))
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_directory_symlink_ancestor_is_allowed(self):
+        """指向目录的符号链接祖先可以正常创建父目录，不报错。"""
+        real = os.path.join(self.tmp, "real")
+        os.makedirs(real)
+        link = os.path.join(self.tmp, "link")
+        os.symlink(real, link)
+        require_file_target(os.path.join(link, "out", "report.txt"),
+                            "reports.dir")
 
 
 if __name__ == "__main__":

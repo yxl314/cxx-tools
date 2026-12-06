@@ -61,14 +61,20 @@ def _check_argv_command(command, cwd, label):
             "{0} command not executable: {1}".format(label, path))
 
 
-def check_config(cfg):
+def check_config(cfg, env=None):
     """执行配置预检，失败时抛出 ConfigError。
 
     路径和入口文件已由 :func:`cxx_tools.ci.config.load_config` 校验；这里
     询问全部阶段、跳过运行时也不会执行的阶段需要什么工具。
 
+    工具必须按**实际执行时的环境**查找：``[env]`` 的 ``PATH`` 可能提供了
+    只在该目录里的工具，也可能屏蔽了进程 PATH 里的工具。只用进程 PATH 会
+    造成双向误判——合法配置被永久挡下，或被放行后运行期以 127 失败。
+
     Args:
         cfg (dict): 完整配置。
+        env (dict | None): 合并 ``[env]`` 后的环境；None 表示沿用当前进程
+            环境（直接调用本函数的场景）。
 
     Raises:
         ConfigError: 所需工具缺失。
@@ -82,7 +88,7 @@ def check_config(cfg):
         for index, command in enumerate(gate["commands"], 1):
             executable = command_executable(command)
             if executable:
-                require_tool(executable, "gate[{0}] tool".format(index))
+                require_tool(executable, "gate[{0}] tool".format(index), env=env)
             else:
                 _check_argv_command(
                     command, cfg["root"], "gate[{0}]".format(index))
@@ -92,11 +98,16 @@ def check_config(cfg):
             and test.get("cwd_explicit") and not os.path.isdir(test["cwd"])):
         raise ConfigError(
             "test.cwd is not a directory: {0}".format(test["cwd"]))
+    # 测试阶段还会合并 [test].env（可能再次覆盖 PATH），测试阶段用到的
+    # 工具（ctest/custom 命令）必须在那一层环境里查找。
+    test_env = None
+    if test is not None and env is not None:
+        test_env = host.merge_env(env, test["env"])
     hook = cfg.get("hooks")
     if hook is not None:
         executable = command_executable(hook["post"])
         if executable:
-            require_tool(executable, "hook tool")
+            require_tool(executable, "hook tool", env=env)
         else:
             _check_argv_command(hook["post"], cfg["root"], "hook")
     build_config = cfg.get("build_config") or {}
@@ -112,8 +123,9 @@ def check_config(cfg):
     for name in STAGE_NAMES:
         if skip_reason(name, cfg) is not None:
             continue
+        stage_env = test_env if name == "test" else env
         for tool in tools_for_stage(name, cfg):
-            require_tool(tool, "{0} tool".format(name))
+            require_tool(tool, "{0} tool".format(name), env=stage_env)
 
 
 def print_plan(cfg):
@@ -141,7 +153,9 @@ def print_plan(cfg):
 
     hook = cfg.get("hooks")
     if hook is not None:
-        print("[dry-run] hook post: {0}".format(" ".join(hook["post"])))
+        # 与 gate 行一致：argv 必须按真实执行时的引用规则显示，否则含空格的
+        # 参数在计划里无法区分是一个参数还是两个。
+        print("[dry-run] hook post: {0}".format(display_command(hook["post"])))
         print("[dry-run] hook timeout: {0}s".format(hook["timeout_sec"]))
 
     test = cfg.get("test")

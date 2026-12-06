@@ -282,8 +282,10 @@ def _parse_xml_report(text: str) -> tuple[list[DuplicateGroup], int | None] | No
 def _parse_text_report(text: str) -> list[DuplicateGroup]:
     """按锚定的 PMD 文本格式解析重复组（XML 不可解析时的回退）。
 
-    只把行首的完整句式当作组头；正文（例如重复代码片段）里任意位置出现
-    同样字样都不构成重复证据。
+    只把"行首完整句式 + 下一行就是 occurrences"的行当作组头：PMD 文本
+    渲染器在组头行之后固定输出 ``Starting at line X of Y``，而重复代码片段
+    里恰好有同字样的一行后面通常是代码，不能当成新的重复组。正文（代码
+    片段）里任意位置出现同样字样都不构成重复证据。
 
     Args:
         text (str): PMD 的合并输出（stdout + stderr）。
@@ -308,6 +310,11 @@ def _parse_text_report(text: str) -> list[DuplicateGroup]:
             occurrences.append(DuplicateOccurrence(
                 file=found.group(2).strip(), start_line=int(found.group(1))))
             probe += 1
+        if not occurrences:
+            # 组头句式后面必须紧跟 occurrences；否则这是重复代码片段里
+            # 恰好行首相同的文本，不是新的重复组（避免虚增组数）。
+            index += 1
+            continue
         groups.append(_make_group(int(header.group(1)), int(header.group(2)),
                                   occurrences))
         index = probe

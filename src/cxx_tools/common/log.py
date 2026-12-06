@@ -120,13 +120,56 @@ def write_log(text):
                      "disabled: %s\n" % (_PREFIX, exc))
 
 
+def _discard_broken_stream(stream):
+    """下游管道已关闭时把标准流重定向到空设备。
+
+    ``write``/``flush`` 抛 ``BrokenPipeError`` 后，解释器退出时还会再刷新一次
+    并打印 ``Exception ignored``；把底层 fd 换成 ``os.devnull`` 可以彻底静音。
+    测试或非文件流（``StringIO``）没有 ``fileno``，直接忽略。
+
+    Args:
+        stream: 已断开的标准流。
+    """
+    try:
+        descriptor = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, descriptor)
+        finally:
+            os.close(devnull)
+    except OSError:
+        pass
+
+
+def _flush(stream):
+    """刷新标准流；下游提前关闭或流已关闭时静默。
+
+    调度器（``| head``、``| grep -q``）提前退出是正常场景，刷新失败不能让
+    工具以 traceback 收场。
+
+    Args:
+        stream: 标准输出或标准错误。
+    """
+    try:
+        stream.flush()
+    except BrokenPipeError:
+        _discard_broken_stream(stream)
+    except ValueError:
+        # 流已被关闭：输出层不再写，也不需要报错。
+        pass
+
+
 def write_stream(stream, text):
     """向文本流写一段文本，控制台编码无法表示时降级为转义输出。
 
     非 UTF-8 locale 下标准流的编码可能是 ASCII；输出含非 ASCII 的路径
     （工作目录、项目名）时 ``write()`` 会抛 ``UnicodeEncodeError``，整个
     工具带着 traceback 崩溃。工具输出不应因为终端编码而失败，无法编码的
-    字符用反斜杠转义写出。
+    字符用反斜杠转义写出。下游提前关闭（``| head``、``| grep -q``）同样
+    容忍：``BrokenPipeError`` 是管道正常关闭场景，不是工具错误。
 
     Args:
         stream (io.TextIOBase): 标准输出或标准错误。
@@ -134,9 +177,15 @@ def write_stream(stream, text):
     """
     try:
         stream.write(text)
+    except BrokenPipeError:
+        _discard_broken_stream(stream)
     except UnicodeEncodeError:
         encoding = getattr(stream, "encoding", None) or "ascii"
-        stream.write(text.encode(encoding, "backslashreplace").decode(encoding))
+        try:
+            stream.write(
+                text.encode(encoding, "backslashreplace").decode(encoding))
+        except BrokenPipeError:
+            _discard_broken_stream(stream)
 
 
 def _write(message, label, stream, honor_quiet):
@@ -153,7 +202,7 @@ def _write(message, label, stream, honor_quiet):
     if honor_quiet and _QUIET:
         return
     write_stream(stream, text)
-    stream.flush()
+    _flush(stream)
 
 
 def log(message):
@@ -194,4 +243,4 @@ def emit(text):
     """
     write_log(text)
     write_stream(sys.stdout, text)
-    sys.stdout.flush()
+    _flush(sys.stdout)

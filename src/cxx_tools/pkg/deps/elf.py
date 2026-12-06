@@ -3,7 +3,6 @@
 
 import os
 
-from ..errors import PackError
 from ...common import host
 
 
@@ -280,21 +279,25 @@ def _strip_ldd_address(text):
 def ldd_map(path, env=None, *, commands):
     """用 ldd 建立 soname 到实际路径的映射。
 
+    这里不把 ldd 的 "not found" 直接当成致命错误：系统过滤名单内的库
+    （``libnsl``/``libcrypt`` 等）在最小构建机上可能缺失，而它们本来就不会
+    被收集；是否致命取决于该依赖是否需要随包分发，由调用方决定。
+
     Args:
         path (str): ELF 文件路径。
         env (dict): 传给子进程的环境变量覆盖。
         commands (CommandPort): 执行 ldd 的命令端口。
 
     Returns:
-        dict[str, str]: soname 到实际路径的映射。
-
-    Raises:
-        PackError: ldd 报告了无法解析的依赖。
+        tuple[dict[str, str], set[str]]: ``(soname → 实际路径映射,
+        ldd 报告 not found 的 soname 集合)``；非动态可执行文件返回空映射与
+        空集合。
     """
     _, output = commands.run(["ldd", path], env=env, check=False)
     if "not a dynamic executable" in output:
-        return {}
+        return {}, set()
     result = {}
+    missing = set()
     for line in output.splitlines():
         line = line.strip()
         if "=>" in line:
@@ -303,14 +306,15 @@ def ldd_map(path, env=None, *, commands):
             resolved = _strip_ldd_address(right)
             if resolved.split(None, 2)[:2] == ["not", "found"]:
                 # ldd 用 "=> not found" 表示依赖无法解析（允许制表符/多空格）。
-                raise PackError("unresolved dependency: %s" % line)
+                missing.add(name)
+                continue
             if resolved and resolved != "not":
                 result[name] = resolved
         elif line.startswith("/"):
             resolved = _strip_ldd_address(line)
             if resolved != line:
                 result[os.path.basename(resolved)] = resolved
-    return result
+    return result, missing
 
 
 def machine_arch(path, readelf="readelf", *, commands):
@@ -337,11 +341,12 @@ def machine_arch(path, readelf="readelf", *, commands):
 def is_elf_executable(path):
     """判断 ELF 是否是可直接执行的程序，而不是共享库。
 
-    可执行文件有两种合法形态：``ET_EXEC``，或带 ``PT_INTERP`` 的
-    ``ET_DYN``（PIE）。普通共享库是 ``ET_DYN`` 且没有解释器，不能作为包
-    的主程序。POSIX 上还要求宿主可执行位，避免把随便一个 ELF 数据文件当
-    程序、打出解压后无法启动的包；Windows 没有 POSIX 权限语义，只看 ELF
-    结构。
+    可执行文件有三种合法形态：``ET_EXEC``；带 ``PT_INTERP`` 的 ``ET_DYN``
+    （PIE）；以及 ``gcc -static-pie`` 产出的静态 PIE——``ET_DYN``、没有
+    ``PT_INTERP``，但有非零入口地址和 ``PT_LOAD`` 段。普通共享库是
+    ``ET_DYN``、没有解释器且 ``e_entry`` 通常为 0，不能作为包的主程序。
+    POSIX 上还要求宿主可执行位，避免把随便一个 ELF 数据文件当程序、打出
+    解压后无法启动的包；Windows 没有 POSIX 权限语义，只看 ELF 结构。
 
     Args:
         path (str): ELF 文件路径。
@@ -361,8 +366,12 @@ def is_elf_executable(path):
             e_type = int.from_bytes(header[16:18], order)
             if e_type == 2:                     # ET_EXEC
                 return True
-            if e_type != 3:                     # ET_DYN（PIE/共享库）
+            if e_type != 3:                     # ET_DYN（PIE/静态 PIE/共享库）
                 return False
+            if is_64:
+                e_entry = int.from_bytes(header[24:32], order)
+            else:
+                e_entry = int.from_bytes(header[24:28], order)
             offsets = _program_header_offsets(header, is_64, order)
             if offsets is None:
                 return False
@@ -372,10 +381,18 @@ def is_elf_executable(path):
             available = max(0, os.fstat(stream.fileno()).st_size - phoff)
             stream.seek(phoff)
             table = stream.read(min(phnum, available // phentsize) * phentsize)
+            has_load = False
             for index in range(len(table) // phentsize):
                 entry = table[index * phentsize:(index + 1) * phentsize]
-                if len(entry) >= 4 and int.from_bytes(entry[0:4], order) == 3:
+                if len(entry) < 4:
+                    continue
+                program_type = int.from_bytes(entry[0:4], order)
+                if program_type == 3:
                     return True                    # PT_INTERP
-            return False
+                if program_type == 1:
+                    has_load = True                # PT_LOAD
+            # 静态 PIE：没有解释器，但仍有入口地址与可加载段。纯共享库的
+            # e_entry 通常为 0，据此区分两者。
+            return bool(e_entry) and has_load
     except (OSError, ValueError):
         return False

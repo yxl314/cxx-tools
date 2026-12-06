@@ -238,7 +238,8 @@ class Stager(object):
             label (str): 出错时使用的配置项名称。
 
         Raises:
-            ConfigError: 配置格式错误或源文件不存在。
+            ConfigError: 配置格式错误、源文件不存在，或源/目标与 staging
+                存在包含关系（复制会自我递归）。
             PackError: 目标路径逃出 staging 根目录，或复制失败。
         """
         source_path, destination = _parse_extra_item(config, item, label)
@@ -249,6 +250,7 @@ class Stager(object):
                 not target_real.startswith(root_real + os.sep)):
             raise PackError("%s destination escapes staging root: %s" % (
                 label, destination))
+        self._reject_recursive_copy(source_path, destination, label)
         if os.path.isdir(source_path):
             copy_tree(source_path, target)
         else:
@@ -258,6 +260,47 @@ class Stager(object):
         installed = install_path(self.root, target)
         if installed not in self.extra_paths:
             self.extra_paths.append(installed)
+
+    def _reject_recursive_copy(self, source_path, destination, label):
+        """拒绝会把 staging 复制进自身的 ``package.files``/``package.dirs``。
+
+        典型触发：``dirs = [".:copied"]`` 以项目根为源，而 staging 位于
+        ``<out_dir>/.cxx_pkg-work-<run>/stage``——源树包含 staging（以及
+        out_dir），``copy_tree`` 会把目标目录连同自身一路复制下去，直到
+        路径长度超限，报出一个嵌套数百层、几乎无法阅读的文件系统错误，
+        且已经写坏大量目录。命中包含关系时在复制前按配置错误报出。
+
+        只要 staging 根目录（本次运行的临时目录）与源路径存在包含关系就
+        拦截；out_dir 包含 staging，因此"源包含 out_dir"同样会被拦下。
+
+        Args:
+            source_path (str): 解析后的源绝对路径。
+            destination (str): staging 内的目标安装路径（用于错误信息）。
+            label (str): 出错时使用的配置项名称。
+
+        Raises:
+            ConfigError: 源在 staging 内、staging 在源内，或目录目标位于
+                源树内。
+        """
+        root_real = os.path.realpath(self.root)
+        source_real = os.path.realpath(source_path)
+        target_real = os.path.realpath(
+            os.path.join(self.root, destination.lstrip("/")))
+        if source_real == root_real or source_real.startswith(root_real + os.sep):
+            raise ConfigError(
+                "%s source is inside the staging directory: %s"
+                % (label, source_path))
+        if root_real.startswith(source_real + os.sep):
+            raise ConfigError(
+                "%s source contains the staging directory (or the output "
+                "directory); refusing to copy it into itself: %s"
+                % (label, source_path))
+        if (os.path.isdir(source_path) and
+                (target_real == source_real or
+                 target_real.startswith(source_real + os.sep))):
+            raise ConfigError(
+                "%s destination is inside its source directory: %s"
+                % (label, destination))
 
     def fix_rpath(self):
         """重写 RPATH，使移动后的包能找到自带动态库。
@@ -309,9 +352,15 @@ class Stager(object):
     def _rewrite_rpaths(self, patchelf):
         """给暂存目录里所有 ELF 重写 RPATH。
 
-        遍历 app 目录：凡是 ELF 都按它到 lib 的相对位置写 $ORIGIN 形式的
-        RPATH，lib 下的库写 $ORIGIN，插件目录下的 .so 按各自所在目录计算。
-        整个安装目录因此自足，不依赖构建机上的绝对路径。
+        遍历 app 目录：凡是带动态段的 ELF 都按它到 lib 的相对位置写
+        $ORIGIN 形式的 RPATH，lib 下的库写 $ORIGIN，插件目录下的 .so 按
+        各自所在目录计算。整个安装目录因此自足，不依赖构建机上的绝对路径。
+
+        判定用 ELF 结构与动态段，不用可执行位：``copy2`` 与 CMake 的
+        ``install(FILES)`` 会保留 0644，共享库、插件和 ``package.files``/
+        ``package.dirs`` 带进来的动态 ELF 通常没有可执行位；按位过滤会让
+        它们保留构建机 RPATH，与依赖收集阶段（依赖闭包会处理这些 ELF）的
+        口径不一致。
 
         主程序先单独处理并校验：配置里的 binary 可能指向脚本或 wrapper（Qt 的
         启动器就是 shell 脚本），那不是 ELF，patchelf 会以 "command failed"
@@ -349,8 +398,6 @@ class Stager(object):
                 path = os.path.join(base, name)
                 if path == self.app_path:
                     continue
-                if not os.access(path, os.X_OK):
-                    continue
                 if not is_elf(path):
                     continue
                 if real_base == lib_root:
@@ -372,7 +419,8 @@ class Stager(object):
                         self._set_rpath(patchelf, path,
                                         self._origin_rpath(base))
         # 安装目录之外的额外 ELF（package.files/dirs）也要能找自带库；
-        # 它们不在上面任何固定目录里。
+        # 它们不在上面任何固定目录里。同样按动态段判定，不看可执行位：
+        # install(FILES) 带进来的 0644 动态 ELF 也需要 RPATH。
         for base, dirs, files in os.walk(self.root):
             real_base = os.path.realpath(base)
             if (real_base == app_root
@@ -384,8 +432,8 @@ class Stager(object):
                 continue
             for name in files:
                 path = os.path.join(base, name)
-                if (os.path.isfile(path) and os.access(path, os.X_OK)
-                        and is_elf(path) and has_dynamic_section(path)):
+                if (os.path.isfile(path) and is_elf(path)
+                        and has_dynamic_section(path)):
                     self._set_rpath(patchelf, path, self._origin_rpath(base))
 
     def _origin_rpath(self, object_dir):

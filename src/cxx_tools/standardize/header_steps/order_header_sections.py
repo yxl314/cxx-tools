@@ -45,7 +45,8 @@ import re
 
 from cxx_tools.common.cpp import strip_cpp_literals
 
-from ._text import (apply_preserving_newlines, in_template_parameter_list,
+from ._text import (apply_preserving_newlines, block_comment_stats,
+                    in_template_parameter_list, line_states,
                     strip_line_comment)
 
 # ---------------------------------------------------------------------------
@@ -245,34 +246,48 @@ def section_category(line):
     return None
 
 def split_sections(body, default_access):
-    """返回 [(category, lines)]；category 为 public/public_slots/...。"""
+    """返回 ``[(category, lines, states)]``，states 与 lines 逐行对应。
+
+    ``category`` 为 public/public_slots/...；``states`` 是
+    :func:`cxx_tools.standardize.header_steps._text.line_states` 的切片，
+    记录每行行首是否位于跨行字面量/块注释中。
+    """
     sections = []
     cur_cat = default_access
     cur_lines = []
+    cur_states = []
     masked = strip_cpp_literals(body)
-    lines = body.splitlines()
-    mlines = masked.splitlines()
+    lines = body.split("\n")
+    # body 是 LF 文本（apply_preserving_newlines 已归一化），用 split("\n")
+    # 与 line_states 的行边界保持一致：splitlines() 还会在 \f 等字符处断行，
+    # 而重组时是按 "\n" 连接，两处口径必须相同。
+    body_states = line_states(body)
+    mlines = masked.split("\n")
     depth = 0
     for i, line in enumerate(lines):
+        state = body_states[i] if i < len(body_states) else (False, False, False)
         if depth == 0:
             cat = section_category(line)
             if cat is not None:
                 if cur_lines:
-                    sections.append((cur_cat, cur_lines))
+                    sections.append((cur_cat, cur_lines, cur_states))
                 cur_cat = cat
                 cur_lines = []
+                cur_states = []
                 # 保留访问标签后的行尾注释（不重复访问标签）
                 mm = re.search(r'//(.*)$', line)
                 if mm and mm.group(1).strip():
                     ind = re.match(r'^(\s*)', line).group(1)
                     cur_lines.append(ind + "  // " + mm.group(1).strip())
+                    cur_states.append((False, False, False))
                 continue
         cur_lines.append(line)
+        cur_states.append(state)
         depth += brace_delta(mlines[i] if i < len(mlines) else "")
         if depth < 0:
             depth = 0
     if cur_lines:
-        sections.append((cur_cat, cur_lines))
+        sections.append((cur_cat, cur_lines, cur_states))
     return sections
 
 # ---------------------------------------------------------------------------
@@ -343,27 +358,67 @@ def _balances(line, state):
             top_semi = True
     return (paren, bracket, brace), top_semi, body
 
-def split_units(lines):
-    """把 section 内容拆成 (comments+decl, kind) 列表。"""
+def split_units(lines, states=None):
+    """把 section 内容拆成 ``(lines, kind)`` 列表。
+
+    ``states`` 来自 :func:`_text.line_states`，逐行给出"行首是否在未闭合的
+    字面量/块注释中、行末是否仍在块注释中"。声明单元必须整块包含附在末尾
+    的跨行块注释：否则 ``int x; /* note`` 归入数据桶、注释续行 ``more */``
+    会被当成下一条声明的一部分移到别的桶，重排后 ``*/`` 跑到 ``/*`` 前面，
+    写出不可编译的头文件。
+
+    Args:
+        lines (list[str]): section 内的行（不含访问标签）。
+        states (list[tuple[bool, bool, bool]] | None): 每行的状态；None 时
+            视为全部为代码行（供不关心注释边界的调用方使用）。
+
+    Returns:
+        list[tuple[list[str], str]]: ``(单元行, kind)``。
+    """
     units = []
     i = 0
     n = len(lines)
+    if states is None:
+        states = [(False, False, False)] * n
+
+    def in_block_start(index):
+        """返回 index 行行首是否位于未闭合块注释内。"""
+        return states[index][1]
+
+    def ends_in_block(index):
+        """返回 index 行行末是否仍在未闭合块注释内。"""
+        return states[index][2]
+
+    def extend_comment(index):
+        """返回跨行块注释结束后的下标（index 指向注释续行）。"""
+        while index < n and in_block_start(index):
+            index += 1
+        return index
+
     while i < n:
-        # 跳过 section 内空行
-        while i < n and not lines[i].strip():
+        # 跳过 section 内空行；块注释内部的空行属于注释内容，不能当分隔。
+        while i < n and not lines[i].strip() and not in_block_start(i):
             i += 1
         if i >= n:
             break
         start = i
-        # 连续注释行归入本单元
-        while i < n and is_comment_start(lines[i]):
+        # 连续注释行归入本单元；块注释续行（行首标记可能是任意文字）一律
+        # 算注释，并整块吞到注释关闭，避免把续行误当成下一条声明。
+        while i < n:
+            if in_block_start(i):
+                i += 1
+                continue
+            if not is_comment_start(lines[i]):
+                break
             i += 1
+            if ends_in_block(i - 1):
+                i = extend_comment(i)
         # 注释后如果直接结束，保留为 comment
         if i >= n:
             units.append((lines[start:i], "comment"))
             break
         # 跳过注释和声明之间的空行
-        while i < n and not lines[i].strip():
+        while i < n and not lines[i].strip() and not in_block_start(i):
             i += 1
         decl_start = i
         if decl_start >= n:
@@ -373,8 +428,9 @@ def split_units(lines):
         # 宏 / 预处理行
         stripped = lines[decl_start].strip()
         if stripped.startswith("#"):
-            units.append((lines[start:decl_start + 1], "other"))
-            i = decl_start + 1
+            j = extend_comment(decl_start + 1)
+            units.append((lines[start:j], "other"))
+            i = j
             continue
         if is_standalone_macro(stripped):
             # 宏可能跨行，按括号平衡收集
@@ -385,6 +441,7 @@ def split_units(lines):
                 j += 1
                 if state[0] == 0 and state[1] == 0 and state[2] == 0:
                     break
+            j = extend_comment(j)
             units.append((lines[start:j], "macro"))
             i = j
             continue
@@ -406,6 +463,8 @@ def split_units(lines):
                 if j < n and lines[j].strip() == ";":
                     j += 1
                 break
+        # 声明行尾开始的跨行块注释属于本声明单元，整块吞掉。
+        j = extend_comment(j)
         units.append((lines[start:j], "decl"))
         i = j
     return units
@@ -555,6 +614,42 @@ def _unit_bucket(category, kind):
     return "private"
 
 
+def _reordered_body_is_safe(original, updated):
+    """写回前自检：重排不得改变块注释边界，且类体必须局部配平。
+
+    ``split_units`` 是按行启发式切分声明单元的；一旦遇到未覆盖的注释/字符串
+    形态而切错边界，把结果写回就会破坏源码语法（S1：尾随跨行块注释被拆散，
+    ``--apply`` 退出 0 但写出不可编译的头文件）。这里在替换类体前做两项与
+    排序无关的不变量检查，任一不满足就跳过该类：
+
+    1. 块注释的开启/关闭次数、以及结尾是否仍处于块注释内必须与原文一致；
+    2. 代码区（屏蔽注释/字面量后）的花括号/圆括号/方括号在原文与结果中
+       都必须局部配平。
+
+    Args:
+        original (str): 原类体文本（不含外层花括号）。
+        updated (str): 重排后的类体文本。
+
+    Returns:
+        bool: 结果可以安全写回时返回 True。
+    """
+    original_stats = block_comment_stats(original)
+    if original_stats != block_comment_stats(updated):
+        return False
+    # 原文本身就在块注释里结束（被截断的头文件）：无法确认安全，保持原样。
+    if original_stats[2]:
+        return False
+    masked_original = strip_cpp_literals(original)
+    masked_updated = strip_cpp_literals(updated)
+    for opening, closing in (("{", "}"), ("(", ")"), ("[", "]")):
+        if (masked_original.count(opening)
+                != masked_original.count(closing)):
+            return False
+        if masked_updated.count(opening) != masked_updated.count(closing):
+            return False
+    return True
+
+
 def process_class_body(body, is_struct):
     """按访问区和成员类型重排类体。
 
@@ -563,7 +658,8 @@ def process_class_body(body, is_struct):
         is_struct (bool): 是否为 struct。
 
     Returns:
-        list[str]: 重排后的行列表。
+        list[str] | None: 重排后的行列表；自检不通过时返回 None（调用方
+        保持原类体并计入 skipped）。
     """
     default = "public" if is_struct else "private"
     sections = split_sections(body, default)
@@ -576,11 +672,11 @@ def process_class_body(body, is_struct):
         "public_data": [], "protected_data": [], "private_data": [],
         "macros": [],
     }
-    for cat, content in sections:
-        for unit in split_units(content):
-            bucket = _unit_bucket(cat, classify_unit(unit[0]))
+    for cat, content, states in sections:
+        for unit, kind in split_units(content, states):
+            bucket = _unit_bucket(cat, classify_unit(unit))
             if bucket is not None:
-                buckets[bucket].append(unit[0])
+                buckets[bucket].append(unit)
 
     out = []
     if buckets["macros"]:
@@ -596,6 +692,8 @@ def process_class_body(body, is_struct):
     add_section(out, "private:", buckets["private"])
     add_section(out, "private Q_SLOTS:", buckets["private_slots"])
     add_section(out, "private:", buckets["private_data"])
+    if not _reordered_body_is_safe(body, "\n".join(out)):
+        return None
     return out
 
 def process_text(text):
@@ -652,6 +750,10 @@ def process_text(text):
             skipped += 1
             continue
         new_body_lines = process_class_body(body_text, kind == "struct")
+        if new_body_lines is None:
+            # 写回前自检不通过（块注释边界/括号配平不可信）：保持原类体。
+            skipped += 1
+            continue
         # 维持原类体缩进风格：直接使用行内容（已有缩进）
         prefix = open_line[:open_pos + 1]
         suffix = close_line[close_pos:]

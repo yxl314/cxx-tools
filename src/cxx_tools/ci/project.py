@@ -6,8 +6,9 @@
 """
 
 import os
+from shutil import which
 
-from cxx_tools.common.paths import resolve
+from cxx_tools.common.paths import is_absolute_path, resolve
 
 from ..common import host
 from .constants import (BUILD_KEYS, BUILD_MODES, OUTPUT_BUILD_MODES,
@@ -21,31 +22,91 @@ from ..common.errors import ConfigError
 __all__ = ["parse_build", "parse_tools", "parse_output"]
 
 
-def parse_tools(data):
+def _has_path_separator(command):
+    """判断工具配置值是否含路径分隔符。
+
+    Args:
+        command (str): ``[tools]`` 的配置值。
+
+    Returns:
+        bool: 含平台路径分隔符时返回 True。
+    """
+    if os.sep in command:
+        return True
+    return os.altsep is not None and os.altsep in command
+
+
+def _default_tool(candidates, posix_name, fallback, env):
+    """按候选链探测平台默认工具名。
+
+    公共层 ``host.default_qmake/default_make`` 只探测进程 PATH；用户用
+    ``[env] PATH`` 选择工具链时，探测必须发生在合并后的环境里，否则默认
+    工具名与实际预检/执行用的 PATH 不一致。
+
+    Args:
+        candidates (tuple[str, ...]): Windows 上按优先级探测的候选名。
+        posix_name (str): POSIX 上直接使用的名字。
+        fallback (str): Windows 上都不存在时返回的名字。
+        env (dict | None): 合并后的环境；None 表示探测进程 PATH。
+
+    Returns:
+        str: 工具名。
+    """
+    if not host.is_windows():
+        return posix_name
+    search_path = None
+    if env is not None:
+        search_path = env.get("PATH")
+        # Windows 的合并环境保留已有键名，实际键可能是 Path。
+        if search_path is None:
+            for key, value in env.items():
+                if key.casefold() == "path":
+                    search_path = value
+                    break
+    for name in candidates:
+        if which(name, path=search_path) is not None:
+            return name
+    return fallback
+
+
+def parse_tools(data, env=None):
     """解析 [tools] 工具路径。
 
     Args:
         data (dict): 根配置表。
+        env (dict | None): 合并 ``[env]`` 后的环境；提供时默认 qmake/make
+            的候选探测也使用它的 PATH（与预检/执行保持一致）。
 
     Returns:
         dict[str, str]: 工具名到命令或绝对路径的映射。
 
     Raises:
-        ConfigError: ``[tools]`` 不是表、含未知键或值为空。
+        ConfigError: ``[tools]`` 不是表、含未知键、值为空，或写了相对路径。
     """
     value = Reader(data, "config").table("tools")
     value.check_keys(TOOL_KEYS)
     result = {
         "cmake": "cmake",
-        "qmake": host.default_qmake(),
-        "make": host.default_make(),
+        "qmake": _default_tool(
+            host.WINDOWS_QMAKE_CANDIDATES, "qmake",
+            host.WINDOWS_QMAKE_CANDIDATES[0], env),
+        "make": _default_tool(
+            host.WINDOWS_MAKE_CANDIDATES, "make", "nmake", env),
         "ctest": "ctest",
     }
     for key in TOOL_KEYS:
         if value.has(key):
-            command = value.string(key, "")
-            if not command:
-                raise ConfigError('tools.{0} must not be empty'.format(key))
+            # empty=False：纯空白的工具名同样按非法配置报错，而不是拖到预检
+            # 才输出一条 "not found:   " 里只有空白的错误。
+            command = value.string(key, "", empty=False)
+            command = command.strip()
+            # 执行阶段命令的 cwd 是构建目录，相对路径工具在预检（进程 cwd）
+            # 与执行（build cwd）下解析到不同位置；配置只接受命令名或绝对
+            # 路径，含路径分隔符的相对路径在加载期直接报错。
+            if _has_path_separator(command) and not is_absolute_path(command):
+                raise ConfigError(
+                    'tools.{0} must be a command name or an absolute path: '
+                    '{1}'.format(key, command))
             result[key] = command
     return result
 

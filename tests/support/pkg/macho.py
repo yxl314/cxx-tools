@@ -58,3 +58,63 @@ def write_macho(path, dependencies=(), rpaths=(), filetype=MH_EXECUTE,
         import os
         os.chmod(path, 0o755)
     return path
+
+
+def build_fat_macho(slices, is_64=False, big_endian=False):
+    """构造 fat/universal Mach-O 字节串。
+
+    支持 4 种 fat magic：大端 ``FAT_MAGIC``/``FAT_MAGIC_64`` 与小端
+    （CIGAM）变体；64 位头的 arch 项是 32 字节。
+
+    Args:
+        slices (iterable[tuple[int, bytes]]): ``(cputype, thin Mach-O 字节)``
+            列表，按顺序写入。
+        is_64 (bool): True 使用 fat64 头。
+        big_endian (bool): True 用大端 magic，False 用小端（CIGAM）变体。
+
+    Returns:
+        bytes: fat Mach-O 文件内容。
+    """
+    if big_endian:
+        magic = b"\xca\xfe\xba\xbf" if is_64 else b"\xca\xfe\xba\xbe"
+    else:
+        magic = b"\xbf\xba\xfe\xca" if is_64 else b"\xbe\xba\xfe\xca"
+    order = ">" if big_endian else "<"
+    slices = list(slices)
+    entry_size = 32 if is_64 else 20
+    offset = 8 + len(slices) * entry_size
+    table = b""
+    payload = b""
+    for cputype, data in slices:
+        if is_64:
+            table += struct.pack(order + "IIQQII", cputype, 0, offset,
+                                 len(data), 0, 0)
+        else:
+            table += struct.pack(order + "IIIII", cputype, 0, offset,
+                                 len(data), 0)
+        payload += data
+        offset += len(data)
+    return magic + struct.pack(order + "I", len(slices)) + table + payload
+
+
+def write_fat_macho(path, slices, is_64=False, big_endian=False,
+                    executable=True):
+    """写一个 fat/universal Mach-O 文件并返回路径。
+
+    Args:
+        path (str): 目标路径。
+        slices (iterable[tuple[int, bytes]]): ``(cputype, thin Mach-O 字节)``。
+        is_64 (bool): True 使用 fat64 头。
+        big_endian (bool): True 用大端 magic。
+        executable (bool): 是否设置可执行位。
+
+    Returns:
+        str: 写入的路径。
+    """
+    with open(path, "wb") as stream:
+        stream.write(build_fat_macho(slices, is_64=is_64,
+                                     big_endian=big_endian))
+    if executable:
+        import os
+        os.chmod(path, 0o755)
+    return path

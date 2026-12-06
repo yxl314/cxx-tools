@@ -3,8 +3,13 @@
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import os
 from pathlib import Path
 import re
+import signal
+import subprocess
+import threading
+import time
 
 from ...common import host
 from ...common.compile_db.constants import (DB_FILENAME,
@@ -27,6 +32,25 @@ from ..sources import iter_sources
 from ..types import CheckResult
 from ..rules import TIDY_GROUPS
 
+# clang-tidy 诊断头行固定为 ``file:line:col: warning:/error:``（path 从列 0
+# 开始）；告警打印的源码上下文行（``  12 | ...``）与 ``note:`` 行不是新的
+# 诊断。按行子串统计会把代码里的 "error:" 字样（注释/字符串）当成错误。
+_TIDY_DIAGNOSTIC = re.compile(
+    r"^[^\s].*?:\d+:\d+: (?:fatal )?(error|warning):")
+
+# clang-tidy 21/22 的 Checks glob 里 ``clang-diagnostic-*`` 不匹配任何已注册
+# 检查项：只开 compiler_warnings 时，``-*`` 展开后检查集为空，clang-tidy 会
+# 拒绝运行（打印整段 usage + "Error: no checks enabled."）。但编译器诊断在
+# "至少有一个已注册检查"时仍会按 clang-diagnostic-* 正常输出，因此单独启用该
+# 组时补一个默认不产生诊断的内置检查占位（readability-identifier-naming 在
+# 没有 CheckOptions 时不会报任何问题）。
+_COMPILER_WARNINGS_SENTINEL = "readability-identifier-naming"
+
+# 路径分隔符字符类：正则同时接受 "/" 与 "\\"（Windows 诊断路径两种都可能
+# 出现，POSIX 只有 "/"）。clang-tidy 用 POSIX ERE 匹配，字符类里的"\\"按
+# 字面或转义处理都覆盖反斜杠，因此两种解释下行为一致。
+_PATH_SEP = r"[/\\]"
+
 
 def tidy_checks(groups: dict[str, bool]) -> list[str]:
     """按启用的组展开 clang-tidy 检查项（报告与 dry-run 共用）。
@@ -44,17 +68,45 @@ def tidy_checks(groups: dict[str, bool]) -> list[str]:
         for check in members:
             if check not in checks:
                 checks.append(check)
+    if set(checks[1:]) == {"clang-diagnostic-*"}:
+        # 只有 compiler_warnings 组时给 clang-tidy 一个可注册的最小检查集，
+        # 否则它认为"没有启用任何检查"直接拒绝运行。
+        checks.append(_COMPILER_WARNINGS_SENTINEL)
     return checks
 
 
-def tidy_header_filter(sources: list[str]) -> str:
+def _path_regex(path_text: str) -> str:
+    """把路径转成"分隔符不敏感"的正则片段。
+
+    Windows 上 ``str(Path)`` 用反斜杠，而 clang 在 Windows 上的诊断路径
+    可能同时出现 ``\\`` 与 ``/``；用字符类 ``[/\\]`` 两种都匹配，POSIX
+    路径（只有 ``/``）行为不变。
+
+    Args:
+        path_text (str): 路径文本（``/`` 或 ``\\`` 分隔均可）。
+
+    Returns:
+        str: 各路径段转义后用分隔符字符类连接的正则；空路径返回空串。
+    """
+    normalized = path_text.replace("\\", "/")
+    parts = [part for part in normalized.split("/") if part]
+    return _PATH_SEP.join(re.escape(part) for part in parts)
+
+
+def tidy_header_filter(sources: list[str], root: Path | None = None) -> str:
     """根据项目源码目录生成 HeaderFilterRegex（报告与 dry-run 共用）。
 
     clang-tidy 的 HeaderFilterRegex 只影响头文件诊断；生成规则与项目文档
     推荐的 ``^(./|../)*(src|include)/...`` 一致，避免把第三方头文件带进来。
 
+    编译数据库里的 ``-I`` 通常是绝对路径（CMake 生成的就是），clang-tidy
+    对头文件的诊断也会打印绝对路径；只匹配相对路径会让这些诊断被静默丢弃。
+    给出 ``root`` 时同时接受"项目根绝对路径前缀 + 源码目录"，仍然只放行
+    项目自己的头文件（``/usr/include``、框架/第三方头不匹配）。
+
     Args:
         sources (list[str]): ``project.sources``。
+        root (Path | None): 项目根目录；None 时只按相对路径匹配。
 
     Returns:
         str: 头文件过滤正则；源码目录为 ``.``/空时退回 ``.*``。
@@ -63,13 +115,27 @@ def tidy_header_filter(sources: list[str]) -> str:
         return ".*"
     names = []
     for item in sources:
-        name = item.replace("\\", "/").strip("/")
+        name = _path_regex(item)
         if not name:
             continue
-        names.append(re.escape(name))
+        names.append(name)
     if not names:
         return ".*"
-    return r"^(\./|\.\./)*(" + "|".join(names) + r")/([^.]|\.[^./])"
+    prefixes = [r"\." + _PATH_SEP, r"\.\." + _PATH_SEP]
+    if root is not None:
+        root_text = str(root)
+        root_regex = _path_regex(root_text)
+        if root_text.replace("\\", "/").startswith("/"):
+            # POSIX 绝对根以分隔符开头（"/tmp/proj"）；_path_regex 去掉首尾
+            # 空段后要显式补回，否则无法从行首的 "/" 开始匹配。
+            root_regex = _PATH_SEP + root_regex
+        if root_regex and root_regex != _PATH_SEP:
+            prefixes.insert(0, root_regex + _PATH_SEP)
+    # 只能用 POSIX ERE 语法：clang-tidy 用 llvm::Regex 匹配 HeaderFilterRegex，
+    # 不支持 (?:...) 非捕获组；写成非捕获组会被当成字面量而整条正则失配
+    # （头文件诊断又被静默吞掉）。因此这里保留捕获组。
+    return (r"^(" + "|".join(prefixes) + r")*(" + "|".join(names)
+            + r")" + _PATH_SEP + r"([^.]|\.[^./\\])")
 
 
 def _generated_tidy_config(cfg: Config) -> tuple[dict, str]:
@@ -87,7 +153,8 @@ def _generated_tidy_config(cfg: Config) -> tuple[dict, str]:
     checks = tidy_checks(cfg.tidy.groups)
     config = {
         "Checks": ",".join(checks),
-        "HeaderFilterRegex": tidy_header_filter(cfg.project.sources),
+        "HeaderFilterRegex": tidy_header_filter(cfg.project.sources,
+                                                cfg.project.root),
         "SystemHeaders": False,
     }
     return config, json.dumps(config, ensure_ascii=False,
@@ -260,7 +327,12 @@ def _write_tidy_report(cfg: Config, report: Path, files: list[Path],
 
 
 def _count_tidy_diagnostics(outputs: list[tuple[Path, CommandResult]]):
-    """统计 error/warning 行数与失败命令数。
+    """统计诊断头行数与失败命令数。
+
+    只统计 ``file:line:col: error:/warning:`` 形式的诊断头行：告警里打印的
+    源码上下文行可能包含 ``error:``/``warning:`` 字样（注释、字符串字面量），
+    按子串统计会把它们虚增成诊断，导致 ``fail_on_warnings=false`` 时假失败。
+    ``note:`` 行是诊断附注，不单独计数。
 
     Args:
         outputs (list[tuple[Path, CommandResult]]): 文件与命令结果。
@@ -275,9 +347,12 @@ def _count_tidy_diagnostics(outputs: list[tuple[Path, CommandResult]]):
         if not result.ok:
             failed_commands += 1
         for line in result.output.splitlines():
-            if "error:" in line:
+            match = _TIDY_DIAGNOSTIC.match(line)
+            if match is None:
+                continue
+            if match.group(1) == "error":
                 errors += 1
-            elif "warning:" in line:
+            else:
                 warnings += 1
     return errors, warnings, failed_commands
 
@@ -309,6 +384,108 @@ def _tidy_summary(files: list[Path], skipped_files: int,
     if advice:
         summary += "，疑似 clang 版本/框架不兼容（建议见报告）"
     return summary
+
+
+_ACTIVE_LOCK = threading.Lock()
+_ACTIVE_TIDY_PROCESSES: set[subprocess.Popen] = set()
+
+
+def _register_tidy_process(process: subprocess.Popen) -> None:
+    """登记正在运行的 clang-tidy 进程，供主线程中断时取消。"""
+    with _ACTIVE_LOCK:
+        _ACTIVE_TIDY_PROCESSES.add(process)
+
+
+def _unregister_tidy_process(process: subprocess.Popen) -> None:
+    """注销已结束的 clang-tidy 进程。"""
+    with _ACTIVE_LOCK:
+        _ACTIVE_TIDY_PROCESSES.discard(process)
+
+
+def _terminate_tidy_process(process: subprocess.Popen) -> None:
+    """结束一个在跑的 clang-tidy 进程。
+
+    子进程以独立进程组启动（与公共层 run_command 一致），POSIX 上按进程组
+    发 SIGTERM，包装脚本拉起的孙进程一并收掉；Windows 上只结束直接子进程。
+    """
+    if process.poll() is not None:
+        return
+    try:
+        if host.is_windows():
+            process.kill()
+        else:
+            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+    except (OSError, ProcessLookupError):
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+
+def _cancelled_result(command: list[str]) -> CommandResult:
+    """构造"因 Ctrl-C 取消、未执行"的命令结果。"""
+    return CommandResult(list(command), 130, "", "[cancelled]", 0.0)
+
+
+def _cancel_running_tidy(cancel_event: threading.Event) -> None:
+    """置位取消信号并结束所有正在运行的 clang-tidy 进程。
+
+    Args:
+        cancel_event (threading.Event): 取消信号；置位后 worker 不再启动新进程。
+    """
+    cancel_event.set()
+    with _ACTIVE_LOCK:
+        running = list(_ACTIVE_TIDY_PROCESSES)
+    for process in running:
+        _terminate_tidy_process(process)
+
+
+def _run_tidy_command(command: list[str], cwd: Path,
+                      cancel_event: threading.Event | None = None,
+                      ) -> CommandResult:
+    """执行单个 clang-tidy 命令，支持 Ctrl-C 取消。
+
+    公共层 ``run_command`` 无法从 worker 线程取消：KeyboardInterrupt 只打断
+    主线程的等待，子进程要等自己结束。这里用 Popen 管理进程并登记到模块级
+    集合，主线程被中断后可以立刻结束所有在跑的 clang-tidy，Ctrl-C 不再被
+    最慢的任务拖住。
+
+    Windows 的批处理启动器（.bat/.cmd）引号/进程树处理由公共层负责，这里
+    退回 ``run_command``：中断延迟与修复前一致（Windows 控制台中断语义不同）。
+
+    Args:
+        command (list[str]): 命令及参数。
+        cwd (Path): 工作目录。
+        cancel_event (threading.Event | None): 取消信号；已置位时不再启动。
+
+    Returns:
+        CommandResult: 命令结果；取消后启动的命令退出码为 130。
+    """
+    if host.is_windows():
+        return run_command(command, cwd=cwd)
+    if cancel_event is not None and cancel_event.is_set():
+        return _cancelled_result(command)
+    started = time.monotonic()
+    try:
+        process = subprocess.Popen(
+            command, cwd=str(cwd), stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, start_new_session=True)
+    except OSError as exc:
+        return CommandResult(list(command), 127, "",
+                             "[command not found] {0}".format(exc), 0.0)
+    _register_tidy_process(process)
+    try:
+        if cancel_event is not None and cancel_event.is_set():
+            # 注册之后中断信号才到达：自己收掉，避免进程残留。
+            _terminate_tidy_process(process)
+        raw_stdout, raw_stderr = process.communicate()
+    finally:
+        _unregister_tidy_process(process)
+    return CommandResult(
+        list(command), process.returncode,
+        host.decode_output(raw_stdout or b""),
+        host.decode_output(raw_stderr or b""),
+        time.monotonic() - started)
 
 
 def run_tidy(cfg: Config) -> CheckResult:
@@ -378,16 +555,43 @@ def run_tidy(cfg: Config) -> CheckResult:
     base.extend(mingw_args)
     base.extend(cfg.tidy.extra_args)
 
+    cancel_event = threading.Event()
+
     def _one(path: Path) -> tuple[Path, CommandResult]:
         """执行单个文件的 clang-tidy 检查。"""
         cmd = base + [str(path)]
-        return path, run_command(cmd, cwd=cfg.project.root)
+        return path, _run_tidy_command(
+            cmd, cwd=cfg.project.root, cancel_event=cancel_event)
 
     outputs: list[tuple[Path, CommandResult]] = []
-    with ThreadPoolExecutor(max_workers=cfg.project.jobs) as pool:
-        futures = [pool.submit(_one, p) for p in files]
+    pool = ThreadPoolExecutor(max_workers=cfg.project.jobs)
+    futures = [pool.submit(_one, p) for p in files]
+    try:
         for fut in as_completed(futures):
             outputs.append(fut.result())
+    except KeyboardInterrupt:
+        # 不等待最慢的任务：先取消排队任务、结束所有在跑的 clang-tidy 进程
+        # 树，再把中断交回 cli（打印 interrupted 并退出 130）。
+        _cancel_running_tidy(cancel_event)
+        for future in futures:
+            future.cancel()
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
+
+    # clang-tidy 21/22 在 Checks 只剩 clang-diagnostic-* 时会拒绝运行并打印
+    # 整段 usage。上面已用占位检查规避；这里兜底：把同类失败翻译成可操作的
+    # 错误，而不是把 usage 文本当诊断写进报告。
+    no_checks = [result for _path, result in outputs
+                 if "no checks enabled" in (result.output or "")]
+    if no_checks:
+        return error_result(
+            report, "tidy", "clang-tidy",
+            "clang-tidy 无法运行当前检查集（no checks enabled）："
+            "当前工具版本不认 [tidy.groups] 展开出的检查项。\n"
+            "请确认 clang-tidy 版本与检查项匹配；clang-tidy 21+ 上只启用 "
+            "compiler_warnings 组时还需要至少一个其它检查组同时启用。")
 
     groups = [name for name, enabled in cfg.tidy.groups.items() if enabled]
     # 版本/框架不兼容的定向建议：只有错误集中在系统/框架头且属于

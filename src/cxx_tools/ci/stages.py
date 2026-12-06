@@ -15,8 +15,12 @@ import shutil
 from ..common import host
 
 from .command import display_command, run_command
-from cxx_tools.common.paths import display_path
+from cxx_tools.common.pathmatch import expand_glob, has_glob
+from cxx_tools.common.paths import display_path, path_key
+from ..common.errors import ConfigError
+from .env import get_env, set_env
 from .errors import StageError
+from .paths import expand_clean_targets
 from .steps import (Step, as_command, build_units, command_executable,
                     expand_executables, unit_tool_names)
 from ..common.test_config import DIRECT_TEST_FRAMEWORKS
@@ -301,18 +305,48 @@ def prepare_stage(name, cfg, env, jobs):
         if not os.path.isdir(cwd):
             raise StageError("test cwd does not exist: {0}".format(cwd))
         result = host.merge_env(env, test["env"])
-        if test["framework"] == "qtest":
-            result.setdefault("QT_QPA_PLATFORM", "offscreen")
-        result["JOBS"] = str(jobs)
+        # 注入变量同样按大小写不敏感写入：Windows 上用户可能在 [test].env 里
+        # 写 qt_qpa_platform/jobs 变体，裸 dict 赋值会留下重复键。
+        if (test["framework"] == "qtest"
+                and get_env(result, "QT_QPA_PLATFORM") is None):
+            set_env(result, "QT_QPA_PLATFORM", "offscreen")
+        set_env(result, "JOBS", str(jobs))
         return result
     return env
+
+
+def _clean_scope(cfg):
+    """返回 clean 的安全作用域：受保护的源码目录与允许清理的构建目录。
+
+    ``clean_targets`` 只保存模式串，执行期重新展开时需要与加载期相同的
+    校验上下文；主工程源码目录与测试工程源码目录都必须受保护。
+
+    Args:
+        cfg (dict): 完整配置。
+
+    Returns:
+        tuple[list[str], list[str]]: ``(源码目录列表, 构建目录列表)``。
+    """
+    sources = []
+    allowed = []
+    source = cfg.get("source")
+    if source:
+        sources.append(source)
+    build = cfg.get("build")
+    if build:
+        allowed.append(build)
+    test_project = cfg.get("test_project")
+    if test_project is not None:
+        sources.append(test_project["source_dir"])
+        allowed.append(test_project["build_dir"])
+    return sources, allowed
 
 
 def describe_stage(name, cfg, jobs):
     """返回 dry-run 要打印的行。
 
-    纯函数：不建目录、不改环境、不执行命令。clean 的 dry-run 显示要删除的
-    对象，其余阶段显示 :func:`_plan` 的每条命令。
+    只读：不建目录、不改环境、不执行命令。clean 的 dry-run 显示配置里的
+    模式串；glob 额外显示当前匹配数（不冻结，真正删除时还会重新展开）。
 
     Args:
         name (str): 阶段名。
@@ -329,8 +363,16 @@ def describe_stage(name, cfg, jobs):
         targets = list(cfg["clean_targets"])
         if not targets:
             return ["clean: nothing"]
-        return ["clean: {0}".format(
-            ", ".join(display_path(path, cfg["root"]) for path in targets))]
+        parts = []
+        for pattern in targets:
+            display = display_path(pattern, cfg["root"])
+            if has_glob(pattern):
+                count = len(expand_glob(pattern))
+                parts.append("{0} ({1} {2})".format(
+                    display, count, "match" if count == 1 else "matches"))
+            else:
+                parts.append(display)
+        return ["clean: {0}".format(", ".join(parts))]
     lines = []
     for step in _plan(name, cfg, jobs):
         note = ""
@@ -380,7 +422,8 @@ def _execute_clean(cfg):
     """删除配置指定的清理目标。
 
     这是唯一一个不是"执行命令"的阶段（删除用 shutil，跨平台且不依赖
-    shell）；dry-run 与执行都读同一份 ``clean_targets``。
+    shell）。``clean_targets`` 是加载期校验过的模式串，这里在执行前重新
+    展开 glob：门禁等步骤可能在加载之后生成新文件，加载期冻结的列表会漏删。
 
     Args:
         cfg (dict): 完整配置。
@@ -388,26 +431,43 @@ def _execute_clean(cfg):
     Returns:
         bool: 全部删除成功返回 True。
     """
-    targets = list(cfg["clean_targets"])
-    if not targets:
+    patterns = list(cfg["clean_targets"])
+    if not patterns:
         print("[clean] nothing to remove")
         return True
+    sources, allowed = _clean_scope(cfg)
     removed = 0
-    for path in targets:
-        display = display_path(path, cfg["root"])
-        if not os.path.lexists(path):
-            print("[clean] skip {0} (missing)".format(display))
-            continue
+    seen = set()
+    for pattern in patterns:
+        display = display_path(pattern, cfg["root"])
         try:
-            if os.path.islink(path) or not os.path.isdir(path):
-                os.remove(path)
-            else:
-                shutil.rmtree(path)
-        except OSError as exc:
-            print("[clean] cannot remove {0}: {1}".format(display, exc))
+            candidates = expand_clean_targets(
+                [pattern], cfg["root"], sources, allowed)
+        except ConfigError as exc:
+            # 加载之后才出现的匹配（例如 glob 命中了新生成的符号链接）越过
+            # 安全边界：按 clean 阶段失败处理，不能删也不能静默跳过。
+            print("[clean] error: {0}".format(exc))
             return False
-        print("[clean] removed {0}".format(display))
-        removed += 1
+        if not candidates:
+            print("[clean] skip {0} ({1})".format(
+                display, "no matches" if has_glob(pattern) else "missing"))
+            continue
+        for path in candidates:
+            key = path_key(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            item = display_path(path, cfg["root"])
+            try:
+                if os.path.islink(path) or not os.path.isdir(path):
+                    os.remove(path)
+                else:
+                    shutil.rmtree(path)
+            except OSError as exc:
+                print("[clean] cannot remove {0}: {1}".format(item, exc))
+                return False
+            print("[clean] removed {0}".format(item))
+            removed += 1
     print("[clean] removed {0} path(s)".format(removed))
     return True
 

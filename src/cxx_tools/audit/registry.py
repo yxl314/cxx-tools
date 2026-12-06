@@ -29,9 +29,10 @@ from ..common.compile_db.generate import make_tool_name
 from ..common.compile_db.database import (describe_db_problems,
                                           validate_database)
 from .config.model import Config, build_section
-from .config.validate import (check_build_dir, require_paths,
-                              require_project_file, require_test_cwd,
-                              require_test_project, require_test_report)
+from .config.validate import (check_build_dir, check_report_file,
+                              require_paths, require_project_file,
+                              require_test_cwd, require_test_project,
+                              require_test_report)
 from ..common.test_config import DIRECT_TEST_FRAMEWORKS
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
@@ -82,6 +83,9 @@ def _validate_tidy(cfg: Config) -> None:
             不可用，或缺少生成编译数据库所需的工具。
     """
     require_paths(cfg.project.root, cfg.project.sources, "source")
+    # 报告路径与运行期写盘一致地校验（与 [test].report_* 相同口径）：坏路径
+    # 必须在 --check-config 阶段就报配置错误，而不是运行时抛 OSError 退出 2。
+    check_report_file(cfg.tidy.report, "tidy.report")
     # clang-tidy 候选按序探测，全部不可用时错误列出所有已试候选。放在
     # 显式数据库分支之前：显式数据库只省掉"生成 DB"的工具，不省 clang-tidy。
     resolve_clang_tidy(cfg)
@@ -127,7 +131,37 @@ def _validate_build(cfg: Config, section: str) -> None:
     spec = build_section(cfg, section)
     check_build_dir(cfg.project.root, spec.build_dir,
                     section + ".build_dir")
+    if spec.output is not None:
+        # 复制目标必须是可写出的文件路径：output 指向已有目录时运行期会在
+        # 复制阶段才失败，预检要提前给出配置错误。
+        check_report_file(spec.output, section + ".output")
     require_build_env(cfg, section)
+
+
+def _validate_compat(cfg: Config) -> None:
+    """校验 compat 检查的前置条件。
+
+    Args:
+        cfg (Config): 完整配置对象。
+
+    Raises:
+        ConfigError: 源码路径不存在，或报告路径不可写出。
+    """
+    require_paths(cfg.project.root, cfg.project.sources, "source")
+    check_report_file(cfg.compat.report, "compat.report")
+
+
+def _validate_cpd(cfg: Config) -> None:
+    """校验 cpd 检查的前置条件。
+
+    Args:
+        cfg (Config): 完整配置对象。
+
+    Raises:
+        ConfigError: 待分析目录不存在，或报告路径不可写出。
+    """
+    require_paths(cfg.project.root, cfg.cpd.dirs, "cpd directory")
+    check_report_file(cfg.cpd.report, "cpd.report")
 
 
 def _validate_test(cfg: Config, section: str) -> None:
@@ -223,7 +257,7 @@ def _describe_tidy(cfg: Config) -> str:
                 ",".join(cfg.tidy.clang_tidy), database_dir,
                 ",".join(groups) or "（无）",
                 ",".join(tidy_checks(cfg.tidy.groups)),
-                tidy_header_filter(cfg.project.sources),
+                tidy_header_filter(cfg.project.sources, cfg.project.root),
                 cfg.tidy.db_stale_policy,
                 cfg.project.root, cfg.tidy.report)
 
@@ -275,8 +309,7 @@ CHECKS = (
         run=run_compat,
         tools=lambda cfg: [],
         describe=_describe_compat,
-        validate=lambda cfg: require_paths(
-            cfg.project.root, cfg.project.sources, "source")),
+        validate=_validate_compat),
     CheckSpec(
         name="tidy",
         run=run_tidy,
@@ -291,8 +324,7 @@ CHECKS = (
         # pmd 是可选依赖：没装就跳过这一项，而不是让整个门禁变红
         tools=_cpd_tools,
         describe=_describe_cpd,
-        validate=lambda cfg: require_paths(
-            cfg.project.root, cfg.cpd.dirs, "cpd directory")),
+        validate=_validate_cpd),
     CheckSpec(
         name="asan",
         run=lambda cfg: run_build_check(cfg, "asan"),

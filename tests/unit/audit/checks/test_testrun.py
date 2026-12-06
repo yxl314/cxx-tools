@@ -305,6 +305,34 @@ class TestCtestRun(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertIn("ctest 没有找到任何测试", report)
 
+    def test_no_tests_found_summary_line_is_not_duplicated(self):
+        # 汇总里同一句"没有找到任何测试"只能出现一行（bug-hunt P3-2）。
+        with temp_project() as root:
+            cfg = load_config_text(root, CTEST)
+            with mock.patch(
+                    "cxx_tools.audit.checks.testrun.run_command",
+                    return_value=CommandResult(
+                        ["ctest"], 0, "No tests were found!!!", "", 0.0)):
+                _run_with_build(cfg, "asan", _build_result(root))
+            report = _read(root, "test-asan.txt")
+        self.assertEqual(
+            report.count("- ctest 没有找到任何测试（0 个用例）"), 1)
+
+    def test_test_command_passes_project_timeout(self):
+        # 挂起的测试命令不能永久阻塞 audit（bug-hunt P3-3）。
+        with temp_project() as root:
+            cfg = load_config_text(root, CTEST)
+            calls = []
+
+            def fake_run(command, **kwargs):
+                calls.append(kwargs.get("timeout"))
+                return CommandResult(command, 0, "1/1 Test #1: ok", "", 0.0)
+
+            with mock.patch("cxx_tools.audit.checks.testrun.run_command",
+                            side_effect=fake_run):
+                _run_with_build(cfg, "asan", _build_result(root))
+        self.assertEqual(calls, [cfg.project.timeout_sec])
+
     def test_ctest_not_found_in_tools_is_required_tool(self):
         with temp_project() as root:
             cfg = load_config_text(root, CTEST)

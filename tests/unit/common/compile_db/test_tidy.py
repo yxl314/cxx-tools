@@ -73,6 +73,23 @@ class TestPchIncludeDetection(unittest.TestCase):
             # 未配置 target 时保留宽松判定（裸名视为 PCH）。
             self.assertTrue(is_pch_include("other", "", directory))
 
+    def test_uppercase_pch_suffix_is_case_sensitive_on_posix(self):
+        # D16：POSIX 文件系统大小写敏感，项目真实头文件 MYHEADER.PCH 不能
+        # 因为后缀大写被当 PCH 剔除；Windows 上仍按大小写不敏感处理。
+        with temp_root() as directory:
+            write_text(directory / "MYHEADER.PCH", "// real header\n")
+            write_text(directory / "MYGCH.GCH", "// real header\n")
+            with FakeWindowsHost(host, False):
+                self.assertFalse(is_pch_include(
+                    "MYHEADER.PCH", "demo", directory))
+                self.assertFalse(is_pch_include(
+                    "MYGCH.GCH", "demo", directory))
+            with FakeWindowsHost(host, True):
+                self.assertTrue(is_pch_include(
+                    "MYHEADER.PCH", "demo", directory))
+                self.assertTrue(is_pch_include(
+                    "MYGCH.GCH", "demo", directory))
+
 
 class TestGccArgumentCleaning(unittest.TestCase):
     """GCC 私有参数与 PCH ``-include`` 的剔除。"""
@@ -186,6 +203,14 @@ class TestTidyTargetArguments(unittest.TestCase):
             self.assertEqual(tidy_target_arguments("", []), [])
             self.assertEqual(tidy_target_arguments(None, []), [])
 
+    def test_launcher_first_token_does_not_add_target(self):
+        # D6：数据库首 token 是编译器启动器（ccache）时编译器未知，按
+        # "不猜" 处理，不能因为 cc 前缀追加错误的 MinGW target。
+        with FakeWindowsHost(host, True):
+            for compiler in ("ccache", "ccache.exe", "c++filt"):
+                self.assertEqual(tidy_target_arguments(compiler, []),
+                                 [], compiler)
+
     def test_mingw_target_architecture_selection(self):
         self.assertEqual(mingw_target("x86_64-w64-mingw32-g++"),
                          MINGW_X86_64_TARGET)
@@ -227,6 +252,18 @@ class TestWindowsCompilerDetection(TempRootCase):
             self.assertTrue(is_mingw_compiler(compiler), compiler)
         for compiler in ("cl", "clang-cl", "clang++", "cl.exe"):
             self.assertFalse(is_mingw_compiler(compiler), compiler)
+
+    def test_launchers_and_non_compiler_tools_are_not_gcc(self):
+        # D6：以 cc/c++ 开头的启动器/工具不是编译器；误判会在 Windows 上
+        # 追加错误的 --target（错误 ABI/libstdc++ 解析）。
+        for compiler in ("ccache", "ccache.exe", "C:/tools/ccache.exe",
+                         "c++filt", "c++filt.exe", "sccache", "distcc",
+                         "cc1plus"):
+            self.assertFalse(is_mingw_compiler(compiler), compiler)
+
+    def test_versioned_and_cross_gcc_names_are_detected(self):
+        for compiler in ("g++-13", "gcc-13.2", "aarch64-none-elf-g++"):
+            self.assertTrue(is_mingw_compiler(compiler), compiler)
 
     def test_toolchain_root_requires_existing_include_dir(self):
         with temp_root() as root:

@@ -63,7 +63,7 @@ def missing_tool_message(name, label):
     return message
 
 
-def require_tool(name, label, error_cls=None):
+def require_tool(name, label, error_cls=None, env=None):
     """要求工具存在且可执行。
 
     Args:
@@ -71,6 +71,9 @@ def require_tool(name, label, error_cls=None):
         label (str): 错误信息里的用途说明。
         error_cls (type | None): 失败时抛出的异常类型；None 表示公共
             ``ConfigError``。
+        env (dict | None): 用哪组环境变量探测 PATH；None 表示沿用当前进程
+            环境。需要"合并后的 PATH"（例如用户在配置里追加工具目录）的
+            调用方传入自己的环境字典，探测结果与实际执行时的解析保持一致。
 
     Returns:
         str: 传入的工具名。
@@ -85,6 +88,19 @@ def require_tool(name, label, error_cls=None):
         if not (os.path.isfile(name) and os.access(name, os.X_OK)):
             raise error(missing_tool_message(name, label))
         return name
-    if which(name) is None:
+    if env is None:
+        # 沿用进程环境：保持原来的调用形状（``which(name)``），不传 path。
+        if which(name) is None:
+            raise error(missing_tool_message(name, label))
+        return name
+    search_path = env.get("PATH")
+    if search_path is None and host.is_windows():
+        # Windows 环境变量名大小写不敏感：合并后的环境字典可能保留的是
+        # 系统里的原始键名（例如 "Path"），不能只按 "PATH" 取。
+        for key, value in env.items():
+            if str(key).upper() == "PATH":
+                search_path = value
+                break
+    if which(name, path=search_path) is None:
         raise error(missing_tool_message(name, label))
     return name

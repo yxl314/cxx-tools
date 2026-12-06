@@ -17,6 +17,7 @@ import os
 import shlex
 import signal
 import subprocess
+import tempfile
 from pathlib import Path
 from dataclasses import dataclass
 from datetime import datetime
@@ -133,6 +134,71 @@ def _batch_command(command):
     return '"{0}" /d /v:off /s /c "{1}"'.format(comspec, line)
 
 
+def _start_new_process_group(kwargs):
+    """让子进程以独立进程组启动，便于按组清理整棵进程树。
+
+    只补充平台相关的启动参数，其余 Popen 参数由调用方提供。
+
+    Args:
+        kwargs (dict): 传给 ``subprocess.Popen`` 的关键字参数（原地修改）。
+    """
+    if host.is_windows():
+        # CREATE_NEW_PROCESS_GROUP 配合 taskkill /T 才能收掉子进程树。
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        if flags:
+            kwargs["creationflags"] = flags
+    else:
+        kwargs["start_new_session"] = True
+
+
+def _process_group_id(process):
+    """返回 POSIX 上子进程的进程组 ID；Windows 或取不到时返回 None。
+
+    进程组 ID 要在子进程还活着时记下来：直接子进程退出后
+    ``os.getpgid(pid)`` 会失败，但检查组里的孙进程仍需用它。
+
+    Args:
+        process (subprocess.Popen): 刚启动的子进程。
+
+    Returns:
+        int | None: 进程组 ID。
+    """
+    if host.is_windows():
+        return None
+    try:
+        return os.getpgid(process.pid)
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+
+
+def _missing_cwd_result(recorded, cwd, elapsed):
+    """构造"工作目录不可用"的结果（退出码 126，不是 127）。
+
+    区分"不存在"与"存在但不是目录"：后者旧实现由 Popen 的 OSError 带出
+    errno 文案，预检提前拦截时文案也必须准确，否则用户会对着一个明明存在
+    的文件路径排查"目录不存在"。
+
+    Args:
+        recorded (list[str]): 记录用的命令。
+        cwd: 工作目录。
+        elapsed (float): 已耗时秒数。
+
+    Returns:
+        CommandResult: 返回码为 ``EXIT_CANNOT_EXECUTE`` 的结果。
+    """
+    path = str(cwd)
+    if os.path.lexists(path) and not os.path.isdir(path):
+        if os.path.islink(path) and not os.path.exists(path):
+            detail = "working directory does not exist: {0}"
+        else:
+            detail = "working directory is not a directory: {0}"
+    else:
+        detail = "working directory does not exist: {0}"
+    return CommandResult(
+        recorded, EXIT_CANNOT_EXECUTE, "",
+        "[cannot execute] " + detail.format(cwd), elapsed)
+
+
 def run_command(
     command: list[str],
     cwd: Path | None = None,
@@ -142,6 +208,10 @@ def run_command(
     normalize_newlines: bool = True,
 ) -> CommandResult:
     """执行子进程并收集 stdout/stderr。
+
+    子进程以独立进程组启动：超时或被打断时按组收掉整棵进程树，脚本拉起的
+    后台进程不会残留。工作目录不存在属于"命令跑不起来"（126），与可执行
+    文件不存在（127）区分开。
 
     Args:
         command (list[str]): 命令及参数。
@@ -157,7 +227,7 @@ def run_command(
 
     Returns:
         CommandResult: 执行结果；超时返回码为 124，可执行文件不存在为
-        127，其它无法执行的情况为 126。
+        127，其它无法执行的情况（权限不足、工作目录不存在等）为 126。
     """
     command = list(command)
     display = " ".join(command)
@@ -170,21 +240,57 @@ def run_command(
     payload = None if input_text is None else input_text.encode("utf-8")
     normalize = _normalize_newlines if normalize_newlines else _identity
     started = datetime.now()
+
+    def elapsed():
+        """返回自开始执行以来的秒数。
+
+        Returns:
+            float: 秒数。
+        """
+        return (datetime.now() - started).total_seconds()
+
+    if cwd and not os.path.isdir(str(cwd)):
+        return _missing_cwd_result(recorded, cwd, elapsed())
+
+    kwargs = {
+        "cwd": str(cwd) if cwd else None,
+        "env": merged_env,
+        "stdin": subprocess.PIPE if payload is not None else None,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+    }
+    _start_new_process_group(kwargs)
     try:
-        proc = subprocess.run(
-            executable,
-            cwd=str(cwd) if cwd else None,
-            env=merged_env,
-            input=payload,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
-        result = CommandResult(
-            recorded, proc.returncode,
-            normalize(host.decode_output(proc.stdout or b"")),
-            normalize(host.decode_output(proc.stderr or b"")),
-            (datetime.now() - started).total_seconds())
+        proc = subprocess.Popen(executable, **kwargs)
+    except FileNotFoundError as exc:
+        # cwd 在检查之后才被删掉的竞态：subprocess 报的 filename 是工作
+        # 目录而不是可执行文件时，仍按"无法执行"收敛为 126。
+        if (cwd and exc.filename
+                and os.path.abspath(str(exc.filename))
+                == os.path.abspath(str(cwd))):
+            return _missing_cwd_result(recorded, cwd, elapsed())
+        return CommandResult(
+            recorded, EXIT_COMMAND_MISSING, "",
+            "[command not found] {0}".format(exc.filename or display),
+            elapsed())
+    except ValueError as exc:
+        # argv/cwd/env 里含 NUL 等"参数本身非法"的情况：subprocess 抛的是
+        # ValueError 而不是 OSError。它同样意味着"这条命令跑不起来"，
+        # 不能穿透成本工具的 traceback。
+        return CommandResult(
+            recorded, EXIT_CANNOT_EXECUTE, "",
+            "[cannot execute] {0}".format(exc), elapsed())
+    except OSError as exc:
+        # 权限不足（EACCES）、路径里有 NUL（ValueError 之外的 ENOTDIR）等
+        # 同样属于"这条命令跑不起来"，不是"检查发现代码有问题"。
+        return CommandResult(
+            recorded, EXIT_CANNOT_EXECUTE, "",
+            "[cannot execute] {0}".format(exc), elapsed())
+
+    process_group = _process_group_id(proc)
+    try:
+        raw_stdout, raw_stderr = proc.communicate(
+            input=payload, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         out = exc.stdout or b""
         err = exc.stderr or b""
@@ -192,32 +298,35 @@ def run_command(
             out = host.decode_output(out)
         if isinstance(err, bytes):
             err = host.decode_output(err)
-        result = CommandResult(
+        # 超时只杀直接子进程会留下脚本拉起的孙进程；按进程组清理后再
+        # 收一次输出（重试 communicate 不会丢已经读到的数据；此时不能再传
+        # input，第一次 communicate 已经开始通信）。
+        _terminate(proc, process_group)
+        try:
+            out, err = proc.communicate(timeout=5)
+            out = host.decode_output(out or b"")
+            err = host.decode_output(err or b"")
+        except subprocess.TimeoutExpired:
+            pass
+        return CommandResult(
             recorded, EXIT_TIMEOUT,
             normalize(out),
             normalize(err + "\n[timeout]").strip(),
-            (datetime.now() - started).total_seconds())
-    except FileNotFoundError as exc:
-        result = CommandResult(
-            recorded, EXIT_COMMAND_MISSING, "",
-            "[command not found] {0}".format(exc.filename or display),
-            (datetime.now() - started).total_seconds())
-    except ValueError as exc:
-        # argv/cwd/env 里含 NUL 等"参数本身非法"的情况：subprocess 抛的是
-        # ValueError 而不是 OSError。它同样意味着"这条命令跑不起来"，
-        # 不能穿透成本工具的 traceback。
-        result = CommandResult(
-            recorded, EXIT_CANNOT_EXECUTE, "",
-            "[cannot execute] {0}".format(exc),
-            (datetime.now() - started).total_seconds())
-    except OSError as exc:
-        # 权限不足（EACCES）、路径里有 NUL（ValueError 之外的 ENOTDIR）等
-        # 同样属于"这条命令跑不起来"，不是"检查发现代码有问题"。
-        result = CommandResult(
-            recorded, EXIT_CANNOT_EXECUTE, "",
-            "[cannot execute] {0}".format(exc),
-            (datetime.now() - started).total_seconds())
-    return result
+            elapsed())
+    except BaseException:
+        # Ctrl-C 等异常也必须收掉整棵进程树：否则构建进程继续往即将删除
+        # 的工作目录写文件，或者在收尾阶段挂住调用方。
+        _terminate(proc, process_group)
+        try:
+            proc.communicate(timeout=5)
+        except BaseException:
+            pass
+        raise
+    return CommandResult(
+        recorded, proc.returncode,
+        normalize(host.decode_output(raw_stdout or b"")),
+        normalize(host.decode_output(raw_stderr or b"")),
+        elapsed())
 
 
 def _kill_tree_windows(pid):
@@ -240,19 +349,37 @@ def _kill_tree_windows(pid):
         return False
     return returncode == 0
 
-def _terminate(process):
-    """终止脚本进程；POSIX 清理整个进程组，Windows 清理进程树。
+def _terminate(process, group_id=None):
+    """终止进程；POSIX 清理整个进程组，Windows 清理进程树。
 
     Args:
         process (subprocess.Popen): 正在运行的进程。
+        group_id (int | None): POSIX 进程组 ID；子进程已经退出时
+            ``os.getpgid(process.pid)`` 会失败，但孙进程可能还活着，启动时
+            记下的组 ID 仍能清掉它们。None 表示按 PID 现取。
     """
-    try:
-        if host.is_windows():
+    if host.is_windows():
+        try:
             if _kill_tree_windows(process.pid):
                 return
             process.kill()
+        except AttributeError:
+            process.kill()
+        except OSError:
+            pass
+        return
+    group = group_id
+    if group is None:
+        try:
+            group = os.getpgid(process.pid)
+        except (AttributeError, OSError, TypeError, ValueError):
+            group = None
+    try:
+        if group is None:
+            # 取不到进程组（例如最小进程替身）：退化为只结束直接子进程。
+            process.kill()
         else:
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            os.killpg(group, signal.SIGKILL)
     except OSError:
         try:
             process.kill()
@@ -289,13 +416,8 @@ def run_script(command, cwd, timeout_sec, env=None):
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
     }
-    if host.is_windows():
-        # 独立进程组让超时能终止脚本拉起的子进程树。
-        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        if flags:
-            kwargs["creationflags"] = flags
-    else:
-        kwargs["start_new_session"] = True
+    # 独立进程组让超时/中断能终止脚本拉起的子进程树。
+    _start_new_process_group(kwargs)
 
     try:
         process = subprocess.Popen(list(command), **kwargs)
@@ -415,8 +537,13 @@ def run_capture(command, cwd=None, env=None):
     """执行命令并返回 ``(返回码, 合并后的输出)``。
 
     stdout 与 stderr 合并，保持与终端一致的输出顺序。解码交给 host 层
-    （UTF-8 优先，Windows 回退本机编码）；被打断时先收掉子进程再抛，避免
-    构建进程继续往即将删除的工作目录写文件。
+    （UTF-8 优先，Windows 回退本机编码）；被打断时按进程组收掉整棵进程树
+    再抛，避免构建进程继续往即将删除的工作目录写文件。
+
+    输出先落到临时文件而不是管道：命令留下的后台进程会继承 stdout，管道要
+    等所有写端关闭才能读到 EOF（``sh -c 'sleep 3 & exit 0'`` 正常结束也会白
+    等 3 秒，常驻 daemon 则永久挂起）。临时文件没有这个问题，``communicate``
+    只等直接子进程退出；这些后台进程按 shell 语义继续运行，不主动杀掉。
 
     Args:
         command (list[str] | str): argv 列表，或交给 shell 的命令字符串。
@@ -431,19 +558,33 @@ def run_capture(command, cwd=None, env=None):
             argv/cwd/env 里含 NUL 等非法参数（subprocess 抛 ValueError）也
             收敛为 OSError，调用方只需处理一种"跑不起来"的异常。
     """
-    try:
-        process = subprocess.Popen(
-            command, cwd=cwd, env=env, shell=isinstance(command, str),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    except ValueError as exc:
-        # 参数本身非法（例如含 NUL）时 subprocess 抛 ValueError；这里统一成
-        # OSError，保持"无法启动"的单一异常契约。
-        raise OSError("cannot start command: {0}".format(exc)) from exc
-    try:
-        raw_output, _ = process.communicate()
-    except BaseException:
-        if process.poll() is None:
-            process.kill()
+    kwargs = {
+        "cwd": cwd,
+        "env": env,
+        "shell": isinstance(command, str),
+    }
+    _start_new_process_group(kwargs)
+    with tempfile.TemporaryFile() as output:
+        kwargs["stdout"] = output
+        kwargs["stderr"] = subprocess.STDOUT
+        try:
+            process = subprocess.Popen(command, **kwargs)
+        except ValueError as exc:
+            # 参数本身非法（例如含 NUL）时 subprocess 抛 ValueError；这里统一成
+            # OSError，保持"无法启动"的单一异常契约。
+            raise OSError("cannot start command: {0}".format(exc)) from exc
+        process_group = _process_group_id(process)
+        try:
+            # stdout/stderr 已重定向到临时文件，communicate 不再等管道 EOF，
+            # 只等直接子进程退出；命令留下的后台进程不会拖住调用方。
             process.communicate()
-        raise
+        except BaseException:
+            # Ctrl-C 等异常：直接子进程还在跑就按进程组收掉整棵树再抛；
+            # 已经结束（可能只剩孙进程）时沿用原语义不再重复终止。
+            if process.poll() is None:
+                _terminate(process, process_group)
+                process.communicate()
+            raise
+        output.seek(0)
+        raw_output = output.read()
     return process.returncode, host.decode_output(raw_output or b"")
