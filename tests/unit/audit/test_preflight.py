@@ -2,6 +2,7 @@
 """``cxx_tools.audit.preflight`` 的单元测试。"""
 
 import io
+import json
 import os
 import unittest
 from contextlib import redirect_stdout
@@ -295,6 +296,25 @@ class TestPreflightReportPaths(unittest.TestCase):
                  self.assertRaises(ConfigError) as context:
                 check_config(cfg, "tidy")
         self.assertIn("tidy.report", str(context.exception))
+
+    def test_explicit_db_missing_external_include_gets_vulkan_hint(self):
+        # 显式数据库保持严格校验；Windows Qt/qmake 的 -I/include 常见来源
+        # 要有可操作提示（bug-hunt A-4）。
+        with temp_project() as root:
+            entry = [{
+                "directory": str(root),
+                "file": str(root / "src" / "a.cpp"),
+                "command": "c++ -IC:/include -c src/a.cpp",
+            }]
+            write_text(root / "compile_commands.json", json.dumps(entry))
+            cfg = load_config_text(root, TIDY)
+            with mock.patch("cxx_tools.common.tools.which",
+                            return_value="/fake/clang-tidy"), \
+                 self.assertRaises(ConfigError) as context:
+                check_config(cfg, "tidy")
+        message = str(context.exception)
+        self.assertIn("-I/-isystem 目录不存在", message)
+        self.assertIn("VULKAN_SDK", message)
 
     def test_cpd_report_that_is_existing_file_is_config_error(self):
         with temp_project() as root:

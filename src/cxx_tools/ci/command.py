@@ -9,7 +9,8 @@ import sys
 from shutil import which
 
 from cxx_tools.common.exit_codes import EXIT_COMMAND_MISSING
-from cxx_tools.common.paths import display_path, same_path
+from cxx_tools.common.paths import (display_path, is_absolute_path,
+                                    same_path)
 from cxx_tools.common.process import run_capture, run_script
 
 from ..common import host
@@ -149,6 +150,98 @@ def _resolved_command(command, env):
     return tuple([found] + list(command[1:]))
 
 
+def has_path_separator(value):
+    """判断命令名是否含路径分隔符。
+
+    Args:
+        value (str): 命令名或路径。
+
+    Returns:
+        bool: 含平台路径分隔符时返回 True；空值返回 False。
+    """
+    if not value:
+        return False
+    if os.sep in value:
+        return True
+    return os.altsep is not None and os.altsep in value
+
+
+def _executable_suffix_candidate(path):
+    """返回"补可执行文件后缀"后的候选路径。
+
+    gtest/qtest 的 ``executables`` 写基名时 Windows 会自动补 ``.exe``；自定义
+    argv 指向构建产物时也应如此，否则同一份配置在 POSIX 与 Windows 上必须
+    写成两个名字。
+
+    Args:
+        path (str): 已解析的路径（不含平台可执行文件后缀）。
+
+    Returns:
+        str | None: 需要补后缀时返回新路径；已带后缀或平台无后缀时返回 None。
+    """
+    suffix = host.exe_suffix()
+    if not suffix or path.lower().endswith(suffix.lower()):
+        return None
+    return path + suffix
+
+
+def _resolve_relative(command, cwd):
+    """把含路径分隔符的相对命令按命令自己的 cwd 解析成绝对路径。
+
+    Windows 的 ``CreateProcess`` 解析相对可执行路径以**调用方进程** cwd 为
+    基准，子进程 cwd（``Step.cwd``/``[project].root``）对它无效：从项目根之
+    外启动 cxx-ci 时会出现 ``--check-config`` 通过、执行 ``[WinError 2]``
+    （CI2-2）。POSIX 是 fork 后先 chdir 再 exec，同一写法本来就能工作；统一
+    解析成绝对路径让预检、POSIX、Windows 三个基准一致。
+
+    目标路径还不存在时先按原样返回解析结果；Windows 上若补 ``.exe`` 后存在
+    则使用补全路径——测试命令指向构建产物时，build 阶段才会产出文件（CI2-6）。
+
+    Args:
+        command (tuple): 非 shell 字符串的 argv。
+        cwd (str | None): 该命令执行时的工作目录。
+
+    Returns:
+        tuple | None: 解析后的命令；无需解析（绝对路径/裸命令名/未知 cwd）
+            时返回 None。
+    """
+    if not command or isinstance(command, str):
+        return None
+    name = command[0]
+    if not cwd or not has_path_separator(name) or is_absolute_path(name):
+        return None
+    path = os.path.normpath(os.path.join(cwd, name))
+    if host.is_windows() and not os.path.isfile(path):
+        suffixed = _executable_suffix_candidate(path)
+        if suffixed is not None and os.path.isfile(suffixed):
+            path = suffixed
+    return tuple([path] + list(command[1:]))
+
+
+def resolve_command(command, cwd, env):
+    """返回实际交给子进程执行的命令。
+
+    三类命令按不同规则解析，保证 ``--check-config`` 与真实执行是同一个基准：
+
+    - shell 字符串原样返回（由 shell 解释，路径语义由 shell 决定）；
+    - 含路径分隔符的相对路径按命令的 cwd 解析成绝对路径（CI2-2），Windows
+      上构建产物写基名时补 ``.exe``（CI2-1/CI2-6）；
+    - 裸命令名在 Windows 上按合并后的 PATH 解析（CI-1），POSIX 交给 ``execvp``。
+
+    Args:
+        command (str | tuple): 单个命令；字符串表示 shell 命令。
+        cwd (str | None): 命令执行时的工作目录。
+        env (dict | None): 即将传给子进程的环境变量。
+
+    Returns:
+        str | tuple: 解析后的命令；shell 字符串与无法解析的命令原样返回。
+    """
+    relative = _resolve_relative(command, cwd)
+    if relative is not None:
+        return relative
+    return _resolved_command(command, env)
+
+
 def run_script_command(command, cwd, timeout_sec, env, *,
                        log_dir, log_name, label):
     """执行一条项目脚本，统一处理输出、失败信息与日志。
@@ -167,7 +260,7 @@ def run_script_command(command, cwd, timeout_sec, env, *,
     """
     print("{0}: {1}".format(label, display_command(command)))
     returncode, stdout, stderr = run_script(
-        _resolved_command(command, env), cwd, timeout_sec, env=env)
+        resolve_command(command, cwd, env), cwd, timeout_sec, env=env)
     if stdout:
         print(stdout.rstrip("\n"))
     if stderr:
@@ -209,7 +302,7 @@ def run_command(command, cwd, env, stage, root, mode="all",
         note = ' (cwd={0})'.format(display_path(cwd, root))
     try:
         returncode, output = run_capture(
-            _resolved_command(command, env), cwd=cwd, env=env)
+            resolve_command(command, cwd, env), cwd=cwd, env=env)
     except OSError as exc:
         output = "cannot execute: %s\n" % exc
         returncode = EXIT_COMMAND_MISSING

@@ -740,5 +740,60 @@ class TestRunStageDispatch(_StageTestCase):
             stages.describe_stage("bogus", self._auto_cfg(), 1)
 
 
+class TestCleanPreservesLogDir(_StageTestCase):
+    """CI2-5：clean 不删除位于清理目标内的本次运行日志目录。"""
+
+    def _clean_cfg(self, log_inside=True):
+        cfg = self._auto_cfg()
+        build = self.root / "build"
+        cfg["clean_targets"] = [str(build)]
+        cfg["output"] = {
+            "build": "all", "test": "all",
+            "dir": str(build / "logs" if log_inside
+                       else self.root / "ci-logs"),
+        }
+        return cfg
+
+    def test_clean_keeps_log_dir_inside_build_dir(self):
+        build = self.root / "build"
+        log = build / "logs" / "gate" / "gate-01.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("gate", encoding="utf-8")
+        (build / "obj.o").write_text("x", encoding="utf-8")
+        ok, out = self._stdout(self._run, "clean", self._clean_cfg(True))
+        self.assertTrue(ok)
+        self.assertTrue(log.is_file())
+        self.assertFalse((build / "obj.o").exists())
+        self.assertIn("kept log dir", out)
+
+    def test_clean_removes_build_dir_without_nested_log_dir(self):
+        build = self.root / "build"
+        build.mkdir()
+        (build / "obj.o").write_text("x", encoding="utf-8")
+        ok, _out = self._stdout(self._run, "clean", self._clean_cfg(False))
+        self.assertTrue(ok)
+        self.assertFalse(build.exists())
+
+    def test_clean_warns_when_log_dir_equals_clean_target(self):
+        build = self.root / "build"
+        (build / "logs").mkdir(parents=True)
+        (build / "logs" / "x.log").write_text("x", encoding="utf-8")
+        cfg = self._clean_cfg(True)
+        cfg["output"]["dir"] = str(build)
+        ok, out = self._stdout(self._run, "clean", cfg)
+        self.assertTrue(ok)
+        self.assertFalse(build.exists())
+        self.assertIn("output.dir equals", out)
+
+    def test_dry_run_notes_kept_log_dir(self):
+        build = self.root / "build"
+        (build / "logs").mkdir(parents=True)
+        ok, out = self._stdout(self._run, "clean", self._clean_cfg(True),
+                               dry_run=True)
+        self.assertTrue(ok)
+        self.assertIn("kept log dir", out)
+        self.assertTrue(build.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

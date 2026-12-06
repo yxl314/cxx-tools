@@ -106,6 +106,18 @@ class TestParse(unittest.TestCase):
                     Path(tmp),
                     BASE + '[tidy]\nextra_args = ["--checks=*"]\n')
 
+    def test_load_config_tidy_rejects_fix_extra_args(self):
+        # tidy 是只读检查：--fix 系参数会让 clang-tidy 原地改写项目源码。
+        for argument in ("--fix", "--fix-errors", "--fix-notes",
+                         "-fix-errors", "--export-fixes=f.yaml"):
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ConfigError) as raised:
+                    load_config_text(
+                        Path(tmp),
+                        BASE + '[tidy]\nextra_args = ["{0}"]\n'.format(
+                            argument))
+                self.assertIn("write-back", str(raised.exception))
+
     def test_load_config_unknown_asan_check_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ConfigError):

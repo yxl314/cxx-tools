@@ -216,3 +216,91 @@ def build_elf_with_section_table(shoff=0, shentsize=0, shnum=0, entry=None):
     struct.pack_into("<H", header, 60, shnum)
     body = entry if entry is not None else b"\0" * 64
     return bytes(header) + bytes(body)
+
+
+# 程序头类型（与产品 deps/elf.py 的解析字段一致）。
+PT_LOAD = 1
+PT_DYNAMIC = 2
+PT_INTERP = 3
+
+# ELF 头 e_type。
+ET_EXEC = 2
+ET_DYN = 3
+
+
+def build_elf_program(program_types=(PT_LOAD, PT_DYNAMIC), e_type=ET_DYN,
+                      entry=0x401000):
+    """构造带指定程序头类型的 64 位小端 ELF。
+
+    用于覆盖 ``is_elf_executable``/``is_static_pie`` 这类按程序头分类的
+    判定：静态 PIE 是 ET_DYN + PT_LOAD + PT_DYNAMIC、无 PT_INTERP、入口
+    非零；普通 PIE 有 PT_INTERP；共享库入口为 0。
+
+    Args:
+        program_types (tuple[int]): 程序头类型列表。
+        e_type (int): ELF 头 e_type（``ET_EXEC``/``ET_DYN``）。
+        entry (int): 入口地址 ``e_entry``。
+
+    Returns:
+        bytes: ELF 文件内容。
+    """
+    header, _ = _header64()
+    struct.pack_into("<H", header, 16, e_type)
+    struct.pack_into("<Q", header, 24, entry)
+    struct.pack_into("<Q", header, 32, 64)          # e_phoff
+    struct.pack_into("<H", header, 54, 56)          # e_phentsize
+    struct.pack_into("<H", header, 56, len(program_types))  # e_phnum
+    body = bytearray()
+    for program_type in program_types:
+        program = bytearray(56)
+        struct.pack_into("<I", program, 0, program_type)
+        body += program
+    return bytes(header) + bytes(body)
+
+
+def build_static_pie():
+    """构造静态 PIE 形态的 ELF：ET_DYN、无解释器、有入口与装载段。
+
+    Returns:
+        bytes: 静态 PIE 文件内容。
+    """
+    return build_elf_program((PT_LOAD, PT_DYNAMIC))
+
+
+def build_pie():
+    """构造普通 PIE 形态的 ELF：ET_DYN + PT_INTERP。
+
+    Returns:
+        bytes: 普通 PIE 文件内容。
+    """
+    return build_elf_program((PT_INTERP, PT_LOAD))
+
+
+def build_shared_library():
+    """构造共享库形态的 ELF：ET_DYN、无解释器、入口为 0。
+
+    Returns:
+        bytes: 共享库文件内容。
+    """
+    return build_elf_program((PT_LOAD, PT_DYNAMIC), entry=0)
+
+
+def write_elf_bytes(path, data, executable=True):
+    """把给定 ELF 字节串写入文件。
+
+    Args:
+        path (str): 目标文件路径。
+        data (bytes): ELF 文件内容。
+        executable (bool): 是否加可执行位。
+
+    Returns:
+        str: 写入的文件路径。
+    """
+    parent = os.path.dirname(path)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent)
+    with open(path, "wb") as stream:
+        stream.write(data)
+    if executable:
+        os.chmod(path, 0o755)
+    return path

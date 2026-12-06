@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """各包格式共用的构建块：归档条目权限位、归档写入与 .run 的 payload。"""
 
+import contextlib
 import os
 import stat
 import tarfile
+import tempfile
 
 from ...common import host
 from ...common.errors import ConfigError
@@ -53,6 +55,63 @@ def output_path(ctx, fmt):
     """
     filename = package_name(fmt, ctx.name, ctx.version, ctx.arch)
     return os.path.join(ctx.out_dir, filename)
+
+
+@contextlib.contextmanager
+def atomic_output(ctx, fmt):
+    """让 writer 先写临时文件，成功后原子替换最终产物。
+
+    多数写包工具（``tarfile.open(..., "w:gz")``、``zipfile.ZipFile(..., "w")``、
+    ``dpkg-deb --build`` 等）在打开输出路径时就会截断同名旧文件：如果本次
+    运行随后失败，上一次成功产物已经被毁掉（或变成半成品）。这里让 writer
+    写同目录下的临时文件，成功返回后 ``os.replace`` 原子替换（同一文件系统
+    内 rename，目标路径永远要么是旧文件、要么是完整新文件）；失败时删临时
+    文件，旧产物与 out_dir 都不会被改动。
+
+    临时文件放在 ``out_dir`` 而不是 ``work_dir``：``os.replace`` 只有同一
+    文件系统内才是原子的，而 out_dir 可能位于另一个挂载点。
+
+    Args:
+        ctx (PackageContext): 打包上下文。
+        fmt (str): 格式名，例如 ``tar.gz``、``deb``。
+
+    Yields:
+        str: 供 writer 写入的临时文件路径（文件尚未创建）。
+
+    Raises:
+        OSError: 临时文件无法创建或最终替换失败。
+    """
+    final = output_path(ctx, fmt)
+    directory = os.path.dirname(final) or "."
+    handle, temporary = tempfile.mkstemp(
+        prefix="." + os.path.basename(final) + ".", suffix=".tmp",
+        dir=directory)
+    os.close(handle)
+    # mkstemp 会先创建空文件；写包工具（tarfile/zipfile/dpkg-deb）需要自己
+    # 创建输出文件，先删掉占位文件。
+    os.remove(temporary)
+    try:
+        yield temporary
+    except BaseException:
+        _remove_if_exists(temporary)
+        raise
+    try:
+        os.replace(temporary, final)
+    except BaseException:
+        _remove_if_exists(temporary)
+        raise
+
+
+def _remove_if_exists(path):
+    """删除文件；不存在或删不掉时忽略。
+
+    Args:
+        path (str): 待删除路径。
+    """
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def archive_entry_mode(path, arcname):

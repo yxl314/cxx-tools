@@ -418,9 +418,16 @@ def run_script(command, cwd, timeout_sec, env=None):
     }
     # 独立进程组让超时/中断能终止脚本拉起的子进程树。
     _start_new_process_group(kwargs)
+    executable = list(command)
+    if (host.is_windows() and executable
+            and str(executable[0]).lower().endswith((".cmd", ".bat"))):
+        # 批处理在 Windows 上由 cmd.exe 执行：shell=False 也逃不掉 cmd 的
+        # 二次解析，参数里的 | & ( ) 会直接破坏命令行。复用 run_command 的
+        # 显式 ``cmd /d /s /c`` 引号化命令行（CI2-3）。
+        executable = _batch_command(executable)
 
     try:
-        process = subprocess.Popen(list(command), **kwargs)
+        process = subprocess.Popen(executable, **kwargs)
     except OSError as exc:
         return (EXIT_COMMAND_MISSING, "",
                 "cannot execute {0}: {1}".format(command[0], exc))
@@ -558,10 +565,15 @@ def run_capture(command, cwd=None, env=None):
             argv/cwd/env 里含 NUL 等非法参数（subprocess 抛 ValueError）也
             收敛为 OSError，调用方只需处理一种"跑不起来"的异常。
     """
+    is_shell = isinstance(command, str)
+    if (not is_shell and command and host.is_windows()
+            and str(command[0]).lower().endswith((".cmd", ".bat"))):
+        # 批处理参数同样要按 cmd 规则引号化，见 run_script 的说明（CI2-3）。
+        command = _batch_command(list(command))
     kwargs = {
         "cwd": cwd,
         "env": env,
-        "shell": isinstance(command, str),
+        "shell": is_shell,
     }
     _start_new_process_group(kwargs)
     with tempfile.TemporaryFile() as output:

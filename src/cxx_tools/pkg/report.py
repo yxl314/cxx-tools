@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import shutil
+import tempfile
 
 from .deps.elf import has_dynamic_section, is_elf
 from .errors import PackError
@@ -196,7 +197,20 @@ def write_checksums(config, out_dir, created):
             digest.hexdigest(), os.path.basename(item)))
     # 显式 LF：校验和文件是跨平台比较的文本产物，Windows 构建机输出的
     # CRLF 会让 `sha256sum -c` 把 \r 当成文件名的一部分而校验失败。
-    with open(path, "w", encoding="utf-8", newline="\n") as stream:
-        stream.writelines(lines)
+    # 先写临时文件再原子替换：写校验和失败时不能把上一次的 SHA256SUMS
+    # 截断，否则失败运行会毁掉上一次成功运行的验证数据。
+    handle, temporary = tempfile.mkstemp(
+        prefix=".SHA256SUMS.", suffix=".tmp", dir=out_dir)
+    os.close(handle)
+    try:
+        with open(temporary, "w", encoding="utf-8", newline="\n") as stream:
+            stream.writelines(lines)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.remove(temporary)
+        except OSError:
+            pass
+        raise
     log("checksums: %s" % path)
     return path

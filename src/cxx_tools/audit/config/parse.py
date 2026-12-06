@@ -309,6 +309,16 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
             raise ConfigError(
                 "tidy.extra_args must not override "
                 "--config/--checks/--header-filter: {0}".format(item))
+        if item.startswith(("--fix", "-fix", "--export-fixes",
+                            "-export-fixes")):
+            # clang-tidy 的 --fix/--fix-errors/--fix-notes 与 --export-fixes
+            # 会写盘（前者原地改源码）：audit 的 tidy 是只读检查，没有
+            # staging/回滚机制，不能在用户不知情时修改工作树。
+            raise ConfigError(
+                "tidy.extra_args must not contain write-back arguments "
+                "(--fix/--fix-errors/--fix-notes/--export-fixes): {0}; "
+                "tidy 是只读检查，需要自动修复请用 cxx-standardize".format(
+                    item))
     db_stale_policy = table.string(
         "db_stale_policy", defaults.db_stale_policy, empty=False)
     if db_stale_policy not in DB_STALE_POLICIES:

@@ -41,9 +41,19 @@ _MISSING_JAVA = ("已找到 pmd，但未找到 java：pmd 的启动脚本要求 
 
 _MISSING_MESSAGES = {"pmd": _MISSING_PMD, "java": _MISSING_JAVA}
 
-# PMD 的"发现违规"退出码。命令行带 ``--no-fail-on-violation``，重复组由
-# 解析结果决定门禁；仍识别该退出码，避免把"确实发现了重复"误报成命令失败。
+# PMD 的"发现违规"退出码。PMD 7 命令行带 ``--no-fail-on-violation``，重复组由
+# 解析结果决定门禁；PMD 6 没有该选项（发现重复时退出码就是 4），仍识别该
+# 退出码，避免把"确实发现了重复"误报成命令失败。
 _VIOLATION_EXIT = 4
+
+# PMD 版本探测：7.x 的 ``pmd --version`` 输出 ``PMD <major>.<minor>...``；
+# 6.x 的 POSIX 启动脚本把第一个参数当应用名，``--version`` 不会被当作参数
+# （直接报错），因此探测失败时再用 ``pmd cpd --help`` 的用法行区分：6.x 是
+# Apache Commons CLI 的 ``Usage: cpd [options]``，7.x 是 picocli 的
+# ``Usage: pmd cpd ...``。都识别不了时按 7.x 处理（当前主流程）。
+_PMD_VERSION = re.compile(r"PMD\s+(\d+)\.")
+_PMD6_HELP = re.compile(r"^Usage:\s*cpd\s+\[options\]", re.MULTILINE)
+_PMD7_HELP = re.compile(r"^Usage:\s*pmd cpd\b", re.MULTILINE)
 
 # 文本回退解析只接受 PMD 文本渲染器的固定锚点：行首 + 完整句式。重复代码
 # 片段里出现同样的字样时，只要行首不是句式开头就不会被当成组头。
@@ -586,13 +596,97 @@ def _render_report(assessment: _Assessment, result: CommandResult,
     return "\n".join(lines)
 
 
+def pmd_major_version(pmd: str, timeout: int | None = None) -> int | None:
+    """探测 PMD 主版本，供按版本构造兼容的命令行。
+
+    PMD 7 的 CPD 接受 ``-l``/``-f`` 短选项与 ``--no-fail-on-violation``，
+    PMD 6 只接受长选项 ``--language``/``--format``，没有
+    ``--no-fail-on-violation``（发现重复时退出码为 4，审计侧已按"发现违规"
+    处理）。探测顺序：
+
+    1. ``pmd --version``：PMD 7 输出 ``PMD 7.29.0 (...)``；
+    2. 失败时 ``pmd cpd --help``：PMD 6.55 的 POSIX 启动脚本要求第一个参数是
+       应用名，``--version`` 会直接报错；帮助文本的用法行可以区分 6.x 与 7.x。
+
+    探测本身失败（不认识的包装脚本/输出）时返回 None，调用方按 7.x 构造命令
+    （保持原有行为）。
+
+    Args:
+        pmd (str): ``which("pmd")`` 找到的可执行文件路径。
+        timeout (int | None): 探测命令的超时秒数。
+
+    Returns:
+        int | None: PMD 主版本；无法识别时为 None。
+    """
+    result = run_command([pmd, "--version"], timeout=timeout)
+    match = _PMD_VERSION.search(result.output or "")
+    if match:
+        return int(match.group(1))
+    result = run_command([pmd, "cpd", "--help"], timeout=timeout)
+    text = result.output or ""
+    if _PMD6_HELP.search(text):
+        return 6
+    if _PMD7_HELP.search(text):
+        return 7
+    return None
+
+
+def _cpd_command(pmd: str, cfg: Config, dirs: list[str],
+                 major: int | None) -> list[str]:
+    """按 PMD 主版本构造 CPD 命令行。
+
+    PMD 6 用长选项 ``--language``/``--format``，不传
+    ``--no-fail-on-violation``，并用空格分隔的 ``--exclude <path>``（6.55 不
+    接受 ``--exclude=<path>``）；PMD 7 保持短选项、``--no-fail-on-violation``
+    与 ``--exclude=<path>``。``--minimum-tokens``/``-d``/``--ignore-*`` 两个
+    大版本一致。
+
+    Args:
+        pmd (str): pmd 可执行文件路径。
+        cfg (Config): 完整配置对象。
+        dirs (list[str]): 参与分析的绝对目录（逗号拼接传给 ``-d``）。
+        major (int | None): PMD 主版本；None 表示无法识别，按 7.x 处理。
+
+    Returns:
+        list[str]: 完整命令行。
+    """
+    legacy = major is not None and major < 7
+    cmd = [pmd, "cpd"]
+    if legacy:
+        cmd += ["--language", cfg.cpd.language,
+                "--minimum-tokens", str(cfg.cpd.min_tokens),
+                "--format", "xml",
+                "-d", ",".join(dirs)]
+    else:
+        cmd += ["-l", cfg.cpd.language,
+                "--minimum-tokens", str(cfg.cpd.min_tokens),
+                "--no-fail-on-violation",
+                "-d", ",".join(dirs),
+                "-f", "xml"]
+    if cfg.cpd.ignore_identifiers:
+        cmd.append("--ignore-identifiers")
+    if cfg.cpd.ignore_literals:
+        cmd.append("--ignore-literals")
+    for exclude in ExcludeMatcher(
+            cfg.project.root, cfg.cpd.excludes).expand():
+        if legacy:
+            cmd.extend(["--exclude", exclude])
+        else:
+            cmd.append("--exclude=" + exclude)
+    return cmd
+
+
 def run_cpd(cfg: Config) -> CheckResult:
     """调用 PMD CPD，解析重复组并写入结构化报告。
 
-    优先用 ``-f xml`` 的结构化输出解析重复组；XML 不可解析时回退到锚定
-    文本解析。判定基于解析出的组数与 PMD 退出码：缺 pmd/java 时 SKIPPED；
-    没有可分析文件、命令失败、输出无法识别或 PMD 未分析任何文件时记
-    "未判定"并失败；解析成功且组数为 0 才通过。
+    优先用 ``-f xml``（PMD 6 用 ``--format xml``）的结构化输出解析重复组；
+    XML 不可解析时回退到锚定文本解析。判定基于解析出的组数与 PMD 退出码：
+    缺 pmd/java 时 SKIPPED；没有可分析文件、命令失败、输出无法识别或 PMD
+    未分析任何文件时记"未判定"并失败；解析成功且组数为 0 才通过。
+
+    按 ``pmd --version``/``pmd cpd --help`` 探测 PMD 主版本：6.x 用长选项且
+    接受"发现违规"退出码 4，7.x 用短选项与 ``--no-fail-on-violation``。
+    外部命令（含探测）都受 ``project.timeout_sec`` 约束。
 
     Args:
         cfg (Config): 完整配置对象。
@@ -618,19 +712,10 @@ def run_cpd(cfg: Config) -> CheckResult:
             report, "cpd", "CPD",
             "cpd.dirs 中没有可分析文件；检查 dirs 与 excludes")
     dirs = [str((cfg.project.root / d).resolve()) for d in cfg.cpd.dirs]
-    cmd = [pmd, "cpd", "-l", cfg.cpd.language,
-           "--minimum-tokens", str(cfg.cpd.min_tokens),
-           "--no-fail-on-violation",
-           "-d", ",".join(dirs),
-           "-f", "xml"]
-    if cfg.cpd.ignore_identifiers:
-        cmd.append("--ignore-identifiers")
-    if cfg.cpd.ignore_literals:
-        cmd.append("--ignore-literals")
-    for exclude in ExcludeMatcher(
-            cfg.project.root, cfg.cpd.excludes).expand():
-        cmd.append("--exclude=" + exclude)
-    result = run_command(cmd, cwd=cfg.project.root)
+    timeout = cfg.project.timeout_sec
+    major = pmd_major_version(pmd, timeout)
+    cmd = _cpd_command(pmd, cfg, dirs, major)
+    result = run_command(cmd, cwd=cfg.project.root, timeout=timeout)
     assessment = _assess(result)
     summary, duplicate = _summary_line(assessment, result, cfg.project.root)
     report.write_text(

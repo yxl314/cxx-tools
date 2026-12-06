@@ -47,6 +47,61 @@ def _sorted_entries(path):
     return entries
 
 
+def _exclusion_policy(cfg):
+    """返回路径排除策略：固定目录列表与配置排除匹配器。
+
+    发现源文件与 tidy 跨文件合并共用同一份口径：构建目录、暂存区、
+    diff 输出、VCS 元数据与配置 ``exclude`` 命中的路径都不允许被当作
+    源文件处理，也不允许被 tidy 修复改写。
+
+    Args:
+        cfg (dict): 标准化后的完整配置。
+
+    Returns:
+        tuple[list[str], ExcludeMatcher]: 固定排除目录（含文件）列表与
+        配置排除匹配器。
+    """
+    root = cfg["root"]
+    fixed_dirs = [
+        cfg["build_dir"], cfg["stage_dir"], cfg.get("diff"),
+        os.path.join(root, ".git"),
+        os.path.join(root, ".svn"),
+        os.path.join(root, ".hg"),
+    ]
+    fixed_dirs = [item for item in fixed_dirs if item]
+    # 测试工程的构建目录默认是 <主 build_dir>-tests，不在主 build_dir 之下；
+    # 启用 build 后会生成 moc_*/qrc_*.cpp，这些构建产物不能被当源码处理。
+    test_project = cfg.get("test_project") or {}
+    test_build_dir = test_project.get("build_dir")
+    if test_build_dir:
+        fixed_dirs.append(test_build_dir)
+    return (fixed_dirs,
+            ExcludeMatcher(root, list(cfg.get("exclude") or []),
+                           component_names=True))
+
+
+def is_excluded_path(cfg, path):
+    """判断路径是否在 standardize 的排除范围内。
+
+    用于 tidy 跨文件合并阶段判定"这个目标文件能不能被改写"：构建/暂存
+    /diff 产物与配置排除的路径不能改；项目外的系统/Qt 头文件由调用方先
+    按项目根过滤。
+
+    Args:
+        cfg (dict): 标准化后的完整配置。
+        path (str): 待检查的文件路径。
+
+    Returns:
+        bool: 被固定目录或配置排除时返回 True。
+    """
+    fixed_dirs, matcher = _exclusion_policy(cfg)
+    if os.path.basename(path) in (".git", ".svn", ".hg"):
+        return True
+    if any(is_within(item, path) for item in fixed_dirs):
+        return True
+    return matcher.matches(path)
+
+
 def discover_files(cfg):
     """发现待处理文件并应用路径黑名单。
 
@@ -60,22 +115,10 @@ def discover_files(cfg):
         StandardizeError: 目标路径越界或目录无法读取。
     """
     root = cfg["root"]
-    patterns = list(cfg["exclude"])
-    fixed_dirs = [
-        cfg["build_dir"], cfg["stage_dir"],
-        os.path.join(root, ".git"),
-        os.path.join(root, ".svn"),
-        os.path.join(root, ".hg"),
-    ]
-    # 测试工程的构建目录默认是 <主 build_dir>-tests，不在主 build_dir 之下；
-    # 启用 build 后会生成 moc_*/qrc_*.cpp，这些构建产物不能被当源码处理。
-    test_project = cfg.get("test_project") or {}
-    test_build_dir = test_project.get("build_dir")
-    if test_build_dir:
-        fixed_dirs.append(test_build_dir)
-    matcher = ExcludeMatcher(root, patterns, component_names=True)
+    fixed_dirs, matcher = _exclusion_policy(cfg)
     found = []
     seen = set()
+
 
     def _add_file(path):
         """添加一个未处理过的源文件。

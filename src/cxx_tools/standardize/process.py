@@ -383,7 +383,7 @@ def _apply_plain_pipeline(cfg, path, text, header_stats):
     return current
 
 
-def process_file(cfg, path, relative_path, compile_dir):
+def process_file(cfg, path, relative_path, compile_dir, tidy_text=None):
     """处理一个文件并返回结果字典。
 
     流水线顺序：clang-tidy -> clang-format -> [开启时] order_header_sections
@@ -396,6 +396,11 @@ def process_file(cfg, path, relative_path, compile_dir):
     读取；整个过程不写源文件，最终结果只写入暂存区。未执行 --apply 时源码不会
     改变，也不会顺带修改被 include 的第三方或 Qt 头文件。
 
+    ``tidy_text`` 是 CLI 全局合并阶段算好的 tidy 结果（可能包含其它 TU 带来
+    的跨文件修复）；为 None 时退回单文件 :func:`tidy_fixit.tidy_file`（只
+    应用单文件内的修复，跨文件诊断组整组丢弃）。标准流水线始终传入合并结果，
+    保证跨文件命名修复两边一起落地。
+
     ``tidy_apply = false`` 时 tidy 的修复只进入 diff/报告，不进入可应用暂存：
     这里会额外计算一份"跳过 tidy"的 format + 内部步骤结果作为暂存内容，并在
     结果里分别给出报告的 result 与可应用的 apply_result。
@@ -405,6 +410,8 @@ def process_file(cfg, path, relative_path, compile_dir):
         path (str): 源文件绝对路径。
         relative_path (str): 相对项目根目录的路径。
         compile_dir (str | None): compile_commands.json 所在目录。
+        tidy_text (bytes | None): 全局合并后的 tidy 结果；None 表示按单文件
+            路径处理。
 
     Returns:
         dict: 含 path、ok、changed（diff/报告是否变化）、apply_changed
@@ -429,8 +436,11 @@ def process_file(cfg, path, relative_path, compile_dir):
     if use_tidy:
         before_tidy = current_text
         try:
-            current_text = _decode(
-                tidy_file(cfg, path, compile_dir), path)
+            if tidy_text is None:
+                tidy_bytes = tidy_file(cfg, path, compile_dir)
+            else:
+                tidy_bytes = tidy_text
+            current_text = _decode(tidy_bytes, path)
         except StandardizeError as exc:
             return _failed(relative_path, exc)
         stages["tidy"] = _stage_record(

@@ -66,6 +66,23 @@ class TestZip(unittest.TestCase):
         with open(path1, "rb") as left, open(path2, "rb") as right:
             self.assertEqual(left.read(), right.read())
 
+    def test_write_zip_marks_regular_files_as_s_ifreg(self):
+        """P-K6：普通文件条目 external_attr 高 16 位必须含 S_IFREG。
+
+        只写权限位时 Info-ZIP ``zipinfo`` 把类型列显示成 ``?``（未知类型）；
+        目录/符号链接条目已分别写 S_IFDIR/S_IFLNK，文件条目要一致。
+        """
+        output = write_zip(self._context())
+        with zipfile.ZipFile(output) as archive:
+            for info in archive.infolist():
+                mode = info.external_attr >> 16
+                if info.filename.endswith("/"):
+                    self.assertEqual(stat.S_IFDIR, mode & 0o170000,
+                                     info.filename)
+                else:
+                    self.assertEqual(stat.S_IFREG, mode & 0o170000,
+                                     info.filename)
+
     @posix_only("权限位来自 POSIX stat")
     def test_write_zip_preserves_posix_mode(self):
         """POSIX 上 zip external_attr 记录源文件权限位。"""

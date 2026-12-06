@@ -6,4 +6,7 @@ configure_args = ["-DCMAKE_BUILD_TYPE=Debug"]
 
 [test]
 framework = "custom"
-commands = ["build/ci/example_custom_test --verbose"]
+# argv 数组直接执行，不经过 shell：带路径的命令按 test.cwd 解析；指向
+# build_dir 内的命令是构建产物，--check-config 不要求它已存在，执行时
+# （Windows）自动补 .exe。同一份配置在 Linux 与 Windows 上都能跑。
+commands = [["build/ci/example_custom_test", "--verbose"]]

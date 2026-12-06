@@ -187,5 +187,38 @@ class TestPreflight(unittest.TestCase):
             self.assertIn("/usr/bin/echo 'a b'", text)
 
 
+    def _build_script(self):
+        script = self.root / "build.sh"
+        script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        script.chmod(0o755)
+        return script
+
+    def test_check_config_allows_test_command_inside_build_dir(self):
+        """CI2-6：custom argv 指向构建目录内的构建产物，干净树预检不报错。"""
+        self._build_script()
+        cfg = self._config(
+            '[build]\nmode = "script"\nscript = "build.sh"\n'
+            '[test]\nframework = "custom"\n'
+            'commands = [["build/ci/example_custom_test", "--verbose"]]\n')
+        preflight.check_config(cfg)
+
+    def test_check_config_rejects_missing_test_script_outside_build_dir(self):
+        self._build_script()
+        cfg = self._config(
+            '[build]\nmode = "script"\nscript = "build.sh"\n'
+            '[test]\nframework = "custom"\n'
+            'commands = [["scripts/run_test.sh"]]\n')
+        with self.assertRaises(ConfigError):
+            preflight.check_config(cfg)
+
+    def test_check_config_keeps_strict_gate_relative_command(self):
+        """CI2-2/CI2-6：gate 在 build 之前执行，相对脚本必须已存在。"""
+        cfg = self._config(
+            '[build]\nmode = "command"\ncommand = ["true"]\n'
+            '[gate]\ncommands = [["scripts/gate.sh"]]\n')
+        with self.assertRaises(ConfigError):
+            preflight.check_config(cfg)
+
+
 if __name__ == "__main__":
     unittest.main()

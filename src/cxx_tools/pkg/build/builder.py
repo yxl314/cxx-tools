@@ -36,6 +36,27 @@ CMAKE_INSTALL_PREFIX_VERSION = (3, 15)
 CMAKE_BUILD_CONFIG = "Release"
 
 
+def _make_install_root(root):
+    """返回传给 qmake 的 ``make install`` 的 INSTALL_ROOT。
+
+    Windows 上 staging 根是反斜杠路径（``C:\\...\\stage``）。qmake 的安装
+    recipe 由 MSYS/Git-Bash 的 ``sh`` 执行，路径直接拼进命令时反斜杠会被
+    shell 当转义符吃掉：``mkdir -p`` 收到相对路径、``cp`` 的目标目录不存在，
+    而 qmake 在 recipe 前加的 ``-`` 又让单条命令失败不影响 make 返回码，最终
+    表现为"安装成功但 staging 是空的"。因此 Windows 上一律以正斜杠形式传递
+    （环境变量与 make 命令行变量各一份，命令行变量优先且不再经 shell 转义）。
+
+    Args:
+        root (str): staging 根目录路径。
+
+    Returns:
+        str: 可安全交给 make/sh 的安装根路径。
+    """
+    if not host.is_windows():
+        return root
+    return root.replace("\\", "/")
+
+
 def _file_has_prefix_line(path, prefix):
     """返回文件是否含以 ``prefix`` 开头的行。
 
@@ -476,12 +497,23 @@ class Builder(object):
         return None
 
     def _qmake_install_rules(self, build_dir):
-        """检查 qmake Makefile 是否包含实际的安装 recipe。
+        """检查 qmake 生成的 Makefile 是否包含实际的安装 recipe。
 
         qmake 总会生成 ``install:`` 目标；有 ``INSTALLS`` 时，真正的安装命令
         通常挂在 ``install_target`` / ``install_*`` 目标下，``install`` 只
         依赖这些目标。因此不能只看 ``install:`` 是否存在或它本身是否有
         recipe，而要检查 ``install`` 以及 ``install_*`` 目标下的 recipe。
+
+        Windows（win32-g++）上 qmake 把生成结果拆成顶层 ``Makefile`` +
+        ``Makefile.Release``/``Makefile.Debug``：顶层只有
+        ``install: release-install`` 与递归调用的 ``release-install:``，
+        真正的 ``install_target``/``install_data`` recipe 在子 Makefile 里。
+        只读顶层 ``Makefile`` 会把"有安装规则"误判成"没有"，静默丢掉
+        ``INSTALLS`` 的载荷，所以这里把所有 ``Makefile*`` 一起扫描。
+
+        注意不能把顶层的 ``release-install``/``debug-install`` 递归目标直接
+        当作安装 recipe：没有 ``INSTALLS`` 的工程也会生成这些递归分支，只看
+        它会误判成"有安装规则"并白跑一次 ``make install``。
 
         Args:
             build_dir (str): 构建目录。
@@ -489,12 +521,37 @@ class Builder(object):
         Returns:
             bool: 存在安装 recipe 时返回 True；没有安装规则时返回 False。
         """
-        makefile = os.path.join(build_dir, "Makefile")
-        if not os.path.isfile(makefile):
-            return False
+        makefiles = []
+        top = os.path.join(build_dir, "Makefile")
+        if os.path.isfile(top):
+            makefiles.append(top)
+        try:
+            names = sorted(os.listdir(build_dir))
+        except OSError:
+            names = []
+        for name in names:
+            if not name.startswith("Makefile."):
+                continue
+            path = os.path.join(build_dir, name)
+            if os.path.isfile(path):
+                makefiles.append(path)
+        return any(self._makefile_has_install_recipe(path)
+                   for path in makefiles)
+
+    @staticmethod
+    def _makefile_has_install_recipe(path):
+        """返回单个 Makefile 是否含安装目标的 recipe。
+
+        Args:
+            path (str): Makefile 路径。
+
+        Returns:
+            bool: 存在 ``install``/``install_*``/``*-install`` 目标的
+                recipe 时返回 True。
+        """
         current_install_target = False
         try:
-            with open(makefile, "r", encoding="utf-8", errors="replace") as stream:
+            with open(path, "r", encoding="utf-8", errors="replace") as stream:
                 for line in stream:
                     if not line.strip():
                         continue
@@ -573,11 +630,29 @@ class Builder(object):
                     "([build] install = auto)")
                 self._fallback_binary(build_dir)
                 return
+        install_root = _make_install_root(self.stager.root)
+        command = [make, "-C", build_dir, "install"]
+        if host.is_windows():
+            # 命令行变量优先于环境变量，且不经过 MSYS shell 对反斜杠的二次
+            # 解析；环境变量同样传正斜杠（有的 recipe 直接引用 INSTALL_ROOT）。
+            command.append("INSTALL_ROOT=" + install_root)
+        before = self._staging_file_count()
         rc, _ = self._commands.run(
-            [make, "-C", build_dir, "install"],
-            env={"INSTALL_ROOT": self.stager.root}, check=False)
+            command, env={"INSTALL_ROOT": install_root}, check=False)
         if rc != 0:
             self._install_failed("qmake install failed", build_dir)
+        elif self._staging_file_count() <= before:
+            # qmake 的安装 recipe 用 ``-$(INSTALL_FILE)`` 前缀忽略单条命令
+            # 失败，make 因此仍返回 0；不检查 staging 文件数就会把"安装没
+            # 生效"误报成用户安装规则错误（Windows 上 INSTALL_ROOT 反斜杠
+            # 被 shell 吃掉时正是这个现象）。
+            self._install_failed(
+                "qmake install returned success but installed nothing into "
+                "staging (staging file count did not increase); qmake install "
+                "recipes prefix commands with '-' to ignore failures, so a "
+                "failed copy still lets make return 0. Check that INSTALL_ROOT "
+                "(%s) is a valid path and the project's INSTALLS target/data "
+                "paths are correct" % install_root, build_dir)
 
     def _fallback_binary(self, build_dir):
         """安装规则缺失或失败时，从构建目录复制可执行文件。

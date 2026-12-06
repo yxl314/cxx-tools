@@ -21,6 +21,13 @@ from ..common.errors import ConfigError
 # 转发别名；ci 内部与测试都直接使用 common.test_project 的实现。
 __all__ = ["parse_build", "parse_tools", "parse_output"]
 
+#: POSIX 默认 qmake 探测顺序。Ubuntu/Debian 系统 Qt6 只提供 ``qmake6``，
+#: 没有 ``qmake``；与 Windows 候选链一样先到先得（CI2-7）。
+POSIX_QMAKE_CANDIDATES = ("qmake", "qmake6", "qmake-qt5", "qmake5")
+
+#: POSIX 默认 make 探测顺序（GNU make 部分是 ``gmake``）。
+POSIX_MAKE_CANDIDATES = ("make", "gmake")
+
 
 def _has_path_separator(command):
     """判断工具配置值是否含路径分隔符。
@@ -36,37 +43,53 @@ def _has_path_separator(command):
     return os.altsep is not None and os.altsep in command
 
 
-def _default_tool(candidates, posix_name, fallback, env):
-    """按候选链探测平台默认工具名。
+def _env_path(env):
+    """返回环境变量表里的 PATH 值。
+
+    Args:
+        env (dict | None): 合并后的环境；None 表示使用当前进程 PATH。
+
+    Returns:
+        str | None: PATH 值；键不存在时返回 None（交给 ``which`` 用进程 PATH）。
+    """
+    if env is None:
+        return None
+    value = env.get("PATH")
+    if value is not None:
+        return value
+    # Windows 的合并环境保留已有键名，实际键可能是 Path。
+    for key, item in env.items():
+        if key.casefold() == "path":
+            return item
+    return None
+
+
+def _default_tool(candidates, posix_candidates, fallback, env):
+    """按当前平台的候选链探测默认工具名。
 
     公共层 ``host.default_qmake/default_make`` 只探测进程 PATH；用户用
     ``[env] PATH`` 选择工具链时，探测必须发生在合并后的环境里，否则默认
-    工具名与实际预检/执行用的 PATH 不一致。
+    工具名与实际预检/执行用的 PATH 不一致。两个平台都按候选链探测：POSIX
+    发行版（Ubuntu 26.04 的 Qt6）只有 ``qmake6`` 时不再开箱退 2（CI2-7）。
 
     Args:
         candidates (tuple[str, ...]): Windows 上按优先级探测的候选名。
-        posix_name (str): POSIX 上直接使用的名字。
+        posix_candidates (tuple[str, ...]): POSIX 上的候选名。
         fallback (str): Windows 上都不存在时返回的名字。
         env (dict | None): 合并后的环境；None 表示探测进程 PATH。
 
     Returns:
         str: 工具名。
     """
-    if not host.is_windows():
-        return posix_name
-    search_path = None
-    if env is not None:
-        search_path = env.get("PATH")
-        # Windows 的合并环境保留已有键名，实际键可能是 Path。
-        if search_path is None:
-            for key, value in env.items():
-                if key.casefold() == "path":
-                    search_path = value
-                    break
-    for name in candidates:
+    if host.is_windows():
+        probe, missing = candidates, fallback
+    else:
+        probe, missing = posix_candidates, posix_candidates[0]
+    search_path = _env_path(env)
+    for name in probe:
         if which(name, path=search_path) is not None:
             return name
-    return fallback
+    return missing
 
 
 def parse_tools(data, env=None):
@@ -88,10 +111,11 @@ def parse_tools(data, env=None):
     result = {
         "cmake": "cmake",
         "qmake": _default_tool(
-            host.WINDOWS_QMAKE_CANDIDATES, "qmake",
+            host.WINDOWS_QMAKE_CANDIDATES, POSIX_QMAKE_CANDIDATES,
             host.WINDOWS_QMAKE_CANDIDATES[0], env),
         "make": _default_tool(
-            host.WINDOWS_MAKE_CANDIDATES, "make", "nmake", env),
+            host.WINDOWS_MAKE_CANDIDATES, POSIX_MAKE_CANDIDATES,
+            "nmake", env),
         "ctest": "ctest",
     }
     for key in TOOL_KEYS:

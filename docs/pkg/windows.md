@@ -24,8 +24,15 @@ Windows 包是自包含目录：`[package].install_dir` 留空（或 `.`），st
   安装结果收进 staging（可执行文件可能落在 `bin/` 等子目录），不写系统目录；
   `install = false` 跳过安装，`install = true` 要求安装成功。
 - qmake 构建：`install` 同样生效；`auto` 探测 Makefile 的 `install`/`install_*` 目标是否
-  含实际 recipe，空目标不算安装规则；`true` 要求 `make install` 成功，
-  `false` 跳过安装并收构建产物。
+  含实际 recipe，空目标不算安装规则。Windows 上 qmake 把真正的安装 recipe
+  放在 `Makefile.Release`/`Makefile.Debug` 的 `install_target`/`install_data`
+  下，探测会同时扫描子 Makefile，`INSTALLS` 的载荷不会丢失。`true` 要求
+  `make install` 成功，`false` 跳过安装并收构建产物。
+- qmake 安装的 `INSTALL_ROOT` 以正斜杠路径传给 `make`（环境变量 + 命令行
+  变量）：`C:\...\stage` 这类反斜杠路径会被 MSYS 的 `sh` 当转义符吃掉，
+  导致 `cp`/`mkdir` 目标不存在而安装静默失败。`make install` 返回 0 但
+  staging 没有新增文件时按"安装未生效"处理（`true` 报可操作错误、`auto`
+  告警并回退），不会打出缺载荷的"成功"包。
 - `cmake_args` 不允许覆盖 `-DCMAKE_INSTALL_PREFIX=`（预检按配置错误拒绝）；
   需要改 CMake 安装前缀时用 `[build].install_prefix`。
 - `[package].files` / `[package].dirs` 的目标相对包根目录。

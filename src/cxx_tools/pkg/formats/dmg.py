@@ -9,7 +9,7 @@ import shutil
 
 from ...common.errors import ConfigError
 from ...common.log import log
-from .common import output_path
+from .common import atomic_output, output_path
 
 
 def write_dmg(ctx):
@@ -29,9 +29,10 @@ def write_dmg(ctx):
     if not tool:
         raise ConfigError("hdiutil not found; cannot build dmg")
     output = output_path(ctx, "dmg")
-    ctx.commands.run([
-        tool, "create", "-volname", ctx.name,
-        "-srcfolder", ctx.stage_root, "-ov", "-format", "UDZO", output,
-    ])
+    with atomic_output(ctx, "dmg") as temporary:
+        ctx.commands.run([
+            tool, "create", "-volname", ctx.name,
+            "-srcfolder", ctx.stage_root, "-ov", "-format", "UDZO", temporary,
+        ])
     log("created %s" % output)
     return output

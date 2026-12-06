@@ -103,11 +103,26 @@ clang-tidy -> clang-format
 ```
 
 - clang-format 从 stdin 读取，`--assume-filename` 定位配置；最多 3 轮收敛。
-- clang-tidy 用 `--export-fixes` 导出 fixit，交给官方
-  `clang-apply-replacements` 合并；两者都只作用于临时目录里的当前文件副本，
-  所以本源文件在 apply 前不写入，也不修改被 include 的头文件。与 clang-tidy
-  同目录的 `clang-apply-replacements`（含版本后缀）会被优先使用，否则到 PATH
-  里查找，缺失时报错。
+- clang-tidy 分两步执行：先对每个文件 `--export-fixes` 只读导出 fixit，再
+  把**全部 TU** 的 fix YAML 交给官方 `clang-apply-replacements` 对目标文件的
+  临时副本做一次全局合并（冲突由官方工具检测、报错即整体失败）。
+  - fixit 可能跨文件：一条命名诊断会同时包含头文件里的声明与各 TU 里的使用
+    点。合并阶段按**诊断组**整体应用——同一诊断的替换要么全部落地，要么全部
+    丢弃，不会只改当前文件那半边（声明改了、使用点没改会写出不可编译的工程）。
+  - 合并阶段以 `--header-filter=.*` 运行 clang-tidy（用户放在
+    `tidy_extra_args` 里的 `--header-filter` 仍可覆盖）：TU 里项目头文件的
+    诊断不再被默认 header-filter 抑制，跨文件命名修复才有完整的 fixit。
+  - 目标文件的判定按项目根与排除规则收敛：项目根内、不在 build/stage/diff
+    与 `exclude` 里的普通文件才会被写；诊断组里任一替换落在项目外/系统头
+    文件/生成目录/不存在的路径时，整组丢弃并打印 `warning: skipped N tidy
+    fix group(s) ...`，项目内那半边也不会被改。项目根内但不在本次 `paths`
+    里的目标文件会被一并改写（stdout 会列出 `tidy cross-file: ...`），保证
+    声明与使用点一致。
+  - 合并结果与普通文件一样进入暂存区、写进 diff；`--apply` 仍是两阶段原子
+    写回，写失败会回滚并让 apply 失败。插入的多行文本跟随源文件行尾（CRLF
+    文件不会出现裸 LF 行）。
+  - 与 clang-tidy 同目录的 `clang-apply-replacements`（含版本后缀）会被优先
+    使用，否则到 PATH 里查找，缺失时报错。
 - 两个头文件内部步骤默认关闭，需显式设置 `header_steps = true`：
   - 只有 `header_steps = true` 且 `format = true` 时才执行；静态配置里
     `header_steps = true` 与 `format = false` 并存会按配置错误拒绝。运行时
@@ -120,9 +135,12 @@ clang-tidy -> clang-format
   - `order_header_sections` 输出 `classes`/`skipped` 统计，会改变成员顺序，
     可能影响 ABI；公共库等对 ABI 敏感的头文件启用前应人工确认。
   - 重排按声明单元整块移动，附在成员声明末尾的跨行块注释（行尾 `/* ...`）
-    与独立块注释都随所属单元移动；写回前还有一道自检：类体代码区的块注释
-    开启/关闭次数必须不变且花括号/圆括号/方括号局部配平，不满足时整个类
-    保持原样并计入 `skipped`，宁可不重排也不写出不可编译的头文件。
+    与独立块注释都随所属单元移动；访问标签只在**代码区**识别，注释/行注释/
+    原始字符串里恰好一行的 `public:`/`private:` 不会被当成访问标签。
+  - 写回前还有一道自检：块注释**内容**多重集合、代码区 token 多重集合必须
+    与原文一致，且花括号/圆括号/方括号局部配平；任一不满足时整个类保持原样
+    并计入 `skipped`，宁可不重排也不写出不可编译的头文件（只看注释开启/
+    关闭次数发现不了"代码被搬进注释"这类配对错位）。
   - `align_comments` 对齐成员行尾注释与 Doxygen 注释；预处理指令的行尾注释
     只归一化为一个空格，不参与列对齐。固定 `tab_width = 4, use_tabs = false`，
     不读取配置。它只对齐注释文字，不改变注释结构与代码：原始字符串等字面量
@@ -388,7 +406,10 @@ CMake 数据库生成细节：
 - 同一个 kind 同时"换前缀"和"改大小写"时，clang-tidy 会把旧前缀并入大小写
   转换后的名字（`m_input_path` + `t_` + camelBack → `t_mInputPath`），标记
   无法干净剥离；建议分两轮，或把大小写规则留给下一轮。
-- 编译数据库之外的文件、没有被任何 TU 包含的头文件不改名，只进"未覆盖"报告。
+- 编译数据库之外的文件、没有被任何 TU 包含的头文件不进导出计划，只进
+  "未覆盖"报告；但 apply 的编译门禁按编译器报错定点修复时目标不限于覆盖
+  文件，所以这些文件仍可能被补改——dry-run 会对仍含旧名 token 的未覆盖文件
+  打印 `may require N repair edit(s) after apply` 提示。
 - 按名反射（Qt `Q_PROPERTY`、`.ui`、字符串查名）不在编译判卷范围内，需要
   `IgnoredRegexp` 或人工确认。
 - 公共头文件里的类名/枚举/成员改名会改变 ABI。
@@ -402,5 +423,12 @@ CMake 数据库生成细节：
   类（写回前自检不通过）会被跳过并计入 `skipped`，不会写出损坏的头文件。
 - `align_comments` 的结果可能不满足单独的 `clang-format --dry-run`。
 - `--apply` 使用已有暂存区，不要求源码路径仍存在；纯外部命令扩展且没有暂存区时仍会执行 apply 命令。
-- 开启 `header_steps` 时，头文件内部步骤处理混合行尾（同一文件 CRLF 与 LF
-  并存）会把全文统一为 CRLF；纯 LF 或纯 CRLF 文件保持原行尾。
+- tidy 的跨文件合并会改写 `paths` 之外但项目根内的目标文件（stdout 会列出
+  `tidy cross-file: ...`）；需要严格控制改写范围时，把相关文件纳入 `paths`
+  或加进 `exclude`（被排除的目标会让整条诊断组丢弃并告警）。命名规则的全
+  链路改名仍推荐用 `--rename`（显式 header-filter、按 kind 分轮 + 编译判卷）。
+- 行尾归一由 **format 步骤（clang-format）** 完成，与 `header_steps` 无关：
+  混合行尾（同一文件 CRLF 与 LF 并存）文件按**首行**行尾归一——首行 LF
+  则全文 LF、首行 CRLF 则全文 CRLF；纯 CR（老 Mac）文件按 CRLF 处理。
+  纯 LF 或纯 CRLF 文件保持原行尾。tidy 插入的多行文本跟随源文件行尾；不
+  开启 format 时 tidy 不额外改行尾。

@@ -456,6 +456,74 @@ class TestCollectorMissingLibraries(_CollectorFixture):
         with self.assertRaises(PackError):
             target.collect()
 
+class TestCollectorCrossSysrootLayouts(_CollectorFixture):
+    """P-K4：cross sysroot 的 multiarch/top-triple 库目录要被搜索。"""
+
+    def _sysroot(self):
+        sysroot = os.path.join(self.tmp, "sysroot")
+        os.makedirs(sysroot)
+        return sysroot
+
+    def _collector(self, sysroot):
+        config = self._config(
+            '[project]\nname= "demo"\n\n[cross]\nenabled= true\n'
+            'sysroot= %s\n' % toml_quote(sysroot))
+        return collector.DependencyCollector(
+            config, self.lib_dir, self.app, commands=self.chain.runner)
+
+    def _write_lib(self, directory, name):
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, name)
+        write_bytes(path, build_elf())
+        return path
+
+    def test_debian_multiarch_usr_lib_directory_is_searched(self):
+        """真实 Debian/Ubuntu 布局 sysroot/usr/lib/<triple> 参与解析。"""
+        sysroot = self._sysroot()
+        target = self._write_lib(
+            os.path.join(sysroot, "usr", "lib", "x86_64-linux-gnu"),
+            "libbar.so.2")
+        collector_instance = self._collector(sysroot)
+        self.assertIn(os.path.dirname(target),
+                      collector_instance._cross_library_paths())
+        self.assertEqual(target,
+                         collector_instance._resolve_cross("libbar.so.2"))
+
+    def test_multiarch_lib_directory_is_searched(self):
+        """sysroot/lib/<triple> 也参与解析。"""
+        sysroot = self._sysroot()
+        target = self._write_lib(
+            os.path.join(sysroot, "lib", "aarch64-linux-gnu"),
+            "libbar.so.2")
+        collector_instance = self._collector(sysroot)
+        self.assertEqual(target,
+                         collector_instance._resolve_cross("libbar.so.2"))
+
+    def test_top_level_triple_directory_is_searched(self):
+        """sysroot/<triple>/lib 与 sysroot/<triple>/usr/lib 参与解析。"""
+        sysroot = self._sysroot()
+        target = self._write_lib(
+            os.path.join(sysroot, "aarch64-linux-gnu", "lib"),
+            "libbar.so.2")
+        collector_instance = self._collector(sysroot)
+        self.assertIn(os.path.dirname(target),
+                      collector_instance._cross_library_paths())
+        self.assertEqual(target,
+                         collector_instance._resolve_cross("libbar.so.2"))
+
+    def test_flat_and_lib64_directories_are_searched(self):
+        """扁平 sysroot/lib、sysroot/usr/lib64 布局保持可用。"""
+        sysroot = self._sysroot()
+        flat = self._write_lib(os.path.join(sysroot, "lib"), "libflat.so.1")
+        lib64 = self._write_lib(
+            os.path.join(sysroot, "usr", "lib64"), "libwide.so.1")
+        collector_instance = self._collector(sysroot)
+        paths = collector_instance._cross_library_paths()
+        self.assertEqual(flat, collector_instance._resolve_cross("libflat.so.1"))
+        self.assertEqual(lib64,
+                         collector_instance._resolve_cross("libwide.so.1"))
+        self.assertIn(os.path.dirname(lib64), paths)
+
 
 if __name__ == "__main__":
     unittest.main()

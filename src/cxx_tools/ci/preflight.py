@@ -12,7 +12,7 @@ from ..common import host
 from ..common.test_config import DIRECT_TEST_FRAMEWORKS
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool
-from cxx_tools.common.paths import display_path
+from cxx_tools.common.paths import display_path, is_within
 from .command import display_command
 from .stages import (STAGE_NAMES, run_stage, skip_reason,
                      tools_for_stage)
@@ -41,12 +41,40 @@ def print_header(cfg, prefix="[cxx-ci]"):
             display_path(cfg["test_project"]["build_dir"], cfg["root"])))
 
 
-def _check_argv_command(command, cwd, label):
+def _is_build_artifact(path, build_dirs):
+    """判断路径是否位于构建目录内（构建产物预检时还不存在）。
+
+    Args:
+        path (str): 预检命令解析后的路径。
+        build_dirs (tuple[str, ...]): 主工程与测试工程的构建目录。
+
+    Returns:
+        bool: 位于任一构建目录内时返回 True。
+    """
+    return any(build_dir and is_within(build_dir, path)
+               for build_dir in build_dirs)
+
+
+def _check_argv_command(command, cwd, label, build_dirs=()):
     """校验 argv 中带路径分隔符的命令在当前 cwd 下确实可执行。
 
     ``command_executable`` 对带路径的命令返回 None（可能是 build 产物），
-    但 build/hook/test 的用户命令不是产物，预检必须给出确定结论；否则
+    但 gate/hook/build 的用户命令不是产物，预检必须给出确定结论；否则
     ``--check-config`` 会显示 ok，而真实运行以 127/1 失败。
+
+    ``[test].framework="custom"`` 的 argv 例外：位于构建目录内的命令是构建
+    产物（与 gtest/qtest 的 ``executables`` 一致），预检不要求它此刻存在，
+    否则干净树上连 build 阶段都进不去（CI2-6）。构建目录外的脚本仍严格校验。
+
+    Args:
+        command (str | list): 单条命令。
+        cwd (str): 该命令执行时的工作目录。
+        label (str): 报错前缀，例如 ``gate[1]``。
+        build_dirs (tuple[str, ...]): 构建产物可能所在的构建目录；为空时
+            所有带路径命令都必须存在。
+
+    Raises:
+        ConfigError: 构建目录外的带路径命令不存在或不可执行。
     """
     if isinstance(command, str) or not command:
         return
@@ -56,6 +84,8 @@ def _check_argv_command(command, cwd, label):
         return
     path = executable if os.path.isabs(executable) else os.path.join(
         cwd, executable)
+    if _is_build_artifact(path, build_dirs):
+        return
     if not (os.path.isfile(path) and host.is_executable(path)):
         raise ConfigError(
             "{0} command not executable: {1}".format(label, path))
@@ -118,8 +148,13 @@ def check_config(cfg, env=None):
     if (test is not None
             and skip_reason("test", cfg) is None
             and test["framework"] == "custom"):
+        # custom 命令可能是 build 阶段才产出的测试程序：位于构建目录内的
+        # 路径不要求在预检时存在（CI2-6），构建目录外的脚本仍严格校验。
+        build_dirs = [cfg["build"]]
+        if cfg.get("test_project") is not None:
+            build_dirs.append(cfg["test_project"]["build_dir"])
         for command in test["commands"]:
-            _check_argv_command(command, test["cwd"], "test")
+            _check_argv_command(command, test["cwd"], "test", build_dirs)
     for name in STAGE_NAMES:
         if skip_reason(name, cfg) is not None:
             continue

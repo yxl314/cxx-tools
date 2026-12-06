@@ -286,20 +286,25 @@ class DependencyCollector(object):
         native 与 cross 对 ``[package].lib_dirs`` 的语义应一致：目标库只放在
         package 段配置的目录里时，交叉打包同样要能找到。
 
+        sysroot 的真实布局有两大类：
+
+        - Debian/Ubuntu multiarch：``<sysroot>/usr/lib/<triple>/``（以及
+          ``lib/<triple>``、``usr/lib64/<triple>``）；
+        - 顶层 triple 目录：``<sysroot>/<triple>/lib`` / ``<sysroot>/<triple>/
+          usr/lib``。
+
+        只扫 ``<sysroot>/{lib,usr/lib}`` 顶层，或把 triple 拼成
+        ``<sysroot>/lib/<triple>`` 都会漏掉真实 sysroot 里的目标库（库明明
+        存在却报 unresolved dependency）。这里把 multiarch 子目录与顶层
+        triple 目录都展开。
+
         Returns:
             list[str]: 去重后的目标库目录列表。
         """
         dirs = [self.lib_dir] + self._build_lib_dirs()
         sysroot = self.sysroot
         if sysroot and os.path.isdir(sysroot):
-            dirs.extend([
-                os.path.join(sysroot, "lib"),
-                os.path.join(sysroot, "usr", "lib"),
-            ])
-            for name in os.listdir(sysroot):
-                if name.endswith("-linux-gnu") or name.endswith("-linux-gnueabihf"):
-                    dirs.append(os.path.join(sysroot, "lib", name))
-                    dirs.append(os.path.join(sysroot, "usr", "lib", name))
+            dirs.extend(_sysroot_library_dirs(sysroot))
         dirs.extend(config_lib_dirs(self.config, "cross"))
         dirs.extend(config_lib_dirs(self.config, "package"))
         dirs.extend(self._qt_library_paths())
@@ -431,6 +436,73 @@ class DependencyCollector(object):
             if resolved is not None:
                 return resolved
         return os.path.realpath(source)
+
+
+def _is_multiarch_dir_name(name):
+    """判断目录名是否像目标架构的 multiarch triple 目录。
+
+    Debian/Ubuntu 的库目录是 ``x86_64-linux-gnu``、``aarch64-linux-gnu``、
+    ``arm-linux-gnueabihf``、``x86_64-linux-musl`` 等形式；共同点是名字里带
+    ``-linux-``。用它做过滤，不依赖 ``[cross].arch`` 的拼写（arch 别名与
+    triple 不是一一对应）。
+
+    Args:
+        name (str): 目录名。
+
+    Returns:
+        bool: 像 multiarch 目录时返回 True。
+    """
+    return "-linux-" in name
+
+
+def _sysroot_library_dirs(sysroot):
+    """展开 sysroot 里的目标库搜索目录。
+
+    覆盖常见的两类 sysroot 布局：
+
+    - 扁平：``<sysroot>/lib``、``<sysroot>/lib64``、``<sysroot>/usr/lib``、
+      ``<sysroot>/usr/lib64``；
+    - multiarch：上述目录下按 triple 命名的子目录
+      （``<sysroot>/usr/lib/x86_64-linux-gnu`` 等）；
+    - 顶层 triple 目录：``<sysroot>/<triple>/lib``、
+      ``<sysroot>/<triple>/lib64``、``<sysroot>/<triple>/usr/lib``、
+      ``<sysroot>/<triple>/usr/lib64``。
+
+    Args:
+        sysroot (str): sysroot 根目录（调用方已确认存在）。
+
+    Returns:
+        list[str]: 目录列表（未去重、未过滤存在性；调用方统一用
+            :func:`unique_dirs` 处理）。
+    """
+    dirs = []
+    lib_parents = ("lib", "lib64", "usr/lib", "usr/lib64")
+    for relative in lib_parents:
+        parent = os.path.join(sysroot, *relative.split("/"))
+        if not os.path.isdir(parent):
+            continue
+        dirs.append(parent)
+        try:
+            names = sorted(os.listdir(parent))
+        except OSError:
+            names = []
+        for name in names:
+            child = os.path.join(parent, name)
+            if os.path.isdir(child) and _is_multiarch_dir_name(name):
+                dirs.append(child)
+    try:
+        names = sorted(os.listdir(sysroot))
+    except OSError:
+        names = []
+    for name in names:
+        if not _is_multiarch_dir_name(name):
+            continue
+        triple = os.path.join(sysroot, name)
+        if not os.path.isdir(triple):
+            continue
+        for relative in lib_parents:
+            dirs.append(os.path.join(triple, *relative.split("/")))
+    return dirs
 
 
 def _inside_sysroot(path, sysroot):

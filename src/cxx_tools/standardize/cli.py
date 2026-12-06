@@ -13,7 +13,7 @@ from cxx_tools.common.paths import resolve
 from cxx_tools.common.process import run_script
 from cxx_tools.common.tools import resolve_tool
 
-from . import diff, discover, rename, staging
+from . import diff, discover, rename, staging, tidy_fixit
 from .compile_db.validate import (prepare_compile_commands,
                                   prepare_tidy_compile_commands)
 from .config import load_config, resolve_clang_tidy
@@ -303,6 +303,150 @@ def _print_summary(cfg, files, results):
                 result["path"], result["error"]))
 
 
+def _real_key(path):
+    """返回路径的比较键（realpath + Windows 大小写归一）。
+
+    Args:
+        path (str): 文件路径。
+
+    Returns:
+        str: 归一化后的 realpath。
+    """
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _export_tidy_fixes(cfg, files, compile_dir, workers):
+    """并行导出每个文件的 tidy fix（只读，不写任何源码）。
+
+    Args:
+        cfg (dict): 完整配置。
+        files (list[str]): 待处理文件绝对路径。
+        compile_dir (str | None): compile_commands.json 所在目录。
+        workers (int): 并行度。
+
+    Returns:
+        tuple[dict[str, list[str]], dict[str, str]]: ``(realpath 键 -> fix
+        YAML 文本列表, 相对路径 -> 失败原因)``。
+    """
+    exports = {}
+    failures = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {}
+        for path in files:
+            future = pool.submit(
+                tidy_fixit.export_fix_yaml, cfg, path, compile_dir)
+            futures[future] = path
+        for future in as_completed(futures):
+            path = futures[future]
+            relative = os.path.relpath(path, cfg["root"])
+            try:
+                exports[_real_key(path)] = future.result()
+            except Exception as exc:
+                if isinstance(exc, StandardizeError):
+                    failures[relative] = str(exc)
+                else:
+                    failures[relative] = "{0}: {1}".format(
+                        type(exc).__name__, exc)
+    return exports, failures
+
+
+def _tidy_texts_for_files(cfg, files, merged):
+    """返回每个处理文件的 tidy 结果字节（未命中时读原文）。
+
+    Args:
+        cfg (dict): 完整配置。
+        files (list[str]): 待处理文件绝对路径。
+        merged (dict): :func:`tidy_fixit.merge_exports` 的结果。
+
+    Returns:
+        dict[str, bytes]: realpath 键到 tidy 结果字节。
+    """
+    changes = merged["changes"]
+    texts = {}
+    for path in files:
+        change = changes.get(_real_key(path))
+        if change is not None:
+            texts[_real_key(path)] = change["updated"]
+            continue
+        with open(path, "rb") as stream:
+            texts[_real_key(path)] = stream.read()
+    return texts
+
+
+def _print_tidy_merge_summary(cfg, files, merged):
+    """输出跨文件 tidy 合并的告警与"改到 paths 之外"的提示。
+
+    Args:
+        cfg (dict): 完整配置。
+        files (list[str]): 本次处理的文件绝对路径。
+        merged (dict): :func:`tidy_fixit.merge_exports` 的结果。
+    """
+    if merged["skipped_groups"]:
+        print("[cxx-standardize] warning: skipped {0} tidy fix group(s) "
+              "whose replacements touch files outside the project, "
+              "build/stage/excluded directories, or missing files; fixes "
+              "are applied as a whole diagnostic group, never half-applied"
+              .format(merged["skipped_groups"]))
+        for item in merged.get("skipped_targets")[:5]:
+            print("[cxx-standardize]   skipped target: {0}".format(item))
+    processed = {_real_key(path) for path in files}
+    outside = [change for key, change in sorted(merged["changes"].items())
+               if key not in processed]
+    if outside:
+        print("[cxx-standardize] tidy cross-file: {0} file(s) outside the "
+              "processed paths changed by merged fixes".format(len(outside)))
+        for change in outside[:20]:
+            print("[cxx-standardize]   cross-file: {0}".format(
+                os.path.relpath(change["path"], cfg["root"])))
+
+
+def _cross_file_entries(cfg, files, merged, tidy_apply):
+    """把跨文件 tidy 修复里"不在处理集合内"的文件转成 diff/暂存记录。
+
+    Args:
+        cfg (dict): 完整配置。
+        files (list[str]): 本次处理的文件绝对路径。
+        merged (dict): :func:`tidy_fixit.merge_exports` 的结果。
+        tidy_apply (bool): tidy 结果是否进入可应用暂存。
+
+    Returns:
+        tuple[list[dict], list[dict], list[dict]]: ``(diff 记录, 暂存记录,
+        只报告记录)``。
+    """
+    processed = {_real_key(path) for path in files}
+    changed = []
+    entries = []
+    report_only = []
+    for key, change in sorted(merged["changes"].items()):
+        if key in processed:
+            continue
+        relative = os.path.relpath(change["path"], cfg["root"])
+        before = staging.sha256_hex(change["original"])
+        after = staging.sha256_hex(change["updated"])
+        changed.append({
+            "path": relative,
+            "original": change["original"].decode("utf-8", "replace"),
+            "result": change["updated"].decode("utf-8", "replace"),
+        })
+        stage = {"tidy": {"changed": True, "before_sha256": before,
+                          "after_sha256": after,
+                          "applied": bool(tidy_apply)}}
+        if tidy_apply:
+            entry = staging.save_result(
+                cfg, relative, change["updated"], before, change["mode"])
+            entry["stages"] = stage
+            entry["applied"] = True
+            entries.append(entry)
+        else:
+            report_only.append({
+                "path": relative,
+                "original_sha256": before,
+                "reported_sha256": after,
+                "stages": stage,
+            })
+    return changed, entries, report_only
+
+
 def run(cfg, check=False):
     """发现、并行处理内部步骤、执行外部命令扩展并汇总。
 
@@ -337,13 +481,44 @@ def run(cfg, check=False):
                     prepare_compile_commands(cfg, files))
 
             workers = cfg["jobs"]
+            tidy_apply = bool(cfg.get("tidy_apply", True))
+            tidy_texts = {}
+            tidy_failures = {}
+            merged = None
+            if cfg["tidy"]:
+                # 阶段 1：只读导出所有 TU 的 fix；阶段 2：全局合并（跨文件
+                # 诊断组整组应用/整组丢弃）。tidy 只在这里跑一次，后续
+                # 处理阶段直接使用合并结果，不重复调用 clang-tidy。
+                exports, tidy_failures = _export_tidy_fixes(
+                    cfg, files, compile_dir, workers)
+                export_list = [
+                    {"path": path,
+                     "yamls": exports.get(_real_key(path)) or []}
+                    for path in files]
+                try:
+                    merged = tidy_fixit.merge_exports(
+                        cfg, export_list, compile_dir)
+                except StandardizeError as exc:
+                    print("[cxx-standardize] error: {0}".format(exc))
+                    return 2
+                tidy_texts = _tidy_texts_for_files(cfg, files, merged)
+                _print_tidy_merge_summary(cfg, files, merged)
             results = []
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = {}
                 for path in files:
                     relative = os.path.relpath(path, cfg["root"])
+                    if relative in tidy_failures:
+                        results.append({
+                            "path": relative,
+                            "ok": False,
+                            "changed": False,
+                            "error": tidy_failures[relative],
+                        })
+                        continue
                     future = pool.submit(
-                        process_file, cfg, path, relative, compile_dir)
+                        process_file, cfg, path, relative, compile_dir,
+                        tidy_texts.get(_real_key(path)))
                     futures[future] = relative
                 for future in as_completed(futures):
                     try:
@@ -384,6 +559,12 @@ def run(cfg, check=False):
                 for result in results
                 if result["ok"] and result["changed"]
                 and not result.get("apply_changed")]
+            if merged is not None:
+                extra_changed, extra_entries, extra_report_only = (
+                    _cross_file_entries(cfg, files, merged, tidy_apply))
+                changed_entries.extend(extra_changed)
+                staged_entries.extend(extra_entries)
+                report_only.extend(extra_report_only)
             diff.write_diff(cfg["diff"], changed_entries)
             staging.write_meta(cfg, staged_entries, failed, report_only)
             _print_summary(cfg, files, results)

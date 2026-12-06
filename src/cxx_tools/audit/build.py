@@ -11,9 +11,11 @@ from .rules import SANITIZER_KINDS
 from .config.model import Config, build_section
 from .config.validate import check_build_dir
 from .errors import BuildError
+from ..common import host
 from ..common.compile_db.constants import DB_FILENAME
-from ..common.compile_db.database import (describe_db_problems,
-                                          validate_database)
+from ..common.compile_db.database import (describe_db_problems, load_entries,
+                                          validate_database, write_database)
+from ..common.compile_db.entries import entry_arguments, entry_directory
 from ..common.compile_db.generate import (DatabaseGenerator,
                                           GenerationOutcome, GeneratorFailure,
                                           StepOutcome, bear_command,
@@ -47,6 +49,157 @@ def _cc_from_cxx(cxx: str) -> str:
         if index >= 0:
             return cxx[:index] + cc_name + cxx[index + len(cxx_name):]
     return cxx
+
+
+# 编译参数里的头文件目录开关（与 common.compile_db 的校验口径一致）。
+_INCLUDE_ARGUMENT_PREFIXES = ("-I", "-isystem", "-iquote", "-idirafter")
+
+
+def _iter_include_arguments(arguments):
+    """遍历编译参数里的头文件目录开关。
+
+    同时支持分开写（``-I dir``）与粘连写（``-Idir``），以及
+    ``-isystem``/``-iquote``/``-idirafter``。
+
+    Args:
+        arguments (list): 编译命令参数列表。
+
+    Yields:
+        tuple[int, int, str]: ``(起始下标, 结束下标, 目录原始值)``；结束下标
+        不含在内，调用方可据此删除该开关（连同值）。
+    """
+    index = 0
+    total = len(arguments)
+    while index < total:
+        argument = arguments[index]
+        if (isinstance(argument, str)
+                and argument in _INCLUDE_ARGUMENT_PREFIXES
+                and index + 1 < total):
+            yield index, index + 2, arguments[index + 1]
+            index += 2
+            continue
+        if isinstance(argument, str):
+            for prefix in _INCLUDE_ARGUMENT_PREFIXES:
+                if argument.startswith(prefix) and len(argument) > len(prefix):
+                    yield index, index + 1, argument[len(prefix):]
+                    break
+        index += 1
+
+
+def _drop_missing_external_include_dirs(path: Path, root: Path) -> list[str]:
+    """剔除数据库里"项目根之外且不存在"的头文件目录参数（原地重写）。
+
+    自动生成的编译数据库可能带上不存在的项目外 ``-I``：Windows 上 qmake 的
+    win32-g++ mkspec 在 ``VULKAN_SDK`` 未设置时把 ``QMAKE_INCDIR_VULKAN``
+    展开成 ``/include``（解析为 ``C:\\include``），进入 INCPATH 后写进数据库。
+    clang/clang-tidy 对不存在的 ``-I`` 只会忽略，但健全性校验会把它当成整份
+    数据库损坏而拒绝——生成路径下先剔除这类条目再校验，工具自己的清洗链就能
+    继续工作。项目根内不存在的目录保留（多半是项目配置问题，应由校验报出）。
+
+    只改写命中的条目；``command`` 字符串形态改写为 ``arguments`` 列表（参数
+    边界不会丢失）。
+
+    Args:
+        path (Path): compile_commands.json 路径（命中时会被原地重写）。
+        root (Path): 项目根目录。
+
+    Returns:
+        list[str]: 被剔除的目录（去重、保留原始写法）；没有改动时为空列表。
+    """
+    entries = load_entries(path)
+    if entries is None:
+        return []
+    try:
+        root_resolved = Path(root).resolve()
+    except OSError:
+        root_resolved = Path(root)
+    removed: list[str] = []
+    seen: set[str] = set()
+    changed = False
+    prepared: list = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            prepared.append(entry)
+            continue
+        arguments = entry_arguments(entry)
+        if arguments is None:
+            prepared.append(entry)
+            continue
+        base = entry_directory(entry, path)
+        drops: list[tuple[int, int]] = []
+        for start, end, value in _iter_include_arguments(arguments):
+            candidate = Path(str(value))
+            if not candidate.is_absolute():
+                candidate = base / candidate
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                resolved = candidate
+            if resolved.is_dir():
+                continue
+            try:
+                resolved.relative_to(root_resolved)
+            except ValueError:
+                drops.append((start, end))
+                sample = str(candidate)
+                if sample not in seen:
+                    seen.add(sample)
+                    removed.append(sample)
+        if not drops:
+            prepared.append(entry)
+            continue
+        changed = True
+        dropped_indexes = {index for start, end in drops
+                           for index in range(start, end)}
+        cleaned = [item for index, item in enumerate(arguments)
+                   if index not in dropped_indexes]
+        copied = dict(entry)
+        copied.pop("command", None)
+        copied["arguments"] = cleaned
+        prepared.append(copied)
+    if changed:
+        write_database(path, prepared)
+    return removed
+
+
+def describe_compile_db_problems(path: Path, problems: list[str]) -> str:
+    """生成显式编译数据库校验失败的错误文案。
+
+    在公共 ``describe_db_problems`` 的通用修复建议上补充 Windows Qt/qmake
+    的 VULKAN_SDK 常见来源说明（显式数据库保持严格校验，但错误信息要能指向
+    真实原因与"交给自动路径清洗"的可操作解法）。
+
+    Args:
+        path (Path): 校验失败的数据库路径。
+        problems (list[str]): ``validate_database`` 返回的问题列表。
+
+    Returns:
+        str: 多行错误信息。
+    """
+    message = describe_db_problems(path, problems)
+    if any("目录不存在" in item for item in problems):
+        message += (
+            "\n  - 若该数据库由 Windows Qt/qmake 工程生成：Qt mkspec 在未设置 "
+            "VULKAN_SDK 时会把 $$(VULKAN_SDK)/include 展开成 /include"
+            "（即 C:\\include）；设置 VULKAN_SDK，或删除 "
+            "tidy.compile_commands 交给自动生成路径（自动路径会剔除项目根外"
+            "不存在的 -I）。")
+    return message
+
+
+def _is_clang_family(compiler: str) -> bool:
+    """判断编译器是否是 clang 系列（clang++/clang-cl/版本化后缀）。
+
+    Args:
+        compiler (str): 配置里的 C++ 编译器（命令名或路径）。
+
+    Returns:
+        bool: 基名以 ``clang`` 开头时返回 True。
+    """
+    name = str(compiler or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if name.endswith(".exe"):
+        name = name[:-4]
+    return name.startswith("clang")
 
 
 def _ubsan_sanitizer_flags(checks: list[str]) -> list[str]:
@@ -208,6 +361,9 @@ class Builder:
         # 编译数据库的校验/回退/新鲜度提示：不是构建错误，但需要写进 tidy
         # 报告让用户看见（例如"已回退到内置 make -n 解析器"）。
         self.compile_db_notes: list[str] = []
+        # 构建阶段的适配提示（例如 Windows qmake 自动改用 g++），写进构建
+        # 检查报告的 details，避免"实际用的编译器与配置不同"被静默吞掉。
+        self.build_notes: list[str] = []
 
     def _require_build_dir(self, build_dir: Path, label: str) -> None:
         """建目录之前校验构建目录不会写到项目根或项目根之外。
@@ -247,6 +403,89 @@ class Builder:
         if env is not None:
             kwargs["env"] = env
         return run_command(command, **kwargs)
+
+    def _validate_generated_database(self, path: Path) -> list[str]:
+        """校验自动生成的编译数据库，先剔除项目根外不存在的头文件目录。
+
+        qmake 在 Windows 上可能把 Qt mkspec 里未设置的 ``VULKAN_SDK`` 展开成
+        ``-I/include``（解析为 ``C:\\include``）；clang-tidy 会忽略不存在的
+        ``-I``，但校验层会判整份数据库无效。生成路径下先清洗再校验，让工具
+        自己的容错链生效；剔除动作作为提示写进报告。
+
+        Args:
+            path (Path): 待校验的 compile_commands.json。
+
+        Returns:
+            list[str]: 校验问题列表；空列表表示通过。
+        """
+        removed = _drop_missing_external_include_dirs(path, self.root)
+        if removed:
+            self.compile_db_notes.append(
+                "WARNING: 自动生成的编译数据库含不存在的项目根外头文件目录"
+                "（可能来自 qmake mkspec，如未设置 VULKAN_SDK 时的 -I/include），"
+                "已剔除：{0}".format("、".join(removed)))
+        return validate_database(path)
+
+    def _qmake_xspec(self) -> str | None:
+        """查询 qmake 的 mkspec 名（如 ``win32-g++``）。
+
+        用于判断 Windows 上 qmake 是否会注入 GCC 专属参数。查询失败时返回
+        None，由调用方按"无法确认"处理。
+
+        Returns:
+            str | None: mkspec 名；查询失败时为 None。
+        """
+        result = self._run(
+            [self.cfg.project.qmake, "-query", "QMAKE_XSPEC"], cwd=self.root)
+        if not result.ok:
+            return None
+        for line in (result.stdout or result.output or "").splitlines():
+            text = line.strip()
+            if not text:
+                continue
+            if text.upper().startswith("QMAKE_XSPEC:"):
+                return text.split(":", 1)[1].strip()
+            return text
+        return None
+
+    def _qmake_effective_compiler(self, compiler: str) -> str:
+        """返回 Windows qmake 实际可用的编译器，必要时把 clang 换成 g++。
+
+        Windows 上 qmake 默认用 win32-g++ mkspec，会给编译命令注入
+        ``-fno-keep-inline-dllexport`` 等 GCC 专属参数；``QMAKE_CXX=clang++``
+        时 clang 直接报 ``unknown argument``，debug/asan 构建必失败。这里在
+        mkspec 确认是 GCC 系时自动改用 g++（可用时），并把适配原因写进构建
+        报告；g++ 也不可用时给出可操作的构建错误。非 GCC mkspec（例如
+        ``win32-clang-msvc``）保持用户配置的编译器。
+
+        Args:
+            compiler (str): 配置的 C++ 编译器；空串表示不指定。
+
+        Returns:
+            str: 实际传给 qmake 的编译器。
+
+        Raises:
+            BuildError: Windows qmake + clang 且找不到 g++ 时。
+        """
+        if (not compiler or not host.is_windows()
+                or not _is_clang_family(compiler)):
+            return compiler
+        spec = self._qmake_xspec()
+        if spec is not None and not spec.lower().startswith("win32-g++"):
+            # 非 GCC mkspec 不注入 GCC 专属参数，用户选择的 clang 可能可用。
+            return compiler
+        fallback = which("g++")
+        if fallback is None:
+            raise BuildError(
+                "Windows 上 qmake 使用 win32-g++ mkspec 时会注入 GCC 专属参数"
+                "（如 -fno-keep-inline-dllexport），clang 系列编译器会报 "
+                "unknown argument，当前 compiler={0!r} 无法用于 qmake 构建。"
+                "请安装 g++ 并设置 [debug].compiler = \"g++\"，或改用 "
+                "build_system = \"cmake\"。".format(compiler))
+        self.build_notes.append(
+            "Windows qmake 的 win32-g++ mkspec 会注入 GCC 专属参数，clang "
+            "系列编译器无法直接使用；已自动改用 g++（{0}）".format(fallback))
+        return fallback
 
     def _cmake_configure(self, build_dir: Path, flags: list[str], ldflags: list[str],
                          extra: list[str] | None = None,
@@ -320,6 +559,7 @@ class Builder:
             raise BuildError(f"未找到 qmake 工程文件：{project}")
         arguments: list[str] = []
         if compiler:
+            compiler = self._qmake_effective_compiler(compiler)
             arguments.append("QMAKE_CXX=" + compiler)
             arguments.append("QMAKE_CC=" + _cc_from_cxx(compiler))
             # sanitizer 运行时必须由编译器驱动链接；qmake 默认 LINK=g++，
@@ -451,7 +691,8 @@ class Builder:
             [DatabaseGenerator(name="cmake", command=tuple(command),
                                cwd=self.root),
              self._native_generator(build_dir)],
-            build_dir, self._run, validate=validate_database,
+            build_dir, self._run,
+            validate=self._validate_generated_database,
             discard_existing=True,
             on_failure=note_failure)
         if outcome.database is not None:
@@ -504,7 +745,8 @@ class Builder:
         # 先删旧文件：bear/compiledb 失败时不能把上一次的数据库当成这次
         # 的产物继续使用。
         outcome = run_database_generators(
-            generators, build_dir, self._run, validate=validate_database,
+            generators, build_dir, self._run,
+            validate=self._validate_generated_database,
             discard_existing=True,
             on_failure=self._note_generation_failure)
         if outcome.database is not None:
@@ -547,7 +789,7 @@ class Builder:
         if not existing.is_file():
             return None
         policy = self.cfg.tidy.db_stale_policy
-        problems = validate_database(existing)
+        problems = self._validate_generated_database(existing)
         if problems:
             self.compile_db_notes.append(
                 "现有 compile_commands.json 校验未通过，将重新生成：{0}".format(
@@ -596,7 +838,8 @@ class Builder:
                 raise BuildError(f"未找到 compile_commands.json：{explicit}")
             problems = validate_database(explicit)
             if problems:
-                raise BuildError(describe_db_problems(explicit, problems))
+                raise BuildError(
+                    describe_compile_db_problems(explicit, problems))
             self._note_staleness(explicit, regenerated=False)
             return explicit
 

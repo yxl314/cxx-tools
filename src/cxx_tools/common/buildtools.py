@@ -3,11 +3,14 @@
 
 import os
 
-from . import host
-
 
 # 支持的构建系统：配置里 ``build_system`` 的取值（``auto`` 由检测层处理）。
 BUILD_SYSTEMS = ("cmake", "qmake")
+
+#: 工具名比较前要剥掉的可执行文件/脚本后缀。Windows 上 ``[tools] make`` 常
+#: 写成 ``...\make.cmd``（MSYS2/包装脚本），不剥后缀会被当成"非 make 系"
+#: 而丢掉 -jN 并行参数。
+_TOOL_SUFFIXES = (".exe", ".cmd", ".bat")
 
 # 接受 -jN 的构建工具。nmake 与 MSBuild 不认这个参数：Windows 上把 -j4
 # 追加上去会让构建直接失败（cmake --build . -- -j4 在 VS 生成器下同样把
@@ -31,9 +34,10 @@ def jobs_args(args, jobs, tool):
     if not jobs or jobs <= 0:
         return result
     name = os.path.basename(tool or "").lower()
-    suffix = host.exe_suffix()
-    if suffix and name.endswith(suffix):
-        name = name[:-len(suffix)]
+    for suffix in _TOOL_SUFFIXES:
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
     if name and name not in JOBS_FLAG_TOOLS:
         return result
     result.append("-j{0}".format(jobs))

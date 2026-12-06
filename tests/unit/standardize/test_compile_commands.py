@@ -15,6 +15,27 @@ from cxx_tools.standardize.compile_db import generate, validate
 from tests.support.ci.fakes import FakeTool, FakeWindowsHost
 
 
+def generated_database_text(root):
+    """返回假生成器应写出的非空编译数据库文本。
+
+    common 的生成器契约要求"生成成功 = 数据库非空"：真实 compiledb 在
+    qmake SUBDIRS 新构建目录上会 rc=0 却写 ``[]``，所以空数组现在按生成
+    失败回退。测试里的假 cmake/compiledb 必须写出真实条目。
+
+    Args:
+        root (str | Path): 项目根目录。
+
+    Returns:
+        str: 单条目的 compile_commands.json 文本。
+    """
+    source = Path(root) / "src" / "a.cpp"
+    return json.dumps([{
+        "directory": str(root),
+        "file": str(source),
+        "command": "c++ -c " + str(source),
+    }], ensure_ascii=False)
+
+
 class TestCompileCommands(unittest.TestCase):
     """编译数据库适配：Windows 过滤 GCC 私有参数、POSIX 原样。"""
 
@@ -161,7 +182,7 @@ class TestCompileCommands(unittest.TestCase):
         tool = FakeTool(str(self.root), name="cmake",
                         create_dir=str(build),
                         create_file=str(build / "compile_commands.json"),
-                        create_text="[]")
+                        create_text=generated_database_text(self.root))
         return build, self._cfg(cmake=tool.config_path,
                                 auto_compile_commands=auto_compile_commands)
 
@@ -206,7 +227,7 @@ class TestCompileCommands(unittest.TestCase):
         compiledb = FakeTool(str(self.root), name="compiledb",
                              create_dir=str(build),
                              create_file=str(build / "compile_commands.json"),
-                             create_text="[]")
+                             create_text=generated_database_text(self.root))
         cfg = self._cfg(qmake=qmake.config_path,
                         compiledb=compiledb.config_path)
         self.assertEqual(generate.generate_compile_commands(cfg),

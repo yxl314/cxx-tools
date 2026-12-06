@@ -6,7 +6,7 @@ import shutil
 import stat
 
 from ...common.log import log
-from .common import output_path, payload_tar
+from .common import atomic_output, output_path, payload_tar
 
 
 def write_run(ctx):
@@ -31,11 +31,13 @@ def write_run(ctx):
         "exit 0\n"
         "__CXX_PKG_PAYLOAD__\n"
     )
-    with open(output, "wb") as stream:
-        stream.write(header.encode("utf-8"))
-        with open(payload, "rb") as source:
-            shutil.copyfileobj(source, stream)
-    mode = os.stat(output).st_mode
-    os.chmod(output, mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    with atomic_output(ctx, "run") as temporary:
+        with open(temporary, "wb") as stream:
+            stream.write(header.encode("utf-8"))
+            with open(payload, "rb") as source:
+                shutil.copyfileobj(source, stream)
+        mode = os.stat(temporary).st_mode
+        os.chmod(temporary, mode | stat.S_IXUSR | stat.S_IXGRP
+                 | stat.S_IXOTH)
     log("created %s" % output)
     return output

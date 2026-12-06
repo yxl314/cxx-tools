@@ -66,6 +66,26 @@ def is_gcc_only(argument) -> bool:
     return any(argument.startswith(prefix) for prefix in _GCC_ONLY_PREFIXES)
 
 
+def _same_name(left: str, right: str) -> bool:
+    """按宿主文件系统的大小写语义比较两个文件名。
+
+    Windows 文件系统大小写不敏感，qmake 的 TARGET 与头文件名的比较必须忽略
+    大小写；POSIX 大小写敏感，``Game`` 是真实头文件时不能被 target ``game``
+    当成 PCH 引用剔除。D16 的后缀比较已按平台区分，这里把同一套语义用于
+    「值基名 == TARGET」的判定，避免两处口径不一致。
+
+    Args:
+        left (str): 文件名。
+        right (str): 另一个文件名（通常是 qmake TARGET）。
+
+    Returns:
+        bool: 按本平台文件系统语义相同返回 True。
+    """
+    if host.is_windows():
+        return left.casefold() == right.casefold()
+    return left == right
+
+
 def is_pch_include(value: str, target: str = "",
                    directory: Path | None = None) -> bool:
     """保守判断 ``-include`` 的值是不是 qmake 生成的 PCH 引用。
@@ -86,7 +106,8 @@ def is_pch_include(value: str, target: str = "",
     2. 同级存在 ``<值>.gch``/``<值>.pch``（覆盖 win32-g++ 的
        ``release/pch.h`` 形态，即使 pch.h 源文件真实存在也按 PCH 处理）；
     3. 值的基名与 ``target`` 相同（qmake 裸 TARGET 形态；构建目录里同名的
-       可执行文件不影响判定，因此先于"真实存在即保留"判断）；
+       可执行文件不影响判定，因此先于"真实存在即保留"判断；比较遵循本平台
+       文件系统大小写语义：Windows 不敏感、POSIX 敏感）；
     4. 值真实存在且没有 PCH 产物 → 保留（真实头文件）；
     5. 值不存在时，基名含 pch/预编译头常见名、或基名无扩展名且形如 TARGET
        （未配置 target 时放宽为任意无扩展名裸名）才剔除；缺失但看起来正常
@@ -123,7 +144,7 @@ def is_pch_include(value: str, target: str = "",
     name = referenced.name
     # 3) qmake 裸 TARGET 形态。构建目录里的可执行文件可能与 TARGET 同名，
     #    所以必须放在"真实存在即保留"之前。
-    if target and name.casefold() == target.casefold():
+    if target and _same_name(name, target):
         return True
     # 4) 真实存在的头文件/文件保留。
     if referenced.exists():
@@ -133,7 +154,7 @@ def is_pch_include(value: str, target: str = "",
     if any(hint in lowered for hint in _PCH_NAME_HINTS):
         return True
     if "." not in name:
-        return not target or name.casefold() == target.casefold()
+        return not target or _same_name(name, target)
     return False
 
 

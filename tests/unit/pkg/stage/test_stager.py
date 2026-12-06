@@ -9,7 +9,8 @@ import unittest
 
 from tests.support.pkg.binaries import (default_install_dir, executable_name,
                                     write_binary)
-from tests.support.pkg.elf import write_elf
+from tests.support.pkg.elf import (build_static_pie, write_elf,
+                                   write_elf_bytes)
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
@@ -435,6 +436,121 @@ class TestStager(unittest.TestCase):
         with self.assertRaises(ConfigError):
             stager.copy_extra(config)
         self.assertFalse(os.path.exists(os.path.join(self.root, "copied")))
+
+
+class TestStagerStaticPie(unittest.TestCase):
+    """P-K2：静态 PIE 不能被 patchelf 改写（改写后产物运行段错误）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-stager-pie-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.chain = use_fake_toolchain(self, self.tmp)
+        self.root = os.path.join(self.tmp, "stage")
+        self.stager = Stager(self.root, "/opt/demo",
+                             commands=self.chain.runner)
+        os.makedirs(self.stager.app_dir)
+
+    def _static_pie_app(self):
+        data = build_static_pie()
+        path = write_elf_bytes(
+            os.path.join(self.stager.app_dir, executable_name("demo")), data)
+        self.stager.app_path = path
+        return path, data
+
+    @posix_only("Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_skips_static_pie_main(self):
+        """静态 PIE 主程序跳过 patchelf，文件字节不变。"""
+        app, data = self._static_pie_app()
+        self.stager.fix_rpath()
+        self.assertFalse([command for command in self.chain.runner.commands()
+                          if "--set-rpath" in command])
+        with open(app, "rb") as stream:
+            self.assertEqual(data, stream.read())
+
+    @posix_only("Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_static_pie_with_bundled_libs_raises(self):
+        """静态 PIE 还带了动态库时包必坏，按 PackError 报出。"""
+        self._static_pie_app()
+        write_elf(os.path.join(self.stager.lib_dir, "libfoo.so.1"))
+        with self.assertRaises(PackError):
+            self.stager.fix_rpath()
+
+    @posix_only("Windows 用 PE，无 RPATH/patchelf")
+    def test_fix_rpath_skips_static_pie_extra_executable(self):
+        """安装目录之外的静态 PIE 辅助程序也不被 patchelf 改写。"""
+        self._static_pie_app()
+        extra = write_elf_bytes(
+            os.path.join(self.root, "usr", "libexec", "helper"),
+            build_static_pie())
+        self.stager.fix_rpath()
+        self.assertFalse([command for command in self.chain.runner.commands()
+                          if command[-1] == extra])
+
+
+class TestStagerNormalizeLinks(unittest.TestCase):
+    """P-K3：staging 绝对符号链接归一（相对化或拒绝）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-stager-links-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.chain = use_fake_toolchain(self, self.tmp)
+        self.root = os.path.join(self.tmp, "stage")
+        self.install_dir = "/opt/demo"
+        self.stager = Stager(self.root, self.install_dir,
+                             commands=self.chain.runner)
+        os.makedirs(self.stager.app_dir)
+        self.share = os.path.join(self.stager.app_dir, "share")
+        os.makedirs(self.share)
+
+    def _link(self, name, target):
+        path = os.path.join(self.share, name)
+        os.symlink(target, path)
+        return path
+
+    @posix_only("符号链接需要 POSIX 语义")
+    def test_absolute_link_into_install_tree_becomes_relative(self):
+        """指向目标机安装树内的绝对链接改写为等价相对链接。"""
+        write_text(os.path.join(self.share, "real.txt"), "payload\n")
+        link = self._link("abs_link", "/opt/demo/share/real.txt")
+        self.stager.normalize_links()
+        self.assertFalse(os.path.isabs(os.readlink(link)))
+        self.assertEqual("real.txt", os.readlink(link))
+        with open(link, encoding="utf-8") as stream:
+            self.assertEqual("payload\n", stream.read())
+
+    @posix_only("符号链接需要 POSIX 语义")
+    def test_relative_link_is_kept(self):
+        """相对链接原样保留。"""
+        write_text(os.path.join(self.share, "real.txt"), "x")
+        link = self._link("rel_link", "real.txt")
+        self.stager.normalize_links()
+        self.assertEqual("real.txt", os.readlink(link))
+
+    @posix_only("符号链接需要 POSIX 语义")
+    def test_absolute_link_to_staged_build_path_becomes_relative(self):
+        """指向 staging 内构建机真实路径的绝对链接改写为相对链接。"""
+        real = write_text(os.path.join(self.share, "real.txt"), "x")
+        link = self._link("build_link", os.path.abspath(real))
+        self.stager.normalize_links()
+        self.assertFalse(os.path.isabs(os.readlink(link)))
+        self.assertTrue(os.path.isfile(link))
+
+    @posix_only("符号链接需要 POSIX 语义")
+    def test_host_absolute_link_is_rejected(self):
+        """安装树之外的主机绝对链接按 PackError 拒绝（不泄漏构建机路径）。"""
+        outside = write_text(os.path.join(self.tmp, "outside.txt"), "host")
+        self._link("host_link", os.path.abspath(outside))
+        with self.assertRaises(PackError) as caught:
+            self.stager.normalize_links()
+        self.assertIn("absolute symbolic link", str(caught.exception))
+        self.assertIn("self-contained", str(caught.exception))
+
+    @posix_only("符号链接需要 POSIX 语义")
+    def test_dangling_absolute_link_is_rejected(self):
+        """悬空绝对链接按 PackError 拒绝（各格式行为一致）。"""
+        self._link("dangling", "/nonexistent/target/xyz")
+        with self.assertRaises(PackError):
+            self.stager.normalize_links()
 
 
 if __name__ == "__main__":

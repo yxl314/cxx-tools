@@ -11,8 +11,10 @@ from tests.support.pkg.elf import (build_elf32, build_elf64_big_endian,
                                build_elf64_truncated_header,
                                build_elf_extended_section_count,
                                build_elf_huge_section_count,
-                               build_elf_with_program_headers,
-                               build_elf_with_section_table, write_elf)
+                               build_elf_program, build_elf_with_program_headers,
+                               build_elf_with_section_table, build_pie,
+                               build_shared_library, build_static_pie,
+                               write_elf, write_elf_bytes)
 from tests.support.pkg.fs import write_bytes
 from tests.support.pkg.platform import posix_only
 from tests.support.pkg.fake_command import use_fake_toolchain
@@ -338,6 +340,45 @@ class TestIsElfExecutable(unittest.TestCase):
     def test_missing_file_returns_false(self):
         """文件不存在时返回 False 而不是抛异常。"""
         self.assertFalse(elf.is_elf_executable(
+            os.path.join(self.tmp, "absent")))
+
+
+class TestIsStaticPie(unittest.TestCase):
+    """P-K2：静态 PIE 的识别（无动态加载器，不能被 patchelf 改写）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-elf-pie-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _write(self, name, data):
+        return write_elf_bytes(os.path.join(self.tmp, name), data)
+
+    def test_static_pie_is_detected(self):
+        """ET_DYN + 无 PT_INTERP + 非零入口 + PT_LOAD 判为静态 PIE。"""
+        path = self._write("static-pie", build_static_pie())
+        self.assertTrue(elf.is_static_pie(path))
+
+    def test_regular_pie_is_not_static_pie(self):
+        """带 PT_INTERP 的普通 PIE 不是静态 PIE。"""
+        path = self._write("pie", build_pie())
+        self.assertFalse(elf.is_static_pie(path))
+
+    def test_shared_library_is_not_static_pie(self):
+        """共享库虽然无解释器，但入口为 0，不是静态 PIE。"""
+        path = self._write("lib.so", build_shared_library())
+        self.assertFalse(elf.is_static_pie(path))
+
+    def test_static_executable_is_not_static_pie(self):
+        """ET_EXEC 静态可执行文件（无动态段）不是静态 PIE。"""
+        path = self._write("static", build_elf_program(
+            (1,), e_type=2, entry=0x401000))
+        self.assertFalse(elf.is_static_pie(path))
+
+    def test_truncated_or_missing_file_is_not_static_pie(self):
+        """截断/不存在的文件按 False 处理，不抛异常。"""
+        path = self._write("truncated", build_static_pie()[:40])
+        self.assertFalse(elf.is_static_pie(path))
+        self.assertFalse(elf.is_static_pie(
             os.path.join(self.tmp, "absent")))
 
 

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.common.compile_db`` 原生数据库生成、命令构造与生成器编排的用例。"""
 
+import json
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -56,8 +57,108 @@ class TestGenerateNativeDatabase(unittest.TestCase):
             self.assertEqual(load_entries(generated.database),
                              generated.entries)
         self.assertEqual(
-            calls, [(["make", "-n", "-B"], build_dir,
+            calls, [(["make", "-n", "-B", "-k"], build_dir,
                      {"LC_ALL": "C", "LANG": "C"})])
+
+    def _sequence_run(self, results):
+        """按调用顺序返回不同结果的 ``run`` 桩。
+
+        Args:
+            results (list[CommandResult]): 依次返回的结果；调用次数超出时
+                重复最后一个。
+
+        Returns:
+            tuple[callable, list]: ``run`` 桩与调用记录。
+        """
+        calls = []
+
+        def run(command, cwd=None, env=None):
+            calls.append((list(command), cwd, env))
+            index = min(len(calls) - 1, len(results) - 1)
+            return results[index]
+
+        return run, calls
+
+    def test_nonzero_returncode_with_parsed_entries_still_succeeds(self):
+        """H2：make rc≠0 但 stdout 有完整编译命令时按解析结果生成数据库。"""
+        with temp_project() as root:
+            build_dir = root / "build"
+            build_dir.mkdir()
+            run, _calls = self._run(
+                build_dir,
+                _result("g++ -c ../src/a.cpp\n", returncode=2,
+                        stderr="make: *** [all] Error 2\n"))
+            generated = generate_native_database(
+                "make", build_dir, run, root)
+            self.assertTrue(generated.ok)
+            self.assertEqual(generated.error, "")
+            self.assertEqual(len(generated.entries), 1)
+            self.assertEqual(generated.result.returncode, 2)
+            self.assertIn("返回码", generated.warning)
+
+    def test_nonzero_returncode_without_entries_reports_stderr(self):
+        """H2：rc≠0 且没有可解析条目时仍是 command 失败，detail 带 stderr。"""
+        with temp_root() as build_dir:
+            run, _calls = self._run(
+                build_dir,
+                _result("rm -f a.o\n", returncode=2,
+                        stderr="make: *** No rule to make target 'x'. Stop.\n"))
+            generated = generate_native_database("make", build_dir, run)
+        self.assertFalse(generated.ok)
+        self.assertEqual(generated.error, "command")
+        self.assertIn("No rule to make target", generated.detail)
+
+    def test_qmake_all_target_is_prepared_before_dry_run(self):
+        """H1：qmake SUBDIRS 顶层 Makefile 先跑 qmake_all 再干跑（-k）。"""
+        with temp_project() as root:
+            build_dir = root / "build"
+            build_dir.mkdir()
+            (build_dir / "Makefile").write_text(
+                "qmake_all: FORCE\n\t@test -d lib/ || mkdir -p lib/\n",
+                encoding="utf-8")
+            run, calls = self._sequence_run([
+                _result("", 0),
+                _result("g++ -c ../src/a.cpp\n"),
+            ])
+            generated = generate_native_database(
+                "make", build_dir, run, root)
+        self.assertTrue(generated.ok)
+        self.assertEqual(len(generated.entries), 1)
+        self.assertEqual(calls[0], (["make", "qmake_all"], build_dir,
+                                    {"LC_ALL": "C", "LANG": "C"}))
+        self.assertEqual(calls[1], (["make", "-n", "-B", "-k"], build_dir,
+                                    {"LC_ALL": "C", "LANG": "C"}))
+
+    def test_makefile_without_qmake_all_target_is_not_prepared(self):
+        """CMake 等非 qmake Makefile 没有 qmake_all，不额外执行 make。"""
+        with temp_project() as root:
+            build_dir = root / "build"
+            build_dir.mkdir()
+            (build_dir / "Makefile").write_text(
+                "all:\n\t@echo hi\n", encoding="utf-8")
+            run, calls = self._run(
+                build_dir, _result("g++ -c ../src/a.cpp\n"))
+            generated = generate_native_database(
+                "make", build_dir, run, root)
+        self.assertTrue(generated.ok)
+        self.assertEqual([call[0] for call in calls],
+                         [["make", "-n", "-B", "-k"]])
+
+    def test_qmake_all_failure_does_not_abort_dry_run(self):
+        """qmake_all 失败（子工程配置缺失等）时仍继续干跑。"""
+        with temp_project() as root:
+            build_dir = root / "build"
+            build_dir.mkdir()
+            (build_dir / "Makefile").write_text(
+                "qmake_all: FORCE\n", encoding="utf-8")
+            run, calls = self._sequence_run([
+                _result("", 2, "qmake: not found\n"),
+                _result("g++ -c ../src/a.cpp\n"),
+            ])
+            generated = generate_native_database(
+                "make", build_dir, run, root)
+        self.assertTrue(generated.ok)
+        self.assertEqual(len(calls), 2)
 
     def test_make_runs_with_forced_c_locale(self):
         # D1：递归 make 的目录提示是翻译文案；必须强制 C locale 让解析器
@@ -192,6 +293,9 @@ class TestGeneratorSequence(TempRootCase):
         self.build_dir = self.root
         self.database = self.build_dir / "compile_commands.json"
         self.calls = []
+        # 校验通过的条目要求 file 真实存在；生成器"成功"还必须非空。
+        self.source = self.root / "a.cpp"
+        self.source.write_text("int a;\n", encoding="utf-8")
 
     def _ok(self, command, **kwargs):
         """记录调用并返回成功结果。"""
@@ -203,9 +307,18 @@ class TestGeneratorSequence(TempRootCase):
         self.calls.append((list(command), kwargs))
         return CommandResult(list(command), 1, "", "boom", 0.0)
 
-    def _write(self, text="[]"):
-        """写当前数据库。"""
-        self.database.write_text(text, encoding="utf-8")
+    def _valid_text(self):
+        """返回一条能通过 ``validate_database`` 的数据库文本。"""
+        return json.dumps([{
+            "directory": str(self.root),
+            "file": "a.cpp",
+            "command": "g++ -c a.cpp",
+        }])
+
+    def _write(self, text=None):
+        """写当前数据库；默认写一条非空且校验通过的记录。"""
+        self.database.write_text(
+            self._valid_text() if text is None else text, encoding="utf-8")
 
     def _recording_run(self):
         """返回"记录调用并写出数据库"的 run 桩。"""
@@ -294,7 +407,7 @@ class TestGeneratorSequence(TempRootCase):
             if command[0] == "cmake":
                 self._write("not json")
             else:
-                self._write("[]")
+                self._write()
             return self._ok(command, **kwargs)
 
         outcome = run_database_generators(
@@ -304,6 +417,54 @@ class TestGeneratorSequence(TempRootCase):
         self.assertEqual(outcome.failures[0].generator, "cmake")
         self.assertEqual(outcome.failures[0].error, "invalid")
         self.assertIn("无法按 UTF-8", outcome.failures[0].detail)
+
+    def test_empty_generated_database_falls_back_to_next_generator(self):
+        """H3：生成器写出的空库 [] 不算成功，必须回退下一个生成器。"""
+
+        def run(command, **kwargs):
+            if command[0] == "compiledb":
+                self._write("[]")
+            else:
+                self._write()
+            return self._ok(command, **kwargs)
+
+        outcome = run_database_generators(
+            [DatabaseGenerator(name="compiledb", command=("compiledb",),
+                               cwd=self.build_dir),
+             DatabaseGenerator(name="native", command=("make",),
+                               cwd=self.build_dir)],
+            self.build_dir, run, validate=validate_database)
+        self.assertEqual(outcome.generator, "native")
+        self.assertEqual(outcome.failures[0].generator, "compiledb")
+        self.assertEqual(outcome.failures[0].error, "empty")
+        self.assertIn("空", outcome.failures[0].detail)
+
+    def test_empty_generated_database_from_callback_is_empty_failure(self):
+        """H3：回调式生成器（如原生解析器）写空库同样是 empty 失败。"""
+
+        def attempt():
+            self._write("[]")
+            return StepOutcome(True, entries=0)
+
+        outcome = run_database_generators(
+            [DatabaseGenerator(name="native", attempt=attempt)],
+            self.build_dir, self._ok)
+        self.assertIsNone(outcome.database)
+        self.assertEqual(outcome.failures[0].error, "empty")
+
+    def test_empty_database_is_rejected_without_validator(self):
+        """H3：没有 validate 的调用方也不能把空库当成功。"""
+
+        def run(command, **kwargs):
+            self._write("[]")
+            return self._ok(command, **kwargs)
+
+        outcome = run_database_generators(
+            [DatabaseGenerator(name="compiledb", command=("compiledb",),
+                               cwd=self.build_dir)],
+            self.build_dir, run)
+        self.assertIsNone(outcome.database)
+        self.assertEqual(outcome.failures[0].error, "empty")
 
     def test_callback_failure_keeps_error_category(self):
         def attempt():

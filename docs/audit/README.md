@@ -58,7 +58,7 @@ cxx-audit -c audit.toml asan-test ubsan-test  # 配置 [test] 后运行 sanitize
 | --- | --- | --- |
 | compat | 基于正则与花括号结构的 C++98 兼容性候选检查 | 纯本地 |
 | tidy | clang-tidy，检查组由 `[tidy.groups]` 生成，不读项目 `.clang-tidy` | clang-tidy 为必需工具，缺失退出 2 |
-| cpd | PMD CPD 重复代码 | pmd 缺失记 SKIPPED |
+| cpd | PMD CPD 重复代码（PMD 6.x/7.x 命令兼容） | pmd 缺失记 SKIPPED |
 | asan / ubsan | 只构建 sanitizer 版本（Windows 不构建） | 构建环境必需 |
 | asan-test / ubsan-test | 构建 debug + sanitizer 测试目标并运行测试，自动写运行期报告；未配置 `[test]` 时 SKIPPED | 构建环境 + 测试配置必需 |
 | debug | 只构建 Debug 版本，供用户自行用 Valgrind 等工具运行 | 构建环境必需 |

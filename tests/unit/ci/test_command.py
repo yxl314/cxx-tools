@@ -150,5 +150,73 @@ class TestCommand(unittest.TestCase):
             self.assertTrue((Path(tmp) / "build.log").is_file())
 
 
+class TestResolveCommand(unittest.TestCase):
+    """CI2-2/CI2-6：执行前按命令自己的 cwd 解析相对路径。"""
+
+    def test_relative_path_command_is_resolved_against_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "scripts" / "gate.sh"
+            script.parent.mkdir()
+            script.write_text("#!/bin/sh\n", encoding="utf-8")
+            resolved = command.resolve_command(
+                ("scripts" + os.sep + "gate.sh", "--flag"), tmp, {})
+            self.assertEqual((str(script), "--flag"), resolved)
+
+    def test_absolute_shell_and_bare_commands_are_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(command, "which", return_value=None):
+            self.assertEqual("make -j2",
+                             command.resolve_command("make -j2", tmp, {}))
+            absolute = os.path.join(tmp, "tool")
+            self.assertEqual((absolute,),
+                             command.resolve_command((absolute,), tmp, {}))
+            # 裸命令名：POSIX 原样交给 execvp；Windows 按合并 PATH 解析为
+            # 绝对路径（CI-1），这里用 which=None 固定"解析不到"的分支。
+            self.assertEqual(("make", "-j2"),
+                             command.resolve_command(("make", "-j2"), tmp, {}))
+
+    def test_relative_path_without_cwd_is_left_to_execution_layer(self):
+        self.assertEqual(
+            ("scripts/gate.sh",),
+            command.resolve_command(("scripts/gate.sh",), None, {}))
+
+    def test_windows_build_artifact_gets_exe_suffix(self):
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "build" / "tst_app.exe"
+            binary.parent.mkdir()
+            binary.write_bytes(b"")
+            with FakeWindowsHost(host, True):
+                resolved = command.resolve_command(
+                    ("build" + os.sep + "tst_app",), tmp, {})
+        self.assertEqual((str(binary),), resolved)
+
+    def test_posix_does_not_add_exe_suffix(self):
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "build" / "tst_app"
+            binary.parent.mkdir()
+            binary.write_bytes(b"")
+            with FakeWindowsHost(host, False):
+                resolved = command.resolve_command(
+                    ("build" + os.sep + "tst_app",), tmp, {})
+        self.assertEqual((str(binary),), resolved)
+
+    def test_run_script_command_executes_resolved_absolute_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "scripts" / "gate.sh"
+            script.parent.mkdir()
+            script.write_text("#!/bin/sh\n", encoding="utf-8")
+            with mock.patch.object(command, "run_script",
+                                   return_value=(0, "", "")) as run_mock, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                command.run_script_command(
+                    ("scripts" + os.sep + "gate.sh",), tmp, 5, {},
+                    log_dir=None, log_name=None, label="[gate] 1/1")
+            self.assertEqual((str(script),), run_mock.call_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()

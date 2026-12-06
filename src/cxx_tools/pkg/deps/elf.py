@@ -45,6 +45,8 @@ def is_elf(path):
 
 SHT_DYNAMIC = 6
 PT_DYNAMIC = 2
+PT_INTERP = 3
+PT_LOAD = 1
 
 
 def has_dynamic_section(path):
@@ -202,6 +204,36 @@ def _section_table_has_dynamic(stream, shoff, shentsize, shnum, order,
     return False
 
 
+def _program_header_types(stream, phoff, phentsize, phnum, order):
+    """读取程序头的类型字段列表。
+
+    Args:
+        stream: 已打开的二进制文件对象。
+        phoff (int): 程序头文件偏移。
+        phentsize (int): 程序头项大小。
+        phnum (int): 程序头项数量。
+        order (str): ``"little"`` 或 ``"big"``。
+
+    Returns:
+        list[int]: 程序头类型；布局不可用或没有有效项时返回空列表。
+    """
+    if not phoff or not phentsize or phnum <= 0:
+        return []
+    available = max(0, _elf_file_size(stream) - phoff)
+    max_entries = available // phentsize
+    if max_entries < 1:
+        return []
+    stream.seek(phoff)
+    table = stream.read(min(phnum, max_entries) * phentsize)
+    types = []
+    for index in range(len(table) // phentsize):
+        entry = table[index * phentsize:(index + 1) * phentsize]
+        if len(entry) < 4:
+            continue
+        types.append(int.from_bytes(entry[0:4], order))
+    return types
+
+
 def _program_headers_have_dynamic(stream, phoff, phentsize, phnum, order):
     """扫描程序头，判断是否存在 ``PT_DYNAMIC`` 段。
 
@@ -215,21 +247,49 @@ def _program_headers_have_dynamic(stream, phoff, phentsize, phnum, order):
     Returns:
         bool: 存在 ``PT_DYNAMIC`` 时返回 True。
     """
-    if not phoff or not phentsize or phnum <= 0:
+    return PT_DYNAMIC in _program_header_types(
+        stream, phoff, phentsize, phnum, order)
+
+
+def is_static_pie(path):
+    """判断 ELF 是否是不带动态加载器的静态 PIE。
+
+    静态 PIE（``gcc -static-pie``）是 ``ET_DYN``、没有 ``PT_INTERP``，但有
+    非零入口地址和 ``PT_LOAD`` 段。它带 ``PT_DYNAMIC``（用于自重定位），所以
+    :func:`has_dynamic_section` 会返回 True，但它不加载动态库、也不使用
+    RPATH；``patchelf --set-rpath`` 会改写它的动态段，产物运行时会段错误。
+    打包流程据此跳过 RPATH 处理。
+
+    普通共享库同样是 ``ET_DYN`` 且没有 ``PT_INTERP``，但 ``e_entry`` 为 0，
+    因此不会被误判成可执行的静态 PIE。
+
+    Args:
+        path (str): ELF 文件路径。
+
+    Returns:
+        bool: 是静态 PIE 时返回 True；不是 ELF、共享库或读不出来时返回 False。
+    """
+    try:
+        with open(path, "rb") as stream:
+            parsed = _elf_header(stream)
+            if parsed is None:
+                return False
+            header, is_64, order = parsed
+            if int.from_bytes(header[16:18], order) != 3:     # 仅 ET_DYN
+                return False
+            if is_64:
+                entry = int.from_bytes(header[24:32], order)
+            else:
+                entry = int.from_bytes(header[24:28], order)
+            if not entry:
+                return False
+            offsets = _program_header_offsets(header, is_64, order)
+            if offsets is None:
+                return False
+            types = _program_header_types(stream, *offsets, order)
+            return PT_INTERP not in types and PT_LOAD in types
+    except (OSError, ValueError):
         return False
-    available = max(0, _elf_file_size(stream) - phoff)
-    max_entries = available // phentsize
-    if max_entries < 1:
-        return False
-    stream.seek(phoff)
-    table = stream.read(min(phnum, max_entries) * phentsize)
-    for index in range(len(table) // phentsize):
-        entry = table[index * phentsize:(index + 1) * phentsize]
-        if len(entry) < 4:
-            continue
-        if int.from_bytes(entry[0:4], order) == PT_DYNAMIC:
-            return True
-    return False
 
 
 def read_needed(path, readelf="readelf", *, commands):

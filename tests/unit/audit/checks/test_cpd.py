@@ -211,7 +211,7 @@ class TestCpdTooling(unittest.TestCase):
         self.assertIn("没有可分析文件", result.summary)
 
     def test_run_cpd_requests_structured_xml_output(self):
-        # 结构化输出是解析契约：必须请求 -f xml。
+        # 结构化输出是解析契约：必须请求 -f xml（PMD 7 路径）。
         with temp_project() as root:
             commands = []
 
@@ -226,7 +226,7 @@ class TestCpdTooling(unittest.TestCase):
                  mock.patch("cxx_tools.audit.checks.cpd.run_command",
                             side_effect=fake_run):
                 run_cpd(cfg)
-        cmd = commands[0]
+        cmd = commands[-1]
         self.assertIn("-f", cmd)
         self.assertEqual(cmd[cmd.index("-f") + 1], "xml")
         self.assertIn("--no-fail-on-violation", cmd)
@@ -251,7 +251,7 @@ class TestCpdTooling(unittest.TestCase):
                  mock.patch("cxx_tools.audit.checks.cpd.run_command",
                             side_effect=fake_run):
                 result = run_cpd(cfg)
-        excluded = [item for item in commands[0]
+        excluded = [item for item in commands[-1]
                     if item.startswith("--exclude=")]
         self.assertEqual(len(excluded), 1)
         self.assertTrue(excluded[0].endswith("x.cpp"))
@@ -278,11 +278,163 @@ class TestCpdTooling(unittest.TestCase):
                  mock.patch("cxx_tools.audit.checks.cpd.run_command",
                             side_effect=fake_run):
                 result = run_cpd(cfg)
-        cmd = commands[0]
+        cmd = commands[-1]
         self.assertIn("--ignore-identifiers", cmd)
         self.assertIn("--ignore-literals", cmd)
         self.assertTrue(any(item.startswith("--exclude=") for item in cmd))
         self.assertTrue(result.ok)
+
+
+_PMD7_VERSION_OUTPUT = "\n  PMD 7.29.0 (47b3135b, 2026-10-30T08:20:47Z)\n"
+_PMD6_VERSION_FAIL = CommandResult(
+    ["pmd", "--version"], 1, "",
+    "--version is NOT a valid application name, valid options are: pmd, cpd\n",
+    0.0)
+_PMD6_HELP_OUTPUT = (
+    "Usage: cpd [options]\n  Options:\n"
+    "    --language\n    --format\n")
+
+
+def _versioned_run(commands, output="No duplicates found.\n",
+                   *, major=7, returncode=0):
+    """构造按 PMD 版本应答的假 run_command。
+
+    Args:
+        commands (list): 调用记录列表。
+        output (str): 假 PMD 的正式运行输出。
+        major (int): 模拟的 PMD 主版本。
+        returncode (int): 正式运行的退出码。
+
+    Returns:
+        callable: 可传给 mock.patch 的 side_effect。
+    """
+    def fake_run(command, **kwargs):
+        """按命令形态返回版本探测或正式运行结果。"""
+        commands.append(list(command))
+        tail = list(command[1:])
+        if tail == ["--version"]:
+            if major >= 7:
+                return CommandResult(command, 0, _PMD7_VERSION_OUTPUT, "", 0.0)
+            return _PMD6_VERSION_FAIL
+        if tail[:2] == ["cpd", "--help"]:
+            if major >= 7:
+                return CommandResult(
+                    command, 0,
+                    "Usage: pmd cpd [-Dh] [--ignore-annotations]\n", "", 0.0)
+            return CommandResult(command, 0, _PMD6_HELP_OUTPUT, "", 0.0)
+        return CommandResult(command, returncode, output, "", 0.0)
+    return fake_run
+
+
+class TestCpdPmdVersionCompat(unittest.TestCase):
+    """PMD 6.x/7.x 命令行兼容（bug-hunt A-2）。"""
+
+    def _run(self, root, body, commands, *, major=7, output="No duplicates found.\n",
+             returncode=0):
+        """用按版本应答的假 PMD 运行一次 CPD。"""
+        cfg = load_config_text(root, body)
+        with mock.patch("cxx_tools.audit.checks.cpd.which",
+                        return_value=PMD), \
+             mock.patch("cxx_tools.audit.checks.cpd.run_command",
+                        side_effect=_versioned_run(
+                            commands, output, major=major,
+                            returncode=returncode)):
+            return run_cpd(cfg)
+
+    def test_pmd7_keeps_short_options_and_no_fail_flag(self):
+        with temp_project() as root:
+            commands = []
+            result = self._run(root, BASE, commands, major=7)
+        cmd = commands[-1]
+        self.assertEqual(cmd[:3], [PMD, "cpd", "-l"])
+        self.assertIn("-f", cmd)
+        self.assertIn("--no-fail-on-violation", cmd)
+        self.assertTrue(result.ok)
+
+    def test_pmd6_uses_long_options_and_no_no_fail_flag(self):
+        with temp_project() as root:
+            commands = []
+            result = self._run(root, BASE, commands, major=6)
+        cmd = commands[-1]
+        self.assertIn("--language", cmd)
+        self.assertIn("--format", cmd)
+        self.assertEqual(cmd[cmd.index("--format") + 1], "xml")
+        # 6.x 没有 -l/-f 短选项与 --no-fail-on-violation。
+        self.assertNotIn("-l", cmd)
+        self.assertNotIn("-f", cmd)
+        self.assertNotIn("--no-fail-on-violation", cmd)
+        self.assertTrue(result.ok)
+
+    def test_pmd6_exclude_uses_separate_value_form(self):
+        with temp_project() as root:
+            write_text(root / "src" / "skip" / "x.cpp", "int x;\n")
+            body = BASE.replace(
+                '[cpd]\ndirs = ["src"]\n',
+                '[cpd]\ndirs = ["src"]\n'
+                'excludes = ["src/skip"]\n')
+            commands = []
+            result = self._run(root, body, commands, major=6)
+        cmd = commands[-1]
+        # 6.55 不接受 --exclude=<path>，必须空格分隔。
+        self.assertNotIn("-l", cmd)
+        self.assertTrue(any(item == "--exclude" for item in cmd))
+        excluded = cmd[cmd.index("--exclude") + 1]
+        self.assertTrue(excluded.replace("\\", "/").endswith("skip"))
+        self.assertTrue(result.ok)
+
+    def test_pmd6_violation_exit_is_recognized(self):
+        with temp_project() as root:
+            commands = []
+            output = _xml(
+                _listed_files("src/a.cpp", "src/b.cpp")
+                + _duplication(5, 20, [("src/a.cpp", 3), ("src/b.cpp", 9)]))
+            result = self._run(root, BASE, commands, major=6,
+                               output=output, returncode=4)
+        self.assertFalse(result.ok)
+        self.assertIn("重复组=1", result.summary)
+        self.assertNotIn("命令失败", result.summary)
+
+    def test_unknown_version_defaults_to_new_command(self):
+        # 无法识别版本时保持原有 PMD 7 行为（探测输出不匹配任何版本标记）。
+        with temp_project() as root:
+            commands = []
+
+            def fake_run(command, **kwargs):
+                commands.append(list(command))
+                return CommandResult(command, 0, "No duplicates found.\n", "", 0.0)
+
+            cfg = load_config_text(root, BASE)
+            with mock.patch("cxx_tools.audit.checks.cpd.which",
+                            return_value=PMD), \
+                 mock.patch("cxx_tools.audit.checks.cpd.run_command",
+                            side_effect=fake_run):
+                run_cpd(cfg)
+        cmd = commands[-1]
+        self.assertIn("-l", cmd)
+        self.assertIn("--no-fail-on-violation", cmd)
+
+    def test_cpd_commands_use_project_timeout(self):
+        with temp_project() as root:
+            body = BASE.replace(
+                'build_system = "cmake"',
+                'build_system = "cmake"\ntimeout_sec = 30')
+            cfg = load_config_text(root, body)
+            timeouts = []
+
+            def fake_run(command, **kwargs):
+                timeouts.append(kwargs.get("timeout"))
+                if list(command[1:]) == ["--version"]:
+                    return CommandResult(command, 0, _PMD7_VERSION_OUTPUT, "", 0.0)
+                return CommandResult(command, 0, "No duplicates found.\n", "", 0.0)
+
+            with mock.patch("cxx_tools.audit.checks.cpd.which",
+                            return_value=PMD), \
+                 mock.patch("cxx_tools.audit.checks.cpd.run_command",
+                            side_effect=fake_run):
+                run_cpd(cfg)
+        # 版本探测与正式运行都必须受 timeout_sec 约束。
+        self.assertGreaterEqual(len(timeouts), 2)
+        self.assertTrue(all(item == 30 for item in timeouts), timeouts)
 
 
 class TestCpdStructuredResult(unittest.TestCase):

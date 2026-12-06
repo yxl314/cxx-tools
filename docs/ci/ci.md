@@ -21,8 +21,8 @@ cxx-ci [-c CONFIG] [--check-config] [--dry-run]
 工具非法时退出 2，不会先清理构建目录。工具预检在合并 `[env]` 后的环境里查找
 （test 阶段的工具再合并 `[test].env`），与真实执行一致：只有 `[env] PATH` 里
 才有的工具同样能被认到，被 `[env] PATH` 屏蔽的工具也会在预检阶段报错。
-gtest/qtest 的 `executables` 是构建产物，预检不会声称它们已验证；`--dry-run`
-会明确打印这一点。
+gtest/qtest 的 `executables` 与 custom 框架指向 `build_dir` 内路径的 argv 命令
+都是构建产物，预检不会声称它们已验证；`--dry-run` 会明确打印这一点。
 `--dry-run` 额外打印并行度、clean 目标、gate 命令与超时、各阶段命令与 cwd。
 
 配置文件可放在别处，用 `[project].root` 指向项目根；只有 `root`
@@ -74,7 +74,9 @@ gtest/qtest 的 `executables` 是构建产物，预检不会声称它们已验�
 | `make` | 平台探测（Windows 候选链见 Windows 文档） |
 | `ctest` | `ctest` |
 
-不配置时按平台探测（POSIX 为 `qmake`/`make`）；显式配置原样使用，不做跨名称替换。
+不配置时按平台候选链探测：qmake 依次试 `qmake`、`qmake6`、`qmake-qt5`、
+`qmake5`，make 依次试 `make`、`gmake`（Windows 候选链见 [Windows 支持](windows.md)）；
+都找不到时使用候选链第一个名字并在预检报缺失。显式配置原样使用，不做跨名称替换。
 值只能是命令名或绝对路径；含路径分隔符的相对路径在配置加载阶段报错——命令
 执行的 cwd 是构建目录，相对路径没有稳定含义（预检的 cwd 与执行时不同）。
 
@@ -88,6 +90,8 @@ gtest/qtest 的 `executables` 是构建产物，预检不会声称它们已验�
 
 - `script` 与 `command` 互斥，且必须与 `mode` 匹配。
 - `script`/`command` 以项目根为 cwd；字符串命令交给 shell，argv 不经过 shell。
+  argv 中带路径分隔符的相对命令按该 cwd 解析成绝对路径再执行，与预检使用
+  同一基准（见 [Windows 支持](windows.md) 的 CreateProcess 说明）。
 - 自定义模式不能与 `test_project` 组合，也不接受顶层 `build_system`、
   `project_file`、`configure_args`、`build_args`；这些键显式出现即配置错误，
   构建入口与参数完全由 `script`/`command` 负责。
@@ -104,6 +108,12 @@ gtest/qtest 的 `executables` 是构建产物，预检不会声称它们已验�
 | `test` | `all` | `all`、`skipped`、`failures` |
 | `dir` | `ci-logs` | 日志目录，相对项目根；已存在时必须是目录 |
 
+日志目录允许位于构建目录内，但**不建议**：gate 在 clean 之前写日志，clean
+会删除构建目录。为不丢本次运行的 gate 日志，clean 检测到 `dir` 严格位于某个
+清理目标内时只保留该日志目录子树、照常删除其余构建产物（输出
+`removed ... (kept log dir ...)`）；`dir` 正好等于 clean 目标（如等于
+`build_dir`）时无法既清理又保留，仍会被删除并打印警告。
+
 失败命令始终打印完整输出，完整输出始终写入日志。构建/配置过滤按文本匹配
 warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`failures`
 在成功时不显示输出、失败时完整显示。custom 命令没有统一 skip 语义。
@@ -117,7 +127,7 @@ ctest 成功退出但输出 `No tests were found` 时按测试失败处理，零
 | `framework` | 必填：`none`、`ctest`、`gtest`、`qtest`、`custom` |
 | `executables` | gtest/qtest 测试程序，支持 `*`、`?`、`[]`，不支持 `**`（含 `**` 在配置加载阶段报错） |
 | `args` | 追加给 ctest 或每个 gtest/qtest 程序 |
-| `commands` | custom 命令；字符串走 shell，数组直接执行 argv |
+| `commands` | custom 命令；字符串走 shell，数组直接执行 argv。argv 中带路径分隔符的命令按 `cwd` 解析；位于 `build_dir` 内的视为构建产物，`--check-config` 不要求已存在，Windows 上写基名自动补 `.exe` |
 | `cwd` | 显式指定时相对项目根且必须在根内，执行时必须存在；未指定时 ctest 用构建目录（有 `test_project` 时用它），其他框架用项目根 |
 | `env` | 测试阶段额外环境变量，覆盖顶层 `[env]`（Windows 按大小写不敏感合并） |
 
@@ -125,6 +135,12 @@ ctest 成功退出但输出 `No tests were found` 时按测试失败处理，零
 `commands`，不能用 `executables`/`args`；`ctest` 不能用 `executables`/
 `commands`；`none` 不能带测试项（含 `cwd`、`env`）。QTest 未显式设置
 `QT_QPA_PLATFORM` 时自动使用 `offscreen`。显式 `cwd` 在测试预检时必须存在。
+
+custom 的 argv 命令与 gtest/qtest 的 `executables` 一样是"构建产物定位规则"：
+位于构建目录内的路径在 `--check-config` 阶段只解析不校验存在（干净树也能
+通过预检），`--dry-run` 显示配置里的字面命令，执行时才按产物补 `.exe`；
+构建目录外的 argv 命令（脚本、解释器）仍在预检阶段要求存在。字符串命令
+交给平台的 shell，需要写成该 shell 的路径语法（Windows 为 `cmd.exe`）。
 
 ### `[test_project]`
 
@@ -159,8 +175,11 @@ ctest 成功退出但输出 `No tests were found` 时按测试失败处理，零
 
 门禁命令按声明顺序执行，所有命令都会跑完再汇总；任一命令退出码非 0 时
 不执行 clean/configure/build/test，也不执行 post hook，最终退出码为 1。
-命令以项目根为 cwd，不经过 shell。每条命令的完整输出写入
-`<output.dir>/gate/gate-<序号>.log`。
+命令以项目根为 cwd，不经过 shell；带路径分隔符的相对命令按项目根解析成
+绝对路径后执行（预检与执行同一基准，Windows 上也不会因启动目录不同而
+`WinError 2`）。Windows 上命令是 `.bat`/`.cmd` 时由 `cmd.exe` 执行，参数按
+cmd 规则显式引号化，`|`、`&`、括号等元字符不会被二次解析。每条命令的完整
+输出写入 `<output.dir>/gate/gate-<序号>.log`。
 
 注入环境变量：`CXX_CI_ROOT`、`CXX_CI_BUILD_DIR`、`CXX_CI_LOG_DIR`、
 `CXX_CI_JOBS`、`CXX_CI_GATE_INDEX`、`CXX_CI_GATE_TOTAL`。没有 `[gate]`
@@ -182,7 +201,8 @@ timeout_sec = 300
 | `post` | 必填，非空 argv 数组 |
 | `timeout_sec` | 超时秒数，默认 300，正整数 |
 
-流水线结束（成功或失败）后执行一次，cwd 为项目根，不经过 shell。注入环境变量
+流水线结束（成功或失败）后执行一次，cwd 为项目根，不经过 shell；相对路径命令
+的解析与批处理参数引号化规则与 `[gate]` 相同。注入环境变量
 `CXX_CI_RESULT`、`CXX_CI_EXIT_CODE`、`CXX_CI_ROOT`、`CXX_CI_BUILD_DIR`、
 `CXX_CI_LOG_DIR`、`CXX_CI_JOBS`、`CXX_CI_HOOK_NAME`。非 0 退出使门禁失败；
 输出写入 `<output.dir>/hooks/post.log`；`--check-config`/`--dry-run` 不执行，
@@ -223,6 +243,8 @@ CMake 3.12 起提供；更旧的 CMake 请用 `[build].mode = "command"` 直接�
   glob 在 clean 执行前重新展开（门禁等步骤在配置加载之后生成的文件同样会被
   清理），每个匹配都重新做边界校验；`--dry-run` 显示模式串与当前匹配数。
 - clean 只删除配置列出的路径（文件或目录），不是 `git clean`，不会改动源码。
+  `[output].dir` 严格位于某个清理目标内时，clean 保留该日志目录（gate 日志
+  是 clean 之前写的），其余内容照常删除。
 
 ## 退出码
 

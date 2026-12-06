@@ -16,7 +16,8 @@ from ..common import host
 
 from .command import display_command, run_command
 from cxx_tools.common.pathmatch import expand_glob, has_glob
-from cxx_tools.common.paths import display_path, path_key
+from cxx_tools.common.paths import (display_path, is_within,
+                                    path_key)
 from ..common.errors import ConfigError
 from .env import get_env, set_env
 from .errors import StageError
@@ -371,6 +372,10 @@ def describe_stage(name, cfg, jobs):
                 parts.append("{0} ({1} {2})".format(
                     display, count, "match" if count == 1 else "matches"))
             else:
+                keep = _log_dir_to_preserve(cfg, pattern)
+                if keep is not None:
+                    display += " (kept log dir {0})".format(
+                        display_path(keep, cfg["root"]))
                 parts.append(display)
         return ["clean: {0}".format(", ".join(parts))]
     lines = []
@@ -418,6 +423,73 @@ def _run_steps(name, cfg, env, steps, fail_on_no_tests=False):
     return not failed
 
 
+def _remove_entry(path):
+    """删除单个文件、符号链接或目录。
+
+    Args:
+        path (str): 要删除的路径。
+    """
+    if os.path.islink(path) or not os.path.isdir(path):
+        os.remove(path)
+    else:
+        shutil.rmtree(path)
+
+
+def _remove_tree_keeping(path, keep):
+    """删除目录 ``path``，但保留其中的 ``keep`` 目录子树。
+
+    只保留 ``keep`` 本身与通向它的父目录；这些父目录清理后只剩保存日志的
+    目录链。其余条目（包括构建产物）全部删除。
+
+    Args:
+        path (str): 要删除的目录。
+        keep (str): 要保留的目录，必须位于 ``path`` 内。
+
+    Raises:
+        OSError: 删除失败时由调用方收敛成 clean 阶段失败。
+    """
+    for entry in os.listdir(path):
+        child = os.path.join(path, entry)
+        if path_key(child) == path_key(keep):
+            continue
+        if is_within(child, keep):
+            _remove_tree_keeping(child, keep)
+        else:
+            _remove_entry(child)
+
+
+def _log_dir_to_preserve(cfg, path, warn=False):
+    """返回 clean 目标内需要保留的日志目录。
+
+    ``[output].dir`` 位于构建目录内时，gate 在 clean **之前**就把本次运行的
+    日志写进去了；clean 把整个构建目录删掉会让刚写的 gate 日志消失且没有
+    任何提示（CI2-5）。日志目录严格位于目标内时保留它；正好等于目标时无法
+    既清理又保留，按原语义删除并告警。
+
+    Args:
+        cfg (dict): 完整配置。
+        path (str): clean 候选路径。
+        warn (bool): 相等无法保留时是否打印告警。
+
+    Returns:
+        str | None: 位于 ``path`` 内且需要保留的日志目录；不需要时返回 None。
+    """
+    log_dir = (cfg.get("output") or {}).get("dir")
+    if not log_dir or os.path.islink(path) or not os.path.isdir(path):
+        return None
+    if not os.path.isdir(log_dir):
+        return None
+    if path_key(path) == path_key(log_dir):
+        if warn:
+            print("[clean] warning: output.dir equals the clean target {0}; "
+                  "logs written before clean are removed".format(
+                      display_path(path, cfg["root"])))
+        return None
+    if is_within(path, log_dir):
+        return log_dir
+    return None
+
+
 def _execute_clean(cfg):
     """删除配置指定的清理目标。
 
@@ -458,15 +530,20 @@ def _execute_clean(cfg):
                 continue
             seen.add(key)
             item = display_path(path, cfg["root"])
+            keep = _log_dir_to_preserve(cfg, path, warn=True)
             try:
-                if os.path.islink(path) or not os.path.isdir(path):
-                    os.remove(path)
+                if keep is not None:
+                    _remove_tree_keeping(path, keep)
                 else:
-                    shutil.rmtree(path)
+                    _remove_entry(path)
             except OSError as exc:
                 print("[clean] cannot remove {0}: {1}".format(item, exc))
                 return False
-            print("[clean] removed {0}".format(item))
+            if keep is not None:
+                print("[clean] removed {0} (kept log dir {1})".format(
+                    item, display_path(keep, cfg["root"])))
+            else:
+                print("[clean] removed {0}".format(item))
             removed += 1
     print("[clean] removed {0} path(s)".format(removed))
     return True

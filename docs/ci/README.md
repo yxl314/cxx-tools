@@ -6,6 +6,9 @@ C++ / Qt 项目的构建门禁：`gate -> clean -> configure -> build -> test`�
 
 - Python 3.11+，运行时只依赖标准库。
 - 项目所需的 CMake 或 qmake、编译器、make；CTest 项目需要 ctest。
+  未在 `[tools]` 显式配置时按候选链探测：qmake 依次试 `qmake`、`qmake6`、
+  `qmake-qt5`、`qmake5`（Ubuntu/Debian 只装系统 Qt6 时只有 `qmake6`，无需
+  额外包装），make 依次试 `make`、`gmake`。
 - CMake 项目：CMake ≥ 3.12（build 阶段固定使用 `cmake --build --parallel`；
   更旧版本请用自定义 `[build]` 命令）。
 

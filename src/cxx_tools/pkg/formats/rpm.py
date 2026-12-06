@@ -16,7 +16,8 @@ from ...common.log import log
 from ...common.paths import ensure_dir
 from ...common.text import truncate
 from ..layout import install_path
-from .common import add_stage, reject_multiline
+from .common import (add_stage, atomic_output, output_path,
+                     reject_multiline)
 
 # rpm 的 Summary 是单行字段：完整 description（可能多行、可能很长）直接写
 # 进 spec 会失真。取首个非空行并截断到常见元数据工具都能处理的长度。
@@ -236,8 +237,12 @@ def write_rpm(ctx):
     candidates = sorted(os.listdir(directory)) if os.path.isdir(directory) else []
     if not candidates:
         raise PackError("rpmbuild produced no package")
-    output = os.path.join(ctx.out_dir, candidates[-1])
+    # 产物名按统一的 package_name 规则（与 --dry-run/计划输出一致），
+    # 不用 rpmbuild 生成的文件名：后者随 rpmbuild 的 release/arch 宏变化，
+    # 会让计划与实际产物名不一致。
+    output = output_path(ctx, "rpm")
     source = os.path.join(directory, candidates[-1])
-    shutil.move(source, output)
+    with atomic_output(ctx, "rpm") as temporary:
+        shutil.move(source, temporary)
     log("created %s" % output)
     return output

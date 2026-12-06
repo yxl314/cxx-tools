@@ -20,7 +20,8 @@ import stat
 import zipfile
 
 from ...common.log import log
-from .common import archive_directory_mode, archive_entry_mode, output_path
+from .common import (archive_directory_mode, archive_entry_mode,
+                     atomic_output, output_path)
 
 # 固定时间戳（zip 能表示的最早时间），保证同样输入产生同样字节。
 _FIXED_DATE_TIME = (1980, 1, 1, 0, 0, 0)
@@ -109,6 +110,11 @@ def _directory_info(arcname, mode):
 def _zip_info(arcname, mode):
     """构造固定时间戳的 zip 条目信息。
 
+    ``external_attr`` 高 16 位写 ``S_IFREG | mode``：只写权限位时 Info-ZIP
+    的 ``zipinfo`` 把类型列显示成 ``?``（"未知文件类型"），部分第三方工具
+    也按未知类型处理。目录/符号链接条目分别写 ``S_IFDIR``/``S_IFLNK``，三者
+    保持一致。
+
     Args:
         arcname (str): zip 内相对路径。
         mode (int): 源文件的权限位。
@@ -119,7 +125,7 @@ def _zip_info(arcname, mode):
     info = zipfile.ZipInfo(arcname, date_time=_FIXED_DATE_TIME)
     info.compress_type = zipfile.ZIP_DEFLATED
     info.create_system = _CREATE_SYSTEM_UNIX
-    info.external_attr = (mode & 0o777) << 16
+    info.external_attr = ((stat.S_IFREG | (mode & 0o777)) << 16)
     return info
 
 
@@ -133,19 +139,22 @@ def write_zip(ctx):
         str: 生成的包路径。
     """
     output = output_path(ctx, "zip")
-    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path, arcname, link_target in _stage_entries(ctx.stage_root):
-            if link_target is not None:
-                archive.writestr(_symlink_info(arcname),
-                                 os.fsencode(link_target))
-                continue
-            if arcname.endswith("/"):
-                archive.writestr(
-                    _directory_info(arcname, archive_directory_mode(path)), b"")
-                continue
-            info = _zip_info(arcname, archive_entry_mode(path, arcname))
-            # 流式写入：内存占用是固定大小的缓冲区，不随文件大小增长。
-            with open(path, "rb") as source, archive.open(info, "w") as target:
-                shutil.copyfileobj(source, target)
+    with atomic_output(ctx, "zip") as temporary:
+        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path, arcname, link_target in _stage_entries(ctx.stage_root):
+                if link_target is not None:
+                    archive.writestr(_symlink_info(arcname),
+                                     os.fsencode(link_target))
+                    continue
+                if arcname.endswith("/"):
+                    archive.writestr(
+                        _directory_info(arcname,
+                                        archive_directory_mode(path)), b"")
+                    continue
+                info = _zip_info(arcname, archive_entry_mode(path, arcname))
+                # 流式写入：内存占用是固定大小的缓冲区，不随文件大小增长。
+                with open(path, "rb") as source, \
+                        archive.open(info, "w") as target:
+                    shutil.copyfileobj(source, target)
     log("created %s" % output)
     return output

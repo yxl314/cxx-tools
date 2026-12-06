@@ -571,5 +571,79 @@ class TestHeaderSteps(unittest.TestCase):
         self.assertEqual(align_comments(source, 4), expected)
 
 
+class TestOrderHeaderSectionsAccessLabels(unittest.TestCase):
+    """H2S-01：注释/原始字符串里的假访问标签不得切开 section。"""
+
+    def test_block_comment_fake_label_does_not_swallow_real_label(self):
+        source = (
+            "class Widget\n{\n"
+            "public:\n  int value() const\n  {\n    return m_value;\n  }\n"
+            "  /*\n  private:\n  */\n"
+            "private:\n  int m_value = 0;\n};\n")
+        result = order_header_sections(source)
+        # 真 private: 标签必须留作独立标签行，m_value 仍在它之后。
+        self.assertIn("private:\n  int m_value = 0;", result)
+        self.assertIn("  /*\n  private:\n  */", result)
+        # 注释仍是一整块（/* 在 */ 之前），代码没被搬进注释。
+        self.assertLess(result.index("/*"), result.index("*/"))
+        self.assertIn("return m_value;", result)
+        self.assertEqual(order_header_sections(result), result)
+
+    def test_raw_string_fake_label_keeps_literal_and_members(self):
+        source = (
+            "class Widget\n{\n"
+            "public:\n"
+            '  static constexpr const char* kHelp = R"(\n'
+            "private:\n"
+            '  )";\n'
+            "  int value() const;\n"
+            "private:\n  int m_value = 0;\n};\n")
+        result = order_header_sections(source)
+        self.assertIn('R"(\nprivate:\n  )";', result)
+        self.assertIn("  int value() const;", result)
+        self.assertIn("private:\n  int m_value = 0;", result)
+        self.assertEqual(order_header_sections(result), result)
+
+    def test_trailing_comment_stays_in_its_own_access_section(self):
+        source = (
+            "class W\n{\npublic:\n  void run();\n"
+            "public slots:\n  void slot();\n  // slot note\n"
+            "private:\n  int v;\n};\n")
+        result = order_header_sections(source)
+        self.assertIn("public Q_SLOTS:\n  void slot();\n  // slot note\n",
+                      result)
+        self.assertEqual(order_header_sections(result), result)
+
+    def test_self_check_rejects_code_moved_into_comment(self):
+        from cxx_tools.standardize.header_steps.order_header_sections import (
+            _reordered_body_is_safe)
+        original = (
+            "public:\n  int a;\n  /*\n  private:\n  */\n"
+            "private:\n  int b;\n")
+        corrupted = (
+            "public:\n  /*\n  int a;\n  */\nprivate:\n  int b;\n")
+        self.assertFalse(_reordered_body_is_safe(original, corrupted))
+        self.assertFalse(
+            _reordered_body_is_safe("public:\n  int a;\n", "public:\n"))
+        self.assertTrue(_reordered_body_is_safe(
+            "private:\n  int b;\npublic:\n  int a;\n",
+            "public:\n  int a;\nprivate:\n  int b;\n"))
+
+    def test_many_classes_use_original_offsets(self):
+        """H2S-03：类数很多时单次扫描/单次拼接也不能错位。"""
+        parts = ["#pragma once\n"]
+        for index in range(120):
+            parts.append(
+                "class C{0} {{\nprivate:\n  int b{0};\n"
+                "public:\n  void f{0}();\n}};\n".format(index))
+        source = "".join(parts)
+        result = order_header_sections(source)
+        for index in range(120):
+            self.assertIn(
+                "class C{0} {{\npublic:\n  void f{0}();\n\n"
+                "private:\n  int b{0};\n}};\n".format(index), result)
+        self.assertEqual(order_header_sections(result), result)
+
+
 if __name__ == "__main__":
     unittest.main()

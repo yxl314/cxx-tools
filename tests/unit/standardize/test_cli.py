@@ -544,6 +544,127 @@ class TestCli(unittest.TestCase):
             cli.main(["--apply", "src"])
         self.assertEqual(caught.exception.code, 2)
 
+    def test_run_applies_cross_file_tidy_fix_as_a_group(self):
+        """H2S-02：跨文件命名 fix 必须两边一起落地，并进暂存/diff。"""
+        import contextlib
+        from cxx_tools.standardize import config, staging
+        from tests.support.ci.fakes import FakeTool
+        (self.root / "src").mkdir()
+        (self.root / "inc").mkdir()
+        (self.root / ".clang-format").write_text("BasedOnStyle: LLVM\n",
+                                                 encoding="utf-8")
+        (self.root / ".clang-tidy").write_text(
+            "Checks: '-*,readability-identifier-naming'\n",
+            encoding="utf-8")
+        source = self.root / "src" / "a.cpp"
+        header = self.root / "inc" / "common.h"
+        source.write_text(
+            "int use() { Common c; return c.v_count; }\n", encoding="utf-8")
+        header.write_text(
+            "struct Common {\n    int v_count;\n};\n", encoding="utf-8")
+        source_offset = source.read_bytes().index(b"v_count")
+        header_offset = header.read_bytes().index(b"v_count")
+        fixes = (
+            "---\n"
+            "MainSourceFile:  '{0}'\n"
+            "Diagnostics:\n"
+            "  - DiagnosticName:  readability-identifier-naming\n"
+            "    DiagnosticMessage:\n"
+            "      Message:         naming\n"
+            "      FilePath:        '{1}'\n"
+            "      FileOffset:      {2}\n"
+            "      Replacements:\n"
+            "        - FilePath:        '{0}'\n"
+            "          Offset:          {3}\n"
+            "          Length:          7\n"
+            "          ReplacementText: t_v_count\n"
+            "        - FilePath:        '{1}'\n"
+            "          Offset:          {2}\n"
+            "          Length:          7\n"
+            "          ReplacementText: t_v_count\n"
+            "    Level:           Warning\n"
+            "...\n").format(
+                str(source), str(header), header_offset, source_offset)
+        tidy = FakeTool.clang_tidy(str(self.root), fixes)
+        cfg = config.load_config(None)
+        cfg["paths"] = [str(self.root / "src")]
+        cfg["tidy"] = True
+        cfg["format"] = False
+        cfg["clang_tidy_candidates"] = [tidy.config_path]
+        cfg["auto_compile_commands"] = False
+        cfg["build_dir"] = str(self.root / "build")
+        out = io_module.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.run(cfg, check=True), 1)
+            self.assertIn("tidy cross-file: 1 file(s)", out.getvalue())
+            self.assertEqual(cli.apply(cfg, False), 0)
+        self.assertIn("t_v_count", source.read_text(encoding="utf-8"))
+        self.assertIn("t_v_count", header.read_text(encoding="utf-8"))
+        # 暂存/应用记录必须覆盖两个文件（含 paths 之外的头部）。
+        meta = staging.read_meta(cfg)
+        self.assertIsNone(meta)  # apply 成功后 stage 被清理
+
+    def test_run_tidy_apply_false_keeps_cross_file_fixes_report_only(self):
+        """tidy_apply=false：跨文件修复只进报告/diff，不进入可应用暂存。"""
+        import contextlib
+        from cxx_tools.standardize import config, staging
+        from tests.support.ci.fakes import FakeTool
+        (self.root / "src").mkdir()
+        (self.root / "inc").mkdir()
+        (self.root / ".clang-format").write_text("BasedOnStyle: LLVM\n",
+                                                 encoding="utf-8")
+        (self.root / ".clang-tidy").write_text(
+            "Checks: '-*,readability-identifier-naming'\n",
+            encoding="utf-8")
+        source = self.root / "src" / "a.cpp"
+        header = self.root / "inc" / "common.h"
+        source.write_text("int use() { return c.v_count; }\n",
+                          encoding="utf-8")
+        header.write_text("struct Common {\n    int v_count;\n};\n",
+                          encoding="utf-8")
+        source_offset = source.read_bytes().index(b"v_count")
+        header_offset = header.read_bytes().index(b"v_count")
+        fixes = (
+            "---\n"
+            "MainSourceFile:  '{0}'\n"
+            "Diagnostics:\n"
+            "  - DiagnosticName:  readability-identifier-naming\n"
+            "    DiagnosticMessage:\n"
+            "      Message:         naming\n"
+            "      FilePath:        '{1}'\n"
+            "      FileOffset:      {2}\n"
+            "      Replacements:\n"
+            "        - FilePath:        '{0}'\n"
+            "          Offset:          {3}\n"
+            "          Length:          7\n"
+            "          ReplacementText: t_v_count\n"
+            "        - FilePath:        '{1}'\n"
+            "          Offset:          {2}\n"
+            "          Length:          7\n"
+            "          ReplacementText: t_v_count\n"
+            "    Level:           Warning\n"
+            "...\n").format(
+                str(source), str(header), header_offset, source_offset)
+        tidy = FakeTool.clang_tidy(str(self.root), fixes)
+        cfg = config.load_config(None)
+        cfg["paths"] = [str(self.root / "src")]
+        cfg["tidy"] = True
+        cfg["tidy_apply"] = False
+        cfg["format"] = False
+        cfg["clang_tidy_candidates"] = [tidy.config_path]
+        cfg["auto_compile_commands"] = False
+        cfg["build_dir"] = str(self.root / "build")
+        with contextlib.redirect_stdout(io_module.StringIO()):
+            self.assertEqual(cli.run(cfg, check=True), 1)
+        meta = staging.read_meta(cfg)
+        self.assertEqual(meta["files"], [])
+        paths = [item["path"] for item in meta["report_only"]]
+        # 暂存记录里的相对路径用平台分隔符（Windows 是反斜杠）。
+        self.assertIn(os.path.join("src", "a.cpp"), paths)
+        self.assertIn(os.path.join("inc", "common.h"), paths)
+        self.assertEqual(header.read_text(encoding="utf-8"),
+                         "struct Common {\n    int v_count;\n};\n")
+
 
 if __name__ == "__main__":
     unittest.main()

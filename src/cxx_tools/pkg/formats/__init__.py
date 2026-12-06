@@ -6,6 +6,7 @@
 """
 
 import os
+import tempfile
 
 from ...common.errors import ConfigError
 from ...common.log import warn
@@ -86,6 +87,62 @@ def _discard_packages(paths):
             warn("cannot remove partial package %s: %s" % (path, exc))
 
 
+def _backup_preexisting(paths):
+    """把本次运行开始前就已存在的同名旧产物移到临时备份名。
+
+    各 writer 现在都先写临时文件、成功后原子替换，因此写入过程本身不会截断
+    旧产物。但一次运行请求多个格式时，前面的格式成功替换旧文件、后面的格式
+    失败，回滚只能删除本次写出的文件——旧产物已经被替换掉，无法恢复。把旧
+    文件先移到同目录备份名，失败时移回来，成功时删除备份，才是"运行开始前
+    就存在的同名旧产物不动"。
+
+    Args:
+        paths (list[str]): 旧产物路径（调用方已确认存在）。
+
+    Returns:
+        dict[str, str]: 旧产物路径 → 备份路径。
+    """
+    backups = {}
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        directory = os.path.dirname(path) or "."
+        handle, temporary = tempfile.mkstemp(
+            prefix="." + os.path.basename(path) + ".", suffix=".old",
+            dir=directory)
+        os.close(handle)
+        # mkstemp 创建的空文件会被 os.replace 原子覆盖。
+        os.replace(path, temporary)
+        backups[path] = temporary
+    return backups
+
+
+def _restore_preexisting(backups):
+    """把备份的旧产物移回原路径；失败只告警。
+
+    Args:
+        backups (dict[str, str]): ``_backup_preexisting`` 返回的映射。
+    """
+    for path, backup in backups.items():
+        try:
+            os.replace(backup, path)
+        except OSError as exc:
+            warn("cannot restore previous package %s: %s" % (path, exc))
+
+
+def _drop_backups(backups):
+    """成功运行后删除旧产物备份；失败只告警。
+
+    Args:
+        backups (dict[str, str]): ``_backup_preexisting`` 返回的映射。
+    """
+    for backup in backups.values():
+        try:
+            os.remove(backup)
+        except OSError as exc:
+            warn("cannot remove package backup %s: %s" % (backup, exc))
+
+
 def write_packages(ctx, formats):
     """按请求生成所有包。
 
@@ -93,7 +150,11 @@ def write_packages(ctx, formats):
     ``out_dir`` 里，但本次运行整体失败、``SHA256SUMS`` 也不会生成，自动化
     脚本若只看目录里的文件会把半成品当成成功产物。因此在失败时回滚本次
     新写出的文件（含正在写的当前格式的输出）；本次运行开始前就已存在的
-    同名旧产物不动——删掉上一次成功的结果比留下半成品更糟。
+    同名旧产物不动——它们先被移到备份名，失败时移回、成功时删除。
+
+    各 writer 自身先用临时文件写、成功后再原子替换最终路径（见
+    :func:`atomic_output`），所以任何一个 writer 中途失败都不会把旧产物截断
+    成半成品。
 
     格式名先整体校验再开始写：``formats=["tar.gz", "msi"]`` 在动手前就报
     配置错误，不会先写出 tar.gz 再失败。
@@ -116,16 +177,21 @@ def write_packages(ctx, formats):
             raise ConfigError("unsupported package format: %s" % name)
         writers.append(writer)
         # 所有输出路径在任何写出动作之前算好：中途失败时才知道哪些路径是
-        # 本次才开始存在的（见下）。
+        # 本次才开始存在的。
         outputs.append(output_path(ctx, name))
-    preexisting = set(path for path in outputs if os.path.exists(path))
+    preexisting = [path for path in outputs if os.path.exists(path)]
+    backups = {}
     created = []
     try:
+        backups = _backup_preexisting(preexisting)
         for writer in writers:
             created.append(writer(ctx))
     except BaseException:
         # created 覆盖已完成的格式；outputs 覆盖"正在写但尚未返回"的当前
-        # 格式，直接写输出文件的 writer 中途失败时靠它清理。
-        _discard_packages((set(created) | set(outputs)) - preexisting)
+        # 格式。旧产物已移到备份名，这里可以安全地删掉本次写出的一切，再把
+        # 旧产物移回。
+        _discard_packages(set(created) | set(outputs))
+        _restore_preexisting(backups)
         raise
+    _drop_backups(backups)
     return created

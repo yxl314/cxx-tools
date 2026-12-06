@@ -82,7 +82,7 @@ def strip_cpp_literals(text: str) -> str:
     ``L'x'``/``u8"..."`` 等带前缀的字面量、C++11 原始字符串
     （``R"delim(...)delim"``）、C++14 数字分隔符（``1'000``、
     ``0xAB'CD``，属于代码而不是字符字面量），以及预处理器的行拼接
-    （``\\`` 续行：行注释与字符串里的续行保持原状态）。
+    （``\\`` 续行：行注释与字符串里的续行保持原状态；LF 与 CRLF 换行都认）。
 
     Args:
         text (str): 原始源码文本。
@@ -140,6 +140,13 @@ def strip_cpp_literals(text: str) -> str:
                 # （例如注释里的示例调用）当成真实代码扫描，产生误报。
                 out.extend(" \n")
                 i += 2
+            elif c == "\\" and text[i + 1:i + 3] == "\r\n":
+                # CRLF 源（Windows 工程/VS 保存）里行尾是 "\"+CR+LF；标准规定
+                # 反斜杠后跟换行（CRLF 也是一个换行）即拼接，下一行仍在注释
+                # 里。只认 "\"+\n 会让续行被当代码，rename 改到注释中的示例。
+                # 输出等长：反斜杠与 CR 各换一个空格，LF 保留。
+                out.extend("  \n")
+                i += 3
             elif c == "\n":
                 out.append("\n")
                 state = "code"
@@ -159,9 +166,14 @@ def strip_cpp_literals(text: str) -> str:
             if c == "\\":
                 if i + 1 < n:
                     # 字符串里的反斜杠续行合法：反斜杠和换行都要保留，
-                    # 否则输出会少一个换行，报告行号整体前移。
+                    # 否则输出会少一个换行，报告行号整体前移。CRLF 源里
+                    # 换行是 "\"+CR+LF，同样要保留换行并保持输出等长。
                     if text[i + 1] == "\n":
                         out.extend(" \n")
+                    elif text[i + 1:i + 3] == "\r\n":
+                        out.extend("  \n")
+                        i += 3
+                        continue
                     else:
                         out.extend("  ")
                     i += 2

@@ -18,6 +18,7 @@ from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
 
 from cxx_tools.pkg import Config, ConfigError, PackError, layout
+from cxx_tools.pkg.build import builder as builder_module
 from cxx_tools.pkg.build.builder import Builder
 from cxx_tools.pkg.stage.stager import Stager
 
@@ -505,8 +506,109 @@ class TestBuilder(unittest.TestCase):
             "qmake") for command in commands))
         install_calls = [call for call in self.chain.calls()
                          if "install" in call.command]
-        self.assertEqual(os.path.join(self.tmp, "stage"),
-                         install_calls[0].env.get("INSTALL_ROOT"))
+        # Windows 上 INSTALL_ROOT 以正斜杠传递（MSYS sh 会吃掉反斜杠）。
+        self.assertEqual(
+            builder_module._make_install_root(
+                os.path.join(self.tmp, "stage")),
+            install_calls[0].env.get("INSTALL_ROOT"))
+
+    def test_build_qmake_auto_ignores_recursive_release_install_branch(self):
+        """P-K1 反向：只有顶层 release-install 递归分支不算安装规则。
+
+        没有 INSTALLS 的工程也会生成 ``install: release-install`` 与
+        ``release-install: $(MAKE) -f Makefile.Release install``；把这种递归
+        目标当成安装 recipe 会白跑一次 make install（子 Makefile 里并没有
+        安装 recipe）。真正的安装 recipe 只由 ``install_*`` 目标承载。
+        """
+        self._expect_make_build()
+        build_dir = self._build_dir()
+        write_text(os.path.join(build_dir, "Makefile"),
+                   "install: release-install\n\n"
+                   "release-install: FORCE\n"
+                   "\t$(MAKE) -f Makefile.Release install\n")
+        write_text(os.path.join(build_dir, "Makefile.Release"),
+                   "install:  FORCE\n")
+        config = self._qmake_config('install= "auto"\n')
+        path = self._builder(config).build()
+        self.assertTrue(os.path.isfile(path))
+        self.assertFalse([call for call in self.chain.calls()
+                          if "install" in call.command])
+
+    def test_build_qmake_auto_detects_sub_makefile_install_target(self):
+        """P-K1：Windows 布局的 Makefile.Release 里的 install_target 被识别。
+
+        顶层 Makefile 只有 install 依赖、没有 recipe；真正的安装 recipe 在
+        子 Makefile 里。只读顶层 Makefile 会把"有安装规则"误判成"没有"，
+        静默丢掉 INSTALLS 载荷。
+        """
+        self._expect_make_build()
+        build_dir = self._build_dir()
+        write_text(os.path.join(build_dir, "Makefile"),
+                   "install: release-install\n\n"
+                   "release-install: FORCE\n\n"
+                   "uninstall: release-uninstall\n")
+        write_text(
+            os.path.join(build_dir, "Makefile.Release"),
+            "install_target: first FORCE\n"
+            "\t-$(INSTALL_FILE) $(DESTDIR_TARGET) "
+            "$(INSTALL_ROOT)/bin/demo\n"
+            "install: install_target FORCE\n")
+        self._expect_make_install()
+        config = self._qmake_config('install= "auto"\n')
+        path = self._builder(config).build()
+        self.assertTrue(os.path.isfile(path))
+        install_calls = [call for call in self.chain.calls()
+                         if "install" in call.command]
+        self.assertEqual(1, len(install_calls))
+
+    def test_build_qmake_no_install_rules_still_falls_back(self):
+        """P-K1 反向：只有空 install: 目标的工程仍走回退（不误判有规则）。"""
+        self._expect_make_build()
+        build_dir = self._build_dir()
+        write_text(os.path.join(build_dir, "Makefile"),
+                   "install: FORCE\n\nall: FORCE\n")
+        write_text(os.path.join(build_dir, "Makefile.Release"),
+                   "install_target: first FORCE\n")
+        config = self._qmake_config('install= "auto"\n')
+        path = self._builder(config).build()
+        self.assertTrue(os.path.isfile(path))
+        self.assertFalse([call for call in self.chain.calls()
+                          if "install" in call.command])
+
+    def test_build_qmake_install_success_but_nothing_installed_raises(self):
+        """P-K1：make install 返回 0 但 staging 没增加时报可操作错误。"""
+        self._expect_make_build()
+        build_dir = self._build_dir()
+        write_text(os.path.join(build_dir, "Makefile"),
+                   "install_target: first FORCE\n"
+                   "\t-.$(INSTALL_FILE) x $(INSTALL_ROOT)/bin/demo\n")
+        config = self._qmake_config('install= true\n')
+        with self.assertRaises(PackError) as caught:
+            self._builder(config).build()
+        message = str(caught.exception)
+        self.assertIn("installed nothing", message)
+        self.assertIn("INSTALL_ROOT", message)
+
+    def test_build_qmake_install_root_forward_slashes_on_windows(self):
+        """P-K1：Windows 上 INSTALL_ROOT 以正斜杠传给 make（环境+命令行）。"""
+        self._expect_make_build()
+        build_dir = self._build_dir()
+        write_text(os.path.join(build_dir, "Makefile"),
+                   "install_target: first FORCE\n"
+                   "\t-$(INSTALL_FILE) x $(INSTALL_ROOT)/bin/demo\n")
+        self._expect_make_install()
+        config = self._qmake_config('install= true\n')
+        with fake_host(True):
+            path = self._builder(config).build()
+        self.assertTrue(os.path.isfile(path))
+        install_calls = [call for call in self.chain.calls()
+                         if "install" in call.command]
+        self.assertTrue(install_calls)
+        command = install_calls[0].command
+        root = install_calls[0].env.get("INSTALL_ROOT", "")
+        self.assertTrue(root)
+        self.assertNotIn("\\", root)
+        self.assertIn("INSTALL_ROOT=" + root, command)
 
     def test_build_missing_cmake_raises_config_error(self):
         """构建模式缺 cmake 是配置错误。"""
@@ -546,6 +648,23 @@ class TestBuilder(unittest.TestCase):
         self._expect_install_data_only(cleanup_build_dir=True)
         with self.assertRaises(PackError):
             builder.build()
+
+
+class TestMakeInstallRoot(unittest.TestCase):
+    """P-K1：INSTALL_ROOT 在 Windows 上转换为正斜杠。"""
+
+    def test_posix_path_is_unchanged(self):
+        """POSIX 路径原样返回。"""
+        self.assertEqual("/tmp/stage",
+                         builder_module._make_install_root("/tmp/stage"))
+
+    def test_windows_backslashes_become_forward_slashes(self):
+        """Windows 反斜杠路径转正斜杠（MSYS sh 不再吃掉反斜杠）。"""
+        with fake_host(True):
+            self.assertEqual(
+                "C:/Users/x/dist/stage",
+                builder_module._make_install_root(
+                    "C:\\Users\\x\\dist\\stage"))
 
 
 if __name__ == "__main__":

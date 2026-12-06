@@ -19,4 +19,7 @@
 ## 限制
 
 - 自定义 POSIX shell 脚本需自行提供 shell，或改用 argv 形式的扩展命令。
-- 开启 `header_steps` 后，混合行尾文件经头文件内部步骤处理后统一为 CRLF。
+- 行尾归一由 format 步骤（clang-format）完成，与 `header_steps` 开关无关：
+  混合行尾文件按**首行**行尾归一（首行 LF → 全文 LF，首行 CRLF → 全文
+  CRLF），纯 CR 文件按 CRLF 处理；纯 LF 或纯 CRLF 文件保持原行尾。tidy
+  插入的多行文本跟随源文件行尾，CRLF 文件不会出现裸 LF 行。

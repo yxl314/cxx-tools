@@ -9,10 +9,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cxx_tools.audit.build import Builder, project_input_files
+from cxx_tools.audit.build import (Builder, _drop_missing_external_include_dirs,
+                                   project_input_files)
 from cxx_tools.audit.errors import BuildError
+from cxx_tools.common.compile_db.database import load_entries
 from cxx_tools.common.process import CommandResult
-from cxx_tools.common.compile_db.generate import make_tool_name
 from tests.support.audit.project import load_config_text, prepare_project, write_text
 from tests.support.audit.project import temp_project
 
@@ -104,6 +105,24 @@ def _touch_executable(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("fake-binary\n", encoding="utf-8")
     path.chmod(0o755)
+
+
+def _write_compile_db(path, root):
+    """写一份非空的最小合法编译数据库。
+
+    生成器判定成功要求数据库非空且条目有效（空数组 ``[]`` 会被当作生成失败
+    回退），因此假生成器必须写出真实条目而不是空数组。
+
+    Args:
+        path (str | Path): 数据库路径。
+        root (Path): 项目根目录（条目里的 directory 基准）。
+    """
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps([{
+        "directory": str(root),
+        "file": str(root / "src" / "a.cpp"),
+        "command": "c++ -c src/a.cpp",
+    }], ensure_ascii=False), encoding="utf-8")
 
 class TestBuild(unittest.TestCase):
     """Builder 公开方法与 target 解析。"""
@@ -202,6 +221,8 @@ class TestBuild(unittest.TestCase):
             with self.assertRaises(BuildError) as context:
                 Builder(cfg).ensure_compile_commands()
         self.assertIn("-I/-isystem 目录不存在", str(context.exception))
+        # 显式数据库仍严格拒绝，但要给出 Windows Qt/qmake 的 VULKAN_SDK 提示。
+        self.assertIn("VULKAN_SDK", str(context.exception))
 
     def test_ensure_compile_commands_explicit_rejects_missing_entry_file(self):
         with temp_project() as root:
@@ -357,7 +378,7 @@ class TestBuild(unittest.TestCase):
                 """记录命令并重新导出数据库。"""
                 commands.append(list(command))
                 if "-S" in command:
-                    database.write_text("[]\n", encoding="utf-8")
+                    _write_compile_db(database, root)
                 return OK
 
             builder = Builder(cfg)
@@ -414,7 +435,7 @@ class TestBuild(unittest.TestCase):
                 """记录命令并重新导出数据库。"""
                 commands.append(list(command))
                 if "-S" in command:
-                    database.write_text("[]\n", encoding="utf-8")
+                    _write_compile_db(database, root)
                 return OK
 
             builder = Builder(cfg)
@@ -473,9 +494,7 @@ class TestBuild(unittest.TestCase):
             def fake_run(command, **kwargs):
                 """模拟 cmake 导出编译数据库。"""
                 build_dir = Path(command[command.index("-B") + 1])
-                build_dir.mkdir(parents=True, exist_ok=True)
-                (build_dir / "compile_commands.json").write_text(
-                    "[]\n", encoding="utf-8")
+                _write_compile_db(build_dir / "compile_commands.json", root)
                 return OK
 
             with mock.patch("cxx_tools.audit.build.run_command",
@@ -489,20 +508,24 @@ class TestBuild(unittest.TestCase):
         with temp_project() as root:
             write_text(root / "demo.pro", "TEMPLATE = app\n")
             cfg = load_config_text(root, QMAKE)
-            # Windows 上 make 名由 host.default_make() 决定（mingw32-make/
-            # jom/nmake），不能硬编码 "make"。
-            make_cmd = make_tool_name(cfg.tools.make)
             commands = []
 
             def fake_run(command, **kwargs):
-                """记录 qmake/make 命令并生成假产物。"""
+                """记录 qmake/make 命令并生成假产物。
+
+                用例把 host.is_windows 固定为 False（避免触发 Windows qmake
+                mkspec 适配），因此 make 名不能按真实平台推断；按"非 qmake
+                即 make"区分，跨平台稳定。
+                """
                 commands.append(list(command))
-                if command[0] == make_cmd:
+                if command[0] != cfg.project.qmake:
                     _touch_executable(root / "build/debug/demo_app")
                 return OK
 
             with mock.patch("cxx_tools.audit.build.run_command",
-                            side_effect=fake_run):
+                            side_effect=fake_run), \
+                 mock.patch("cxx_tools.audit.build.host.is_windows",
+                            return_value=False):
                 found = Builder(cfg).run_build("debug")
             self.assertEqual(found, root / "build/debug/demo_app")
             self.assertTrue(any("TARGET=demo_app" in cmd for cmd in commands))
@@ -580,7 +603,8 @@ class TestBuild(unittest.TestCase):
 
             def fake_run(command, **kwargs):
                 if "--" in command or "bear" in " ".join(command):
-                    (build_dir / "compile_commands.json").write_text("[]")
+                    _write_compile_db(
+                        build_dir / "compile_commands.json", root)
                 return OK
 
             with mock.patch(
@@ -623,7 +647,8 @@ class TestBuild(unittest.TestCase):
                 if command[0] == "/fake/bear":
                     return CommandResult(command, 1, "", "e", 0.0)
                 if command[:2] == ["/fake/compiledb", "-n"]:
-                    (build_dir / "compile_commands.json").write_text("[]")
+                    _write_compile_db(
+                        build_dir / "compile_commands.json", root)
                 return OK
 
             def fake_which(name):
@@ -644,7 +669,7 @@ class TestBuild(unittest.TestCase):
             cfg = load_config_text(root, QMAKE_TIDY)
 
             def fake_run(command, **kwargs):
-                (build_dir / "compile_commands.json").write_text("[]")
+                _write_compile_db(build_dir / "compile_commands.json", root)
                 return OK
 
             def fake_which(name):
@@ -685,12 +710,11 @@ class TestBuild(unittest.TestCase):
             commands = []
 
             def fake_run(command, **kwargs):
-                """记录 configure 命令并导出空数据库。"""
+                """记录 configure 命令并导出编译数据库。"""
                 commands.append(list(command))
                 build_dir = Path(command[command.index("-B") + 1])
-                build_dir.mkdir(parents=True, exist_ok=True)
-                (build_dir / "compile_commands.json").write_text(
-                    "[]\n", encoding="utf-8")
+                _write_compile_db(
+                    build_dir / "compile_commands.json", root)
                 return OK
 
             with mock.patch("cxx_tools.audit.build.run_command",
@@ -714,11 +738,11 @@ class TestBuild(unittest.TestCase):
             commands = []
 
             def fake_run(command, **kwargs):
-                """记录 qmake 命令并让 bear 产出空数据库。"""
+                """记录 qmake 命令并让 bear 产出编译数据库。"""
                 commands.append(list(command))
                 if command[0] == "/fake/bear":
-                    (build_dir / "compile_commands.json").write_text(
-                        "[]\n", encoding="utf-8")
+                    _write_compile_db(
+                        build_dir / "compile_commands.json", root)
                 return OK
 
             def fake_which(name):
@@ -733,6 +757,151 @@ class TestBuild(unittest.TestCase):
             if os.path.basename(cmd[0]).lower().startswith("qmake"))
         self.assertIn("-after", configure)
         self.assertIn("CONFIG-=precompile_header", configure)
+
+class TestQmakeWindowsCompilerAdaptation(unittest.TestCase):
+    """Windows qmake + clang 自动适配 win32-g++ mkspec（bug-hunt A-3）。"""
+
+    def _run_debug(self, root, *, spec="win32-g++", gxx="/fake/g++"):
+        """在 mock 的 Windows 环境里跑一次 qmake debug 构建。"""
+        write_text(root / "demo.pro", "TEMPLATE = app\n")
+        cfg = load_config_text(root, QMAKE)
+        commands = []
+
+        def fake_run(command, **kwargs):
+            """按命令类型应答 qmake 查询/配置与 make 构建。"""
+            commands.append(list(command))
+            if command[0] == cfg.project.qmake:
+                if "-query" in command:
+                    return CommandResult(command, 0, spec + "\n", "", 0.0)
+                return OK
+            _touch_executable(root / "build/debug/demo_app")
+            return OK
+
+        builder = Builder(cfg)
+        with mock.patch("cxx_tools.audit.build.run_command",
+                        side_effect=fake_run), \
+             mock.patch("cxx_tools.audit.build.host.is_windows",
+                        return_value=True), \
+             mock.patch("cxx_tools.audit.build.which", return_value=gxx):
+            found = builder.run_build("debug")
+        return found, commands, builder
+
+    def test_win32_gcc_mkspec_falls_back_to_gxx(self):
+        with temp_project() as root:
+            found, commands, builder = self._run_debug(root)
+        self.assertEqual(found, root / "build/debug/demo_app")
+        configured = [cmd for cmd in commands
+                      if any(item.startswith("QMAKE_CXX=") for item in cmd)]
+        self.assertTrue(configured, commands)
+        self.assertTrue(any("QMAKE_CXX=/fake/g++" in cmd for cmd in configured))
+        self.assertTrue(any("win32-g++" in note for note in builder.build_notes))
+
+    def test_non_gcc_mkspec_keeps_configured_clang(self):
+        # win32-clang-msvc 之类 mkspec 不注入 GCC 专属参数，保持用户选择。
+        with temp_project() as root:
+            _found, commands, builder = self._run_debug(
+                root, spec="win32-clang-msvc")
+        configured = [cmd for cmd in commands
+                      if any(item.startswith("QMAKE_CXX=") for item in cmd)]
+        self.assertTrue(any("QMAKE_CXX=clang++" in cmd for cmd in configured))
+        self.assertEqual(builder.build_notes, [])
+
+    def test_missing_gxx_raises_actionable_error(self):
+        with temp_project() as root:
+            write_text(root / "demo.pro", "TEMPLATE = app\n")
+            cfg = load_config_text(root, QMAKE)
+
+            def fake_run(command, **kwargs):
+                """qmake 查询返回 win32-g++。"""
+                if "-query" in command:
+                    return CommandResult(command, 0, "win32-g++\n", "", 0.0)
+                return OK
+
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=fake_run), \
+                 mock.patch("cxx_tools.audit.build.host.is_windows",
+                            return_value=True), \
+                 mock.patch("cxx_tools.audit.build.which", return_value=None):
+                with self.assertRaises(BuildError) as raised:
+                    Builder(cfg).run_build("debug")
+        message = str(raised.exception)
+        self.assertIn("win32-g++", message)
+        self.assertIn("g++", message)
+        self.assertIn("compiler", message)
+
+
+class TestGeneratedDatabaseSanitization(unittest.TestCase):
+    """自动生成/复用的数据库会剔除项目根外不存在的 -I（bug-hunt A-4）。"""
+
+    def test_missing_external_include_is_dropped_and_db_becomes_valid(self):
+        with temp_project() as root:
+            (root / "include").mkdir()
+            outside = root.parent / "missing-outside-header-dir-xyz"
+            path = root / "compile_commands.json"
+            path.write_text(json.dumps([{
+                "directory": str(root),
+                "file": "src/a.cpp",
+                "command": "g++ -I{0} -isystem {0} -Iinclude -c src/a.cpp"
+                           .format(outside),
+            }], ensure_ascii=False), encoding="utf-8")
+            removed = _drop_missing_external_include_dirs(path, root)
+            data = load_entries(path)
+        self.assertEqual(removed, [str(outside)])
+        self.assertNotIn(str(outside), json.dumps(data))
+        self.assertEqual(data[0]["arguments"],
+                         ["g++", "-Iinclude", "-c", "src/a.cpp"])
+
+    def test_missing_include_inside_project_is_kept(self):
+        with temp_project() as root:
+            path = root / "compile_commands.json"
+            path.write_text(json.dumps([{
+                "directory": str(root),
+                "file": "src/a.cpp",
+                "arguments": ["g++", "-Igone-inside", "-c", "src/a.cpp"],
+            }]), encoding="utf-8")
+            removed = _drop_missing_external_include_dirs(path, root)
+            data = load_entries(path)
+        self.assertEqual(removed, [])
+        # 项目根内缺失目录留给校验层报出，不能悄悄吞掉。
+        self.assertIn("-Igone-inside", json.dumps(data))
+
+    def test_existing_include_dirs_are_untouched(self):
+        with temp_project() as root:
+            (root / "include").mkdir()
+            path = root / "compile_commands.json"
+            path.write_text(json.dumps([{
+                "directory": str(root),
+                "file": "src/a.cpp",
+                "arguments": ["g++", "-Iinclude", "-c", "src/a.cpp"],
+            }]), encoding="utf-8")
+            before = path.read_text(encoding="utf-8")
+            removed = _drop_missing_external_include_dirs(path, root)
+            after = path.read_text(encoding="utf-8")
+        self.assertEqual(removed, [])
+        self.assertEqual(before, after)
+
+    def test_existing_auto_db_with_missing_external_include_is_repaired(self):
+        with temp_project() as root:
+            outside = root.parent / "missing-vulkan-include-xyz"
+            db = write_text(root / "build" / "audit" /
+                            "compile_commands.json", json.dumps([{
+                                "directory": str(root),
+                                "file": str(root / "src" / "a.cpp"),
+                                "arguments": ["g++", "-I" + str(outside),
+                                              "-c", "src/a.cpp"],
+                            }]))
+            cfg = load_config_text(
+                root, CMAKE_GENERATE_DB.replace(
+                    "[tidy]\n", "[tidy]\ndb_stale_policy = \"ignore\"\n"))
+            builder = Builder(cfg)
+            path = builder.ensure_compile_commands()
+            data = load_entries(path)
+        self.assertEqual(path, db)
+        self.assertNotIn(str(outside), json.dumps(data))
+        self.assertTrue(any("已剔除" in note
+                            for note in builder.compile_db_notes),
+                        builder.compile_db_notes)
+
 
 class TestProjectInputFiles(unittest.TestCase):
     """编译数据库新鲜度比对的输入文件收集（build 模块读取 audit 配置）。"""

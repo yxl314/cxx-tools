@@ -108,8 +108,12 @@ class TestTidyFixit(unittest.TestCase):
         self.assertEqual(os.path.basename(calls[0][0]), "fixes")
         self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 42;\n")
 
-    def test_fix_for_another_file_is_not_applied(self):
-        """被 include 的其它文件不在暂存结果里，官方工具也不能写它。"""
+    def test_cross_file_fix_group_is_dropped_as_a_whole(self):
+        """一条诊断的替换跨文件时整组丢弃：不许只改半边（H2S-02）。
+
+        只应用"当前文件那半边"会写出声明没改、引用改了的半截工程；
+        宁可少改，不可半改。
+        """
         tool = FakeTool.clang_tidy(
             str(self.root),
             self._fixes(
@@ -117,17 +121,12 @@ class TestTidyFixit(unittest.TestCase):
                 self._replacement("third_party/vendor.h", 22, 1, "9")))
         result = tidy_fixit.tidy_file(
             self._cfg(tool), str(self.source), None)
-        self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 42;\n")
+        self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 0;\n")
         self.assertEqual(self.other.read_text(encoding="utf-8"),
                          "inline int vendor() { return 2; }\n")
 
-    def test_apply_directory_only_references_staged_copy(self):
-        """交给合并工具的所有路径都指向临时副本，不指向真实源码。"""
-        tool = FakeTool.clang_tidy(
-            str(self.root),
-            self._fixes(
-                self._replacement("src/main.cpp", 8, 1, "42"),
-                self._replacement("third_party/vendor.h", 22, 1, "9")))
+    def _capture_apply_yaml(self, tool):
+        """跑一次 tidy_file，返回交给合并工具的 YAML 与被合并的副本内容。"""
         seen = {}
         real_run_command = tidy_fixit.run_command
 
@@ -137,15 +136,33 @@ class TestTidyFixit(unittest.TestCase):
                 seen["yaml"] = "".join(
                     Path(directory, name).read_text(encoding="utf-8")
                     for name in sorted(os.listdir(directory)))
-                seen["staged"] = Path(directory, "..", "files", "main.cpp")
-                seen["staged_text"] = seen["staged"].read_text(
-                    encoding="utf-8")
+                staged = Path(directory, "..", "files", "main.cpp")
+                seen["staged_text"] = staged.read_text(encoding="utf-8")
                 return CommandResult(list(command), 0, "", "", 0.0)
             return real_run_command(command, cwd, **kwargs)
 
-        with mock.patch.object(tidy_fixit, "run_command", side_effect=run_command):
+        with mock.patch.object(tidy_fixit, "run_command",
+                               side_effect=run_command):
             tidy_fixit.tidy_file(self._cfg(tool), str(self.source), None)
+        return seen
+
+    def test_apply_directory_only_references_staged_copy(self):
+        """单文件诊断：交给合并工具的路径指向临时副本，不指向真实源码。"""
+        seen = self._capture_apply_yaml(
+            FakeTool.clang_tidy(str(self.root), self._fixes()))
         self.assertIn(os.path.join("files", "main.cpp"), seen["yaml"])
+        self.assertNotIn(str(self.source), seen["yaml"])
+        self.assertEqual(seen["staged_text"], "int x = 0;\n")
+
+    def test_cross_file_group_never_points_at_real_sources(self):
+        """跨文件诊断组被丢弃时，所有路径都改成占位路径（不碰真实文件）。"""
+        tool = FakeTool.clang_tidy(
+            str(self.root),
+            self._fixes(
+                self._replacement("src/main.cpp", 8, 1, "42"),
+                self._replacement("third_party/vendor.h", 22, 1, "9")))
+        seen = self._capture_apply_yaml(tool)
+        self.assertIn("not-the-current-file", seen["yaml"])
         self.assertNotIn(str(self.source), seen["yaml"])
         self.assertNotIn(str(self.other), seen["yaml"])
         self.assertEqual(seen["staged_text"], "int x = 0;\n")
@@ -222,6 +239,187 @@ class TestTidyFixit(unittest.TestCase):
         self.assertIn("--config-file=" + str(config), arguments)
         self.assertFalse(any(
             argument.startswith("--config=") for argument in arguments))
+
+class TestParseFixYaml(unittest.TestCase):
+    """fix YAML 解析：按诊断分组识别 Replacements 段。"""
+
+    def test_parses_replacement_paths_per_diagnostic(self):
+        text = (
+            "---\n"
+            "MainSourceFile:  '/p/a.cpp'\n"
+            "Diagnostics:\n"
+            "  - DiagnosticName:  readability-identifier-naming\n"
+            "    DiagnosticMessage:\n"
+            "      Message:         test\n"
+            "      FilePath:        '/p/x.h'\n"
+            "      FileOffset:      5\n"
+            "      Replacements:\n"
+            "        - FilePath:        '/p/a.cpp'\n"
+            "          Offset:          5\n"
+            "          Length:          7\n"
+            "          ReplacementText: t_x\n"
+            "        - FilePath:        '/p/x.h'\n"
+            "          Offset:          9\n"
+            "          Length:          7\n"
+            "          ReplacementText: t_x\n"
+            "    Level:           Warning\n"
+            "  - DiagnosticName:  other\n"
+            "    DiagnosticMessage:\n"
+            "      Message:         no replacements\n"
+            "      FilePath:        '/p/a.cpp'\n"
+            "      FileOffset:      3\n"
+            "      Replacements:    []\n"
+            "    Level:           Warning\n"
+            "...\n")
+        main, groups = tidy_fixit.parse_fix_yaml(text)
+        self.assertEqual(main, "/p/a.cpp")
+        self.assertEqual(len(groups), 1)
+        self.assertEqual([item[2] for item in groups[0]],
+                         ["/p/a.cpp", "/p/x.h"])
+
+    def test_ranges_and_block_scalar_are_not_replacement_paths(self):
+        text = (
+            "---\n"
+            "MainSourceFile:  '/p/a.cpp'\n"
+            "Diagnostics:\n"
+            "  - DiagnosticName:  test\n"
+            "    DiagnosticMessage:\n"
+            "      Message:         test\n"
+            "      FilePath:        '/p/a.cpp'\n"
+            "      FileOffset:      3\n"
+            "      Replacements:\n"
+            "        - FilePath:        '/p/real.h'\n"
+            "          Offset:          3\n"
+            "          Length:          0\n"
+            "          ReplacementText: |\n"
+            "            - FilePath: '/p/fake.h'\n"
+            "            int inserted;\n"
+            "    Level:           Warning\n"
+            "    Ranges:\n"
+            "      - FilePath:        '/p/range.h'\n"
+            "        FileOffset:      1\n"
+            "        Length:          1\n"
+            "...\n")
+        _main, groups = tidy_fixit.parse_fix_yaml(text)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual([item[2] for item in groups[0]], ["/p/real.h"])
+
+
+class TestMergeExports(unittest.TestCase):
+    """跨文件 tidy 合并：一条诊断的所有替换按文件分组应用。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "src").mkdir()
+        (self.root / "build").mkdir()
+        self.header = self.root / "src" / "common.h"
+        self.header.write_text("struct Common {\n    int v_count;\n};\n",
+                               encoding="utf-8")
+        self.source = self.root / "src" / "a.cpp"
+        self.source.write_text(
+            '#include "common.h"\n'
+            "int use() { Common c; return c.v_count; }\n",
+            encoding="utf-8")
+        self.tool = FakeTool.clang_tidy(str(self.root), "")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _cfg(self, **extra):
+        cfg = {"root": str(self.root), "clang_tidy_path": self.tool.path,
+               "clang_tidy_candidates": [self.tool.path],
+               "build_dir": str(self.root / "build"),
+               "stage_dir": str(self.root / ".standardize"),
+               "diff": str(self.root / "standardize.diff"),
+               "exclude": [], "tidy_extra_args": []}
+        cfg.update(extra)
+        return cfg
+
+    def _cross_file_yaml(self):
+        """构造一条替换同时落在 a.cpp 与 common.h 的诊断。"""
+        source_data = self.source.read_bytes()
+        header_data = self.header.read_bytes()
+        source_offset = source_data.rindex(b"v_count")
+        header_offset = header_data.index(b"v_count")
+        return (
+            "---\n"
+            "MainSourceFile:  '{0}'\n"
+            "Diagnostics:\n"
+            "  - DiagnosticName:  readability-identifier-naming\n"
+            "    DiagnosticMessage:\n"
+            "      Message:         naming\n"
+            "      FilePath:        '{1}'\n"
+            "      FileOffset:      {2}\n"
+            "      Replacements:\n"
+            "        - FilePath:        '{0}'\n"
+            "          Offset:          {3}\n"
+            "          Length:          7\n"
+            "          ReplacementText: t_v_count\n"
+            "        - FilePath:        '{1}'\n"
+            "          Offset:          {2}\n"
+            "          Length:          7\n"
+            "          ReplacementText: t_v_count\n"
+            "    Level:           Warning\n"
+            "...\n").format(
+                str(self.source), str(self.header), header_offset,
+                source_offset)
+
+    def test_cross_file_group_is_applied_to_every_target(self):
+        merged = tidy_fixit.merge_exports(
+            self._cfg(), [{"path": str(self.source),
+                           "yamls": [self._cross_file_yaml()]}])
+        changes = merged["changes"]
+        self.assertEqual(len(changes), 2)
+        self.assertIn(b"t_v_count",
+                      changes[os.path.normcase(
+                          str(self.header.resolve()))]["updated"])
+        self.assertIn(b"t_v_count",
+                      changes[os.path.normcase(
+                          str(self.source.resolve()))]["updated"])
+        # merge 阶段只写临时副本：源码保持原样，写入由暂存/apply 负责。
+        self.assertEqual(self.header.read_text(encoding="utf-8"),
+                         "struct Common {\n    int v_count;\n};\n")
+        self.assertEqual(len(merged["changes"]), 2)
+
+    def test_group_touching_excluded_file_is_dropped_as_a_whole(self):
+        build_header = self.root / "build" / "generated.h"
+        build_header.write_text("int v_count;\n", encoding="utf-8")
+        yaml_text = self._cross_file_yaml().replace(
+            str(self.header), str(build_header))
+        merged = tidy_fixit.merge_exports(
+            self._cfg(), [{"path": str(self.source), "yamls": [yaml_text]}])
+        self.assertEqual(merged["changes"], {})
+        self.assertEqual(merged["skipped_groups"], 1)
+        self.assertTrue(merged["skipped_targets"])
+
+    def test_crlf_file_gets_crlf_after_insertion(self):
+        """H2S-05：clang-tidy 插入的裸 LF 行必须跟随 CRLF 文件的行尾。"""
+        self.assertEqual(
+            tidy_fixit._restore_line_endings(
+                b"int a;\r\nint b;\r\n// inserted\nint c;\r\n",
+                b"int a;\r\nint b;\r\nint c;\r\n"),
+            b"int a;\r\nint b;\r\n// inserted\r\nint c;\r\n")
+        # 纯 LF 文件保持 LF（不引入 CRLF）。
+        self.assertEqual(
+            tidy_fixit._restore_line_endings(
+                b"int a;\n// inserted\nint c;\n", b"int a;\nint c;\n"),
+            b"int a;\n// inserted\nint c;\n")
+        # 混合行尾文件不猜：保持合并结果。
+        mixed = b"int a;\r\nint b;\nint c;\r\n"
+        self.assertEqual(
+            tidy_fixit._restore_line_endings(
+                b"int a;\r\nint b;\n// inserted\nint c;\r\n", mixed),
+            b"int a;\r\nint b;\n// inserted\nint c;\r\n")
+
+    def test_export_uses_header_filter_for_cross_file_fixes(self):
+        tidy_fixit.export_fix_yaml(
+            self._cfg(), str(self.source), None)
+        arguments = json.loads(
+            Path(self.tool.calls_path).read_text(
+                encoding="utf-8").splitlines()[-1])
+        self.assertIn("--header-filter=.*", arguments)
+
 
 class TestFrameworkHeaderAdvice(unittest.TestCase):
     """clang-tidy 失败诊断：框架/系统头文件错误给定向建议。"""

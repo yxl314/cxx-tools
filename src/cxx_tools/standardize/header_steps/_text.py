@@ -83,11 +83,14 @@ def _is_digit_separator(text, index):
     return len(token) > 1 and token[0] == "." and token[1].isdigit()
 
 
-def _scan_line_states(text):
+def _scan_line_states(text, comment_spans=None):
     """扫描文本，逐行记录跨行字面量/块注释状态和块注释统计。
 
     Args:
         text (str): 源码文本。
+        comment_spans (list[tuple[int, int]] | None): 非 None 时收集每个块
+            注释的内容区间 ``(内容起点, 内容终点)``（不含 ``/*`` 与 ``*/``
+            定界符），供写回自检比较注释内容是否被改变。
 
     Returns:
         tuple[list[tuple[bool, bool, bool]], int, int]: 每行状态、块注释开启
@@ -98,6 +101,7 @@ def _scan_line_states(text):
     flags = []
     opens = 0
     closes = 0
+    block_open = 0
     literal_start = False
     block_start = False
     state = "code"
@@ -122,6 +126,8 @@ def _scan_line_states(text):
         if state == "block":
             if char == "*" and index + 1 < length and text[index + 1] == "/":
                 closes += 1
+                if comment_spans is not None:
+                    comment_spans.append((block_open, index))
                 state = "code"
                 index += 2
                 continue
@@ -166,6 +172,7 @@ def _scan_line_states(text):
             continue
         if char == "/" and index + 1 < length and text[index + 1] == "*":
             opens += 1
+            block_open = index + 2
             state = "block"
             index += 2
             continue
@@ -227,6 +234,27 @@ def block_comment_stats(text):
     """
     flags, opens, closes = _scan_line_states(text)
     return opens, closes, flags[-1][2]
+
+
+def block_comment_texts(text):
+    """返回文本中每个完整块注释的内容（不含定界符）。
+
+    写回自检用它比较原文与重排后的注释内容集合：声明单元被整块移动时
+    注释内容不变；一旦 ``/*`` 与 ``*/`` 的配对位置被重排改变（把代码搬进
+    注释或把注释切开），内容区间就会改变。字符串/字符字面量以及行注释里
+    的 ``/*`` 不是注释起点，扫描与 :func:`line_states` 共用同一状态机。
+
+    Args:
+        text (str): 源码文本。
+
+    Returns:
+        list[tuple[str, int, int]]: ``(注释内容, 内容起点, 内容终点)`` 列表，
+        按出现顺序排列。未闭合的块注释（结尾仍在注释内）不会进入结果。
+    """
+    spans = []
+    _scan_line_states(text, spans)
+    return [(text[start:end], start, end) for start, end in spans]
+
 
 
 def split_line_comment(line):

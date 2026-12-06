@@ -166,5 +166,43 @@ class TestProject(unittest.TestCase):
         self.assertEqual(tools["qmake"], "qmake5")
 
 
+    def test_parse_tools_probes_posix_qmake_candidates(self):
+        """CI2-7：POSIX 系统 Qt6 只提供 qmake6 时默认探测到它。"""
+        from unittest import mock
+        from tests.support.ci.fakes import FakeWindowsHost
+
+        def fake_which(name, path=None):
+            return "/usr/bin/qmake6" if name == "qmake6" else None
+
+        with FakeWindowsHost(project.host, False), \
+                mock.patch.object(project, "which", side_effect=fake_which):
+            tools = project.parse_tools({"tools": {}},
+                                        env={"PATH": "/usr/bin"})
+        self.assertEqual("qmake6", tools["qmake"])
+
+    def test_parse_tools_posix_defaults_to_first_candidate_when_none_found(self):
+        from unittest import mock
+        from tests.support.ci.fakes import FakeWindowsHost
+        with FakeWindowsHost(project.host, False), \
+                mock.patch.object(project, "which", return_value=None):
+            tools = project.parse_tools({"tools": {}},
+                                        env={"PATH": "/usr/bin"})
+        self.assertEqual("qmake", tools["qmake"])
+        self.assertEqual("make", tools["make"])
+
+    def test_parse_tools_posix_make_accepts_gmake_fallback(self):
+        from unittest import mock
+        from tests.support.ci.fakes import FakeWindowsHost
+
+        def fake_which(name, path=None):
+            return "/usr/bin/gmake" if name == "gmake" else None
+
+        with FakeWindowsHost(project.host, False), \
+                mock.patch.object(project, "which", side_effect=fake_which):
+            tools = project.parse_tools({"tools": {}},
+                                        env={"PATH": "/usr/bin"})
+        self.assertEqual("gmake", tools["make"])
+
+
 if __name__ == "__main__":
     unittest.main()

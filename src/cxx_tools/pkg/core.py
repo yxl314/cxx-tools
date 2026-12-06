@@ -311,6 +311,10 @@ class Packager(object):
             self._deploy_macos(stager)
         else:
             self._deploy_linux(stager)
+        # 构建/安装规则可能把指向构建机路径的绝对符号链接带进 staging：
+        # 写包前统一归一（目标机安装树内的改相对链接，安装树之外的拒绝），
+        # 保证所有包格式内容一致、不泄漏构建机路径、不混入宿主文件内容。
+        stager.normalize_links()
         return stager
 
     def _require_native_executable(self, stager):

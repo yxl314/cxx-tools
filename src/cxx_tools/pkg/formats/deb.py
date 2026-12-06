@@ -7,9 +7,9 @@ import shutil
 
 from ...common.errors import ConfigError
 from ...common.log import log
-from ...common.fs import copy_tree, remove_tree
+from ...common.fs import remove_tree
 from ...common.paths import ensure_dir
-from .common import output_path, reject_multiline
+from .common import atomic_output, output_path, reject_multiline
 
 # Debian 包名规则：小写字母/数字/+/-/.，至少两个字符，以字母或数字开头。
 _DEB_PACKAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")
@@ -67,7 +67,12 @@ def write_deb(ctx):
     root = os.path.join(ctx.work_dir, "debroot")
     remove_tree(root)
     ensure_dir(os.path.join(root, "DEBIAN"))
-    copy_tree(ctx.stage_root, root)
+    # 保留 staging 的符号链接结构：逐文件走 copy_file 的"目标已存在才保留
+    # 相对链接"策略时，版本化共享库（libX.so -> libX.so.1 -> libX.so.1.2.3）
+    # 的结果取决于 os.listdir 顺序，链接会被解引用成多份实体，deb 内容与
+    # tar/zip/rpm 不一致。staging 已在写包前归一过绝对链接，这里只需原样
+    # 保留链接（symlinks=True），实体/链接顺序不再影响结果。
+    shutil.copytree(ctx.stage_root, root, symlinks=True, dirs_exist_ok=True)
     depends = ctx.depends
     description = ctx.description
     control = [
@@ -95,12 +100,13 @@ def write_deb(ctx):
         stream.write(control)
     output = output_path(ctx, "deb")
     fakeroot = shutil.which("fakeroot")
-    if fakeroot:
-        command = [fakeroot, dpkg, "--build", root, output]
-    else:
-        # 没有 fakeroot 时显式让 dpkg-deb 把 root:root 写进包，不能保留
-        # 构建用户的 uid/gid；dpkg-deb 1.19+ 支持该选项。
-        command = [dpkg, "--build", "--root-owner-group", root, output]
-    ctx.commands.run(command)
+    with atomic_output(ctx, "deb") as temporary:
+        if fakeroot:
+            command = [fakeroot, dpkg, "--build", root, temporary]
+        else:
+            # 没有 fakeroot 时显式让 dpkg-deb 把 root:root 写进包，不能保留
+            # 构建用户的 uid/gid；dpkg-deb 1.19+ 支持该选项。
+            command = [dpkg, "--build", "--root-owner-group", root, temporary]
+        ctx.commands.run(command)
     log("created %s" % output)
     return output

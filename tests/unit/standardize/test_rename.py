@@ -1137,6 +1137,74 @@ class TestRenameDiff(RenameTestCase):
         self.assertEqual(body.count("\\ No newline at end of file"), 2)
 
 
+class TestUncoveredRepairHint(RenameTestCase):
+    """H2S-06：未覆盖文件可能被编译门禁补改，措辞与 dry-run 提示都要如实。"""
+
+    def _scope_with_uncovered(self, uncovered):
+        matcher = ExcludeMatcher(str(self.root), [], component_names=True)
+        return scope.Scope(
+            str(self.root), [str(self.root / "src" / "a.cpp")],
+            {os.path.realpath(str(self.root / "src" / "a.cpp"))},
+            ".*", list(uncovered), set(), matcher, [], database=None)
+
+    def _plan(self, names):
+        from cxx_tools.standardize.rename import edits
+        plan = edits.Plan()
+        plan.renames = {name: "t_" + name for name in names}
+        return plan
+
+    def test_scope_wording_mentions_compile_gate_repairs(self):
+        from contextlib import redirect_stdout
+        import io as io_module
+        from cxx_tools.standardize.rename import driver
+        scope_obj = self._scope_with_uncovered(["src/b.cpp"])
+        buffer = io_module.StringIO()
+        with redirect_stdout(buffer):
+            driver._print_scope(scope_obj)
+        output = buffer.getvalue()
+        self.assertNotIn("left untouched", output)
+        self.assertIn("compile-gate repairs may still patch them", output)
+
+    def test_uncovered_old_name_counts_as_possible_repair(self):
+        from cxx_tools.standardize.rename import driver
+        self._write("src/a.cpp", "int main() {}\n")
+        uncovered = self._write(
+            "src/b.cpp", "int other() { Common c; return c.v_count; }\n")
+        scope_obj = self._scope_with_uncovered(["src/b.cpp"])
+        plan = self._plan(["v_count"])
+        hits = driver._uncovered_repair_hits(
+            scope_obj, plan, lambda path: open(path, "rb").read())
+        self.assertEqual(hits, [("src/b.cpp", 1)])
+        self.assertTrue(uncovered)
+
+    def test_hint_names_file_and_repair_count(self):
+        from contextlib import redirect_stdout
+        import io as io_module
+        from cxx_tools.standardize.rename import driver
+        self._write("src/a.cpp", "int main() {}\n")
+        self._write("src/b.cpp", "int f() { return v_count; }\n")
+        scope_obj = self._scope_with_uncovered(["src/b.cpp"])
+        plan = self._plan(["v_count"])
+        buffer = io_module.StringIO()
+        with redirect_stdout(buffer):
+            driver._print_uncovered_repair_hint(
+                scope_obj, plan, lambda path: open(path, "rb").read())
+        output = buffer.getvalue()
+        self.assertIn("may require 1 repair edit(s) after apply", output)
+        self.assertIn("src/b.cpp", output)
+
+    def test_no_hint_without_old_names_in_uncovered_files(self):
+        from cxx_tools.standardize.rename import driver
+        self._write("src/a.cpp", "int main() {}\n")
+        self._write("src/b.cpp", "int f() { return 0; }\n")
+        scope_obj = self._scope_with_uncovered(["src/b.cpp"])
+        plan = self._plan(["v_count"])
+        self.assertEqual(
+            driver._uncovered_repair_hits(
+                scope_obj, plan, lambda path: open(path, "rb").read()),
+            [])
+
+
 class TestSilentExportWarning(RenameTestCase):
     """S11：配置有命名规则但导出 0 修复时要告警。"""
 

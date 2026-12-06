@@ -804,14 +804,75 @@ def _print_scope(scope):
     print("[cxx-standardize] rename: translation units: {0}".format(
         len(scope.tus)))
     if scope.uncovered:
+        # 措辞不能是"保持原样"：编译门禁失败后按编译器报错定点修复的目标
+        # 不限于 TU 覆盖文件（离群 .cpp 也会被补改，H2S-06）。
         print("[cxx-standardize] rename: {0} source file(s) are not covered "
-              "by any translation unit and were left untouched".format(
-                  len(scope.uncovered)))
+              "by any translation unit (compile-gate repairs may still "
+              "patch them)".format(len(scope.uncovered)))
         for item in scope.uncovered[:20]:
             print("[cxx-standardize]   uncovered: {0}".format(item))
         if len(scope.uncovered) > 20:
             print("[cxx-standardize]   ... {0} more".format(
                 len(scope.uncovered) - 20))
+
+
+def _uncovered_repair_hits(scope, plan, read_original):
+    """统计未覆盖文件里仍含旧名的位置（dry-run 预览用）。
+
+    ``--rename --apply`` 的编译门禁在编译失败后会按编译器报错定点修复，
+    修复目标不限于 TU 覆盖文件：一个不在编译数据库里、但使用了将被改名
+    符号的 .cpp 会在 apply 阶段被补改。dry-run 的 diff 只渲染导出计划，
+    看不到这些改动，所以这里提前给出可能需要的修复次数提示。
+
+    Args:
+        scope (Scope): 改名作用域（``uncovered`` 是相对项目根的显示路径）。
+        plan (edits.Plan): 合并后的改名计划。
+        read_original (callable): 读取原始内容的函数。
+
+    Returns:
+        list[tuple[str, int]]: ``(显示路径, 旧名 token 命中数)``，按路径排序。
+    """
+    names = set(plan.renames) | set(plan.member_renames)
+    names |= set(plan.callable_renames)
+    if not names:
+        return []
+    pattern = re.compile(r"\b(?:{0})\b".format(
+        "|".join(re.escape(name) for name in sorted(names))))
+    hits = []
+    for display in scope.uncovered:
+        path = (display if os.path.isabs(display)
+                else os.path.join(scope.root, display))
+        try:
+            data = read_original(path)
+        except (OSError, KeyError):
+            continue
+        text = data.decode("utf-8", "replace")
+        count = len(pattern.findall(strip_cpp_literals(text)))
+        if count:
+            hits.append((display, count))
+    return sorted(hits)
+
+
+def _print_uncovered_repair_hint(scope, plan, read_original):
+    """dry-run：提示未覆盖文件在 apply 阶段可能被编译门禁补改。
+
+    Args:
+        scope (Scope): 改名作用域。
+        plan (edits.Plan): 合并后的改名计划。
+        read_original (callable): 读取原始内容的函数。
+    """
+    hits = _uncovered_repair_hits(scope, plan, read_original)
+    if not hits:
+        return
+    total = sum(count for _display, count in hits)
+    print("[cxx-standardize] rename: {0} uncovered file(s) still contain "
+          "old name token(s) ({1} occurrence(s)); the compile gate may patch "
+          "them after apply".format(len(hits), total))
+    for display, count in hits[:20]:
+        print("[cxx-standardize]   may require {0} repair edit(s) after "
+              "apply: {1}".format(count, display))
+    if len(hits) > 20:
+        print("[cxx-standardize]   ... {0} more".format(len(hits) - 20))
 
 
 def _print_issues(plan, kind=None):
@@ -1043,6 +1104,7 @@ def _dry_run(cfg, scope, tidy, database, work, swaps, read_original,
     changes = _render_changes(plan, scope, read_original)
     diff_path = _display_diff(cfg, changes, read_original)
     _print_plan(scope, plan, changes)
+    _print_uncovered_repair_hint(scope, plan, read_original)
     print("[cxx-standardize] rename diff: {0}".format(diff_path))
     if not changes:
         print("[cxx-standardize] rename: already compliant; nothing to do")

@@ -16,12 +16,14 @@ from ...common.compile_db.constants import (DB_FILENAME,
                                              TRANSLATION_UNIT_SUFFIXES)
 from ...common.compile_db.database import (database_source_files, load_entries,
                                            write_database)
+from ...common.compile_db.entries import entry_arguments, entry_directory
 from ...common.compile_db.tidy import (clean_database_entries,
                                        framework_header_advice,
                                        is_mingw_compiler,
                                        tidy_target_arguments)
+from ...common.exit_codes import EXIT_TIMEOUT
 from ...common.tools import require_tool_candidates
-from ..build import Builder
+from ..build import Builder, _skipped_dirs
 from ..config.model import Config
 from ..errors import BuildError
 from ...common.errors import ConfigError
@@ -93,8 +95,96 @@ def _path_regex(path_text: str) -> str:
     return _PATH_SEP.join(re.escape(part) for part in parts)
 
 
-def tidy_header_filter(sources: list[str], root: Path | None = None) -> str:
-    """根据项目源码目录生成 HeaderFilterRegex（报告与 dry-run 共用）。
+def _project_include_dirs(compile_db: Path, root: Path,
+                          skipped: tuple[Path, ...] = ()) -> list[str]:
+    """从编译数据库提取项目自己的头文件目录（相对项目根）。
+
+    HeaderFilterRegex 只覆盖 ``project.sources`` 时，标准 CMake 布局
+    （``sources = ["src"]``、公开头文件在 ``include/``）下头文件诊断会被
+    clang-tidy 按 HeaderFilterRegex 静默丢弃。这里把编译数据库里落在项目根内
+    的 ``-I`` 目录也纳入过滤范围：
+
+    * 只收 ``-I``：``-isystem``/``-idirafter`` 等表示系统/第三方头目录，
+      纳入会把第三方头文件告警带进审计；
+    * 目录必须真实存在、位于项目根内且不是项目根本身（放开整根等于不过滤）；
+    * 构建目录（``project.build_dir``、各变体构建目录、测试工程构建目录）下的
+      生成头目录跳过，避免对生成代码出告警。
+
+    相对 ``-I`` 按条目 ``directory`` 解析（与编译器语义一致）。
+
+    Args:
+        compile_db (Path): compile_commands.json 路径。
+        root (Path): 项目根目录。
+        skipped (tuple[Path, ...]): 不参与头文件过滤的构建目录。
+
+    Returns:
+        list[str]: 目录相对项目根的路径（``/`` 分隔、去重、保持首次出现顺序）。
+    """
+    entries = load_entries(compile_db)
+    if entries is None:
+        return []
+
+    def _resolve(path: Path) -> Path:
+        """尽力把路径解析成绝对真实路径；失败时退回原路径。"""
+        try:
+            return path.resolve()
+        except OSError:
+            return path
+
+    root_resolved = _resolve(Path(root))
+    skipped_resolved = tuple(_resolve(Path(item)) for item in skipped)
+    result: list[str] = []
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        arguments = entry_arguments(entry)
+        if arguments is None:
+            continue
+        base = entry_directory(entry, compile_db)
+        index = 0
+        while index < len(arguments):
+            argument = arguments[index]
+            value = None
+            if argument == "-I" and index + 1 < len(arguments):
+                value = arguments[index + 1]
+                index += 2
+            elif (isinstance(argument, str) and argument.startswith("-I")
+                  and len(argument) > 2):
+                value = argument[2:]
+                index += 1
+            else:
+                index += 1
+                continue
+            candidate = Path(str(value))
+            if not candidate.is_absolute():
+                candidate = base / candidate
+            candidate = _resolve(candidate)
+            key = str(candidate)
+            if key in seen:
+                continue
+            seen.add(key)
+            if not candidate.is_dir():
+                continue
+            if candidate == root_resolved:
+                continue
+            try:
+                relative = candidate.relative_to(root_resolved)
+            except ValueError:
+                continue
+            if any(candidate == item or item in candidate.parents
+                   for item in skipped_resolved):
+                continue
+            text = relative.as_posix()
+            if text in ("", "."):
+                continue
+            result.append(text)
+    return result
+
+
+def tidy_header_filter(sources: list[str], root: Path | None = None,
+                       include_dirs: list[str] | None = None) -> str:
+    """根据项目源码/头文件目录生成 HeaderFilterRegex（报告与 dry-run 共用）。
 
     clang-tidy 的 HeaderFilterRegex 只影响头文件诊断；生成规则与项目文档
     推荐的 ``^(./|../)*(src|include)/...`` 一致，避免把第三方头文件带进来。
@@ -104,21 +194,40 @@ def tidy_header_filter(sources: list[str], root: Path | None = None) -> str:
     给出 ``root`` 时同时接受"项目根绝对路径前缀 + 源码目录"，仍然只放行
     项目自己的头文件（``/usr/include``、框架/第三方头不匹配）。
 
+    ``include_dirs`` 用于补充 ``project.sources`` 之外的头部目录（通常由
+    :func:`_project_include_dirs` 从编译数据库的项目内 ``-I`` 推导）；给出
+    ``root`` 时还会纳入项目根下按惯例存在的 ``include``/``inc`` 目录，使
+    ``sources = ["src"]`` 的标准 CMake 布局也能报告头文件诊断。
+
     Args:
         sources (list[str]): ``project.sources``。
         root (Path | None): 项目根目录；None 时只按相对路径匹配。
+        include_dirs (list[str] | None): 额外的项目内头文件目录（绝对路径或
+            相对项目根）；None 表示不补充。
 
     Returns:
         str: 头文件过滤正则；源码目录为 ``.``/空时退回 ``.*``。
     """
     if not sources or any(item in (".", "./") for item in sources):
         return ".*"
-    names = []
+    names: list[str] = []
+
+    def _add(name_text: str) -> None:
+        """把一个目录名转成正则片段并去重加入结果。"""
+        name = _path_regex(name_text)
+        if name and name not in names:
+            names.append(name)
+
     for item in sources:
-        name = _path_regex(item)
-        if not name:
-            continue
-        names.append(name)
+        _add(item)
+    for item in include_dirs or ():
+        _add(str(item))
+    if root is not None:
+        # 惯例目录：默认 `sources = ["src"]` 的工程把公开头文件放在
+        # include/（部分工程用 inc/）；只有目录真实存在才纳入。
+        for convention in ("include", "inc"):
+            if (root / convention).is_dir():
+                _add(convention)
     if not names:
         return ".*"
     prefixes = [r"\." + _PATH_SEP, r"\.\." + _PATH_SEP]
@@ -138,23 +247,31 @@ def tidy_header_filter(sources: list[str], root: Path | None = None) -> str:
             + r")" + _PATH_SEP + r"([^.]|\.[^./\\])")
 
 
-def _generated_tidy_config(cfg: Config) -> tuple[dict, str]:
+def _generated_tidy_config(cfg: Config,
+                           compile_db: Path | None = None) -> tuple[dict, str]:
     """生成传给 clang-tidy 的配置和可读的 JSON 参数。
 
     配置完全来自 cxx_tools.audit 自己的 groups，不读取项目 .clang-tidy。使用
-    ``--config`` 内联 JSON，不落盘到用户项目目录。
+    ``--config`` 内联 JSON，不落盘到用户项目目录。给出 ``compile_db`` 时把
+    数据库里项目内的 ``-I`` 目录纳入 HeaderFilterRegex，避免 ``sources``
+    未覆盖的头文件诊断被静默丢弃。
 
     Args:
         cfg (Config): 完整配置对象。
+        compile_db (Path | None): 实际使用的编译数据库；None 表示只按源码目录
+            与惯例头文件目录生成过滤。
 
     Returns:
         tuple[dict, str]: 配置字典，以及 ``--config=`` 后的参数值。
     """
     checks = tidy_checks(cfg.tidy.groups)
+    include_dirs = (
+        _project_include_dirs(compile_db, cfg.project.root, _skipped_dirs(cfg))
+        if compile_db is not None else [])
     config = {
         "Checks": ",".join(checks),
-        "HeaderFilterRegex": tidy_header_filter(cfg.project.sources,
-                                                cfg.project.root),
+        "HeaderFilterRegex": tidy_header_filter(
+            cfg.project.sources, cfg.project.root, include_dirs),
         "SystemHeaders": False,
     }
     return config, json.dumps(config, ensure_ascii=False,
@@ -442,27 +559,31 @@ def _cancel_running_tidy(cancel_event: threading.Event) -> None:
 
 def _run_tidy_command(command: list[str], cwd: Path,
                       cancel_event: threading.Event | None = None,
-                      ) -> CommandResult:
-    """执行单个 clang-tidy 命令，支持 Ctrl-C 取消。
+                      timeout: int | None = None) -> CommandResult:
+    """执行单个 clang-tidy 命令，支持 Ctrl-C 取消与超时。
 
     公共层 ``run_command`` 无法从 worker 线程取消：KeyboardInterrupt 只打断
     主线程的等待，子进程要等自己结束。这里用 Popen 管理进程并登记到模块级
     集合，主线程被中断后可以立刻结束所有在跑的 clang-tidy，Ctrl-C 不再被
     最慢的任务拖住。
 
+    超时口径与公共层一致：超时返回码 124，stderr 追加 ``[timeout]``，并结束
+    整个进程组（脚本拉起的孙进程一并收掉），避免分析器挂起时 audit 永久阻塞。
+
     Windows 的批处理启动器（.bat/.cmd）引号/进程树处理由公共层负责，这里
-    退回 ``run_command``：中断延迟与修复前一致（Windows 控制台中断语义不同）。
+    退回 ``run_command``（后者自带同样的超时语义）。
 
     Args:
         command (list[str]): 命令及参数。
         cwd (Path): 工作目录。
         cancel_event (threading.Event | None): 取消信号；已置位时不再启动。
+        timeout (int | None): 超时秒数；None 表示不超时。
 
     Returns:
-        CommandResult: 命令结果；取消后启动的命令退出码为 130。
+        CommandResult: 命令结果；取消后启动的命令退出码为 130，超时为 124。
     """
     if host.is_windows():
-        return run_command(command, cwd=cwd)
+        return run_command(command, cwd=cwd, timeout=timeout)
     if cancel_event is not None and cancel_event.is_set():
         return _cancelled_result(command)
     started = time.monotonic()
@@ -474,13 +595,38 @@ def _run_tidy_command(command: list[str], cwd: Path,
         return CommandResult(list(command), 127, "",
                              "[command not found] {0}".format(exc), 0.0)
     _register_tidy_process(process)
+    timed_out = False
     try:
         if cancel_event is not None and cancel_event.is_set():
             # 注册之后中断信号才到达：自己收掉，避免进程残留。
             _terminate_tidy_process(process)
-        raw_stdout, raw_stderr = process.communicate()
+        try:
+            raw_stdout, raw_stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            timed_out = True
+            raw_stdout = exc.stdout or b""
+            raw_stderr = exc.stderr or b""
+            # 先按进程组 SIGTERM；仍有残留时 communicate 会再次超时，再强杀。
+            _terminate_tidy_process(process)
+            try:
+                extra_stdout, extra_stderr = process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+            else:
+                raw_stdout = extra_stdout or raw_stdout
+                raw_stderr = extra_stderr or raw_stderr
     finally:
         _unregister_tidy_process(process)
+    if timed_out:
+        message = (host.decode_output(raw_stderr or b"")
+                   + "\n[timeout]").strip()
+        return CommandResult(
+            list(command), EXIT_TIMEOUT,
+            host.decode_output(raw_stdout or b""), message,
+            time.monotonic() - started)
     return CommandResult(
         list(command), process.returncode,
         host.decode_output(raw_stdout or b""),
@@ -541,7 +687,7 @@ def run_tidy(cfg: Config) -> CheckResult:
     compile_db, mingw_args, prepare_notes = _prepare_tidy_compile_db(
         compile_db, cfg.tidy.extra_args, cfg)
     db_notes.extend(prepare_notes)
-    generated, config_arg = _generated_tidy_config(cfg)
+    generated, config_arg = _generated_tidy_config(cfg, compile_db)
     base = [
         # 用 PATH 解析后的实际路径，而不是配置里的裸命令名：Windows 的
         # CreateProcess 不按 PATHEXT 解析 .bat/.cmd 包装（npm 安装的
@@ -561,7 +707,8 @@ def run_tidy(cfg: Config) -> CheckResult:
         """执行单个文件的 clang-tidy 检查。"""
         cmd = base + [str(path)]
         return path, _run_tidy_command(
-            cmd, cwd=cfg.project.root, cancel_event=cancel_event)
+            cmd, cwd=cfg.project.root, cancel_event=cancel_event,
+            timeout=cfg.project.timeout_sec)
 
     outputs: list[tuple[Path, CommandResult]] = []
     pool = ThreadPoolExecutor(max_workers=cfg.project.jobs)

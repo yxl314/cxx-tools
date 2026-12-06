@@ -16,7 +16,8 @@ from tests.support.pkg.platform import posix_only
 
 from cxx_tools.pkg import ConfigError, PackError
 from cxx_tools.pkg.formats import FORMATS, write_packages
-from cxx_tools.pkg.formats.common import add_stage, archive_entry_mode, payload_tar
+from cxx_tools.pkg.formats.common import (add_stage, archive_entry_mode,
+                                          atomic_output, payload_tar)
 from tests.support.pkg.fake_command import FakeCommandRunner
 
 from cxx_tools.pkg.formats.context import PackageContext
@@ -153,6 +154,34 @@ class TestWritePackagesRollback(unittest.TestCase):
                 write_packages(self._context(), ["tar.gz", "zip"])
         self.assertEqual([], os.listdir(self.out))
 
+    def test_write_packages_restores_preexisting_when_later_format_fails(self):
+        """P-K7：前面格式已成功替换旧产物，后面失败也要把旧产物原样恢复。"""
+        self.chain.bin.remove("rpmbuild")
+        tar_path = os.path.join(self.out, "demo-1.0.0-x86_64.tar.gz")
+        write_text(tar_path, "previous-run")
+        with self.assertRaises(ConfigError):
+            write_packages(self._context(), ["tar.gz", "rpm"])
+        with open(tar_path, encoding="utf-8") as stream:
+            self.assertEqual("previous-run", stream.read())
+        self.assertEqual(["demo-1.0.0-x86_64.tar.gz"], os.listdir(self.out))
+
+    def test_write_packages_success_replaces_old_artifact_without_leftovers(self):
+        """P-K7：成功运行原子替换旧产物，不留临时/备份文件。"""
+        tar_path = os.path.join(self.out, "demo-1.0.0-x86_64.tar.gz")
+        write_text(tar_path, "previous-run")
+        outputs = write_packages(self._context(), ["tar.gz"])
+        self.assertEqual([tar_path], outputs)
+        self.assertEqual(["demo-1.0.0-x86_64.tar.gz"], os.listdir(self.out))
+        with open(tar_path, "rb") as stream:
+            self.assertNotEqual(b"previous-run", stream.read())
+
+    def test_write_packages_failure_leaves_no_temporary_files(self):
+        """P-K7：失败运行不在 out_dir 留下 .tmp/.old 等残留。"""
+        self.chain.bin.remove("rpmbuild")
+        with self.assertRaises(ConfigError):
+            write_packages(self._context(), ["tar.gz", "rpm"])
+        self.assertEqual([], os.listdir(self.out))
+
     def test_write_packages_keeps_preexisting_artifacts(self):
         """本次运行前已存在的同名旧产物在失败时保留，不被回滚误删。"""
         self.chain.bin.remove("rpmbuild")
@@ -168,6 +197,51 @@ class TestWritePackagesRollback(unittest.TestCase):
         with self.assertRaises(ConfigError):
             write_packages(self._context(), ["tar.gz", "msi"])
         self.assertEqual([], os.listdir(self.out))
+
+
+class TestAtomicOutput(unittest.TestCase):
+    """P-K7：atomic_output 先写临时文件、成功后原子替换。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-atomic-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.out = os.path.join(self.tmp, "dist")
+        os.makedirs(self.out)
+
+    def _context(self):
+        """构造最小打包上下文（stage 内容与本用例无关）。"""
+        return PackageContext("demo", "1.0.0", self.tmp, self.tmp,
+                              self.out, "/opt/demo",
+                              ("x86_64", "amd64", "x86_64"),
+                              commands=FakeCommandRunner())
+
+    def test_success_replaces_final_path(self):
+        """成功时临时文件被替换成最终产物，目录里没有残留。"""
+        ctx = self._context()
+        with atomic_output(ctx, "tar.gz") as temporary:
+            write_text(temporary, "payload")
+            self.assertNotEqual(
+                os.path.join(self.out, "demo-1.0.0-x86_64.tar.gz"),
+                temporary)
+        self.assertEqual(["demo-1.0.0-x86_64.tar.gz"],
+                         os.listdir(self.out))
+        with open(os.path.join(self.out, "demo-1.0.0-x86_64.tar.gz"),
+                  encoding="utf-8") as stream:
+            self.assertEqual("payload", stream.read())
+
+    def test_failure_keeps_old_artifact_and_removes_temporary(self):
+        """失败时旧产物不动、临时文件被清理。"""
+        ctx = self._context()
+        final = os.path.join(self.out, "demo-1.0.0-x86_64.tar.gz")
+        write_text(final, "previous-run")
+        with self.assertRaises(RuntimeError):
+            with atomic_output(ctx, "tar.gz") as temporary:
+                write_text(temporary, "partial")
+                raise RuntimeError("boom")
+        self.assertEqual(["demo-1.0.0-x86_64.tar.gz"],
+                         os.listdir(self.out))
+        with open(final, encoding="utf-8") as stream:
+            self.assertEqual("previous-run", stream.read())
 
 
 if __name__ == "__main__":

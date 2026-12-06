@@ -123,8 +123,9 @@ CMake。`sources` 缺省 `["src"]`，该目录不存在时退回项目根。
 `*.pro`（没有或多个时报配置错误）。`configure_args` 只用于自动生成
 `compile_commands.json`，不影响 ASan/UBSan/Debug 构建，且不允许覆盖
 `CMAKE_EXPORT_COMPILE_COMMANDS`（编译数据库由工具负责导出）。
-`timeout_sec` 缺省 1800，作用于构建/测试/编译数据库生成等外部命令；命令超时
-按失败处理（退出码 124）并写进报告，挂起的构建工具或测试不会让 audit 永久
+`timeout_sec` 缺省 1800，作用于构建/测试/编译数据库生成等外部命令，也覆盖
+`tidy` 的 clang-tidy 与 `cpd` 的 PMD（含 PMD 版本探测）调用；命令超时按失败
+处理（退出码 124）并写进报告，挂起的构建工具、分析器或测试不会让 audit 永久
 阻塞。
 
 ### [tidy]
@@ -146,8 +147,11 @@ common_bugs = true
 ```
 
 `clang_tidy` 字符串=单个命令；数组=按序探测，第一个可用生效。`extra_args`
-不允许覆盖 `--config`/`--checks`/`--header-filter`。显式 `compile_commands`
-必须是名为 `compile_commands.json` 的文件。
+不允许覆盖 `--config`/`--checks`/`--header-filter`，也不允许写盘类参数
+（`--fix`/`--fix-errors`/`--fix-notes`/`--export-fixes`）：`tidy` 检查是只读
+的，这些参数会让 clang-tidy 在无提示的情况下原地改写项目源码；需要自动修复
+请使用 `cxx-standardize`。显式 `compile_commands` 必须是名为
+`compile_commands.json` 的文件。
 
 检查组：`null_pointer`、`uninitialized`、`memory`、`lifetime`、`integer`、
 `common_bugs`、`bounds_ub`、`performance`、`compiler_warnings`、`modernize`、
@@ -160,10 +164,15 @@ common_bugs = true
 仍拒绝检查集，检查会以可操作的错误信息失败（而不是把 usage 文本当诊断）。
 建议与至少一个其它检查组同时启用。
 
-头文件诊断：`HeaderFilterRegex` 同时匹配相对路径（`^(./|../)*(src|include)/`）
+头文件诊断：`HeaderFilterRegex` 覆盖 `project.sources`、编译数据库里落在
+项目根内且真实存在的 `-I` 目录（相对 `-I` 按条目 `directory` 解析；构建目录下
+的生成头目录与 `-isystem` 第三方/系统头目录不收）、以及项目根下按惯例存在的
+`include/`、`inc/` 目录。正则同时匹配相对路径（`^(./|../)*(src|include)/`）
 与项目根绝对路径（编译数据库里的 `-I` 通常是绝对路径，clang-tidy 对头文件的
-诊断也打印绝对路径）。框架/系统头（如 `/usr/include`、Qt 安装目录）不匹配，
-不会引入第三方头文件告警。
+诊断也打印绝对路径）。因此标准 CMake 布局（`sources = ["src"]`、头文件在
+`include/`）下头文件诊断也会被报告，不会因 HeaderFilterRegex 被静默丢弃；
+框架/系统头（如 `/usr/include`、Qt 安装目录）不匹配，不会引入第三方头文件
+告警。
 
 Ctrl-C 中断：并行 clang-tidy 运行期间按一次 Ctrl-C 会结束正在跑的 clang-tidy
 进程树并尽快退出 130，不等待最慢的任务。该取消能力仅在 POSIX 上实现；
@@ -195,7 +204,8 @@ ignore_literals = false
 report = "reports/cpd.txt"
 ```
 
-CPD 优先请求 PMD 的结构化 XML 输出（`-f xml`）并解析重复组：每组包含
+CPD 优先请求 PMD 的结构化 XML 输出（PMD 7 用 `-f xml`，PMD 6 用
+`--format xml`）并解析重复组：每组包含
 `lines`、`tokens` 和带文件/起始行的 `occurrences`。XML 无法解析（例如 PMD
 包装脚本改用了文本渲染）时回退到锚定的文本格式解析——逐行匹配
 `Found a N line (M tokens) duplication in the following files:` 与
@@ -219,8 +229,13 @@ occurrences"；`Found a` 出现在任意位置都不作为重复证据，因此�
 PMD 输出。`summary` 是同一份信息的一行摘要；`summary.json` 中该项的
 `details` 保存结构化 JSON（`duplicate`、`duplicate_groups`、`max_tokens`、
 `max_lines`、`files`、`parse_mode`、`returncode`、`groups` 等），便于机器读取。
-`--no-fail-on-violation` 始终启用，门禁由解析结果决定；缺 `pmd`（以及
-Windows `.bat` 启动器缺 `java`）时 SKIPPED。
+PMD 版本兼容：`cpd` 运行前探测 PMD 主版本（`pmd --version`，失败时用
+`pmd cpd --help` 的用法行区分 6.x/7.x）。PMD 7 使用 `-l`/`-f` 短选项与
+`--no-fail-on-violation`，门禁由解析结果决定；PMD 6 只接受
+`--language`/`--format` 长选项且没有 `--no-fail-on-violation`（发现重复时
+退出码为 4，审计侧按"发现违规"处理而不是命令失败），`--exclude` 也改用空格
+分隔形式。探测不出主版本时按 PMD 7 的命令构造（保持原有行为）。缺 `pmd`
+（以及 Windows `.bat` 启动器缺 `java`）时 SKIPPED。
 
 报告结构（有重复组时）：
 

@@ -160,7 +160,10 @@ class TestBuildFlow(unittest.TestCase):
                 'exit 0\n')
             write_fake_tool(
                 bin_dir, "compiledb",
-                'printf "[]" > compile_commands.json\nexit 0\n')
+                'root="$(cd "$PWD/../.." && pwd)"\n'
+                'printf \'[{"directory":"%s","file":"%s",'
+                '"command":"c++ -c src/a.cpp"}]\' "$root" "$root/src/a.cpp" '
+                '> compile_commands.json\nexit 0\n')
             cfg = load_config_text(root, QMAKE)
             env, clear = fake_tool_env(bin_dir)
             import os

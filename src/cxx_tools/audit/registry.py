@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from ..common.compile_db.constants import DB_FILENAME
+from .build import describe_compile_db_problems
 from .types import CheckResult
 from .checks.builds import run_build_check, unsupported_reason
 from .checks.compat import run_compat
@@ -26,8 +27,7 @@ from .checks.testrun import (report_path as test_report_path,
 from .checks.tidy import (resolve_clang_tidy, run_tidy, tidy_checks,
                           tidy_header_filter)
 from ..common.compile_db.generate import make_tool_name
-from ..common.compile_db.database import (describe_db_problems,
-                                          validate_database)
+from ..common.compile_db.database import validate_database
 from .config.model import Config, build_section
 from .config.validate import (check_build_dir, check_report_file,
                               require_paths, require_project_file,
@@ -101,7 +101,7 @@ def _validate_tidy(cfg: Config) -> None:
         # -I 目录不存在）交给 clang-tidy 只会得到误导性的 "file not found"。
         problems = validate_database(path)
         if problems:
-            raise ConfigError(describe_db_problems(path, problems))
+            raise ConfigError(describe_compile_db_problems(path, problems))
         # 显式编译数据库已经可用，不需要构建目录，也不需要再为生成它准备
         # cmake/qmake。
         return

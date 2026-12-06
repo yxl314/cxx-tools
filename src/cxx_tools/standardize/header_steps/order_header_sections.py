@@ -42,12 +42,14 @@
 """
 
 import re
+from bisect import bisect_left
+from collections import Counter
 
 from cxx_tools.common.cpp import strip_cpp_literals
 
 from ._text import (apply_preserving_newlines, block_comment_stats,
-                    in_template_parameter_list, line_states,
-                    strip_line_comment)
+                    block_comment_texts, in_template_parameter_list,
+                    line_states, strip_line_comment)
 
 # ---------------------------------------------------------------------------
 # 文本工具
@@ -103,45 +105,77 @@ def has_conditional_directive(body):
 CLASS_RE = re.compile(r'\b(class|struct)\s+([A-Za-z_]\w*)')
 
 
-def _scope_contexts(masked, position):
-    """返回 position 之前尚未闭合的粗粒度作用域栈。
+def _scope_events(masked):
+    """一次扫描建立"位置 → 嵌套作用域计数"查询表。
 
-    只区分 ``namespace``、``type``（class/struct 体）、``function`` 和
-    其它 ``block``；用于拒绝函数体/局部块里的伪类定义，以及嵌套类。
+    只区分 ``namespace`` 与非 namespace 的 ``{``（class/struct 体、
+    函数体、其它块）；用于拒绝函数体/局部块里的伪类定义，以及嵌套类。
+
+    为每个候选类各扫一遍前缀是 O(类数 × 文件长度)，大生成头文件（上千个
+    顶层类）会退化成二次复杂度（二轮 H2S-03：1 MB/1000 类 17.8 s）。这里
+    扫一次，返回按位置排序的 ``(花括号位置, 处理后的嵌套计数)``，任意位置
+    之前是否有 function/block/type 用二分查询。
 
     Args:
         masked (str): 已屏蔽注释/字符串的文本。
-        position (int): 待判断位置。
 
     Returns:
-        list[str]: 作用域类型栈。
+        tuple[list[int], list[int]]: 花括号位置（升序）与处理该花括号后的
+        嵌套作用域计数。
     """
+    positions = []
+    counts = []
     stack = []
+    nested = 0
     last = 0
-    for index, char in enumerate(masked[:position]):
+    for index, char in enumerate(masked):
         if char == "{":
             prefix = masked[last:index]
             if re.search(r'\b(?:class|struct)\b', prefix):
-                stack.append("type")
+                kind = "type"
             elif re.search(r'\bnamespace\b', prefix):
-                stack.append("namespace")
+                kind = "namespace"
             elif "(" in prefix:
-                stack.append("function")
+                kind = "function"
             else:
-                stack.append("block")
+                kind = "block"
+            stack.append(kind)
+            if kind != "namespace":
+                nested += 1
+            positions.append(index)
+            counts.append(nested)
             last = index + 1
         elif char == "}":
             if stack:
-                stack.pop()
+                if stack.pop() != "namespace":
+                    nested -= 1
+            positions.append(index)
+            counts.append(nested)
             last = index + 1
         elif char == ";":
             last = index + 1
-    return stack
+    return positions, counts
+
+
+def _in_nested_scope(positions, counts, position):
+    """返回 position 之前的作用域栈里是否有 function/block/type。
+
+    Args:
+        positions (list[int]): :func:`_scope_events` 返回的花括号位置。
+        counts (list[int]): 与 positions 对应的嵌套计数。
+        position (int): 待判断的字符偏移。
+
+    Returns:
+        bool: 位于函数体/局部块/类体内时返回 True。
+    """
+    index = bisect_left(positions, position)
+    return index > 0 and counts[index - 1] > 0
 
 
 def find_classes(text):
     """返回 [(start,end,kind)]：只处理类体外层，嵌套类不单独处理。"""
     masked = strip_cpp_literals(text)
+    scope_positions, scope_counts = _scope_events(masked)
     candidates = []
     for m in CLASS_RE.finditer(masked):
         kind = m.group(1)
@@ -167,8 +201,7 @@ def find_classes(text):
         # 或构造函数声明，不是类定义。
         if re.search(r"[()]", masked[m.end():k]):
             continue
-        scope = _scope_contexts(masked, m.start())
-        if any(item in ("function", "block", "type") for item in scope):
+        if _in_nested_scope(scope_positions, scope_counts, m.start()):
             continue
         depth = 0
         end = None
@@ -251,6 +284,13 @@ def split_sections(body, default_access):
     ``category`` 为 public/public_slots/...；``states`` 是
     :func:`cxx_tools.standardize.header_steps._text.line_states` 的切片，
     记录每行行首是否位于跨行字面量/块注释中。
+
+    访问标签只在**代码区**识别：注释、行注释与原始/普通字符串字面量里
+    恰好以 ``public:``/``private:`` 开头的行不是访问标签。用
+    ``strip_cpp_literals`` 掩码后的同一行做判定（注释/字面量被替换成
+    空白，行号与宽度不变），再叠加行首状态位兜底。否则注释里的一行
+    ``private:`` 会把 section 切开，重排后 ``/*`` 跨过其它代码、成员被
+    搬进注释或字符串（二轮 H2S-01：``--apply`` 退出 0 但静默删代码）。
     """
     sections = []
     cur_cat = default_access
@@ -266,8 +306,12 @@ def split_sections(body, default_access):
     depth = 0
     for i, line in enumerate(lines):
         state = body_states[i] if i < len(body_states) else (False, False, False)
-        if depth == 0:
-            cat = section_category(line)
+        # 行首仍在上一条跨行字面量/块注释里的行一律不是访问标签。
+        in_literal_or_comment = state[0] or state[1]
+        if depth == 0 and not in_literal_or_comment:
+            # 掩码行里注释/字符串已变成空白；标签后的行尾注释不会影响
+            # 三组正则（它们都允许尾随空白）。
+            cat = section_category(mlines[i] if i < len(mlines) else "")
             if cat is not None:
                 if cur_lines:
                     sections.append((cur_cat, cur_lines, cur_states))
@@ -574,7 +618,12 @@ def _unit_bucket(category, kind):
     """返回声明单元应归入的输出桶名。
 
     访问区（category）与单元类型（kind）的组合决定成员去哪个桶；返回 None
-    表示该单元不进入输出（例如未知访问区里的独立注释）。
+    表示该单元不进入输出。
+
+    独立注释（kind == "comment"）与声明单元走同一套访问区映射：注释留在
+    它所在的访问区里，而不是被投到更早的 ``public``/``signals`` 桶。否则
+    ``public slots:`` 末尾的说明注释会被搬到 ``public:`` 段，注释与它描述
+    的槽位分离（二轮 H2S-01 的"注释桶 ≠ 声明桶"碎片问题的收尾）。
 
     Args:
         category (str): 访问区类别，见 :func:`section_category`。
@@ -593,17 +642,7 @@ def _unit_bucket(category, kind):
         if category == "signals":
             return "signals"
         return "private_data"
-    if kind == "comment":
-        if category in ("public", "public_slots"):
-            return "public"
-        if category in ("protected", "protected_slots"):
-            return "protected"
-        if category == "signals":
-            return "signals"
-        if category in ("private", "private_slots"):
-            return "private"
-        return None
-    # function / other：signals 与 *_slots 的桶名与访问区同名。
+    # function / comment / other：signals 与 *_slots 的桶名与访问区同名。
     if category in ("signals", "public_slots", "protected_slots",
                     "private_slots"):
         return category
@@ -614,17 +653,62 @@ def _unit_bucket(category, kind):
     return "private"
 
 
+_TOKEN_RE = re.compile(r"[A-Za-z_]\w*|\d[\w.]*")
+
+
+def _code_token_counter(text):
+    """返回代码区 token 计数（屏蔽注释/字面量，去掉访问标签行）。
+
+    重排只允许改变成员顺序与访问标签的写法，不允许增删/改写任何声明：
+    屏蔽注释和字面量后，代码 token 的多重集合必须与原文一致。声明被搬进
+    注释/字符串、注释里的假标签吞掉真标签，都会让计数发生变化。
+
+    Args:
+        text (str): 类体文本。
+
+    Returns:
+        collections.Counter[str]: token 计数。
+    """
+    masked = strip_cpp_literals(text)
+    code_lines = [line for line in masked.split("\n")
+                  if section_category(line) is None]
+    return Counter(_TOKEN_RE.findall("\n".join(code_lines)))
+
+
+def _block_comment_counter(text):
+    """返回块注释内容的多重集合。
+
+    声明单元整块移动时注释内容不变；``/*`` 与 ``*/`` 的配对位置被重排
+    改变（把代码搬进注释、或把一条注释切成两段）时内容区间会变。只看
+    开启/关闭次数是发现不了这种错位的。
+
+    Args:
+        text (str): 类体文本。
+
+    Returns:
+        collections.Counter[str]: 注释内容计数。
+    """
+    return Counter(item[0] for item in block_comment_texts(text))
+
+
 def _reordered_body_is_safe(original, updated):
-    """写回前自检：重排不得改变块注释边界，且类体必须局部配平。
+    """写回前自检：重排不得改变注释内容与代码 token 集合，且括号局部配平。
 
     ``split_units`` 是按行启发式切分声明单元的；一旦遇到未覆盖的注释/字符串
     形态而切错边界，把结果写回就会破坏源码语法（S1：尾随跨行块注释被拆散，
-    ``--apply`` 退出 0 但写出不可编译的头文件）。这里在替换类体前做两项与
-    排序无关的不变量检查，任一不满足就跳过该类：
+    ``--apply`` 退出 0 但写出不可编译的头文件；二轮 H2S-01：注释/原始字符串
+    里的假访问标签把 section 切开，代码被搬进注释）。这里在替换类体前做四项
+    与排序无关的不变量检查，任一不满足就跳过该类：
 
     1. 块注释的开启/关闭次数、以及结尾是否仍处于块注释内必须与原文一致；
-    2. 代码区（屏蔽注释/字面量后）的花括号/圆括号/方括号在原文与结果中
-       都必须局部配平。
+    2. 每个块注释的**内容**多重集合必须一致——注释配对错位时计数不变但
+       内容区间会变，只有比较内容才能发现"代码被搬进注释"；
+    3. 代码区（屏蔽注释/字面量后）token 的多重集合必须一致——成员集合、
+       访问标签之外的声明内容不得增删；
+    4. 代码区花括号/圆括号/方括号在原文与结果中都必须局部配平。
+
+    访问标签行不参与 token 比较：重排本来就会按约定规范它们的写法
+    （``public slots:`` 写成 ``public Q_SLOTS:`` 等）。
 
     Args:
         original (str): 原类体文本（不含外层花括号）。
@@ -638,6 +722,10 @@ def _reordered_body_is_safe(original, updated):
         return False
     # 原文本身就在块注释里结束（被截断的头文件）：无法确认安全，保持原样。
     if original_stats[2]:
+        return False
+    if _block_comment_counter(original) != _block_comment_counter(updated):
+        return False
+    if _code_token_counter(original) != _code_token_counter(updated):
         return False
     masked_original = strip_cpp_literals(original)
     masked_updated = strip_cpp_literals(updated)
@@ -696,8 +784,27 @@ def process_class_body(body, is_struct):
         return None
     return out
 
+def _line_index(offsets, position):
+    """返回偏移量所在的行号（按行首偏移二分）。
+
+    Args:
+        offsets (list[int]): :func:`line_offsets` 返回的行首偏移。
+        position (int): 字符偏移。
+
+    Returns:
+        int: 行号索引。
+    """
+    return bisect_left(offsets, position + 1) - 1
+
+
 def process_text(text):
     """重排文本中所有最外层类的成员区。
+
+    先在原文本上把所有类的替换算出来（类区间互不重叠，偏移都相对原
+    文本），最后从后往前一次性拼接。旧实现每处理一个类都 ``splitlines``
+    并重建全文行索引，单文件类数 × 行数呈二次复杂度（二轮 H2S-03：
+    1 MB/1000 类 17.8 s）；现在全文只切分一次，最终只拼接一次，复杂度
+    与文件大小线性相关。
 
     Args:
         text (str): 头文件文本。
@@ -712,28 +819,12 @@ def process_text(text):
     offsets = line_offsets(text)
     processed = 0
     skipped = 0
-    # 从文件末尾往前处理，避免偏移变化
-    for start, body_start, body_end, kind in reversed(classes):
-        # 找行索引
-        def line_index(pos):
-            """返回偏移量所在的行号。
-
-            Args:
-                pos (int): 字符偏移。
-
-            Returns:
-                int: 行号索引。
-            """
-            lo, hi = 0, len(offsets) - 1
-            while lo <= hi:
-                mid = (lo + hi) // 2
-                if offsets[mid] <= pos:
-                    lo = mid + 1
-                else:
-                    hi = mid - 1
-            return hi
-        l0 = line_index(body_start)
-        l1 = line_index(body_end)
+    replacements = []
+    for _start, body_start, body_end, kind in classes:
+        l0 = _line_index(offsets, body_start)
+        l1 = _line_index(offsets, body_end)
+        if l0 < 0 or l1 < 0 or l0 >= len(lines) or l1 >= len(lines):
+            continue
         # 类体内容：body_start+1 到 body_end；保留花括号行
         open_line = lines[l0]
         open_pos = body_start - offsets[l0]
@@ -751,7 +842,8 @@ def process_text(text):
             continue
         new_body_lines = process_class_body(body_text, kind == "struct")
         if new_body_lines is None:
-            # 写回前自检不通过（块注释边界/括号配平不可信）：保持原类体。
+            # 写回前自检不通过（注释内容/代码 token 集合/括号配平不可信）：
+            # 保持原类体。
             skipped += 1
             continue
         # 维持原类体缩进风格：直接使用行内容（已有缩进）
@@ -762,22 +854,21 @@ def process_text(text):
             new_lines.append(prefix + ("\n" if open_line.endswith("\n") else ""))
         else:
             new_lines.append("{" + ("\n" if open_line.endswith("\n") else ""))
-        # 如果 '{' 行后面还有内容？通常无
-        for l in new_body_lines:
-            new_lines.append(l + "\n")
+        for line in new_body_lines:
+            new_lines.append(line + "\n")
         if suffix.strip():
             new_lines.append(suffix)
         else:
             new_lines.append("};\n" if close_line.endswith("\n") else "};")
-        # 替换行
         replacement = "".join(new_lines)
         # 计算替换区间：从类体左花括号行开始到闭合行结束
         begin = offsets[l0]
         end = offsets[l1] + len(lines[l1])
-        text = text[:begin] + replacement + text[end:]
-        lines = text.splitlines(True)
-        offsets = line_offsets(text)
+        replacements.append((begin, end, replacement))
         processed += 1
+    # 类区间互不重叠且都在原文本偏移上：从后往前拼接即可，无需重建索引。
+    for begin, end, replacement in reversed(replacements):
+        text = text[:begin] + replacement + text[end:]
     return text, processed, skipped
 
 

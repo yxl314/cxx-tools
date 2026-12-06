@@ -10,6 +10,7 @@ import errno
 import os
 import re
 import shutil
+import stat
 
 from . import host, paths
 
@@ -33,6 +34,95 @@ def _is_library_name(name):
     return _LIBRARY_NAME_RE.search(name.lower()) is not None
 
 
+def _is_junction(path) -> bool:
+    """判断路径是否是 Windows directory junction（重解析点）。
+
+    Windows 上 ``mklink /J`` 创建的 junction 在 ``os.path.islink`` 看来不是
+    符号链接（``isdir`` 为 True），但语义上同样是「目录链接」：删除只能删
+    链接本身、复制不能无条件当普通目录、扫描不能走进去。Python 3.12+ 有
+    ``os.path.isjunction``；更老的解释器按 ``lstat`` 的 reparse 属性兜底。
+
+    Args:
+        path (str): 待判定路径。
+
+    Returns:
+        bool: Windows 上是 junction 返回 True；其它平台恒为 False。
+    """
+    if not host.is_windows():
+        return False
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None:
+        try:
+            return bool(isjunction(path))
+        except (OSError, ValueError):
+            return False
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    attributes = getattr(info, "st_file_attributes", 0)
+    reparse_tag = getattr(info, "st_reparse_tag", 0)
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    mount_point = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0)
+    return bool(attributes & reparse) and reparse_tag == mount_point
+
+
+def _is_directory_link(path) -> bool:
+    """判断路径是否是「目录链接」：POSIX 符号链接或 Windows junction。
+
+    ``os.path.islink`` 只覆盖符号链接；Windows 上最常见的目录链接形态是
+    junction，必须用 :func:`_is_junction` 补齐，否则删除/复制/扫描会把它当
+    普通目录（删除抛错、复制整树解引用、扫描走进环）。
+
+    Args:
+        path (str): 待判定路径。
+
+    Returns:
+        bool: 是目录链接返回 True。
+    """
+    return os.path.islink(path) or _is_junction(path)
+
+
+def _copy_dangling_link(source, destination) -> bool:
+    """把悬空的符号链接原样复制成链接。
+
+    悬空链接没有实体内容可复制（``shutil.copy2`` 跟随链接会抛
+    ``FileNotFoundError``）；相对/绝对链接都无法在目标位置自足解析，但保留
+    链接本身仍比让打包主路径以 traceback 中止合理。目标位置已存在时先清掉
+    （与 :func:`_keep_symbolic_link` 重建链接的语义一致）。
+
+    Args:
+        source (str): 源路径；不是悬空符号链接时返回 False。
+        destination (str): 目标路径。
+
+    Returns:
+        bool: 已在目标位置创建链接返回 True。
+
+    Raises:
+        OSError: 平台不允许创建链接（例如 Windows 未开开发者模式）时抛出
+            带源/目标路径与链接目标的明确错误，而不是让调用方只看到
+            ``FileNotFoundError``。
+    """
+    if not os.path.islink(source) or os.path.exists(source):
+        return False
+    target = os.readlink(source)
+    if os.path.lexists(destination):
+        if os.path.isdir(destination) and not os.path.islink(destination):
+            shutil.rmtree(destination)
+        else:
+            os.unlink(destination)
+    try:
+        os.symlink(target, destination)
+    except OSError as exc:
+        raise OSError(
+            exc.errno or errno.EIO,
+            "copy_file: cannot preserve dangling symbolic link "
+            "{0} -> {1} (target {2!r}): {3}".format(
+                source, destination, target, exc),
+            str(source)) from exc
+    return True
+
+
 def _keep_symbolic_link(source, destination):
     """把"搬到新位置仍能解开"的相对符号链接保留在目标位置。
 
@@ -41,15 +131,20 @@ def _keep_symbolic_link(source, destination):
     目录里也可能悬空，只有链接目标在目标位置已经存在时才保留。
 
     Args:
-        source (str): 源路径；不是符号链接时返回 False。
+        source (str): 源路径；不是目录链接（符号链接/junction）时返回 False。
         destination (str): 目标路径。
 
     Returns:
         bool: 已在目标位置创建链接返回 True；应跟随链接复制实体时返回 False。
     """
-    if not os.path.islink(source):
+    if not _is_directory_link(source):
         return False
-    target = os.readlink(source)
+    try:
+        target = os.readlink(source)
+    except OSError:
+        # junction 在部分解释器上无法 readlink；无法判断相对/绝对与目标
+        # 是否存在时按「不能保留」处理（解引用复制实体）。
+        return False
     # 绝对链接只在构建机上成立，搬进包里会变成指向宿主路径的悬空链接，
     # 同时把构建机路径泄漏进产物。只有相对链接才可能随目录一起搬走。
     if os.path.isabs(target):
@@ -83,6 +178,8 @@ def copy_file(source, destination):
         destination (str): 目标文件路径。
     """
     paths.ensure_dir(os.path.dirname(destination))
+    if _copy_dangling_link(source, destination):
+        return
     if not _keep_symbolic_link(source, destination):
         # 解开链接：copy2 默认跟随链接，复制到的是实体内容。
         shutil.copy2(source, destination)
@@ -145,11 +242,12 @@ def _copy_tree(source, destination, active):
         for name in os.listdir(source):
             child = os.path.join(source, name)
             target = os.path.join(destination, name)
-            if os.path.islink(child):
+            if _is_directory_link(child):
                 if os.path.isdir(child):
                     # 目标位置可能还留着上一次复制解引用出来的实体目录；
                     # 重建链接前先清掉，否则 os.unlink 会抛 IsADirectoryError。
-                    if os.path.isdir(target) and not os.path.islink(target):
+                    if (os.path.isdir(target)
+                            and not _is_directory_link(target)):
                         shutil.rmtree(target)
                     if not _keep_symbolic_link(child, target):
                         _copy_directory_entity(
@@ -176,7 +274,9 @@ def copy_tree(source, destination):
 
     解引用目录链接时维护一条"正在复制的真实路径"链：链接指回自身或祖先
     （绝对链接自环/祖先环）会让复制无限递归，命中时立即抛 ``OSError``
-    （``errno.ELOOP``），不会先在目标目录里写出几百层嵌套再失败。
+    （``errno.ELOOP``），不会先在目标目录里写出几百层嵌套再失败。Windows
+    junction 与符号链接同一套策略（``_is_directory_link``）。复制失败且目标
+    目录是本次新建时把它清理掉，不给调用方留半成品。
 
     Args:
         source (str): 源目录。
@@ -185,7 +285,18 @@ def copy_tree(source, destination):
     Raises:
         OSError: 目录符号链接构成环（``errno.ELOOP``）。
     """
-    _copy_tree(source, destination, set())
+    created = not os.path.lexists(destination)
+    try:
+        _copy_tree(source, destination, set())
+    except OSError:
+        # 复制失败时不给调用方留半成品目录（只在本次新建了目标时清理；
+        # 已存在的目标可能含调用方原有内容，不能整目录删掉）。
+        if created:
+            try:
+                shutil.rmtree(destination)
+            except OSError:
+                pass
+        raise
 
 
 def remove_tree(path):
@@ -194,7 +305,10 @@ def remove_tree(path):
     入口先把路径规范成绝对路径、去掉结尾分隔符：``os.path.isdir("link/")``
     会解引用符号链接（而 ``islink("link/")`` 返回 False），带尾斜杠的目录
     链接会被当成目录走 ``rmtree``，把链接目标的内容清空——那是越界删除。
-    ``abspath`` 只做词法规范、不解析链接本身，因此链接仍只删链接。
+    ``abspath`` 只做词法规范、不解析链接本身，因此链接仍只删链接。Windows
+    junction 不被 ``os.path.islink`` 识别，用 ``os.rmdir`` 只删除重解析点
+    本身（``shutil.rmtree`` 会对它抛 "Cannot call rmtree on a symbolic
+    link"）。
 
     Args:
         path (str): 待删除的路径。
@@ -203,7 +317,13 @@ def remove_tree(path):
     if not path:
         return
     path = os.path.abspath(path)
-    if os.path.isdir(path) and not os.path.islink(path):
+    if os.path.islink(path):
+        os.unlink(path)
+    elif _is_junction(path):
+        # Windows junction：os.rmdir 只删除重解析点本身，不触碰目标目录
+        # 内容（rmtree 会抛 "Cannot call rmtree on a symbolic link"）。
+        os.rmdir(path)
+    elif os.path.isdir(path):
         shutil.rmtree(path)
     elif os.path.lexists(path):
         os.unlink(path)
@@ -216,7 +336,8 @@ def find_executables(root):
     文件是可执行的、且不是库或中间产物。POSIX 上按可执行位判定并排除共享库
     （含带版本后缀的 ``libfoo.so.1``）、静态库与 ``.o``；Windows 上
     ``os.access`` 的 ``X_OK`` 没有 POSIX 语义，改为按 ``.exe`` 扩展名判定。
-    排序规则（短路径优先）只有一份。
+    排序规则（短路径优先）只有一份。Windows junction 按目录链接剪枝：
+    ``os.walk`` 会走进 junction（成环时输出随层级爆炸、指向外部时越出根）。
 
     Args:
         root (str): 搜索根目录。
@@ -226,7 +347,11 @@ def find_executables(root):
     """
     windows = host.is_windows()
     found = []
-    for base, _dirs, files in os.walk(root):
+    for base, dirs, files in os.walk(root):
+        # Windows junction 不是 islink，os.walk 会走进去（成环时重复项随层级
+        # 增长、指向外部目录时把外部产物当构建产物）；显式剪枝，不越过根。
+        dirs[:] = [name for name in dirs
+                   if not _is_directory_link(os.path.join(base, name))]
         for name in files:
             path = os.path.join(base, name)
             if not os.path.isfile(path):

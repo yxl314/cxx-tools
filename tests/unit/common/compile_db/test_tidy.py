@@ -91,6 +91,26 @@ class TestPchIncludeDetection(unittest.TestCase):
                     "MYGCH.GCH", "demo", directory))
 
 
+    def test_target_name_comparison_follows_filesystem_case_semantics(self):
+        """H5：POSIX 上 target ``game`` 不能把真实头文件 ``Game`` 当 PCH。
+
+        POSIX 文件系统大小写敏感：``Game`` 是真实存在的头文件，第 4 步
+        「真实存在即保留」不能被第 3 步大小写不敏感的 TARGET 比较抢先。
+        Windows 上仍按大小写不敏感处理（qmake 裸 TARGET 形态判定）。
+        """
+        with temp_root() as directory:
+            write_text(directory / "Game", "// real header\n")
+            with FakeWindowsHost(host, False):
+                self.assertFalse(is_pch_include("Game", "game", directory))
+                self.assertEqual(
+                    clean_arguments(
+                        ["g++", "-include", "Game", "-c", "a.cpp"],
+                        "game", directory),
+                    ["g++", "-include", "Game", "-c", "a.cpp"])
+            with FakeWindowsHost(host, True):
+                self.assertTrue(is_pch_include("Game", "game", directory))
+
+
 class TestGccArgumentCleaning(unittest.TestCase):
     """GCC 私有参数与 PCH ``-include`` 的剔除。"""
 

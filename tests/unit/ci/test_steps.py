@@ -6,7 +6,6 @@ import os
 import unittest
 
 
-from cxx_tools.common import buildtools
 from cxx_tools.common.buildtools import jobs_args
 from cxx_tools.ci import steps
 from cxx_tools.ci.errors import StageError
@@ -38,11 +37,19 @@ class TestSteps(unittest.TestCase):
         with self.assertRaises(StageError):
             steps.expand_executables(["missing_*"], os.getcwd(), True)
 
-    def test_jobs_args_strips_exe_suffix_on_windows(self):
-        from tests.support.ci.fakes import FakeWindowsHost
-        with FakeWindowsHost(buildtools.host, True):
-            self.assertEqual(jobs_args([], 4, "mingw32-make.exe"),
-                             ["-j4"])
+    def test_jobs_args_strips_exe_suffix(self):
+        self.assertEqual(jobs_args([], 4, "mingw32-make.exe"), ["-j4"])
+
+    def test_jobs_args_strips_cmd_and_bat_suffixes(self):
+        """CI2-4：[tools] make 写成 .cmd/.bat 时仍按 make 系追加 -jN。"""
+        for tool in ("/opt/bin/make.cmd", "/opt/bin/make.bat",
+                     "/opt/bin/mingw32-make.exe", "/opt/bin/gmake.cmd",
+                     "/opt/bin/jom.bat"):
+            with self.subTest(tool=tool):
+                self.assertEqual(["-j4"], jobs_args([], 4, tool))
+        for tool in ("/opt/bin/nmake.exe", "/opt/bin/make.cmd.bak"):
+            with self.subTest(tool=tool):
+                self.assertEqual([], jobs_args([], 4, tool))
 
     def test_build_units_includes_test_project(self):
         cfg = {

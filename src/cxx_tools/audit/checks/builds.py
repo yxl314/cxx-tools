@@ -57,13 +57,15 @@ def run_build_check(cfg: Config, kind: str) -> CheckResult:
         return CheckResult(
             kind, spec.build_dir, False, reason, skipped=True,
             skip_reason=reason)
+    builder = Builder(cfg)
     try:
-        artifact = Builder(cfg).run_build(kind)
+        artifact = builder.run_build(kind)
     except BuildError as exc:
         message = str(exc).strip()
         summary = message.splitlines()[0] if message else "构建失败"
         return CheckResult(kind, spec.build_dir, False, summary,
                            details=message, build_error=True)
+    summary = "构建成功；产物 {0}".format(artifact)
+    details = "\n".join(builder.build_notes)
     return CheckResult(
-        kind, artifact, True, "构建成功；产物 {0}".format(artifact),
-        built=True)
+        kind, artifact, True, summary, details=details, built=True)

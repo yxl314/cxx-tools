@@ -89,6 +89,33 @@ class TestStripCppLiterals(unittest.TestCase):
         self.assertEqual(len(out), len(text))
         self.assertEqual(out.count("\n"), text.count("\n"))
 
+    def test_crlf_line_comment_backslash_continuation_stays_masked(self):
+        """CRLF 源里行注释以反斜杠续行时，续行仍属于注释（H4）。
+
+        预处理器把 ``\``+CRLF 也当行拼接；只认 ``\``+LF 会把续行当代码，
+        rename 会改写注释里的示例调用。
+        """
+        text = ("int a; // demo OLD_MACRO \\\r\n"
+                "std::move(x); OLD_MACRO;\r\n"
+                "int b;\r\n")
+        out = strip_cpp_literals(text)
+        self.assertNotIn("std::move", out)
+        second_line = out.split("\r\n")[1]
+        self.assertNotIn("OLD_MACRO", second_line)
+        self.assertIn("int a;", out)
+        self.assertEqual(len(out), len(text))
+        self.assertEqual(out.count("\n"), text.count("\n"))
+
+    def test_crlf_string_continuation_keeps_length_and_newlines(self):
+        """CRLF 源里字符串内的反斜杠续行同样要掩码并保留换行（H4）。"""
+        text = ('const char *s = "line\\\r\n'
+                'continued";\r\nint y;\r\n')
+        out = strip_cpp_literals(text)
+        self.assertNotIn("continued", out)
+        self.assertIn("int y;", out)
+        self.assertEqual(len(out), len(text))
+        self.assertEqual(out.count("\n"), text.count("\n"))
+
     def test_unterminated_raw_string_keeps_length(self):
         text = 'auto s = R"delim(unterminated\nint b;\n'
         out = strip_cpp_literals(text)

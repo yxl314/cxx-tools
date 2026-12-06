@@ -6,7 +6,7 @@
 | --- | --- |
 | compat / clang-tidy / CPD | 支持 |
 | ASan / UBSan 构建与测试运行 | 未实现，asan/ubsan/asan-test/ubsan-test 记 SKIPPED |
-| Debug 构建 | 支持；Windows 无原生 Valgrind |
+| Debug 构建 | 支持（qmake 工程会自动适配 mkspec，见下）；Windows 无原生 Valgrind |
 
 CPD 需要 `pmd` 在 PATH；PMD 的 `.bat`/`.cmd` 启动器还要求 `java` 在 PATH。
 qmake 编译数据库需要 bear 或 compiledb，都不可用时回退内置 `make -n` 解析器。
@@ -17,7 +17,8 @@ qmake 编译数据库需要 bear 或 compiledb，都不可用时回退内置 `ma
 | --- | --- |
 | 构建产物 | 按 `.exe` 后缀定位 |
 | 构建目录 | 多配置生成器需按实际布局配置 `build_dir` |
-| 编译数据库 | 校验条目、`-I`/`-isystem` 目录与乱码；剔除 qmake PCH 引用与 MinGW 私有参数；bear/compiledb 不可用或校验失败时回退内置解析器 |
+| 编译数据库 | 校验条目、`-I`/`-isystem` 目录与乱码；剔除 qmake PCH 引用与 MinGW 私有参数；自动生成路径下先剔除"项目根外且不存在"的 `-I`（如 Qt mkspec 在 `VULKAN_SDK` 未设置时展开出的 `C:\include`）再校验并告警；bear/compiledb 不可用或校验失败时回退内置解析器 |
+| qmake 编译器 | Windows 的 win32-g++ mkspec 会注入 `-fno-keep-inline-dllexport` 等 GCC 专属参数，clang 系列编译器会报 `unknown argument`；`[debug]` 等构建段配置 clang 时自动改用 g++ 并在构建结果 `details` 中说明（g++ 也不可用时报可操作的构建错误）。非 GCC mkspec（如 `win32-clang-msvc`）保持配置的编译器 |
 | 路径语义 | `/`、`\` 开头的 rooted path 视为绝对路径（CPython 3.13 起 `ntpath.isabs` 不再如此判定） |
 
 显式 `asan`/`ubsan`/`asan-test`/`ubsan-test` 子命令在 Windows 上记录 SKIPPED
@@ -36,4 +37,7 @@ qmake PCH 冲突可从源头关闭：`[project].configure_args = ["-after",
 - Ctrl-C 取消正在跑的 clang-tidy 仅 POSIX 实现；Windows 上 clang-tidy 走公共
   `run_command`（批处理启动器的引号/进程树清理不能复制到 audit），该路径不可
   取消：中断仍退出 130，但可能等待正在跑的 clang-tidy 结束；
-- PMD 的 `.bat`/`.cmd` 启动器依赖 PATH 中的 `java`。
+- PMD 的 `.bat`/`.cmd` 启动器依赖 PATH 中的 `java`；PMD 6.x 与 7.x 均受支持
+  （命令按探测到的主版本构造）。
+- Windows qmake + clang 的构建变体默认自动改用 g++，如果机器上只有 clang
+  会得到明确的构建错误而不是 `unknown argument` 的原始输出。

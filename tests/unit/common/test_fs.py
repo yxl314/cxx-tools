@@ -4,6 +4,7 @@
 import errno
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -11,7 +12,7 @@ import unittest
 from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fs import ensure_parent, write_text
 from tests.support.pkg.pe import write_pe
-from tests.support.pkg.platform import posix_only
+from tests.support.pkg.platform import posix_only, windows_only
 
 from cxx_tools.common import fs, paths
 
@@ -44,6 +45,20 @@ class TestFs(unittest.TestCase):
         link = os.path.join(source_dir, "lib.so")
         os.symlink("lib.so.1", link)
         return destination_dir, link
+
+    def _make_junction(self, link, target):
+        """创建 Windows directory junction；平台/权限不支持时跳过用例。
+
+        Args:
+            link (str): junction 路径（不能已存在）。
+            target (str): 目标目录（必须存在）。
+        """
+        result = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", link, target],
+            capture_output=True, text=True)
+        if result.returncode != 0:
+            self.skipTest("mklink /J 不可用：{0}".format(
+                (result.stderr or result.stdout).strip()))
 
     def test_copy_file_copies_regular_file(self):
         """常规文件按内容复制，必要时创建父目录。"""
@@ -275,6 +290,108 @@ class TestFs(unittest.TestCase):
         with self.assertRaises(OSError) as caught:
             fs.copy_tree(source, os.path.join(self.tmp, "out"))
         self.assertEqual(errno.ELOOP, caught.exception.errno)
+
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_copy_file_keeps_dangling_symlink(self):
+        """H7：悬空符号链接没有实体可复制，原样保留链接而不是抛错。"""
+        source = os.path.join(self.tmp, "src", "dangling")
+        paths.ensure_dir(os.path.dirname(source))
+        os.symlink("missing.so.1", source)
+        destination = os.path.join(self.tmp, "out", "dangling")
+        fs.copy_file(source, destination)
+        self.assertTrue(os.path.islink(destination))
+        self.assertEqual("missing.so.1", os.readlink(destination))
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_copy_file_dangling_symlink_reports_clear_error(self):
+        """H7：平台不允许建链接时给出带路径的明确错误，而非 FileNotFoundError。"""
+        import unittest.mock as mock
+
+        source = os.path.join(self.tmp, "dangling")
+        os.symlink("missing", source)
+        destination = os.path.join(self.tmp, "out", "dangling")
+        with mock.patch("cxx_tools.common.fs.os.symlink",
+                        side_effect=OSError(1, "denied")):
+            with self.assertRaises(OSError) as caught:
+                fs.copy_file(source, destination)
+        self.assertIn("dangling symbolic link", str(caught.exception))
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_copy_tree_keeps_dangling_symlink_and_completes(self):
+        """H7：目录树里的悬空链接按链接复制，打包主路径不中断。"""
+        source = os.path.join(self.tmp, "tree")
+        paths.ensure_dir(source)
+        write_text(os.path.join(source, "a.txt"), "a")
+        os.symlink("missing", os.path.join(source, "dangling"))
+        destination = os.path.join(self.tmp, "out")
+        fs.copy_tree(source, destination)
+        self.assertEqual(["a.txt", "dangling"],
+                         sorted(os.listdir(destination)))
+        self.assertTrue(os.path.islink(
+            os.path.join(destination, "dangling")))
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_copy_tree_failure_cleans_newly_created_destination(self):
+        """H7：复制失败时不给调用方留半成品目录（目标为本次新建）。"""
+        source = os.path.join(self.tmp, "tree")
+        paths.ensure_dir(source)
+        write_text(os.path.join(source, "payload.txt"), "x\n")
+        os.symlink(source, os.path.join(source, "self"))
+        destination = os.path.join(self.tmp, "out")
+        with self.assertRaises(OSError):
+            fs.copy_tree(source, destination)
+        self.assertFalse(os.path.exists(destination))
+
+    @windows_only("junction 是 Windows 目录链接语义")
+    def test_remove_tree_removes_junction_without_touching_target(self):
+        """H6：remove_tree 删 junction 只删重解析点，不清空目标目录。"""
+        target = os.path.join(self.tmp, "target")
+        paths.ensure_dir(target)
+        write_text(os.path.join(target, "keep.txt"), "keep\n")
+        junction = os.path.join(self.tmp, "junction")
+        self._make_junction(junction, target)
+        fs.remove_tree(junction)
+        self.assertFalse(os.path.lexists(junction))
+        self.assertTrue(os.path.isfile(os.path.join(target, "keep.txt")))
+
+    @windows_only("junction 是 Windows 目录链接语义")
+    def test_find_executables_does_not_follow_junction(self):
+        """H6：扫描不走进 junction（成环时不能返回重复项/越出根）。"""
+        root = os.path.join(self.tmp, "root")
+        paths.ensure_dir(os.path.join(root, "sub"))
+        write_pe(os.path.join(root, "app.exe"), [])
+        self._make_junction(os.path.join(root, "sub", "loop"), root)
+        self.assertEqual([os.path.join(root, "app.exe")],
+                         fs.find_executables(root))
+
+    @windows_only("junction 是 Windows 目录链接语义")
+    def test_copy_tree_rejects_junction_ancestor_cycle(self):
+        """H6：junction 与符号链接同策略；成环时立即报 ELOOP 并清理目标。"""
+        source = os.path.join(self.tmp, "tree")
+        paths.ensure_dir(source)
+        write_text(os.path.join(source, "payload.txt"), "x\n")
+        self._make_junction(os.path.join(source, "loop"), source)
+        destination = os.path.join(self.tmp, "out")
+        with self.assertRaises(OSError) as caught:
+            fs.copy_tree(source, destination)
+        self.assertEqual(errno.ELOOP, caught.exception.errno)
+        self.assertFalse(os.path.exists(destination))
+
+    @windows_only("junction 是 Windows 目录链接语义")
+    def test_copy_tree_dereferences_absolute_junction(self):
+        """H6：绝对 junction 与绝对符号链接同策略（复制实体）。"""
+        real = os.path.join(self.tmp, "real")
+        paths.ensure_dir(real)
+        write_text(os.path.join(real, "inner.txt"), "payload\n")
+        source = os.path.join(self.tmp, "tree")
+        paths.ensure_dir(source)
+        self._make_junction(os.path.join(source, "dirlink"), real)
+        destination = os.path.join(self.tmp, "out")
+        fs.copy_tree(source, destination)
+        copied = os.path.join(destination, "dirlink")
+        self.assertFalse(os.path.isjunction(copied))
+        self.assertTrue(os.path.isfile(os.path.join(copied, "inner.txt")))
 
 
 if __name__ == "__main__":

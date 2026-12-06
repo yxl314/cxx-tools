@@ -138,9 +138,22 @@ staging；`cmake_args` 覆盖 `-DCMAKE_INSTALL_PREFIX=` 会被预检拒绝，需
 固定前缀，`auto` 无法覆盖前缀时跳过安装并回退。
 
 qmake 的安装规则由生成的 Makefile 探测：`install` 或 `install_*` 目标必须
-包含实际 recipe；只有空的 `install:` 目标不算安装规则。`true` 始终执行
-`make install`，失败即打包失败；`auto` 在无有效 install 规则或安装结果缺少
-主程序时回退构建产物。
+包含实际 recipe；只有空的 `install:` 目标不算安装规则。Windows（win32-g++）
+上 qmake 会把安装 recipe 放进 `Makefile.Release`/`Makefile.Debug` 的
+`install_target`/`install_data` 目标，探测会同时扫描这些子 Makefile（顶层
+`Makefile` 只有 `install: release-install` 依赖），因此 `INSTALLS` 的载荷不会
+被误判成"没有安装规则"而丢失。
+
+`make install` 的安装根通过 `INSTALL_ROOT` 传进 staging；Windows 上该路径以
+正斜杠形式同时写入环境变量和 make 命令行变量（MSYS 的 `sh` 会吃掉反斜杠
+路径里的转义符，导致 `cp` 目标目录不存在而安装静默失败）。qmake 的安装
+recipe 用 `-$(INSTALL_FILE)` 前缀忽略单条命令失败，`make` 仍会返回 0；因此
+`make install` 返回 0 但 staging 文件数没有增加时按"安装未生效"处理：`true`
+报出可操作错误（提示检查 `INSTALL_ROOT` 与 `INSTALLS` 路径），`auto` 告警并
+回退构建产物，而不是把结论误报成用户安装规则错误。
+
+`true` 始终执行 `make install`，失败即打包失败；`auto` 在无有效 install 规则
+或安装结果缺少主程序时回退构建产物。
 
 ## 构建
 
@@ -166,6 +179,8 @@ qmake：
 qmake [-spec <qmake_spec>] -o <build_dir>/Makefile <project_file 或唯一 .pro>
 make -C <build_dir> [<make_args>]                    # make 系工具由 build.jobs 追加 -j
 make -C <build_dir> INSTALL_ROOT=<staging> install   # install=auto/true
+# Windows 上 INSTALL_ROOT 以正斜杠传递，并额外作为 make 变量：
+make -C <build_dir> install INSTALL_ROOT=C:/path/to/stage
 ```
 
 `install = false` 不执行安装；`auto` 回退构建产物时 Windows 自动补 `.exe`。
@@ -181,6 +196,7 @@ cxx-pkg 不参与链接，只处理构建后的可执行文件：
 | --- | --- |
 | 动态链接 ELF | `readelf` 读 `NEEDED`，`ldd` 映射实际路径，复制非系统库到 `lib/`，`patchelf` 写 RPATH |
 | 静态链接 ELF | 无动态依赖，跳过依赖收集、GLIBC 审计与 RPATH；静态主程序却打包了动态库时失败 |
+| 静态 PIE（`gcc -static-pie`） | 带 `PT_DYNAMIC`（自重定位）但没有 `PT_INTERP`，不加载动态库：跳过依赖收集与 `patchelf` 改写（改写会让产物运行段错误）；带了动态库同样按"无法加载"失败 |
 | Windows PE | 纯 Python 解析导入表（含 delay-load），补齐非系统 DLL；没有 RPATH |
 | Mach-O | 纯 Python 解析 load command，复制非系统 dylib 到 `lib/`（`.app` 内为 `Contents/Frameworks`），用 `install_name_tool` 改写为 `@loader_path`；支持 thin/fat |
 | Qt | 动态 Qt 自动部署运行时；Linux 复制插件/翻译，Windows 用 windeployqt，macOS 用 macdeployqt；静态 Qt 不自动部署 |
@@ -189,6 +205,11 @@ cxx-pkg 不参与链接，只处理构建后的可执行文件：
   规则、`[package].files` 或 `[package].dirs` 一并打包。
 - 依赖搜索目录：`[build].lib_dirs`、`[package].lib_dirs`、`[cross].lib_dirs`、
   `[qt].prefix` 下的 `lib`/`lib64` 以及构建目录。
+- cross 模式配置 `[cross].sysroot` 时，sysroot 内的目标库目录自动参与解析：
+  扁平的 `lib`/`lib64`/`usr/lib`/`usr/lib64`、Debian/Ubuntu multiarch 的
+  `usr/lib/<triple>`（`<triple>` 形如 `x86_64-linux-gnu`），以及顶层 triple
+  布局的 `<sysroot>/<triple>/lib`、`<sysroot>/<triple>/usr/lib`。只有非标准
+  布局才需要手工补 `[cross].lib_dirs`。
 - `[package].files` / `[package].dirs` 带入的额外 ELF/Mach-O 也会参与依赖闭包
   和 RPATH/install name 重写；不能只保证主程序能加载依赖。
 - 系统库不打包；项目自身和第三方库复制到 staging；非系统依赖无法解析时
@@ -266,6 +287,18 @@ Linux 默认 `install_dir = /opt/<name>`：
 留空（或 `.`），staging 根目录就是包根目录，Qt DLL、插件与补齐的第三方 DLL
 都放在可执行文件旁边，`[package].files/dirs` 的目标相对包根目录。
 
+### 符号链接
+
+staging 里的符号链接在写包前统一归一，保证四种格式内容一致且不泄漏构建机
+路径：
+
+- 相对链接原样保留；
+- 绝对链接指向目标机安装树内（`[package].install_dir` 下）时改写为等价相对
+  链接（安装规则生成的合法目标机绝对链接仍然可用）；
+- 绝对链接指向 staging 内的构建机路径时改写成相对链接；
+- 其余绝对链接（安装树之外的构建机路径、悬空目标）按打包错误拒绝——保留会
+  把构建机路径写进包、目标机上悬空，deb 还会把它解引用成宿主文件内容。
+
 ## 输出格式
 
 | 格式 | 文件名 | 平台 | 外部工具 | 要点 |
@@ -286,7 +319,9 @@ ELF 机器类型得到 `x86_64`、`aarch64` 等，Windows 按 PE 机器类型得
 使用。`[package].checksums = true` 时为生成的安装包写出 `SHA256SUMS`。
 一次运行请求多个格式时，任一格式失败会删除本次运行已写出的包文件（运行
 开始前就存在的同名旧产物不动），失败运行不会在 `out_dir` 留下没有
-`SHA256SUMS` 的半成品。
+`SHA256SUMS` 的半成品。每个 writer 先写同目录临时文件、成功后原子替换最终
+产物；旧产物在运行开始时移到备份名，失败时原样移回、成功后删除，因此失败
+运行不会截断或覆盖上一次成功的产物。
 
 ## 工具探测
 

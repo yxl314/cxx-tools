@@ -6,6 +6,8 @@ build_dir = "build/ci"
 
 [test]
 framework = "custom"
-# 字符串命令经 shell 执行（构建产物按项目根解析）；argv 数组直接执行，
-# 其中带路径的命令在 --check-config 阶段就必须已存在。
-commands = ["build/ci/custom-test"]
+# argv 数组直接执行，不经过 shell：带路径的命令按 test.cwd 解析；指向
+# build_dir 内的命令是构建产物，--check-config 不要求它已存在，执行时
+# （Windows）自动补 .exe。custom.pro 用 CONFIG -= debug_and_release 保证
+# 产物不在 release/ 子目录，同一份配置在 Linux 与 Windows 上都能跑。
+commands = [["build/ci/custom-test"]]

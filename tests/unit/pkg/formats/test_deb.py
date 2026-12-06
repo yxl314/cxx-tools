@@ -6,6 +6,8 @@ import unittest
 
 from tests.support.pkg.fake_command import (any_tool,
                                         write_deb_effect)
+from tests.support.pkg.fs import write_text
+from tests.support.pkg.platform import posix_only
 
 from tests.support.pkg.formats_case import FormatTestCase
 
@@ -42,6 +44,41 @@ class TestDeb(FormatTestCase):
         self.assertIn("Version: 1.0.0", text)
         self.assertIn("Architecture: amd64", text)
         self.assertIn("Maintainer: unknown", text)
+
+    @posix_only("符号链接需要 POSIX 语义")
+    def test_write_deb_preserves_versioned_library_symlinks(self):
+        """P-K5：deb 重拷 staging 时保留版本化共享库的符号链接链。
+
+        旧实现走 ``copy_file`` 的"目标在目标位置已存在才保留相对链接"策略，
+        结果取决于 ``os.listdir`` 顺序：链接被解引用成多份同内容实体，deb
+        与 tar/zip/rpm 内容不一致。
+        """
+        library = os.path.join(self.stage, "lib")
+        os.makedirs(library)
+        write_text(os.path.join(library, "libcorelib.so.1.2.3"), "payload")
+        os.symlink("libcorelib.so.1.2.3",
+                   os.path.join(library, "libcorelib.so.1"))
+        os.symlink("libcorelib.so.1",
+                   os.path.join(library, "libcorelib.so"))
+        seen = {}
+
+        def effect(call):
+            """检查 dpkg-deb 构建根，再写出假 deb。"""
+            root = call.command[-2]
+            target = os.path.join(root, "lib")
+            seen["entries"] = sorted(os.listdir(target))
+            seen["link1"] = os.path.islink(
+                os.path.join(target, "libcorelib.so.1"))
+            seen["target1"] = os.readlink(
+                os.path.join(target, "libcorelib.so.1"))
+            write_deb_effect()(call)
+
+        self.chain.runner.expect(any_tool("dpkg-deb"), effect=effect)
+        output = write_deb(self._context())
+        self.assertTrue(os.path.isfile(output))
+        self.assertEqual(3, len(seen["entries"]))
+        self.assertTrue(seen["link1"])
+        self.assertEqual("libcorelib.so.1.2.3", seen["target1"])
 
     def test_write_deb_rejects_newline_in_single_line_fields(self):
         """maintainer/depends 含换行时报配置错误，不生成可注入的 control。"""

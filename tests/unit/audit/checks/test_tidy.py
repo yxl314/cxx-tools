@@ -21,8 +21,10 @@ from cxx_tools.common.compile_db.tidy import (framework_header_advice,
 from cxx_tools.audit.checks.tidy import (_ACTIVE_TIDY_PROCESSES,
                                           _cancel_running_tidy,
                                           _count_tidy_diagnostics,
+                                          _generated_tidy_config,
                                           _limit_to_database,
                                           _prepare_tidy_compile_db,
+                                          _project_include_dirs,
                                           _run_tidy_command, tidy_checks,
                                           tidy_header_filter)
 from cxx_tools.audit.errors import BuildError
@@ -879,6 +881,151 @@ class TestHeaderFilter(unittest.TestCase):
         # Windows 的 str(Path) 用反斜杠；POSIX 用正斜杠。两种都要匹配。
         for candidate in (absolute, absolute.replace("\\", "/")):
             self.assertTrue(re.search(regex, candidate), candidate)
+
+
+class TestHeaderFilterIncludeDirs(unittest.TestCase):
+    """HeaderFilterRegex 覆盖 include/ 与项目内 -I 头文件目录（bug-hunt A-1）。"""
+
+    def test_convention_include_dirs_are_added_when_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "include").mkdir()
+            (root / "inc").mkdir()
+            regex = tidy_header_filter(["src"], root)
+            for candidate in (str(root / "include" / "x.h"),
+                              "include/x.h",
+                              str(root / "inc" / "x.h")):
+                self.assertTrue(re.search(regex, candidate), candidate)
+            self.assertIsNone(re.search(regex, str(root / "third" / "x.h")))
+            self.assertIsNone(re.search(regex, "/usr/include/x.h"))
+
+    def test_convention_absent_does_not_widen_filter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            regex = tidy_header_filter(["src"], root)
+        # 没有 include/ 目录时不凭空放开（避免把第三方头文件带进来）。
+        self.assertIsNone(re.search(regex, "include/x.h"))
+
+    def test_explicit_include_dirs_parameter_is_used(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            regex = tidy_header_filter(["src"], root, ["headers/generated"])
+        self.assertTrue(re.search(regex, str(root / "headers" / "generated" / "g.h")))
+        self.assertTrue(re.search(regex, "headers/generated/g.h"))
+
+    def test_project_include_dirs_filters_third_party_and_build_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_text(root / "src" / "a.cpp", "int x;\n")
+            (root / "include").mkdir()
+            (root / "build" / "gen").mkdir(parents=True)
+            (root / "thirdparty" / "lib").mkdir(parents=True)
+            outside = root.parent / "missing-outside-header-dir-xyz"
+            db = root / "compile_commands.json"
+            db.write_text(json.dumps([{
+                "directory": str(root),
+                "file": str(root / "src" / "a.cpp"),
+                "arguments": [
+                    "c++", "-Iinclude",
+                    "-isystem", str(root / "thirdparty" / "lib"),
+                    "-I", str(root / "build" / "gen"),
+                    "-I", str(outside),
+                    "-Igone",
+                    "-c", "src/a.cpp",
+                ],
+            }], ensure_ascii=False), encoding="utf-8")
+            dirs = _project_include_dirs(
+                db, root, (root / "build",))
+        # 只保留项目根内、真实存在、非构建目录的 -I；-isystem 一律不收纳。
+        self.assertEqual(dirs, ["include"])
+
+    def test_generated_config_includes_database_include_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare_project(root)
+            (root / "include").mkdir()
+            (root / "include" / "api.h").write_text("", encoding="utf-8")
+            entry = [{
+                "directory": str(root),
+                "file": str(root / "src" / "a.cpp"),
+                "arguments": ["c++", "-Iinclude", "-c", "src/a.cpp"],
+            }]
+            write_text(root / "compile_commands.json", json.dumps(entry))
+            cfg = load_config_text(
+                root, BASE.format(fail_on_warnings="true"))
+            commands = []
+
+            def fake_run(command, **kwargs):
+                commands.append(list(command))
+                return _result("")
+
+            with mock.patch("cxx_tools.common.tools.which",
+                            return_value="/fake/clang-tidy"), \
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
+                            side_effect=fake_run):
+                run_tidy(cfg)
+            config_arg = next(arg for arg in commands[0]
+                              if arg.startswith("--config="))
+            payload = json.loads(config_arg[len("--config="):])
+        regex = payload["HeaderFilterRegex"]
+        header = str(root / "include" / "api.h")
+        self.assertTrue(re.search(regex, header), regex)
+
+    def test_generated_config_without_db_keeps_sources_only(self):
+        # 不传数据库（如 --dry-run 路径）时不能悄悄扩大过滤范围。
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare_project(root)
+            (root / "include").mkdir()
+            cfg = load_config_text(
+                root, BASE.format(fail_on_warnings="true"))
+            config, _text = _generated_tidy_config(cfg)
+        self.assertIn("include", config["HeaderFilterRegex"])
+
+
+class TestTidyCommandTimeout(unittest.TestCase):
+    """tidy 外部命令受 [project].timeout_sec 约束（bug-hunt A-5）。"""
+
+    def test_run_tidy_command_timeout_returns_124(self):
+        started = time.monotonic()
+        result = _run_tidy_command(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            cwd=Path(tempfile.gettempdir()), timeout=1)
+        elapsed = time.monotonic() - started
+        self.assertEqual(result.returncode, 124)
+        self.assertIn("[timeout]", result.stderr)
+        self.assertLess(elapsed, 20)
+
+    def test_run_tidy_passes_configured_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare_project(root)
+            entry = [{
+                "directory": str(root),
+                "file": str(root / "src" / "a.cpp"),
+                "command": "c++ -c src/a.cpp",
+            }]
+            write_text(root / "compile_commands.json", json.dumps(entry))
+            cfg = load_config_text(
+                root,
+                BASE.format(fail_on_warnings="true").replace(
+                    'build_system = "cmake"',
+                    'build_system = "cmake"\ntimeout_sec = 7'))
+            calls = []
+
+            def fake_run(command, **kwargs):
+                calls.append(kwargs.get("timeout"))
+                return _result("")
+
+            with mock.patch("cxx_tools.common.tools.which",
+                            return_value="/fake/clang-tidy"), \
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
+                            side_effect=fake_run):
+                run_tidy(cfg)
+        self.assertEqual(calls, [7])
 
 
 class TestDiagnosticCounting(unittest.TestCase):

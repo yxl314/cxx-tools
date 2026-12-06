@@ -2,10 +2,11 @@
 """安装暂存目录管理的内部实现，不属于公开 API。"""
 
 import os
+import posixpath
 import shutil
 
 from ...common import host
-from ..deps.elf import has_dynamic_section, is_elf
+from ..deps.elf import has_dynamic_section, is_elf, is_static_pie
 from ..layout import install_path
 from ...common.log import log, warn
 from ...common.fs import (copy_file, copy_tree, find_executables,
@@ -345,7 +346,8 @@ class Stager(object):
                 path = os.path.join(base, name)
                 if path == self.app_path or not os.path.isfile(path):
                     continue
-                if is_elf(path) and has_dynamic_section(path):
+                if (is_elf(path) and has_dynamic_section(path)
+                        and not is_static_pie(path)):
                     return True
         return False
 
@@ -377,9 +379,20 @@ class Stager(object):
             raise PackError(
                 "executable is not an ELF file; cannot set RPATH: %s"
                 % self.app_path)
-        if has_dynamic_section(self.app_path):
+        static_pie = is_static_pie(self.app_path)
+        if has_dynamic_section(self.app_path) and not static_pie:
             self._set_rpath(patchelf, self.app_path,
                             self._origin_rpath(os.path.dirname(self.app_path)))
+        elif static_pie:
+            # 静态 PIE 的 PT_DYNAMIC 只用于自重定位，没有 PT_INTERP，不会加载
+            # 动态库；patchelf --set-rpath 会改坏它（实测打包成功但运行段
+            # 错误）。这里跳过；若还带了库，下面的检查会报出包必坏。
+            log("RPATH: main executable is a static PIE; skipping patchelf "
+                "(no dynamic loader): %s" % self.app_path)
+            if os.path.isdir(self.lib_dir) and os.listdir(self.lib_dir):
+                raise PackError(
+                    "executable is a static PIE but the package bundles "
+                    "libraries; it cannot load them: %s" % self.app_path)
         elif os.path.isdir(self.lib_dir) and os.listdir(self.lib_dir):
             # 静态主程序 + 自带库：包里带着库却没人会去加载，包出来是坏的
             raise PackError(
@@ -405,17 +418,24 @@ class Stager(object):
                 if not has_dynamic_section(path):
                     # 静态链接的辅助程序没有 .dynamic，patchelf 会失败
                     continue
+                if is_static_pie(path):
+                    # 静态 PIE 辅助程序也不能被 patchelf 改写
+                    continue
                 self._set_rpath(patchelf, path, self._origin_rpath(base))
         if os.path.isdir(self.lib_dir):
             for name in os.listdir(self.lib_dir):
                 path = os.path.join(self.lib_dir, name)
                 if os.path.isfile(path) and is_elf(path):
+                    if is_static_pie(path):
+                        continue
                     self._set_rpath(patchelf, path, "$ORIGIN")
         if os.path.isdir(self.plugin_dir):
             for base, dirs, files in os.walk(self.plugin_dir):
                 for name in files:
                     path = os.path.join(base, name)
                     if name.endswith(".so") and is_elf(path):
+                        if is_static_pie(path):
+                            continue
                         self._set_rpath(patchelf, path,
                                         self._origin_rpath(base))
         # 安装目录之外的额外 ELF（package.files/dirs）也要能找自带库；
@@ -434,6 +454,8 @@ class Stager(object):
                 path = os.path.join(base, name)
                 if (os.path.isfile(path) and is_elf(path)
                         and has_dynamic_section(path)):
+                    if is_static_pie(path):
+                        continue
                     self._set_rpath(patchelf, path, self._origin_rpath(base))
 
     def _origin_rpath(self, object_dir):
@@ -462,3 +484,138 @@ class Stager(object):
             PackError: patchelf 执行失败。
         """
         self._commands.run([patchelf, "--set-rpath", value, path], check=True)
+
+    def normalize_links(self):
+        """把构建/安装规则带进 staging 的绝对符号链接归一。
+
+        ``install(...)``/``cp -a`` 等安装规则可能把指向构建机路径的绝对符号
+        链接原样装进 staging。tar/zip/rpm 会把这个绝对路径写进包（目标机上
+        悬空，还把构建机路径泄漏进产物）；deb 走 ``copy_file`` 的"绝对链接
+        解引用"策略，会把构建机文件内容静默打进包。两种后果都破坏"包内容与
+        格式无关且自足"，所以在 RPATH 之后、写包之前统一归一一次。
+
+        规则：
+
+        - 相对链接：原样保留（链接目标随安装树一起搬走，语义不变）。
+        - 绝对链接指向目标机安装树内（``[package] install_dir`` 前缀）：改写
+          为等价相对链接——这是合法的目标机绝对路径，保留链接语义且不泄漏
+          构建机路径。
+        - 绝对链接指向 staging 内的构建机路径（安装规则按 staging 真实路径
+          建链）：按构建机真实路径改写成相对链接。
+        - 其余绝对链接（指向安装树之外的构建机路径，或悬空）：按错误拒绝。
+          这类链接在目标机上没有确定含义：保留会泄漏构建机路径，解引用会把
+          构建机数据静默打进包。
+
+        Raises:
+            PackError: staging 里存在无法归一（安装树之外或悬空）的绝对链接。
+        """
+        root = os.path.realpath(self.root)
+        for path in self._iter_symlink_paths():
+            target = os.readlink(path)
+            if not os.path.isabs(target):
+                continue
+            relative = self._relative_link_target(path, target, root)
+            if relative is None:
+                raise PackError(
+                    "staging contains an absolute symbolic link produced by "
+                    "the build/install rules: %s -> %s; a package must be "
+                    "self-contained: link to a target inside the install tree "
+                    "(%s), or install a real file / relative link instead"
+                    % (self._display_path(path), target,
+                       self.install_dir or "the package root"))
+            os.unlink(path)
+            os.symlink(relative, path)
+            log("staging: absolute symlink rewritten as relative: %s -> %s"
+                % (self._display_path(path), relative))
+
+    def _iter_symlink_paths(self):
+        """深度优先列出 staging 里的全部符号链接（不跟随链接）。
+
+        Yields:
+            str: 符号链接路径。
+        """
+        stack = [self.root]
+        while stack:
+            directory = stack.pop()
+            try:
+                names = sorted(os.listdir(directory))
+            except OSError:
+                continue
+            for name in names:
+                path = os.path.join(directory, name)
+                if os.path.islink(path):
+                    yield path
+                elif os.path.isdir(path):
+                    stack.append(path)
+
+    def _display_path(self, path):
+        """把 staging 路径转成包内安装路径（用于日志/错误信息）。
+
+        Args:
+            path (str): staging 内的路径。
+
+        Returns:
+            str: 以 ``/`` 开头的安装路径。
+        """
+        try:
+            return install_path(self.root, path)
+        except ValueError:
+            return path
+
+    def _relative_link_target(self, path, target, root):
+        """计算绝对符号链接归一后的相对目标。
+
+        Args:
+            path (str): 符号链接路径。
+            target (str): ``os.readlink`` 读到的绝对目标。
+            root (str): staging 根的 ``realpath``。
+
+        Returns:
+            str | None: 相对目标；无法归一时返回 None。
+        """
+        if host.is_windows():
+            # Windows 没有"目标机安装树绝对路径"语义：只接受能在 staging
+            # 内解析的链接，其余拒绝。
+            resolved = self._resolved_inside_staging(path, root)
+            if resolved is None:
+                return None
+            return os.path.relpath(
+                resolved, os.path.dirname(path)).replace(os.sep, "/")
+        install_dir = self.install_dir or "/"
+        if (install_dir == "/" or target == install_dir
+                or target.startswith(install_dir + "/")):
+            # 目标机安装树内的绝对路径：按安装路径换算相对目标。
+            link_install = install_path(self.root, path)
+            target_install = posixpath.normpath(target)
+            if (install_dir != "/"
+                    and not target_install.startswith(install_dir + "/")):
+                # normpath 之后跳出了安装树（含 ..）：按无法归一处理。
+                return None
+            return posixpath.relpath(
+                target_install, posixpath.dirname(link_install))
+        resolved = self._resolved_inside_staging(path, root)
+        if resolved is None:
+            return None
+        return os.path.relpath(
+            resolved, os.path.dirname(path)).replace(os.sep, "/")
+
+    @staticmethod
+    def _resolved_inside_staging(path, root):
+        """返回符号链接在 staging 内解析出的真实路径。
+
+        Args:
+            path (str): 符号链接路径。
+            root (str): staging 根的 ``realpath``。
+
+        Returns:
+            str | None: 存在且位于 staging 内的真实路径；否则 None。
+        """
+        try:
+            resolved = os.path.realpath(path)
+        except OSError:
+            return None
+        if not os.path.exists(resolved):
+            return None
+        if resolved == root or resolved.startswith(root + os.sep):
+            return resolved
+        return None
