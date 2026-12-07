@@ -6,11 +6,12 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from shutil import which
 
 from cxx_tools.common.exit_codes import EXIT_COMMAND_MISSING
 from cxx_tools.common.paths import (display_path, is_absolute_path,
-                                    same_path)
+                                    is_within, same_path)
 from cxx_tools.common.process import run_capture, run_script
 
 from ..common import host
@@ -77,13 +78,83 @@ def _filter_test_output(text, mode):
     return "\n".join(line for line in text.splitlines() if SKIP_RE.search(line))
 
 
+def _is_link(path):
+    """判断路径是否为符号链接（含 Windows 的 junction/reparse point）。
+
+    Args:
+        path (str): 待检查路径。
+
+    Returns:
+        bool: 是链接时返回 True；路径不存在时返回 False。
+    """
+    try:
+        if os.path.islink(path):
+            return True
+    except OSError:
+        return False
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None:
+        try:
+            if isjunction(path):
+                return True
+        except OSError:
+            pass
+    try:
+        stat_result = os.lstat(path)
+    except OSError:
+        return False
+    # Windows junction 在旧版本 Python 上 islink() 可能为 False；reparse tag
+    # 非 0 说明这个目录项本身是重解析点，写入会跟随到别处。
+    return bool(getattr(stat_result, "st_reparse_tag", 0))
+
+
+def _log_target_problem(log_dir, path, root):
+    """检查日志写入目标是否会跟随链接写到项目外。
+
+    日志文件与目录都可能被提交成符号链接（POSIX）或 junction（Windows）：
+    ``ci-logs/configure.log -> ~/.bashrc`` 或 ``ci-logs -> /tmp/x`` 会让日志
+    写到链接目标（CI3-7）。这里拒绝跟随：文件本身是链接一律拒绝；目录链接
+    只有解析后仍在项目根内才允许（例如 ``ci-logs -> build/logs``）。
+
+    Args:
+        log_dir (str): 日志目录。
+        path (str): 完整日志文件路径。
+        root (str | None): 项目根；None 表示调用方未提供边界（保守拒绝链接）。
+
+    Returns:
+        str | None: 拒绝原因；可以安全写入时返回 None。
+    """
+    if _is_link(path):
+        return "log file is a symbolic link"
+    if _is_link(log_dir) and not root:
+        return "log directory is a symbolic link"
+    if not root:
+        return None
+    try:
+        root_real = os.path.realpath(root)
+        dir_real = os.path.realpath(log_dir)
+        file_real = os.path.realpath(path)
+    except OSError as exc:
+        return "cannot resolve log path: {0}".format(exc)
+    if not is_within(root_real, dir_real):
+        return "log directory resolves outside project root: {0}".format(
+            dir_real)
+    if not is_within(root_real, file_real):
+        return "log file resolves outside project root: {0}".format(file_real)
+    return None
+
+
 def write_command_log(log_dir, log_name, command_text, cwd, output,
-                      returncode, stderr=""):
+                      returncode, stderr="", root=None):
     """把完整命令输出写入日志文件。
 
     阶段命令（:mod:`cxx_tools.ci.stages`）与 post hook 的日志格式相同：头部
     三行（命令/目录/退出码）+ 完整输出。两处各写一份时，行尾归一或头部字段
     迟早会不一致，因此只有这一份实现。
+
+    写入前做链接边界检查（CI3-7）：不跟随日志文件/日志目录的符号链接写到
+    项目之外；写入走"同目录临时文件 + ``os.replace``"，即使检查之后目标被
+    换成链接，替换的也是链接本身而不是它的目标。
 
     Args:
         log_dir (str | None): 日志目录；未配置时为 None。
@@ -93,9 +164,11 @@ def write_command_log(log_dir, log_name, command_text, cwd, output,
         output (str): 完整输出（stdout）。
         returncode (int): 命令退出码。
         stderr (str): 标准错误；非空时追加到日志末尾。
+        root (str | None): 项目根，用于日志路径的边界校验；None 表示不做
+            根内校验（仍拒绝文件链接）。
 
     Returns:
-        str | None: 日志路径；未配置日志或写入失败时返回 None。
+        str | None: 日志路径；未配置日志、写入被拒或失败时返回 None。
     """
     if not log_dir or not log_name:
         return None
@@ -110,12 +183,32 @@ def write_command_log(log_dir, log_name, command_text, cwd, output,
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     try:
         os.makedirs(log_dir, exist_ok=True)
-        # newline="" 不做平台翻译：文本已经是统一的 LF。
-        with open(path, "w", encoding="utf-8", newline="") as stream:
-            stream.write(text)
-        return path
     except OSError as exc:
         # 日志写失败不能让命令结果看起来"正常但没日志"；至少给出可见警告。
+        sys.stderr.write(
+            "[warn] cannot write log {0}: {1}\n".format(path, exc))
+        return None
+    problem = _log_target_problem(log_dir, path, root)
+    if problem is not None:
+        sys.stderr.write(
+            "[warn] refusing to write log {0}: {1}\n".format(path, problem))
+        return None
+    temp_path = None
+    try:
+        handle, temp_path = tempfile.mkstemp(
+            prefix=".{0}.".format(log_name), suffix=".tmp", dir=log_dir)
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
+            stream.write(text)
+        # os.replace 替换目录项本身：即使 path 在此期间被换成链接，被替换的
+        # 也只是链接，不会写到它的目标。
+        os.replace(temp_path, path)
+        return path
+    except OSError as exc:
+        if temp_path is not None:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
         sys.stderr.write(
             "[warn] cannot write log {0}: {1}\n".format(path, exc))
         return None
@@ -243,7 +336,7 @@ def resolve_command(command, cwd, env):
 
 
 def run_script_command(command, cwd, timeout_sec, env, *,
-                       log_dir, log_name, label):
+                       log_dir, log_name, label, root=None):
     """执行一条项目脚本，统一处理输出、失败信息与日志。
 
     Args:
@@ -254,6 +347,7 @@ def run_script_command(command, cwd, timeout_sec, env, *,
         log_dir (str): 日志目录。
         log_name (str): 日志文件名，不含扩展名。
         label (str): 输出前缀，例如 ``[gate] 1/2``。
+        root (str | None): 项目根，用于日志路径的边界校验（CI3-7）。
 
     Returns:
         int: 脚本退出码；无法启动或超时按 127/124 返回。
@@ -267,7 +361,7 @@ def run_script_command(command, cwd, timeout_sec, env, *,
         sys.stderr.write(stderr.rstrip("\n") + "\n")
     log_path = write_command_log(
         log_dir, log_name, display_command(command), cwd,
-        stdout, returncode, stderr)
+        stdout, returncode, stderr, root=root)
     if returncode != 0:
         print("{0} failed with exit code {1}".format(label, returncode))
     if log_path:
@@ -308,7 +402,8 @@ def run_command(command, cwd, env, stage, root, mode="all",
         returncode = EXIT_COMMAND_MISSING
 
     log_path = write_command_log(
-        log_dir, log_name, display_command(command), cwd, output, returncode)
+        log_dir, log_name, display_command(command), cwd, output, returncode,
+        root=root)
     failed = returncode != 0
     no_tests = (fail_on_no_tests and not failed
                 and "No tests were found" in output)

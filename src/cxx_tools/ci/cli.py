@@ -16,6 +16,7 @@ from .env import set_env
 from .errors import StageError
 from .gate import run_gate
 from .hooks import run_post_hook
+from .lock import LockError, project_lock
 from .preflight import check_config, print_header, print_plan
 from .stages import STAGE_NAMES, run_stage, skip_reason
 
@@ -76,6 +77,7 @@ def _run(argv=None):
     validate_mode(parser, args)
     config_path = args.config
 
+    lock = None
     try:
         cfg = load_config(config_path)
         # [env] 合并交给 host：Windows 变量名大小写不敏感，配置写 Path 时要
@@ -97,6 +99,34 @@ def _run(argv=None):
         print_plan(cfg)
         return 0
 
+    # 同一项目的两个实例会共用 build_dir 与日志目录、互相破坏（CI3-8）：
+    # 真实执行前先拿项目级锁，被占用时按"用法错误"退出 2 给出明确提示。
+    try:
+        lock = project_lock(cfg)
+        if lock is not None:
+            lock.acquire()
+    except LockError as exc:
+        print('[cxx-ci] error: {0}'.format(exc), file=sys.stderr)
+        return 2
+
+    try:
+        return _execute_pipeline(cfg, base_env)
+    finally:
+        # 无论正常结束、阶段异常还是 Ctrl-C，都释放项目锁。
+        if lock is not None:
+            lock.release()
+
+
+def _execute_pipeline(cfg, base_env):
+    """按顺序执行 gate -> clean -> configure -> build -> test -> hook。
+
+    Args:
+        cfg (dict): 完整配置。
+        base_env (dict): 已合并项目环境变量的基础环境。
+
+    Returns:
+        int: 0 全部阶段成功，1 有阶段/hook 失败。
+    """
     # Windows 上 [env] 写了 jobs 等大小写变体时，注入必须复用已有键名，
     # 否则子进程环境里会出现两个仅大小写不同的 JOBS。
     set_env(base_env, "JOBS", str(cfg["jobs"]))

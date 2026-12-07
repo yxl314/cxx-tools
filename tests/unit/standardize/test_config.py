@@ -666,6 +666,90 @@ class TestConfig(unittest.TestCase):
                 self._load('[standardize]\nextensions = [' + body + ']\n')
 
 
+    def test_load_rejects_tidy_fix_argument(self):
+        """R3S-1：--fix* 会原地改写源码，必须配置期拒绝。"""
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[standardize]\ntidy_extra_args = ["--fix"]\n')
+        message = str(caught.exception)
+        self.assertIn("write-back", message)
+        self.assertIn("--fix", message)
+
+    def test_load_rejects_tidy_export_fixes_argument(self):
+        """R3S-1：--export-fixes=... 会顶掉工具自己的导出文件。"""
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[standardize]\n'
+                       'tidy_extra_args = ["--export-fixes=/tmp/x.yaml"]\n')
+        self.assertIn("write-back", str(caught.exception))
+        # 其它写回变体同样拒绝。
+        for argument in ("--fix-errors", "--fix-notes", "-fix",
+                         "--export-fixes", "-export-fixes"):
+            with self.subTest(argument=argument):
+                with self.assertRaises(ConfigError):
+                    self._load(
+                        '[standardize]\ntidy_extra_args = ["{0}"]\n'.format(
+                            argument))
+
+    def test_load_allows_read_only_tidy_extra_arguments(self):
+        """R3S-1：只读参数（header-filter/extra-arg）必须放行。"""
+        cfg = self._load(
+            '[standardize]\ntidy_extra_args = ["--header-filter=.*", '
+            '"--extra-arg=-std=c++17"]\n')
+        self.assertEqual(cfg["tidy_extra_args"],
+                         ["--header-filter=.*", "--extra-arg=-std=c++17"])
+
+    def test_load_rejects_stage_dir_overlapping_source_paths(self):
+        """R3S-2：stage_dir 不得等于/包含被处理路径（清空会删源码）。"""
+        (self.root / "src").mkdir()
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[standardize]\npaths = ["src"]\nstage_dir = "src"\n')
+        message = str(caught.exception)
+        self.assertIn("stage_dir", message)
+        self.assertIn("processed path", message)
+        self.assertTrue((self.root / "src").is_dir())
+
+    def test_load_rejects_stage_dir_overlapping_build_dir(self):
+        """R3S-2：stage_dir 与 build_dir 相同或在彼此之内都拒绝。"""
+        for scale in ({"build_dir": "build", "stage_dir": "build"},
+                      {"build_dir": "build/out", "stage_dir": "build"},
+                      {"build_dir": "build", "stage_dir": "build/out"}):
+            with self.subTest(**scale):
+                with self.assertRaises(ConfigError) as caught:
+                    self._load(
+                        '[standardize]\nbuild_dir = "{0}"\n'
+                        'stage_dir = "{1}"\n'.format(
+                            scale["build_dir"], scale["stage_dir"]))
+                self.assertIn("build_dir", str(caught.exception))
+
+    def test_load_allows_default_stage_dir_inside_project_root(self):
+        """R3S-2：default paths=["."]、stage_dir=".standardize" 仍合法。"""
+        cfg = config.load_config(None)
+        self.assertEqual(cfg["paths"], [str(self.root)])
+        self.assertEqual(cfg["stage_dir"], str(self.root / ".standardize"))
+
+    def test_load_rejects_diff_overwriting_existing_source_file(self):
+        """R3S-3：diff 指向已有源码文件时拒绝，不得截断源码。"""
+        (self.root / "src").mkdir()
+        source = self.root / "src" / "main.cpp"
+        source.write_text("int main() { return 0; }\n", encoding="utf-8")
+        with self.assertRaises(ConfigError) as caught:
+            self._load(
+                '[standardize]\npaths = ["src"]\ndiff = "src/main.cpp"\n')
+        self.assertIn("must not overwrite", str(caught.exception))
+        self.assertEqual(source.read_text(encoding="utf-8"),
+                         "int main() { return 0; }\n")
+
+    def test_load_allows_overwriting_previous_diff_file(self):
+        """R3S-3：正常重跑覆盖上一次的 diff 报告不受影响。"""
+        previous = self.root / "standardize.diff"
+        previous.write_text("old diff\n", encoding="utf-8")
+        cfg = self._load('[standardize]\ndiff = "standardize.diff"\n')
+        self.assertEqual(cfg["diff"], str(previous))
+        txt = self.root / "changes.txt"
+        txt.write_text("old report\n", encoding="utf-8")
+        cfg = self._load('[standardize]\ndiff = "changes.txt"\n')
+        self.assertEqual(cfg["diff"], str(txt))
+
+
 class TestConfigExtends(unittest.TestCase):
     """standardize.toml 的 extends 配置继承。"""
 

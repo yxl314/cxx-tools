@@ -19,6 +19,7 @@ from cxx_tools.common.pathmatch import expand_glob, has_glob
 from cxx_tools.common.paths import (display_path, is_within,
                                     path_key)
 from ..common.errors import ConfigError
+from . import generator as generator_info
 from .env import get_env, set_env
 from .errors import StageError
 from .paths import expand_clean_targets
@@ -50,7 +51,11 @@ def plan_clean():
 def plan_configure(cfg):
     """返回每个构建单元的 configure 命令。
 
-    configure 不使用并行度：并行参数只属于 build/test 阶段。
+    configure 不使用并行度：并行参数只属于 build/test 阶段。多配置生成器
+    不需要在 configure 阶段选配置；但用户显式配置了 ``[build].config`` 时
+    同时追加 ``-DCMAKE_BUILD_TYPE=<config>``，让单配置生成器（Ninja/
+    Makefiles）与多配置生成器共用同一个配置入口（CI3-2）。用户自己写了
+    ``CMAKE_BUILD_TYPE`` 时不覆盖。
 
     Args:
         cfg (dict): 完整配置。
@@ -65,9 +70,15 @@ def plan_configure(cfg):
             base = [cfg["tools"]["cmake"], source]
         else:
             base = [cfg["tools"]["qmake"], unit.project_file]
+        args = list(unit.configure_args)
+        if unit.build_system == "cmake":
+            explicit = generator_info.explicit_build_config(
+                cfg, unit.build_args)
+            if explicit and not generator_info.has_cmake_build_type(args):
+                args.append("-DCMAKE_BUILD_TYPE={0}".format(explicit))
         steps.append(Step(
             label="{0}:configure".format(unit.label),
-            command=tuple(base + list(unit.configure_args)),
+            command=tuple(base + args),
             cwd=unit.build_dir,
             log_name=("configure" if unit.label == "main"
                       else "configure-test"),
@@ -92,6 +103,39 @@ def _custom_build(cfg):
     return as_command(build_config["command"]), cfg["root"]
 
 
+def _cmake_build_command(cfg, unit, jobs):
+    """拼装 ``cmake --build`` 命令（感知多配置/串行生成器）。
+
+    - 多配置生成器必须显式 ``--config``：不传时 Visual Studio 只构建 Debug，
+      配置选择入口 ``[build].config`` 由此生效（CI3-2）；
+    - ``build_args`` 里的 ``--config``/``--build-config`` 提到 ``--`` 之前，
+      否则会被透传给 MSBuild 触发 ``MSB1001``（CI3-2）；
+    - NMake 生成器不支持并行构建，不追加 ``--parallel``（CI3-3）。
+
+    Args:
+        cfg (dict): 完整配置。
+        unit (BuildUnit): 参与构建的单元。
+        jobs (int): 并行度。
+
+    Returns:
+        list: 命令 argv。
+    """
+    generator = generator_info.unit_generator(unit, cfg.get("env"))
+    arg_config, native = generator_info.split_config_args(unit.build_args)
+    command = [cfg["tools"]["cmake"], "--build", "."]
+    if arg_config is not None:
+        command.extend(["--config", arg_config])
+    elif generator.multi_config:
+        command.extend(["--config", generator_info.configured_build_config(
+            cfg, unit.build_args)])
+    if jobs and jobs > 0 and not generator.serial:
+        command.extend(["--parallel", str(jobs)])
+    if native:
+        # 用户参数按原生构建工具参数处理；已有 "--" 开头时原样接上。
+        command.extend(native if native[0] == "--" else ["--"] + native)
+    return command
+
+
 def plan_build(cfg, jobs):
     """返回编译命令；自定义模式下就是那条脚本或命令。
 
@@ -109,22 +153,12 @@ def plan_build(cfg, jobs):
                      log_name="build", mode=cfg["output"]["build"])]
     steps = []
     for unit in build_units(cfg):
-        args = list(unit.build_args)
         if unit.build_system == "cmake":
-            # 并行度交给 cmake 自己：--parallel 由 cmake 解释，不依赖生成器
-            # 是不是 make 系。写 `-- -jN` 的话，VS/MSBuild 生成器会把 -jN
-            # 当垃圾参数，而"能不能接 -jN"还得靠猜工具名。
-            command = [cfg["tools"]["cmake"], "--build", "."]
-            if jobs and jobs > 0:
-                command.extend(["--parallel", str(jobs)])
-            if args:
-                # 用户参数按原生构建工具参数处理；已有 "--" 开头时原样接上。
-                command.extend(args if args[0] == "--" else ["--"] + args)
-            base = command
+            base = _cmake_build_command(cfg, unit, jobs)
         else:
             # 纯 make 工程没有中间层，-jN 直接给 make；nmake 不认这个参数。
             base = [cfg["tools"]["make"]] + jobs_args(
-                args, jobs, cfg["tools"]["make"])
+                list(unit.build_args), jobs, cfg["tools"]["make"])
         steps.append(Step(
             label="{0}:build".format(unit.label),
             command=tuple(base),
@@ -132,6 +166,61 @@ def plan_build(cfg, jobs):
             log_name="build" if unit.label == "main" else "build-test",
             mode=cfg["output"]["build"]))
     return steps
+
+
+def _ctest_unit(cfg):
+    """返回决定 ctest 生成器信息的构建单元参数。
+
+    ctest 在 ``[test].cwd`` 里找 ``CTestTestfile.cmake``；存在独立测试工程
+    时该目录是测试工程的构建目录，生成器/配置名要按测试工程自己的
+    configure/build 参数判断，不能借主工程的。
+
+    Args:
+        cfg (dict): 完整配置。
+
+    Returns:
+        tuple[list[str], str | None]: ``(configure_args, build_args)``；没有
+        测试工程或 cwd 指向主构建目录时用主工程参数。
+    """
+    test_project = cfg.get("test_project")
+    test = cfg.get("test") or {}
+    if test_project is not None and test.get("cwd"):
+        if path_key(test_project["build_dir"]) == path_key(test["cwd"]):
+            return (list(test_project.get("configure_args") or []),
+                    test_project.get("build_args"))
+    return list(cfg.get("configure_args") or []), cfg.get("build_args")
+
+
+def _ctest_steps(cfg, jobs):
+    """构造 ctest 步骤；多配置生成器自动补 ``-C <config>``。
+
+    多配置生成器（Visual Studio/Xcode/Ninja Multi-Config）下 ctest 不带
+    ``-C`` 会报 ``Test not available without configuration``、所有用例
+    "Not Run"（CI3-1）。生成器在 configure 之后从 ``CMakeCache.txt`` 判定；
+    dry-run 时若有显式 ``-G``/``CMAKE_GENERATOR`` 也能判定。用户自己在
+    ``[test].args`` 里写了 ``-C``/``--build-config`` 时不重复追加。
+
+    Args:
+        cfg (dict): 完整配置。
+        jobs (int): 并行度。
+
+    Returns:
+        list: :class:`Step` 列表。
+    """
+    test = cfg["test"]
+    command = [cfg["tools"]["ctest"], "--output-on-failure"]
+    if jobs and jobs > 0:
+        command.extend(["--parallel", str(jobs)])
+    configure_args, build_args = _ctest_unit(cfg)
+    generator = generator_info.resolve_generator(
+        configure_args, test["cwd"], cfg.get("env"))
+    if generator.multi_config and not generator_info.has_ctest_config(
+            test["args"]):
+        command.extend(["-C", generator_info.configured_build_config(
+            cfg, build_args)])
+    command.extend(test["args"])
+    return [Step(label="test", command=tuple(command), cwd=test["cwd"],
+                 log_name="test-ctest", mode=cfg["output"]["test"])]
 
 
 def _test_steps(cfg, jobs, required):
@@ -148,12 +237,7 @@ def _test_steps(cfg, jobs, required):
     test = cfg["test"]
     mode = cfg["output"]["test"]
     if test["framework"] == "ctest":
-        command = [cfg["tools"]["ctest"], "--output-on-failure"]
-        if jobs and jobs > 0:
-            command.extend(["--parallel", str(jobs)])
-        command.extend(test["args"])
-        return [Step(label="test", command=tuple(command), cwd=test["cwd"],
-                     log_name="test-ctest", mode=mode)]
+        return _ctest_steps(cfg, jobs)
     if test["framework"] in DIRECT_TEST_FRAMEWORKS:
         names = expand_executables(test["executables"], cfg["root"], required)
         return [Step(label="test-{0}".format(index),

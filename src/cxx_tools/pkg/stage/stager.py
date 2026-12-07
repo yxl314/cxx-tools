@@ -9,9 +9,8 @@ from ...common import host
 from ..deps.elf import has_dynamic_section, is_elf, is_static_pie
 from ..layout import install_path
 from ...common.log import log, warn
-from ...common.fs import (copy_file, copy_tree, find_executables,
-                          remove_tree)
-from ...common.paths import ensure_dir, resolve
+from ...common.fs import copy_file, find_executables, remove_tree
+from ...common.paths import ensure_dir, is_absolute_path, resolve
 from ...common.errors import ConfigError
 from ..errors import PackError
 
@@ -21,10 +20,14 @@ _EXTRA_LABELS = ("files", "dirs")
 def _split_extra_item(item, source_exists):
     """把 ``源:目标`` 文本拆成 ``(源, 目标)``。
 
-    Windows 的绝对源路径带盘符冒号（``C:``），目标路径不含盘符，因此从最后
-    一个冒号拆分。POSIX 的文件名允许冒号：从右往左尝试每个冒号，选第一个
-    "源路径存在"的切分点；都不存在时退回第一个冒号，让调用方照旧报出
-    "源不存在"的配置错误。
+    Windows 上源路径可能以盘符（``C:``）开头，盘符冒号不是分隔符：跳过它
+    后按**第一个**冒号拆分。这样目标里的盘符/UNC 绝对路径（``data.txt:C:/x``）
+    会完整落进目标部分，由 :func:`_parse_extra_item` 报"目标必须相对包根"，
+    而不是像"从最后一个冒号拆分"那样把源拼成不存在的 ``data.txt:C``。
+
+    POSIX 的文件名允许冒号：从右往左尝试每个冒号，选第一个"源路径存在"的
+    切分点；都不存在时退回第一个冒号，让调用方照旧报出"源不存在"的配置
+    错误。
 
     Args:
         item (str): ``源:目标`` 形式的配置值。
@@ -34,7 +37,13 @@ def _split_extra_item(item, source_exists):
         tuple[str, str]: ``(源文本, 目标文本)``；不含冒号时调用方提前报错。
     """
     if host.is_windows():
-        return item.rsplit(":", 1)
+        # 盘符是 item[1] == ":" 且 item[2] 是路径分隔符（C:\ 或 C:/）。
+        start = 2 if (len(item) > 2 and item[1] == ":" and
+                      item[2] in ("\\", "/") and item[0].isalpha()) else 0
+        index = item.find(":", start)
+        if index < 0:
+            return item, ""
+        return item[:index], item[index + 1:]
     index = item.rfind(":")
     while index >= 0:
         source = item[:index]
@@ -42,6 +51,93 @@ def _split_extra_item(item, source_exists):
             return source, item[index + 1:]
         index = item.rfind(":", 0, index)
     return item.split(":", 1)
+
+
+def _iter_absolute_source_links(source_path):
+    """列出 ``package.files``/``package.dirs`` 源树里的绝对符号链接。
+
+    遍历源树但不跟随任何链接（链接本身是载荷的一部分，跟进目标目录可能
+    越过源树）；与 ``normalize_links`` 的 ``_iter_symlink_paths`` 同一判定
+    （``os.path.islink`` + ``os.readlink`` 是否绝对）。
+
+    Args:
+        source_path (str): 源文件或源目录的绝对路径。
+
+    Yields:
+        tuple[str, str]: ``(源树内的链接路径, 链接目标)``。
+    """
+    if os.path.islink(source_path):
+        target = os.readlink(source_path)
+        if os.path.isabs(target):
+            yield source_path, target
+        return
+    if not os.path.isdir(source_path):
+        return
+    stack = [source_path]
+    while stack:
+        directory = stack.pop()
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(directory, name)
+            if os.path.islink(path):
+                target = os.readlink(path)
+                if os.path.isabs(target):
+                    yield path, target
+            elif os.path.isdir(path):
+                stack.append(path)
+
+
+def _reject_absolute_source_links(source_path, label):
+    """拒绝 ``package.files``/``package.dirs`` 源树里的绝对符号链接。
+
+    与 staging 的 ``normalize_links`` 同一判定：包必须自足，绝对链接只指向
+    构建机路径。复制阶段原本走 ``common.fs`` 的"安装结果"链接策略，绝对
+    链接会被解引用成宿主文件实体（``/etc/hostname`` 的内容静默进包），而
+    ``normalize_links`` 只检查已经复制进 staging 的链接、看不到这一步。
+    因此必须在复制前拒绝；相对链接保留（搬进包后仍按相对路径解析）。
+
+    Args:
+        source_path (str): 源文件或源目录的绝对路径。
+        label (str): 出错时使用的配置项名称。
+
+    Raises:
+        ConfigError: 源树里存在指向绝对路径的符号链接。
+    """
+    for path, target in _iter_absolute_source_links(source_path):
+        raise ConfigError(
+            "%s source contains an absolute symbolic link: %s -> %s; "
+            "a package must be self-contained: replace it with a real file "
+            "or a relative link" % (label, path, target))
+
+
+def _copy_extra_tree(source, destination):
+    """复制 ``package.dirs`` 源目录，保留相对符号链接。
+
+    staging 里的链接契约由 ``normalize_links`` 统一（相对链接原样保留），
+    源目录复制是同一契约的另一个入口，不能在复制阶段把相对链接解引用。
+    ``common.fs.copy_tree`` 的策略是为"安装结果"设计的（文件链接一律跟随），
+    所以这里用 ``copytree(symlinks=True)``。绝对链接已由
+    :func:`_reject_absolute_source_links` 在解析阶段拒绝。
+
+    Args:
+        source (str): 源目录。
+        destination (str): staging 内的目标目录。
+
+    Raises:
+        OSError: 复制失败。
+    """
+    try:
+        shutil.copytree(source, destination, symlinks=True,
+                        dirs_exist_ok=True)
+    except OSError:
+        if not host.is_windows():
+            raise
+        # Windows 创建符号链接需要管理员权限或开发者模式：退回安装结果的
+        # 复制策略（解引用相对链接，带链接环保护）。绝对链接此前已拒绝。
+        copy_tree(source, destination)
 
 
 def _parse_extra_item(config, item, label):
@@ -56,8 +152,8 @@ def _parse_extra_item(config, item, label):
         tuple[str, str]: 源绝对路径和目标路径（后者仍是安装路径）。
 
     Raises:
-        ConfigError: 缺少冒号、源文件不存在、目标为空，或目标含 ``..``
-            而逃出 staging 根目录。
+        ConfigError: 缺少冒号、源文件不存在、目标为空/绝对，目标含 ``..``
+            而逃出 staging 根目录，或源树里存在绝对符号链接。
     """
     if ":" not in item:
         raise ConfigError("%s must be src:dest: %s" % (label, item))
@@ -66,6 +162,13 @@ def _parse_extra_item(config, item, label):
     if host.is_windows():
         # 目标里的反斜杠统一成 / 便于校验。
         destination = destination.replace("\\", "/")
+    if host.is_windows() and is_absolute_path(destination):
+        # Windows 包是自包含 staging：目标必须相对包根。盘符/UNC/根分隔符
+        # 开头的目标不能被静默改写成包内相对路径（UNC 会丢前缀）——那是
+        # 布局与用户配置毫不相干的产物。
+        raise ConfigError(
+            "%s destination must be relative to the package root: %s"
+            % (label, destination))
     parts = [part for part in destination.split("/")
              if part not in ("", ".")]
     if not parts:
@@ -77,6 +180,7 @@ def _parse_extra_item(config, item, label):
     source_path = resolve(config.root, source)
     if not os.path.exists(source_path):
         raise ConfigError("%s source not found: %s" % (label, source_path))
+    _reject_absolute_source_links(source_path, label)
     return source_path, destination
 
 
@@ -222,7 +326,7 @@ class Stager(object):
             config (Config): 项目配置。
 
         Raises:
-            ConfigError: 复制项格式错误或源文件不存在。
+            ConfigError: 复制项格式错误、源文件不存在，或源树含绝对符号链接。
             PackError: 目标逃出 staging 根目录，或复制失败。
         """
         for item in config.get_list("package", "files"):
@@ -239,8 +343,8 @@ class Stager(object):
             label (str): 出错时使用的配置项名称。
 
         Raises:
-            ConfigError: 配置格式错误、源文件不存在，或源/目标与 staging
-                存在包含关系（复制会自我递归）。
+            ConfigError: 配置格式错误、源文件不存在、源树含绝对符号链接，
+                或源/目标与 staging 存在包含关系（复制会自我递归）。
             PackError: 目标路径逃出 staging 根目录，或复制失败。
         """
         source_path, destination = _parse_extra_item(config, item, label)
@@ -253,7 +357,7 @@ class Stager(object):
                 label, destination))
         self._reject_recursive_copy(source_path, destination, label)
         if os.path.isdir(source_path):
-            copy_tree(source_path, target)
+            _copy_extra_tree(source_path, target)
         else:
             if destination.endswith("/"):
                 target = os.path.join(target, os.path.basename(source_path))

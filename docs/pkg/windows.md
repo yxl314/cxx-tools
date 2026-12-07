@@ -35,7 +35,7 @@ Windows 包是自包含目录：`[package].install_dir` 留空（或 `.`），st
   告警并回退），不会打出缺载荷的"成功"包。
 - `cmake_args` 不允许覆盖 `-DCMAKE_INSTALL_PREFIX=`（预检按配置错误拒绝）；
   需要改 CMake 安装前缀时用 `[build].install_prefix`。
-- `[package].files` / `[package].dirs` 的目标相对包根目录。
+- `[package].files` / `[package].dirs` 的目标相对包根目录；源与目标按第一个冒号切分（源的盘符冒号不算分隔符），盘符/UNC 等绝对目标按配置错误退出（2）。
 
 ## 依赖收集
 

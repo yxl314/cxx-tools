@@ -4,6 +4,7 @@
 from pathlib import Path
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from unittest import mock
 from cxx_tools.standardize import process
 from cxx_tools.standardize.errors import StandardizeError
 from tests.support.ci.fakes import FakeTool
+from tests.support.native_io import expose_to_native_tools
 from tests.support.requirements import needs_tool
 
 
@@ -96,6 +98,31 @@ class TestProcess(unittest.TestCase):
         self.assertTrue(
             any(item.startswith("--assume-filename=") for item in command))
 
+    def test_header_comment_settings_dump_config_nested_block_any_order(self):
+        """clang-format 22/23：嵌套块里 Kind 不是首行也要能解析。
+
+        22/23 的 ``AlignTrailingComments`` 块按字母序列出多个子键
+        （``AlignPPAndNotPP`` 在 ``Kind`` 之前）。旧解析器要求 ``Kind`` 紧跟
+        在键后的第一行，导致永远读不到 ``Never``、静默回退成
+        ``AlignTrailingComments: true``（本地 clang-format 22 实测）。
+        """
+        for kind, expected in (("Never", False), ("Always", True)):
+            cfg = {"root": str(self.root), "clang_format_config": None}
+            dumped = ("ColumnLimit: 120\n"
+                      "AlignTrailingComments:\n"
+                      "  AlignPPAndNotPP: true\n"
+                      "  Kind:            " + kind + "\n"
+                      "  OverEmptyLines:  0\n")
+            fake_result = mock.Mock(returncode=0, stdout=dumped)
+            with mock.patch.object(
+                    process, "resolve_tool",
+                    return_value="/fake/clang-format"), \
+                    mock.patch.object(
+                        process, "run_command",
+                        return_value=fake_result):
+                self.assertEqual(
+                    process.header_comment_settings(cfg), (120, expected))
+
     def test_header_comment_settings_uses_parent_dir_config(self):
         """R-01：配置在项目根之上（monorepo）时也必须读实际生效配置。
 
@@ -129,8 +156,23 @@ class TestProcess(unittest.TestCase):
         (outer / ".clang-format").write_text(
             "BasedOnStyle: LLVM\nColumnLimit: 100\n"
             "AlignTrailingComments: false\n", encoding="utf-8")
+        # Windows DLP 机器上 clang-format 读不到本进程写入的文件；先交给
+        # cmd 复制一遍（POSIX/macOS 上是 no-op）。
+        expose_to_native_tools(str(outer / ".clang-format"))
         cfg = {"root": str(outer / "sub"), "clang_format_config": None,
                "clang_format": "clang-format"}
+        # 环境能力自检：部分 Windows 机器（企业 DLP/透明加密）上本进程写入
+        # 的文件对 clang-format 进程不可读，--dump-config 直接报 YAML 错误。
+        # 这种环境无法验证"真实 clang-format 读到父目录配置"，按环境限制
+        # 跳过，而不是把环境问题误报成产品缺陷。
+        probe = subprocess.run(
+            ["clang-format",
+             "--assume-filename=" + str(outer / "sub" / "probe.cpp"),
+             "--dump-config"],
+            cwd=str(outer / "sub"), capture_output=True)
+        if probe.returncode != 0:
+            self.skipTest(
+                "环境限制：clang-format 无法读取本进程写入的 .clang-format")
         self.assertEqual(
             process.header_comment_settings(cfg), (100, False))
 

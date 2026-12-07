@@ -13,7 +13,7 @@ from .types import is_failure, result_label
 from .config.parse import load_config
 from .preflight import check_config, print_plan
 from .registry import CHECKS, select_checks
-from .report import write_summary, write_text_summary
+from .report import invalidate_summary, write_summary, write_text_summary
 from cxx_tools import __version__
 
 
@@ -79,7 +79,8 @@ def _run_specs(cfg, specs, write_summary_files=True,
         cfg: 完整配置对象。
         specs: 要执行的 ``CheckSpec`` 序列。
         write_summary_files (bool): 是否写 ``summary.txt`` / ``summary.json``。
-            单项检查不产生 summary；组合与 ``all`` 写 summary。
+            单项检查不产生 summary，并删除上一次运行残留的 summary（避免
+            CI 读到陈旧判定）；组合与 ``all`` 写 summary。
         skipped_all_is_error (bool): 全部检查都被跳过时是否返回 2。组合与
             ``all`` 为 True；单项显式检查允许返回 0，SKIPPED 不算失败。
 
@@ -87,6 +88,10 @@ def _run_specs(cfg, specs, write_summary_files=True,
         int: 0 有检查执行且全部通过（或单项跳过），1 有检查失败，
         2 没有检查可执行（仅组合/all）或构建失败。
     """
+    # 单项检查不写 summary：先失效旧 summary，避免它与本次报告并存、
+    # 让 CI 读到上一次 all/组合运行的陈旧判定。
+    stale = ([] if write_summary_files
+             else invalidate_summary(cfg.reports.dir))
     runs = [(spec, spec.run(cfg)) for spec in specs]
     entries = [entry for _spec, entry in runs]
     failed = any(is_failure(entry) for entry in entries)
@@ -110,6 +115,8 @@ def _run_specs(cfg, specs, write_summary_files=True,
     if write_summary_files:
         for path in summary_paths:
             print(f"summary: {path}")
+    for path in stale:
+        print(f"summary: removed stale {path}")
     if any(entry.build_error for entry in entries):
         return 2
     return 1 if failed else 0

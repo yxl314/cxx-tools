@@ -15,7 +15,9 @@ from ..common.text import truncate
 
 __all__ = [
     "error_result",
+    "invalidate_summary",
     "skipped_result",
+    "summary_paths",
     "write_summary",
     "write_text_summary",
 ]
@@ -76,6 +78,42 @@ def write_text_summary(reports_dir: Path, entries: list[CheckResult]) -> Path:
             fh.write(f"[{result_label(e)}] {e.name}: {e.summary}\n")
             fh.write(f"       {e.report}\n")
     return path
+
+
+def summary_paths(reports_dir: Path) -> tuple[Path, Path]:
+    """返回 summary 文件路径 (summary.json, summary.txt)。
+
+    Args:
+        reports_dir (Path): 报告目录。
+
+    Returns:
+        tuple[Path, Path]: 两个 summary 文件路径。
+    """
+    return reports_dir / "summary.json", reports_dir / "summary.txt"
+
+
+def invalidate_summary(reports_dir: Path) -> list[Path]:
+    """删除上一次运行留下的 summary 文件，返回实际删除的路径。
+
+    单项检查不写 summary：如果沿用上一次 ``all``/多检查组合留下的
+    ``summary.json``，CI 会把旧判定当成最新结论（重新跑单项通过后仍读到
+    旧失败，或反之）。因此单项运行开始前主动失效旧 summary——宁可没有
+    summary，也不留下误导性的旧文件。
+
+    Args:
+        reports_dir (Path): 报告目录。
+
+    Returns:
+        list[Path]: 实际删除的文件；原本不存在时为空列表。
+    """
+    removed: list[Path] = []
+    for path in summary_paths(reports_dir):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            continue
+        removed.append(path)
+    return removed
 
 
 def error_result(path: Path, name: str, title: str, message: str) -> CheckResult:

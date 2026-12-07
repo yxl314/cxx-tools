@@ -79,6 +79,35 @@ class TestStaging(unittest.TestCase):
             with self.assertRaises(StandardizeError):
                 staging.clear_stage(self.cfg)
 
+    def test_clear_stage_refuses_directory_with_build_artifacts(self):
+        """R3S-2：stage_dir 误配成 build 时不得删除既有构建产物。"""
+        build = self.root / "build"
+        os.makedirs(str(build))
+        artifact = build / "CMakeCache.txt"
+        artifact.write_text("CMAKE_CACHEFILE_DIR:INTERNAL=\n",
+                            encoding="utf-8")
+        cfg = {"root": str(self.root), "stage_dir": str(build)}
+        with self.assertRaises(StandardizeError) as caught:
+            staging.clear_stage(cfg)
+        message = str(caught.exception)
+        self.assertIn("not a cxx-standardize stage area", message)
+        self.assertTrue(artifact.is_file())
+        self.assertTrue(build.is_dir())
+
+    def test_clear_stage_removes_empty_directory(self):
+        """空目录没有数据可丢，仍按"从头开始"语义清掉。"""
+        os.makedirs(str(self.root / ".standardize"))
+        staging.clear_stage(self.cfg)
+        self.assertFalse((self.root / ".standardize").exists())
+
+    def test_clear_stage_removes_rename_only_artifact_directory(self):
+        """rename 模式写进 stage_dir 的日志/备份也应被识别为工具产物。"""
+        os.makedirs(str(self.root / ".standardize"))
+        (self.root / ".standardize" / "rename-compile.log").write_text(
+            "log\n", encoding="utf-8")
+        staging.clear_stage(self.cfg)
+        self.assertFalse((self.root / ".standardize").exists())
+
     def test_save_result_recovers_when_parent_appeared(self):
         from unittest import mock
         cfg = {"root": str(self.root),
@@ -350,6 +379,28 @@ class TestStaging(unittest.TestCase):
         with self.assertRaises(StandardizeError):
             staging.apply_stage(self.cfg)
         self.assertFalse(escaped.exists())
+
+    def test_apply_stage_rejects_symlink_escape_with_matching_hashes(self):
+        """M6：meta 路径经项目内符号链接指向根外，且暂存内容/hash 都合法时
+        仍必须在写盘前拒绝（realpath 越界护栏）。"""
+        import shutil
+        outside = self.root.parent / (self.root.name + "-escape")
+        os.makedirs(str(outside))
+        self.addCleanup(shutil.rmtree, str(outside), True)
+        target = outside / "escaped.cpp"
+        original = b"int original;\n"
+        target.write_bytes(original)
+        if not self._symlink(outside, self.root / "link"):
+            return
+        entry = staging.save_result(
+            self.cfg, os.path.join("link", "escaped.cpp"),
+            b"int modified;\n", staging.sha256_hex(original),
+            os.stat(str(target)).st_mode)
+        staging.write_meta(self.cfg, [entry], [])
+        with self.assertRaises(StandardizeError) as caught:
+            staging.apply_stage(self.cfg)
+        self.assertIn("after resolving links", str(caught.exception))
+        self.assertEqual(target.read_bytes(), original)
 
     def test_stage_dir_symlink_escape_is_rejected(self):
         outside = self.root.parent / "standardize-evil-stage"

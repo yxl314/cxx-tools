@@ -55,12 +55,37 @@ def resolve(base, value):
         absolute = os.path.abspath(value)
     else:
         absolute = os.path.abspath(os.path.join(base, value))
-    # macOS 的 /tmp、/var 是指向 /private/... 的符号链接；配置里可能写
-    # /tmp/proj，而 getcwd()/文件发现给出 /private/tmp/proj。只在 macOS
-    # 上解析真实路径，保持 Linux/Windows 原有的 abspath 语义。
+    # macOS 的 /tmp、/var、/etc 是指向 /private/... 的系统别名；配置里可能
+    # 写 /tmp/proj，而 getcwd() 给出 /private/tmp/proj。这里只吸收这类系统
+    # 别名，保持 Linux/Windows 的 abspath 语义。
+    #
+    # 注意不能无条件 realpath：``clean_paths`` 等配置项本身可以是指向目录的
+    # 用户符号链接，解析它会删错目标（CI-5 回归：两个链接解析到同一 build
+    # 目录时只留一个）。用户符号链接由写/删边界检查按 realpath 单独判断。
     if host.is_macos():
-        return os.path.realpath(absolute)
+        return _canonical_posix_alias(absolute)
     return absolute
+
+
+def _canonical_posix_alias(path):
+    """吸收 macOS 系统顶层别名（``/tmp``、``/var``、``/etc``）的 ``/private`` 前缀。
+
+    ``os.getcwd()`` 在 macOS 上返回的是解析后的路径（``/private/tmp/...``），
+    而用户配置常写 ``/tmp/...``；两者必须能比较相等。这里只处理"真实路径
+    等于 ``/private`` + 原路径"这一种情况，用户目录里的任意符号链接保持原样。
+
+    Args:
+        path (str): 绝对路径。
+
+    Returns:
+        str: 规范化后的绝对路径。
+    """
+    real = os.path.realpath(path)
+    if real == path:
+        return path
+    if real == os.sep + "private" + path:
+        return real
+    return path
 
 
 def is_within(root, path):

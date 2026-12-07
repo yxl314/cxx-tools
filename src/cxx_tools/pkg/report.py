@@ -17,6 +17,7 @@ from .deps.elf import has_dynamic_section, is_elf
 from .errors import PackError
 from .formats.common import archive_entry_mode
 from .layout import install_path, readelf_command
+from ..common import host
 from ..common.log import emit, log, warn
 
 # 人类可读大小的换算基数。它是约定量，不是实现细节。
@@ -170,6 +171,22 @@ def check_glibc(config, stage_root, enforce=True, *, commands):
                     text, limit_text))
 
 
+def _default_file_mode():
+    """返回按当前 umask 的普通文件权限位。
+
+    除 SHA256SUMS 外的包产物都由普通写入创建，权限是 ``0o666 & ~umask``
+    （通常是 0644/0664）。``tempfile.mkstemp`` 固定创建 0600 的临时文件，
+    写校验和时要显式改成同一权限，否则多用户构建机/发布流程里别的账号读
+    不了 SHA256SUMS，而旁边的包可以读。
+
+    Returns:
+        int: ``0o666 & ~umask``。
+    """
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
 def write_checksums(config, out_dir, created):
     """为本次生成的包写入 SHA256SUMS。
 
@@ -205,6 +222,10 @@ def write_checksums(config, out_dir, created):
     try:
         with open(temporary, "w", encoding="utf-8", newline="\n") as stream:
             stream.writelines(lines)
+        # mkstemp 的 0600 是临时文件的权限，不是发布产物的权限：与其它
+        # 包产物对齐到 umask 默认值。Windows 没有 POSIX 权限位，跳过。
+        if not host.is_windows():
+            os.chmod(temporary, _default_file_mode())
         os.replace(temporary, path)
     except BaseException:
         try:

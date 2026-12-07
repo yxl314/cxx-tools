@@ -19,7 +19,7 @@ import zipfile
 from tests.support.pkg.elf import write_elf
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fake_host import use_linux_host
-from tests.support.pkg.fs import write_text
+from tests.support.pkg.fs import toml_quote, write_text
 from tests.support.pkg.platform import posix_only
 
 from cxx_tools.pkg import Config, ConfigError, Packager, PackError
@@ -153,6 +153,68 @@ class TestFailureKeepsOldArtifacts(_PackagingFixture):
         with open(old, encoding="utf-8") as stream:
             self.assertEqual("OLD_ARTIFACT_SENTINEL", stream.read())
         self.assertEqual(["demo-1.0.0-x86_64.tar.gz"], os.listdir(self.dist))
+
+
+@posix_only("符号链接与 tar.gz/zip 格式语义只在 POSIX 上适用")
+class TestExtraDirsLinks(unittest.TestCase):
+    """R3P-2：``[package].dirs`` 源树的链接策略与 staging 契约一致。"""
+
+    def setUp(self):
+        use_linux_host(self)
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-extra-links-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.chain = use_fake_toolchain(self, self.tmp)
+        self.binary = write_elf(os.path.join(self.tmp, "prebuilt"))
+        self.source = os.path.join(self.tmp, "data")
+        os.makedirs(self.source)
+        self.dist = os.path.join(self.tmp, "dist")
+
+    def _config(self, formats):
+        """写一份预编译入口 + package.dirs 的配置。"""
+        path = write_text(
+            os.path.join(self.tmp, "cxx_pkg.toml"),
+            '[project]\nname= "demo"\nversion= "1.0.0"\n\n[build]\n'
+            'no_build= true\nbinary= %s\n\n[package]\nformats= ["%s"]\n'
+            'install_dir= "/opt/demo"\ndirs= [%s]\n'
+            % (toml_quote(self.binary), '", "'.join(formats),
+               toml_quote(self.source + ":share/data")))
+        return Config(path)
+
+    def _package(self, formats):
+        """用真实 Packager 流程打指定格式。"""
+        return Packager(self._config(formats), quiet=True,
+                        commands=self.chain.runner).run()
+
+    def test_absolute_link_in_dirs_source_is_rejected(self):
+        """源树里的绝对链接让打包在写包前失败，宿主文件不进任何格式。"""
+        os.symlink("/etc/hostname", os.path.join(self.source, "abs_bad"))
+        write_text(os.path.join(self.source, "target.txt"), "payload\n")
+        with self.assertRaises(ConfigError) as caught:
+            self._package(["tar.gz", "zip"])
+        message = str(caught.exception)
+        self.assertIn("absolute symbolic link", message)
+        self.assertIn("self-contained", message)
+        self.assertFalse(os.path.isdir(self.dist) and [
+            name for name in os.listdir(self.dist)
+            if name.endswith((".tar.gz", ".zip"))])
+
+    def test_relative_link_is_kept_in_tar_gz_and_zip(self):
+        """相对链接在 package.dirs 复制后仍是链接，各格式一致保留。"""
+        write_text(os.path.join(self.source, "target.txt"), "payload\n")
+        os.symlink("target.txt", os.path.join(self.source, "rel_link"))
+        outputs = self._package(["tar.gz", "zip"])
+        self.assertEqual(2, len(outputs))
+        tar_path = [path for path in outputs if path.endswith(".tar.gz")][0]
+        with tarfile.open(tar_path, "r:gz") as archive:
+            member = archive.getmember("share/data/rel_link")
+            self.assertTrue(member.issym())
+            self.assertEqual("target.txt", member.linkname)
+        zip_path = [path for path in outputs if path.endswith(".zip")][0]
+        with zipfile.ZipFile(zip_path) as archive:
+            info = archive.getinfo("share/data/rel_link")
+            self.assertEqual(0o120000, (info.external_attr >> 16) & 0o170000)
+            self.assertEqual(b"target.txt",
+                             archive.read("share/data/rel_link"))
 
 
 if __name__ == "__main__":

@@ -797,3 +797,127 @@ class TestCleanPreservesLogDir(_StageTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMultiConfigCommands(_StageTestCase):
+    """CI3-1/CI3-2：多配置生成器的命令级回归（伪造 CMakeCache.txt）。
+
+    复核者把这四处修复回退后整套测试仍全绿；这些用例直接断言 plan_* 产出的
+    argv，回退修复点时必须变红。
+    """
+
+    def _multi_config_cfg(self, **overrides):
+        cfg = self._auto_cfg()
+        build_dir = Path(cfg["build"])
+        build_dir.mkdir(parents=True, exist_ok=True)
+        (build_dir / "CMakeCache.txt").write_text(
+            "CMAKE_GENERATOR:INTERNAL=Visual Studio 18 2026\n"
+            "CMAKE_CONFIGURATION_TYPES:INTERNAL=Debug;Release\n",
+            encoding="utf-8")
+        cfg["test"] = self._test_cfg(framework="ctest", cwd=str(build_dir))
+        cfg.update(overrides)
+        return cfg
+
+    def test_ctest_gets_dash_c_for_multi_config_generator(self):
+        cfg = self._multi_config_cfg()
+        steps = stages.plan_test(cfg, 4)
+        command = list(steps[0].command)
+        self.assertIn("-C", command)
+        self.assertEqual("Debug", command[command.index("-C") + 1])
+        # jobs 仍作用于 ctest 并行度。
+        self.assertIn("--parallel", command)
+
+    def test_ctest_uses_build_args_config(self):
+        cfg = self._multi_config_cfg(build_args=["--config", "Release"])
+        command = list(stages.plan_test(cfg, 4)[0].command)
+        self.assertEqual("Release", command[command.index("-C") + 1])
+
+    def test_ctest_does_not_duplicate_user_config(self):
+        cfg = self._multi_config_cfg()
+        cfg["test"]["args"] = ["-C", "Release"]
+        command = list(stages.plan_test(cfg, 4)[0].command)
+        self.assertEqual(1, command.count("-C"))
+        self.assertEqual(["-C", "Release"], command[-2:])
+
+    def test_build_gets_config_for_multi_config_generator(self):
+        cfg = self._multi_config_cfg()
+        command = list(stages.plan_build(cfg, 4)[0].command)
+        self.assertIn("--config", command)
+        self.assertEqual("Debug", command[command.index("--config") + 1])
+
+    def test_build_args_config_moves_before_double_dash(self):
+        cfg = self._multi_config_cfg(
+            build_args=["--config", "Release", "--", "-j4"])
+        command = list(stages.plan_build(cfg, 4)[0].command)
+        self.assertEqual("Release", command[command.index("--config") + 1])
+        # --config 必须在 "--" 之前（否则透传给 MSBuild → MSB1001）。
+        self.assertLess(command.index("--config"), command.index("--"))
+        after = command[command.index("--"):]
+        self.assertNotIn("--config", after)
+        self.assertIn("-j4", after)
+
+    def test_single_config_generator_has_no_config_flags(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(framework="ctest", cwd=cfg["build"])
+        build = list(stages.plan_build(cfg, 4)[0].command)
+        self.assertNotIn("--config", build)
+        ctest = list(stages.plan_test(cfg, 4)[0].command)
+        self.assertNotIn("-C", ctest)
+
+    def test_configure_appends_explicit_build_type(self):
+        cfg = self._multi_config_cfg()
+        cfg["build_config"] = {"mode": "auto", "config": "Release",
+                               "config_explicit": True}
+        command = list(stages.plan_configure(cfg)[0].command)
+        self.assertIn("-DCMAKE_BUILD_TYPE=Release", command)
+
+    def test_configure_does_not_override_user_build_type(self):
+        cfg = self._multi_config_cfg()
+        cfg["build_config"] = {"mode": "auto", "config": "Release",
+                               "config_explicit": True}
+        cfg["configure_args"] = ["-DCMAKE_BUILD_TYPE=Debug"]
+        command = list(stages.plan_configure(cfg)[0].command)
+        self.assertNotIn("-DCMAKE_BUILD_TYPE=Release", command)
+        self.assertIn("-DCMAKE_BUILD_TYPE=Debug", command)
+
+
+class TestNMakeCommands(_StageTestCase):
+    """CI3-3：NMake 生成器不追加 ``--parallel``；jobs 仍作用于 ctest。"""
+
+    def _cfg_with_generator(self, cache_line=None, configure_args=()):
+        cfg = self._auto_cfg()
+        build_dir = Path(cfg["build"])
+        build_dir.mkdir(parents=True, exist_ok=True)
+        if cache_line is not None:
+            (build_dir / "CMakeCache.txt").write_text(
+                cache_line, encoding="utf-8")
+        cfg["configure_args"] = list(configure_args)
+        cfg["test"] = self._test_cfg(framework="ctest", cwd=str(build_dir))
+        return cfg
+
+    def test_nmake_cache_build_has_no_parallel(self):
+        cfg = self._cfg_with_generator(
+            "CMAKE_GENERATOR:INTERNAL=NMake Makefiles\n")
+        command = list(stages.plan_build(cfg, 4)[0].command)
+        self.assertNotIn("--parallel", command)
+        self.assertEqual(["cmake", "--build", "."], command[:3])
+
+    def test_nmake_from_configure_args_build_has_no_parallel(self):
+        cfg = self._cfg_with_generator(
+            configure_args=["-G", "NMake Makefiles"])
+        command = list(stages.plan_build(cfg, 4)[0].command)
+        self.assertNotIn("--parallel", command)
+
+    def test_nmake_jobs_still_apply_to_ctest(self):
+        cfg = self._cfg_with_generator(
+            "CMAKE_GENERATOR:INTERNAL=NMake Makefiles\n")
+        command = list(stages.plan_test(cfg, 4)[0].command)
+        self.assertIn("--parallel", command)
+        self.assertEqual("4", command[command.index("--parallel") + 1])
+        self.assertNotIn("-C", command)
+
+    def test_non_nmake_build_keeps_parallel(self):
+        cfg = self._cfg_with_generator(
+            "CMAKE_GENERATOR:INTERNAL=Ninja\n")
+        command = list(stages.plan_build(cfg, 4)[0].command)
+        self.assertIn("--parallel", command)

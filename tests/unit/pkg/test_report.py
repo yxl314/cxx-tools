@@ -5,6 +5,7 @@ import hashlib
 import io
 import os
 import shutil
+import stat
 import tempfile
 import unittest
 import contextlib
@@ -169,6 +170,26 @@ class TestReport(unittest.TestCase):
         # 跨平台文本产物：无论宿主平台都用 LF，`sha256sum -c` 才能跨平台校验。
         self.assertNotIn(b"\r", data)
         self.assertTrue(data.endswith(b"\n"))
+
+    @posix_only("POSIX 权限位")
+    def test_write_checksums_uses_umask_default_permissions(self):
+        """R3P-5：SHA256SUMS 是公共校验文件，权限与其它包产物一致。"""
+        out_dir = os.path.join(self.tmp, "dist")
+        os.makedirs(out_dir)
+        created = [write_text(os.path.join(out_dir, "demo-1.0.0.tar.gz"),
+                              "package-bytes")]
+        path = report.write_checksums(self._config(""), out_dir, created)
+        mask = os.umask(0)
+        os.umask(mask)
+        expected = 0o666 & ~mask
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        self.assertEqual(expected, mode)
+        # 不能继承 mkstemp 的 0600：同组/其它账号（发布脚本、容器 COPY 后
+        # 切换用户）要能读校验文件。
+        if not mask & 0o077:
+            self.assertTrue(mode & 0o044,
+                            "SHA256SUMS is not group/other readable: %o"
+                            % mode)
 
     def test_glibc_audit_uses_c_locale(self):
         """GLIBC 审计的 readelf 调用用 C locale 固定输出。"""

@@ -27,10 +27,11 @@ from ...common.test_config import parse_test_section
 from ...common.test_project import pro_files
 from ..rules import (COMPAT_RULES, DB_STALE_POLICIES, TIDY_GROUPS,
                      UBSAN_CHECKS)
+from .validate import check_unique_write_targets
 from .model import (AsanConfig, CompatConfig, Config, CpdConfig,
                     ProjectConfig, ReportConfig, TestConfig,
                     TestProjectConfig, TidyConfig, ToolsConfig,
-                    UbsanConfig, DebugConfig)
+                    UbsanConfig, DebugConfig, default_asan_cxxflags)
 
 
 def _keys(model: type) -> frozenset[str]:
@@ -378,9 +379,15 @@ def _asan_config(root: Reader, base: Path) -> AsanConfig:
     table = root.table("asan")
     table.check_keys(_ASAN_KEYS)
     defaults = AsanConfig()
+    options = _build_options(table, base, defaults)
+    if not table.has("cxxflags"):
+        # 默认 ASan 参数按编译器家族条件化：clang 系的 use-after-return 检测
+        # 是 clang 专属参数，写到 g++/gcc 上会让 cmake 配置阶段直接失败。
+        # 用户显式写出的 cxxflags 原样使用（预检会拦下 gcc + clang 专属参数）。
+        options["cxxflags"] = default_asan_cxxflags(options["compiler"])
     return AsanConfig(
         ldflags=table.string_list("ldflags", defaults.ldflags),
-        **_build_options(table, base, defaults))
+        **options)
 
 
 def _ubsan_config(root: Reader, base: Path) -> UbsanConfig:
@@ -642,7 +649,7 @@ def load_config(path: str | Path) -> Config:
     root_dir = project.root
     reports = _reports_config(root, root_dir)
     test = _test_config(root, root_dir, reports.dir)
-    return Config(
+    cfg = Config(
         config_path=cfg_path,
         project=project,
         compat=_compat_config(root, root_dir, reports.dir),
@@ -656,3 +663,7 @@ def load_config(path: str | Path) -> Config:
         test=test,
         test_project=_test_project_config(root, root_dir, project, test),
     )
+    # 跨配置段的写盘目标一致性：同一路径被两个检查使用会在运行期静默
+    # 互相覆盖，属于配置错误（与单段字段校验同层，加载期就拒绝）。
+    check_unique_write_targets(cfg)
+    return cfg

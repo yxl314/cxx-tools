@@ -81,7 +81,8 @@ def run_gate(cfg, base_env):
             command, cfg["root"], gate["timeout_sec"], env,
             log_dir=log_dir,
             log_name="gate-{0:02d}".format(index),
-            label="[gate] {0}/{1}".format(index, total))
+            label="[gate] {0}/{1}".format(index, total),
+            root=cfg["root"])
         if returncode != 0:
             failed += 1
     if failed:

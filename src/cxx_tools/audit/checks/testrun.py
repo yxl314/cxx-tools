@@ -22,6 +22,7 @@ from ...common.process import CommandResult, run_command, split_args
 from ...common.text import truncate
 from ..build import Builder, TestBuildResult
 from ..config.model import Config
+from ..config.validate import check_write_file
 from ..errors import BuildError
 from ..report import SUMMARY_LIMIT
 from ..types import CheckResult
@@ -500,6 +501,10 @@ def run_test_check(cfg: Config, kind: str) -> CheckResult:
     if reason is not None:
         return CheckResult(
             name, report, False, reason, skipped=True, skip_reason=reason)
+    # 运行期二次防御：运行报告路径必须仍在项目根内且不覆盖源码（与预检
+    # 同一实现）。
+    check_write_file(cfg.project.root, report,
+                     "test.report_" + kind, cfg.reports.dir)
 
     try:
         build = Builder(cfg).build_tests(kind)

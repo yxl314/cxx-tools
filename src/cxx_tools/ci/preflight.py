@@ -7,16 +7,86 @@
 """
 
 import os
+from shutil import which
 
 from ..common import host
 from ..common.test_config import DIRECT_TEST_FRAMEWORKS
 from ..common.errors import ConfigError
-from ..common.preflight import require_tool
+from ..common.preflight import require_tool, tool_base_name
 from cxx_tools.common.paths import display_path, is_within
+from . import generator as generator_info
 from .command import display_command
 from .stages import (STAGE_NAMES, run_stage, skip_reason,
                      tools_for_stage)
 from .steps import command_executable
+
+
+def _search_path(env):
+    """返回环境变量表里的 PATH 值（Windows 键名大小写不敏感）。
+
+    Args:
+        env (dict | None): 合并后的环境。
+
+    Returns:
+        str | None: PATH 值；无法确定时返回 None（交给 ``which`` 用进程 PATH）。
+    """
+    if env is None:
+        return None
+    for name, value in env.items():
+        if str(name).casefold() == "path":
+            return value
+    return None
+
+
+def _generator_hint(cfg):
+    """返回预检阶段能推断出的 CMake 生成器信息（可能未知）。
+
+    Args:
+        cfg (dict): 完整配置。
+
+    Returns:
+        generator.Generator: 生成器信息。
+    """
+    return generator_info.resolve_generator(
+        cfg.get("configure_args"), cfg.get("build"), cfg.get("env"))
+
+
+def _check_nmake_environment(cfg, env):
+    """NMake 生成器需要 VS Developer 环境（vcvars）才能 configure。
+
+    ``--check-config`` 此前只查 ``cmake``：干净 shell（未运行 vcvars64.bat）
+    下预检 ok、configure 立刻因找不到 ``nmake``/``cl`` 失败（CI3-4）。NMake
+    生成器（显式 ``-G "NMake Makefiles"``/``CMAKE_GENERATOR``，或
+    ``[tools] make = "nmake"``）下预检 nmake 与 cl，缺失时给出可执行的
+    vcvars 提示。
+
+    Args:
+        cfg (dict): 完整配置。
+        env (dict | None): 合并后的环境。
+
+    Raises:
+        ConfigError: NMake 生成器下 nmake/cl 不在 PATH。
+    """
+    if not host.is_windows():
+        return
+    if cfg.get("build_system") != "cmake":
+        return
+    if (cfg.get("build_config") or {}).get("mode") != "auto":
+        return
+    generator = _generator_hint(cfg)
+    make_name = (cfg.get("tools") or {}).get("make") or ""
+    if not (generator.serial or tool_base_name(make_name) == "nmake"):
+        return
+    search_path = _search_path(env)
+    missing = [name for name in ("nmake", "cl")
+               if which(name, path=search_path) is None]
+    if not missing:
+        return
+    raise ConfigError(
+        "NMake Makefiles generator requires a Visual Studio developer "
+        "environment; missing from PATH: {0}. Run vcvars64.bat (or open a "
+        "Developer Command Prompt) before cxx-ci, or provide a complete MSVC "
+        "environment via [env] (PATH/INCLUDE/LIB)".format(", ".join(missing)))
 
 
 def print_header(cfg, prefix="[cxx-ci]"):
@@ -161,6 +231,9 @@ def check_config(cfg, env=None):
         stage_env = test_env if name == "test" else env
         for tool in tools_for_stage(name, cfg):
             require_tool(tool, "{0} tool".format(name), env=stage_env)
+    # CMake 的 NMake 生成器把编译器/构建工具藏在 MSVC 环境里：只查 cmake 会
+    # 让干净 shell 下 check-config 通过、configure 立刻失败（CI3-4）。
+    _check_nmake_environment(cfg, env)
 
 
 def print_plan(cfg):

@@ -76,10 +76,31 @@ cxx-audit --check-config tidy cpd
   `test.report_asan`/`report_ubsan`、
   `test_project.source_dir`/`build_dir`/`project_file`
 
+工具**主动写盘**的路径与构建目录同一口径：`[reports].dir`、各检查的
+`report`、`[test].report_asan`/`report_ubsan`、`[asan]`/`[ubsan]`/`[debug]`
+的 `output` 必须（解析符号链接后）位于项目根内；`..`、项目根之外的绝对
+路径、项目内指向项目外的符号链接都按配置错误拒绝，`--check-config` 与
+运行期结论一致。`report`/`output` 另外**不允许覆盖项目里已有的普通文件**，
+只有明确属于本工具的旧输出例外：
+
+- 报告：文件位于专用 `[reports].dir` 内（该目录不能配置成项目根本身），
+  或内容可识别为上一次的报告（首行是 `# 兼容性检查` / `# clang-tidy` /
+  `# CPD` / `# ...运行报告` / `cxx-audit summary`，或 summary 形态的 JSON，
+  或空文件）；
+- 构建产物 `output`：已有文件须是上一次的产物（二进制后缀如 `.exe`，
+  或 POSIX 可执行文件）；源码/配置后缀一律拒绝。
+
+因此 `report = "src/util.cpp"`、`report = "CMakeLists.txt"`、
+`report = "Makefile"`、`report = ".gitignore"`、`report = "README.md"` 都会
+在写盘前按配置错误拒绝（不会把项目文件覆盖成报告）；正常重跑覆盖上一次的
+`reports/*.txt` 不受影响。
+
 构建目录必须位于项目根内且不能等于项目根；`test.cwd` 与
 `test_project.source_dir`、`test_project.project_file` 也必须在项目根内。
 `test.executables` 是构建产物定位规则（先按变体构建目录、再按项目根），
-不属于普通配置路径。
+不属于普通配置路径。各检查的写盘目标还必须互不相同：两个检查（或构建
+`output`）指向同一路径、或指向 `summary.json`/`summary.txt` 时，加载配置即
+报配置错误（报告会静默互相覆盖）。
 
 ## 配置段
 
@@ -166,13 +187,20 @@ common_bugs = true
 
 头文件诊断：`HeaderFilterRegex` 覆盖 `project.sources`、编译数据库里落在
 项目根内且真实存在的 `-I` 目录（相对 `-I` 按条目 `directory` 解析；构建目录下
-的生成头目录与 `-isystem` 第三方/系统头目录不收）、以及项目根下按惯例存在的
+的生成头目录与 `-isystem` 头目录不收）、以及项目根下按惯例存在的
 `include/`、`inc/` 目录。正则同时匹配相对路径（`^(./|../)*(src|include)/`）
 与项目根绝对路径（编译数据库里的 `-I` 通常是绝对路径，clang-tidy 对头文件的
 诊断也打印绝对路径）。因此标准 CMake 布局（`sources = ["src"]`、头文件在
-`include/`）下头文件诊断也会被报告，不会因 HeaderFilterRegex 被静默丢弃；
-框架/系统头（如 `/usr/include`、Qt 安装目录）不匹配，不会引入第三方头文件
-告警。
+`include/`）下头文件诊断也会被报告，不会因 HeaderFilterRegex 被静默丢弃。
+
+"第三方头不告警"的边界是**项目根之外**：项目根外的框架/系统头（如
+`/usr/include`、Qt 安装目录）不会匹配。若 vendored 第三方头放在**项目根内**
+（如 `third_party/vendor.h`）并通过普通 `-I third_party`（如 CMake 的
+`target_include_directories(... third_party)`）引入，audit 无法从普通 `-I`
+区分"项目自有头目录"与"根内 vendored 目录"，因此这些头文件的诊断会被计入
+告警。想让根内 vendored 头不进入审计，请用 `-isystem third_party` 引入
+（编译数据库里记录为 `-isystem` 的目录不收进 HeaderFilterRegex），或把
+vendored 源码放到项目根之外。
 
 Ctrl-C 中断：并行 clang-tidy 运行期间按一次 Ctrl-C 会结束正在跑的 clang-tidy
 进程树并尽快退出 130，不等待最慢的任务。该取消能力仅在 POSIX 上实现；
@@ -235,7 +263,8 @@ PMD 版本兼容：`cpd` 运行前探测 PMD 主版本（`pmd --version`，失�
 `--language`/`--format` 长选项且没有 `--no-fail-on-violation`（发现重复时
 退出码为 4，审计侧按"发现违规"处理而不是命令失败），`--exclude` 也改用空格
 分隔形式。探测不出主版本时按 PMD 7 的命令构造（保持原有行为）。缺 `pmd`
-（以及 Windows `.bat` 启动器缺 `java`）时 SKIPPED。
+（以及 Windows `.bat` 启动器缺 `java`）时 SKIPPED，且**不写报告**、不在
+`cpd.report` 路径上产生任何副作用（避免"检查被跳过"反而覆盖项目文件）。
 
 报告结构（有重复组时）：
 
@@ -316,8 +345,15 @@ dir = "reports"
 
 `compat`、`tidy`、`cpd` 的默认报告目录，也是 `asan-test`/`ubsan-test` 的
 `test-asan.txt` / `test-ubsan.txt` 与 `all`/多检查组合的 `summary.txt` /
-`summary.json` 目录。`[test].report_asan` / `report_ubsan` 可以覆盖测试运行
-报告的默认路径。构建变体（asan/ubsan/debug）不写报告。
+`summary.json` 目录。`dir` 必须位于项目根内（解析符号链接后，可与项目根相同）。
+`[test].report_asan` / `report_ubsan` 可以覆盖测试运行报告的默认路径。
+构建变体（asan/ubsan/debug）不写报告。
+
+各检查的 `report`（含 `[reports].dir` 派生的默认路径）与 `test.report_*`
+必须唯一：两个检查配同一路径、或指向 `summary.json`/`summary.txt` 时加载
+配置即报配置错误。`summary.json`/`summary.txt` 由 `all` 与多检查组合统一
+生成；单项检查不写 summary，并会在运行前删除上一次运行残留的 summary，
+避免 CI 读到陈旧判定。
 
 ### [test]
 
@@ -352,9 +388,10 @@ args = ["-v1"]                    # 追加给每个测试程序 / ctest
 - 显式 `cwd` 必须在预检时存在且位于项目根内；qtest 默认设置
   `QT_QPA_PLATFORM=offscreen`。
 - `report_asan` / `report_ubsan` 相对项目根解析，必须是文件路径而不是已有
-  目录；父目录可以不存在，写报告时自动创建。构建失败、测试失败与运行期
-  工具不可用（command not found）都会写入配置的路径，`summary.json`/
-  `summary.txt` 引用实际文件路径。
+  目录，且解析符号链接后位于项目根内、不覆盖已有源码/配置文件；父目录可以
+  不存在，写报告时自动创建。构建失败、测试失败与运行期工具不可用
+  （command not found）都会写入配置的路径，`summary.json`/`summary.txt`
+  引用实际文件路径。
 
 ### [test_project]
 
@@ -393,9 +430,13 @@ configure_args = []
 build_dir = "build/asan"
 # output = "build/asan/demo"     # 可选：复制产物到指定路径
 compiler = "clang++"
-cxxflags = ["-fsanitize=address",
-            "-fsanitize-address-use-after-return=always",
-            "-fno-omit-frame-pointer", "-g"]
+# 不写 cxxflags 时按编译器家族取默认值：
+#   clang++/clang 系：
+#     ["-fsanitize=address", "-fsanitize-address-use-after-return=always",
+#      "-fno-omit-frame-pointer", "-g"]
+#   g++/gcc 系：
+#     ["-fsanitize=address", "-fno-omit-frame-pointer", "-g"]
+# 显式写出的 cxxflags 原样使用。
 ldflags = ["-fsanitize=address"]
 
 [ubsan]
@@ -405,6 +446,8 @@ cxxflags = ["-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-g"]
 ldflags = []
 checks = ["undefined"]            # undefined / integer / implicit-conversion
                                   # unsigned-integer-overflow / local-bounds
+                                  # 后四组是 clang 扩展；g++/gcc 只支持
+                                  # checks = ["undefined"]
 
 [debug]
 build_dir = "build/debug"         # Debug 构建
@@ -414,8 +457,14 @@ cxxflags = ["-g"]
 
 - `[asan]`、`[ubsan]`、`[debug]` 支持 `build_dir`、`output`、`compiler`、
   `cxxflags`；ASan/UBSan 另支持 `ldflags`，UBSan 还支持 `checks`。
+- 默认参数按编译器家族条件化：clang 系的 `[asan]` 默认带
+  `-fsanitize-address-use-after-return=always`（clang 专属），g++/gcc 使用
+  通用 ASan 参数；因此 README 声明的 g++ 支持在默认配置下可用。显式配置
+  gcc 系编译器不认的 clang 专属参数、或给 g++ 配非 `undefined` 的
+  `ubsan.checks` 组时，`--check-config` 与运行期都按配置/构建错误拒绝。
 - 构建目标固定为 `project.target`；不配置 `target` 时配置错误。
-- `output` 只用于复制产物到指定路径，不改变运行方式。
+- `output` 只用于复制产物到指定路径，不改变运行方式；必须位于项目根内且
+  不能覆盖已有源码/配置文件（预检与复制前各校验一次）。
 
 ### 手动运行时的报告
 
@@ -492,7 +541,8 @@ args = ["-j4"]                    # ctest 参数
   配置时不写；
 - 测试运行项用 `OK`/`FAIL` 标记，`summary.json` 的 `ok` 随测试结果变化；
 - `all` 与多检查组合生成 `summary.txt` 与 `summary.json`（构建变体标记
-  `BUILT`）；单项检查不写 summary；
+  `BUILT`）；单项检查不写 summary，并在运行前删除上一次运行残留的
+  `summary.txt`/`summary.json`（避免 CI 读到陈旧判定）；
 - `summary.json` 的每项含 `built`、`ok`、`skipped`、`build_error`、`report`
   （构建变体为产物路径，测试运行项为报告路径）。
 

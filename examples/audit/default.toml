@@ -37,6 +37,9 @@ common_bugs = true
 
 [asan]
 # 只构建 ASan 版本，不运行程序；测试运行用 asan-test（需要 [test]）。
+# 不写 cxxflags 时按 compiler 家族取默认参数：clang 系数含
+# -fsanitize-address-use-after-return=always，g++/gcc 只使用通用参数。
+# compiler = "clang++"
 
 [ubsan]
 # 只构建 UBSan 版本，不运行程序；测试运行用 ubsan-test（需要 [test]）。

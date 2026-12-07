@@ -9,8 +9,11 @@ C++ / Qt 项目的构建门禁：`gate -> clean -> configure -> build -> test`�
   未在 `[tools]` 显式配置时按候选链探测：qmake 依次试 `qmake`、`qmake6`、
   `qmake-qt5`、`qmake5`（Ubuntu/Debian 只装系统 Qt6 时只有 `qmake6`，无需
   额外包装），make 依次试 `make`、`gmake`。
-- CMake 项目：CMake ≥ 3.12（build 阶段固定使用 `cmake --build --parallel`；
-  更旧版本请用自定义 `[build]` 命令）。
+- CMake 项目：CMake ≥ 3.12（build 阶段默认使用 `cmake --build --parallel`；
+  更旧版本请用自定义 `[build]` 命令）。多配置生成器（Visual Studio/Xcode/
+  Ninja Multi-Config）用 `[build].config` 选择构建配置（默认 `Debug`），
+  build/test 阶段自动带 `--config`/`-C`；NMake 生成器要求在 Visual Studio
+  开发环境（vcvars）中运行且串行构建，见 [Windows 支持](windows.md)。
 
 ## 安装
 

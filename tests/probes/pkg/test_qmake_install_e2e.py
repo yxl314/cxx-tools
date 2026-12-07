@@ -12,11 +12,13 @@ import glob
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 import zipfile
 
+from tests.support.native_io import expose_to_native_tools
 from tests.support.pkg.fs import toml_quote, write_text
 from tests.support.requirements import require_tool
 
@@ -31,6 +33,18 @@ class TestQmakeInstallEndToEnd(unittest.TestCase):
         require_tool("qmake")
         require_tool("make")
         require_tool("g++")
+        # 环境能力：qmake 生成的 Makefile 会递归调用 ``$(MAKE)`` 与 ``SHELL``
+        # 的绝对路径；Windows 上 GNU make 调 CreateProcess 时不加引号，工具
+        # 装在含空格的目录（如 ``D:\Program Files\msys2``）时必然
+        # ``make (e=193)``。这是环境限制，不是产品行为（round2 在
+        # ``C:\msys64`` 的 win11 上已真机验证过同一链路）。
+        if os.name == "nt":
+            tool_paths = [shutil.which("make"), shutil.which("qmake")]
+            spaced = [path for path in tool_paths if path and " " in path]
+            if spaced:
+                self.skipTest(
+                    "环境限制: Windows 构建工具路径含空格，qmake Makefile 的"
+                    "递归 make/shell 调用不可执行: %s" % spaced[0])
         self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-qmake-e2e-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.make = shutil.which("make")
@@ -49,18 +63,34 @@ int main(void) {
 }
 """)
         write_text(os.path.join(self.project, "data.txt"), "DATA_PAYLOAD\n")
+        # macOS 没有静态 libc（ld: library not found for -lcrt0.o），
+        # -static 只在 Linux/Windows 的 MinGW 上有意义；本用例验证的是
+        # INSTALLS 载荷而不是静态链接，macOS 上直接用默认动态链接。
+        # 同理 macOS 的 qmake 默认把 TEMPLATE=app 产物做成 .app bundle，
+        # 会让 INSTALLS 的 target 变成 bin/<名>.app；本用例只验证载荷，
+        # 显式关掉 bundle 得到与其它平台一致的普通可执行文件。
+        mac_lines = "CONFIG -= app_bundle\n" if sys.platform == "darwin" else ""
+        static_flags = ("" if sys.platform == "darwin"
+                        else "QMAKE_LFLAGS += -static\n")
         write_text(os.path.join(self.project, "install.pro"), """
 QT -= core gui
 CONFIG += console
 TEMPLATE = app
 TARGET = qmakee2e
 SOURCES = main.cpp
-QMAKE_LFLAGS += -static
+%s
+%s
 target.path = /bin
 data.path = /share
 data.files = data.txt
 INSTALLS += target data
-""")
+""" % (mac_lines.rstrip("\n"), static_flags.rstrip("\n")))
+        # Windows DLP 机器上 qmake/make 读不到本进程写入的文件（密文乱码，
+        # qmake 报 ``Missing closing quote``）：交给 cmd 复制一遍再读。
+        expose_to_native_tools(
+            os.path.join(self.project, "install.pro"),
+            os.path.join(self.project, "main.cpp"),
+            os.path.join(self.project, "data.txt"))
 
     def _package(self, label, install_line):
         """用真实的 qmake+make 打一个包，返回产物路径与包内条目。
@@ -136,14 +166,20 @@ out_dir = %s
         """安装规则存在但 staging 无增长时报可操作错误（不回退成误报）。"""
         # 删除 .pro 里的 INSTALLS 但保留一个空 install 目标不现实：这里直接
         # 验证 auto 模式下没有安装规则的工程仍能回退成构建产物包。
+        no_bundle = "CONFIG -= app_bundle\n" if sys.platform == "darwin" else ""
         write_text(os.path.join(self.project, "noinstall.pro"), """
 QT -= core gui
 CONFIG += console
 TEMPLATE = app
 TARGET = noinstall
 SOURCES = main.cpp
-QMAKE_LFLAGS += -static
-""")
+%s
+%s
+""" % (no_bundle.rstrip("\n"),
+       "" if sys.platform == "darwin" else "QMAKE_LFLAGS += -static"))
+        expose_to_native_tools(
+            os.path.join(self.project, "noinstall.pro"),
+            os.path.join(self.project, "main.cpp"))
         config_path = write_text(
             os.path.join(self.project, "noinstall.toml"), """
 [project]

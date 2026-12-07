@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 """基于文本和花括号结构的兼容性规则检查。"""
 
+from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
 import re
 
 from ..types import CheckResult
 from ..config.model import Config
+from ..config.validate import check_write_file
 from ...common.paths import display_path, ensure_dir
 from ..report import error_result
 from ..rules import COMPAT_RULES
@@ -93,10 +95,44 @@ CXX11_PATTERNS = [
 CLASS_KEYWORD = re.compile(r"\b(class|struct)\b")
 
 
-def _line_col(text: str, pos: int) -> tuple[int, int]:
-    """把字符偏移转换为 1 起始的行列号。"""
-    line = text.count("\n", 0, pos) + 1
-    last = text.rfind("\n", 0, pos)
+def _line_starts(text: str) -> list[int]:
+    """返回每行行首的字符偏移（第 1 行为 0）。
+
+    行号换算只依赖这张表：单个文件构建一次后，每条命中用二分查找定位，
+    整体 O(n + k)。旧实现对每条命中 ``text.count("\n", 0, pos)``，单文件
+    大量命中时退化为 O(k×n)。
+
+    Args:
+        text (str): 源码文本。
+
+    Returns:
+        list[int]: 行首偏移列表（升序，首元素为 0）。
+    """
+    starts = [0]
+    index = text.find("\n")
+    while index >= 0:
+        starts.append(index + 1)
+        index = text.find("\n", index + 1)
+    return starts
+
+
+def _line_col(text: str, pos: int,
+              starts: list[int] | None = None) -> tuple[int, int]:
+    """把字符偏移转换为 1 起始的行列号。
+
+    Args:
+        text (str): 源码文本。
+        pos (int): 字符偏移。
+        starts (list[int] | None): :func:`_line_starts` 预计算的行首偏移；
+            None 时临时构建一次（单个文件多条命中时不要这样调用）。
+
+    Returns:
+        tuple[int, int]: ``(行号, 列号)``，均从 1 开始。
+    """
+    if starts is None:
+        starts = _line_starts(text)
+    line = bisect_right(starts, pos)
+    last = starts[line - 1] - 1
     return line, pos - last
 
 
@@ -266,8 +302,18 @@ def _class_ranges(text: str) -> list[tuple[int, int, int, str]]:
     return ranges
 
 
-def _nested_class_findings(path: Path, text: str) -> list[Finding]:
-    """通过花括号范围查找嵌套类/结构体。"""
+def _nested_class_findings(path: Path, text: str,
+                           starts: list[int] | None = None) -> list[Finding]:
+    """通过花括号范围查找嵌套类/结构体。
+
+    Args:
+        path (Path): 源文件路径。
+        text (str): 已剥离注释/字面量的源码。
+        starts (list[int] | None): 预计算的行首偏移；None 时临时构建。
+
+    Returns:
+        list[Finding]: 嵌套类命中列表。
+    """
     ranges = _class_ranges(text)
     findings: list[Finding] = []
     for start, _open_pos, end, name in ranges:
@@ -277,7 +323,7 @@ def _nested_class_findings(path: Path, text: str) -> list[Finding]:
                 if outer is None or o_start > outer[0]:
                     outer = (o_start, o_name)
         if outer:
-            line, col = _line_col(text, start)
+            line, col = _line_col(text, start, starts)
             findings.append(Finding("nested_class", path, line, col,
                                     f"{name} 定义在 {outer[1]} 内部"))
     return findings
@@ -464,13 +510,15 @@ def check_file(path: Path, rules: list[str]) -> list[Finding]:
     """
     raw = path.read_text(encoding="utf-8", errors="ignore")
     text = strip_cpp_literals(raw)
+    # 行首偏移只算一次，后面每条命中 O(log 行数) 换算行列号。
+    starts = _line_starts(text)
     findings: list[Finding] = []
 
     def _add(rule: str, pos: int, msg: str | None = None) -> None:
         """向当前文件的违规列表添加一条记录。"""
         if rule not in rules:
             return
-        line, col = _line_col(text, pos)
+        line, col = _line_col(text, pos, starts)
         findings.append(Finding(rule, path, line, col, msg or COMPAT_RULES[rule]))
 
     if "enum_class" in rules:
@@ -500,7 +548,7 @@ def check_file(path: Path, rules: list[str]) -> list[Finding]:
                 _add("cxx11", pos, f"{COMPAT_RULES['cxx11']}: {label}")
 
     if "nested_class" in rules:
-        findings.extend(_nested_class_findings(path, text))
+        findings.extend(_nested_class_findings(path, text, starts))
     return findings
 
 
@@ -514,6 +562,10 @@ def run_compat(cfg: Config) -> CheckResult:
         CheckResult: 检查结果。没有命中即为通过。
     """
     root = cfg.project.root
+    # 运行期二次防御：报告路径必须仍在项目根内且不覆盖源码（与预检同一
+    # 实现）。绕过预检直接调用检查时也不能越界写/覆盖源码。
+    check_write_file(root, cfg.compat.report, "compat.report",
+                     cfg.reports.dir)
     requested = cfg.compat.rules
     rules = [r for r in requested if r in COMPAT_RULES]
     unknown = [r for r in requested if r not in COMPAT_RULES]

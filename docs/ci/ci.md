@@ -25,6 +25,10 @@ gtest/qtest 的 `executables` 与 custom 框架指向 `build_dir` 内路径的 a
 都是构建产物，预检不会声称它们已验证；`--dry-run` 会明确打印这一点。
 `--dry-run` 额外打印并行度、clean 目标、gate 命令与超时、各阶段命令与 cwd。
 
+真实执行会先拿项目级锁（`<output.dir>/.cxx-ci.lock`）：同一项目同时只允许
+一个 `cxx-ci` 实例，第二个实例退出 2 并提示（`--check-config`/`--dry-run`
+只读，不加锁）。
+
 配置文件可放在别处，用 `[project].root` 指向项目根；只有 `root`
 本身相对配置文件目录，其余路径统一相对 `root` 解析。
 
@@ -44,10 +48,10 @@ gtest/qtest 的 `executables` 与 custom 框架指向 `build_dir` 内路径的 a
 | `configure_args` | `[]` | 传给 cmake 或 qmake 的参数 |
 | `build_args` | `[]` | 传给原生构建工具的额外参数；不允许 `-jN` |
 | `project_file` | 自动查找 | 构建入口文件：cmake 必须是 `CMakeLists.txt`，qmake 必须是 `.pro` |
-| `env` | `{}` | 所有阶段共享的环境变量 |
+| `env` | `{}` | 所有阶段共享的环境变量；变量名不得为空或含 `=`/NUL，值不得含 NUL（加载期报错） |
 | `tools` | 见下 | 工具命令或绝对路径 |
-| `build` | 见下 | 构建模式 |
-| `output` | 见下 | 输出过滤与日志目录；`dir` 已存在时必须是目录 |
+| `build` | 见下 | 构建模式与多配置生成器的构建配置 |
+| `output` | 见下 | 输出过滤与日志目录；`dir` 已存在时必须是目录，且必须在项目根内 |
 | `test` | 无 | 测试配置；省略表示不运行测试 |
 | `test_project` | 无 | 独立测试工程 |
 | `gate` | 无 | 流水线开始前执行的门禁脚本 |
@@ -76,11 +80,21 @@ gtest/qtest 的 `executables` 与 custom 框架指向 `build_dir` 内路径的 a
 
 不配置时按平台候选链探测：qmake 依次试 `qmake`、`qmake6`、`qmake-qt5`、
 `qmake5`，make 依次试 `make`、`gmake`（Windows 候选链见 [Windows 支持](windows.md)）；
-都找不到时使用候选链第一个名字并在预检报缺失。显式配置原样使用，不做跨名称替换。
+都找不到时使用候选链第一个名字并在预检报缺失。显式配置原样使用（唯一的例外是
+字面 `make`：Windows 上与缺省值同样映射为平台实际实现，见下）。
 值只能是命令名或绝对路径；含路径分隔符的相对路径在配置加载阶段报错——命令
 执行的 cwd 是构建目录，相对路径没有稳定含义（预检的 cwd 与执行时不同）。
 
+`make` 是四个工具共用的键，语义必须一致：缺省值以及**显式写 `make`** 时，
+Windows 上都会映射为平台实际实现（`mingw32-make`/`make`/`jom`/`nmake`），
+与 audit/standardize 相同；其他显式值（如 `gmake`、绝对路径）原样使用。
+
 ### `[build]`
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `mode` | `auto` | `auto`、`script` 或 `command` |
+| `config` | `Debug` | 构建配置名；供多配置生成器在 build/test 阶段使用 |
 
 | 模式 | 说明 |
 | --- | --- |
@@ -88,6 +102,18 @@ gtest/qtest 的 `executables` 与 custom 框架指向 `build_dir` 内路径的 a
 | `script` | 只执行 `script` 指定的可执行文件 |
 | `command` | 只执行 `command` 指定的 argv 或 shell 字符串 |
 
+- `config` 只在 `mode = "auto"` 下有效（自定义模式由 `script`/`command` 决定
+  一切，显式写 `config` 是配置错误）。多配置生成器（Visual Studio、Xcode、
+  Ninja Multi-Config）下它变成 build 阶段的 `--config <config>` 与 ctest 的
+  `-C <config>`；单配置生成器（Ninja/Makefiles）下**显式**配置时追加
+  `-DCMAKE_BUILD_TYPE=<config>`（用户自己写了 `CMAKE_BUILD_TYPE` 则不覆盖）。
+  默认值 `Debug` 不会改动单配置生成器的既有行为。
+- `build_args` 里的 `--config <名字>`/`--build-config <名字>` 会被识别成
+  CMake 构建配置并提到 `--` 之前（否则会被透传给 MSBuild，报
+  `MSB1001: 未知开关`）；与 `[build].config` 同时写且不一致是配置错误。
+- 只看 `-G`/`CMAKE_GENERATOR` 不够时，build/test 阶段以 configure 生成的
+  `CMakeCache.txt` 为准；`--dry-run` 发生在 configure 之前，未显式 `-G` 时可能
+  看不到 `--config`/`-C`，真实执行仍会补上。
 - `script` 与 `command` 互斥，且必须与 `mode` 匹配。
 - `script`/`command` 以项目根为 cwd；字符串命令交给 shell，argv 不经过 shell。
   argv 中带路径分隔符的相对命令按该 cwd 解析成绝对路径再执行，与预检使用
@@ -106,7 +132,15 @@ gtest/qtest 的 `executables` 与 custom 框架指向 `build_dir` 内路径的 a
 | --- | --- | --- |
 | `build` | `all` | `all`、`warnings`、`errors` |
 | `test` | `all` | `all`、`skipped`、`failures` |
-| `dir` | `ci-logs` | 日志目录，相对项目根；已存在时必须是目录 |
+| `dir` | `ci-logs` | 日志目录，相对项目根解析，且必须在项目根内（解析符号链接后仍在根内）；已存在时必须是目录 |
+
+日志目录必须在项目根内：它是 `clean` 的日志保留逻辑、项目级锁与 `.gitignore`
+约定的共同前提，`../logs` 或根外绝对路径会在加载期报配置错误（退出码 2）。
+当越界来自目录符号链接时，错误信息会同时给出解析后的真实路径
+（`... (resolves to: <realpath>)`），便于判断实际写到了哪里。
+日志写入不跟随符号链接/junction：`ci-logs/configure.log` 是链接、或
+`ci-logs/` 目录链接解析到项目根外时，拒绝写入并打印 `[warn] refusing to
+write log ...`（该日志缺失，但不改变流水线退出码）。
 
 日志目录允许位于构建目录内，但**不建议**：gate 在 clean 之前写日志，clean
 会删除构建目录。为不丢本次运行的 gate 日志，clean 检测到 `dir` 严格位于某个
@@ -204,9 +238,11 @@ timeout_sec = 300
 流水线结束（成功或失败）后执行一次，cwd 为项目根，不经过 shell；相对路径命令
 的解析与批处理参数引号化规则与 `[gate]` 相同。注入环境变量
 `CXX_CI_RESULT`、`CXX_CI_EXIT_CODE`、`CXX_CI_ROOT`、`CXX_CI_BUILD_DIR`、
-`CXX_CI_LOG_DIR`、`CXX_CI_JOBS`、`CXX_CI_HOOK_NAME`。非 0 退出使门禁失败；
-输出写入 `<output.dir>/hooks/post.log`；`--check-config`/`--dry-run` 不执行，
-但会预检不带路径分隔符的 hook 命令是否存在。
+`CXX_CI_LOG_DIR`、`CXX_CI_JOBS`、`CXX_CI_HOOK_NAME`。hook 非 0 退出使**流水线
+失败**（退出码 1；门禁已经跑完，结果不变、也不会重跑）；输出写入
+`<output.dir>/hooks/post.log`；`--check-config`/`--dry-run` 不执行，但会预检
+hook 命令：裸命令按合并后的 PATH 查找，含路径分隔符的相对命令按项目根解析，
+不存在时退出 2。
 
 ## 各阶段命令
 
@@ -215,9 +251,9 @@ timeout_sec = 300
 | gate | 按 `[gate].commands` 顺序执行用户脚本 |
 | configure（CMake） | `cmake <project_file 所在目录> [configure_args]`，cwd 为 build_dir |
 | configure（qmake） | `qmake <project_file> [configure_args]`，cwd 为 build_dir |
-| build（CMake） | `cmake --build . --parallel N [-- build_args]`，cwd 为 build_dir；`--parallel` 要求 CMake ≥ 3.12 |
+| build（CMake） | `cmake --build . [--config <config>] [--parallel N] [-- build_args]`，cwd 为 build_dir；`--parallel` 要求 CMake ≥ 3.12，NMake 生成器下不追加（CMake 会忽略） |
 | build（qmake） | `make [build_args] [-jN]`，cwd 为 build_dir；`-jN` 只对 make 系工具（make/gmake/mingw32-make/jom）追加 |
-| test（ctest） | `ctest --output-on-failure --parallel N [args]` |
+| test（ctest） | `ctest --output-on-failure --parallel N [-C <config>] [args]`；多配置生成器自动补 `-C`（`[test].args` 里已写则不重复） |
 | test（gtest/qtest） | 逐个执行展开后的测试程序并追加 `args` |
 | test（custom） | 按 `commands` 逐个执行 |
 
@@ -225,15 +261,22 @@ timeout_sec = 300
 `configure.log`/`configure-test.log`、`build.log`/`build-test.log`。其他日志：
 `test-ctest.log`、`test-<N>.log`、`hooks/post.log`；目录由 `[output].dir` 指定。
 
-CMake 项目的 build 阶段固定使用 `cmake --build --parallel`，该选项自
+CMake 项目的 build 阶段默认使用 `cmake --build --parallel`，该选项自
 CMake 3.12 起提供；更旧的 CMake 请用 `[build].mode = "command"` 直接调用
-原生构建工具（或省略并行参数）。
+原生构建工具（或省略并行参数）。NMake 生成器不支持并行构建，此时不追加
+`--parallel`（串行构建；`jobs` 仍影响 test 的 `--parallel` 与注入的 `JOBS`），
+详见 [Windows 支持](windows.md)。
+
+多配置生成器（Visual Studio/Xcode/Ninja Multi-Config）的产物在
+`<build_dir>/<config>/` 下：build 阶段自动带 `--config`、ctest 自动带 `-C`；
+gtest/qtest 的 `executables` 需要把配置目录写进模式（例如
+`build/ci/Debug/tst_app`）。构建配置由 `[build].config` 选择，默认 `Debug`。
 
 ## 路径与 clean
 
-- 配置路径相对 `root` 解析，可用绝对路径。`[test_project]` 的各路径与
-  `test.cwd` 必须位于项目根内；`test.executables` 是构建产物定位规则，见
-  `[test]` 表。
+- 配置路径相对 `root` 解析，可用绝对路径。`[test_project]` 的各路径、
+  `test.cwd` 与 `[output].dir` 必须位于项目根内；`test.executables` 是构建
+  产物定位规则，见 `[test]` 表。
 - clean 总是清理主项目与测试工程的 `build_dir`，并清理 `clean_paths` 中存在的
   文件或目录；不存在的跳过。`test_project.clean_paths` 与顶层 `clean_paths`
   语义相同。
@@ -252,7 +295,7 @@ CMake 3.12 起提供；更旧的 CMake 请用 `[build].mode = "command"` 直接�
 | --- | --- |
 | 0 | 全部阶段成功；有阶段因配置原因跳过时汇总会明确标注 skipped |
 | 1 | 阶段执行失败：gate、configure/build/test 失败、hook 非 0 |
-| 2 | 配置/用法错误：配置、路径或工具非法 |
+| 2 | 配置/用法错误：配置、路径或工具非法；同一项目已有实例在运行 |
 | 130 | 用户中断 |
 
 构建失败后后续阶段记为 `skipped (previous stage failed)`；因配置不适用的阶段
@@ -263,7 +306,20 @@ gate→clean→configure→build→test 顺序执行；门禁全部通过才进�
 
 - CMake 项目要求 CMake ≥ 3.12：build 阶段使用 `cmake --build --parallel`；
   更旧版本请用自定义 `[build]` 命令。
+- 不支持同一项目并行运行多个实例：`build_dir` 与日志目录是共享的，一方
+  `clean` 会删掉另一方正在使用的构建目录。真实执行会在
+  `<output.dir>/.cxx-ci.lock` 上加项目级锁，第二个实例退出 2；需要并行时请
+  复制项目或改用独立的 `build_dir`/`[output].dir`。
+- NMake Makefiles 生成器不支持并行构建（CMake 忽略 `--parallel`），且要求在
+  Visual Studio 开发环境（`vcvars64.bat`/Developer Command Prompt）中运行；
+  见 [Windows 支持](windows.md)。
+- gtest/qtest 的 `executables` 是按字面模式匹配的：多配置生成器需要把
+  `<config>/` 写进模式，cxx-ci 不做自动补目录。
+- `--dry-run` 在 configure 之前、且配置里没有显式 `-G`/`CMAKE_GENERATOR` 时
+  无法得知默认生成器，因此可能不显示 `--config`/`-C`；真实执行在 configure
+  之后按 `CMakeCache.txt` 判定，命令始终正确。
 - 不内置 sanitizer 或 Valgrind 集成；需要时通过 `configure_args`、
   `build_args` 或自定义 `[build]` 命令接入。
 - 输出过滤是基于文本的近似规则，不是编译器级分类。
-- 除并行度外不推断构建工具参数；`build_args` 原样传给构建工具。
+- 除并行度与多配置生成器的配置参数外不推断构建工具参数；其余 `build_args`
+  原样传给构建工具。

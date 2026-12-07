@@ -942,6 +942,38 @@ class TestHeaderFilterIncludeDirs(unittest.TestCase):
         # 只保留项目根内、真实存在、非构建目录的 -I；-isystem 一律不收纳。
         self.assertEqual(dirs, ["include"])
 
+    def test_root_vendored_plain_include_dir_is_included(self):
+        # 文档口径（bug-hunt NA-6）：项目根内 vendored 头用普通 -I 引入时
+        # 无法与项目自有头目录区分，会被纳入 HeaderFilter（可能产生告警）；
+        # 用 -isystem 引入则不纳入。该用例把文档承诺的行为钉住。
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_text(root / "src" / "a.cpp", "int x;\n")
+            write_text(root / "third_party" / "vendor.h",
+                       "int vendored;\n")
+            db = root / "compile_commands.json"
+            db.write_text(json.dumps([{
+                "directory": str(root),
+                "file": str(root / "src" / "a.cpp"),
+                "arguments": ["c++", "-Ithird_party", "-c", "src/a.cpp"],
+            }], ensure_ascii=False), encoding="utf-8")
+            dirs = _project_include_dirs(db, root)
+            regex = tidy_header_filter(["src"], root, dirs)
+            self.assertEqual(dirs, ["third_party"])
+            self.assertTrue(re.search(
+                regex, str(root / "third_party" / "vendor.h")))
+            # -isystem 引入同一目录：不纳入过滤，vendored 头告警被排除。
+            db.write_text(json.dumps([{
+                "directory": str(root),
+                "file": str(root / "src" / "a.cpp"),
+                "arguments": ["c++", "-isystem", "third_party",
+                              "-c", "src/a.cpp"],
+            }], ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(_project_include_dirs(db, root), [])
+            self.assertIsNone(re.search(
+                tidy_header_filter(["src"], root), 
+                str(root / "third_party" / "vendor.h")))
+
     def test_generated_config_includes_database_include_dirs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

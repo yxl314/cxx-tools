@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import tempfile
+import time
 
 from ..paths import path_key
 from .constants import DB_FILENAME, PROBLEM_LIMIT
@@ -21,6 +23,11 @@ from .entries import (entry_arguments, entry_directory,
 
 
 # ---- 读写与查找 ----
+
+#: 读取/替换遇到 Windows 瞬时共享冲突时的重试次数与间隔（秒）。
+_READ_ATTEMPTS = 5
+_REPLACE_ATTEMPTS = 5
+_RETRY_DELAY = 0.01
 
 
 def load_entries(path: Path) -> list | None:
@@ -32,12 +39,23 @@ def load_entries(path: Path) -> list | None:
     Returns:
         list | None: JSON 数组内容；文件不可读、不是 JSON 或不是数组时为 None。
     """
-    try:
-        # utf-8-sig：Windows 工具（PowerShell/记事本等）可能给 JSON 加 BOM，
-        # json.loads 不接受 BOM 字符，但 UTF-8 BOM 本身是合法的文件头。
-        text = Path(path).read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError):
-        return None
+    # Windows 上另一个进程正用 ``os.replace`` 换掉目标文件的瞬间，``open``
+    # 可能拿到短暂的共享冲突（PermissionError）：此时数据库本身仍是完整的
+    # 旧库或新库。有限重试避免把这种瞬时状态误判成"数据库损坏"（Linux 上
+    # rename 是原子的，不会触发）。
+    text = None
+    for attempt in range(_READ_ATTEMPTS):
+        try:
+            # utf-8-sig：Windows 工具（PowerShell/记事本等）可能给 JSON 加 BOM，
+            # json.loads 不接受 BOM 字符，但 UTF-8 BOM 本身是合法的文件头。
+            text = Path(path).read_text(encoding="utf-8-sig")
+            break
+        except PermissionError:
+            if attempt + 1 >= _READ_ATTEMPTS:
+                return None
+            time.sleep(_RETRY_DELAY)
+        except (OSError, UnicodeDecodeError):
+            return None
     try:
         entries = json.loads(text)
     except ValueError:
@@ -74,20 +92,62 @@ def load_database(directory) -> list | None:
 
 
 def write_database(path: Path, entries: list) -> None:
-    """以 UTF-8 写出编译数据库（保留非 ASCII 字符、缩进 2）。
+    """以 UTF-8 原子写出编译数据库（保留非 ASCII 字符、缩进 2）。
+
+    直接 ``open(path, "w") + json.dump`` 是多段写入：写到一半被 Ctrl-C/磁盘
+    满/进程终止会留下截断的 JSON，下一次运行报「数据库损坏」；并发读者也会
+    读到半个文件。同层其它写者（standardize/staging、pkg 产物）都是"同目录
+    唯一临时文件 + ``os.replace``"：这里沿用同一约定，目标路径要么是旧库、
+    要么是完整新库。临时文件由 :func:`tempfile.mkstemp` 排他创建，两个进程
+    同时写同一 ``build_dir`` 时不会互相踩临时文件。
 
     Args:
         path (Path): 目标路径。
         entries (list): JSON 数组内容。
 
     Raises:
-        OSError: 创建目录或写入失败。
+        OSError: 创建目录、写临时文件或原子替换失败；失败后临时文件已删除，
+            目标文件保持原样。
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as stream:
-        json.dump(entries, stream, ensure_ascii=False, indent=2)
-        stream.write("\n")
+    handle, temporary = tempfile.mkstemp(
+        prefix="." + path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(entries, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+        _replace_with_retry(temporary, str(path))
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _replace_with_retry(source, destination):
+    """原子替换；Windows 上被其它进程短暂占用时有限重试。
+
+    Windows 的 ``os.replace``（MoveFileEx）在目标或临时文件仍被其它进程打开
+    时会失败；并发读者/写者场景下这是瞬时状态，重试即可，不能把它当成写库
+    失败（否则 CI 里偶发的编译数据库写失败会变成随机红）。
+
+    Args:
+        source (str): 临时文件路径。
+        destination (str): 目标路径。
+
+    Raises:
+        OSError: 重试耗尽后仍失败。
+    """
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt + 1 >= _REPLACE_ATTEMPTS:
+                raise
+            time.sleep(_RETRY_DELAY)
 
 
 def find_database(directories) -> str | None:

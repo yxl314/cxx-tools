@@ -126,5 +126,113 @@ class TestToolchain(unittest.TestCase):
                 require_build_tools(cfg, need_make=False)
 
 
+class TestBuildFlagCompatibility(unittest.TestCase):
+    """gcc 系编译器 + clang 专属 sanitizer 参数的预检（bug-hunt NA-2）。"""
+
+    GCC_DEFAULT = """
+[project]
+name = "demo"
+root = "."
+build_system = "cmake"
+target = "demo"
+
+[tidy]
+[compat]
+[cpd]
+[debug]
+
+[asan]
+compiler = "g++"
+"""
+
+    GCC_CLANG_ONLY = GCC_DEFAULT.replace(
+        'compiler = "g++"',
+        'compiler = "g++"\n'
+        'cxxflags = ["-fsanitize=address", '
+        '"-fsanitize-address-use-after-return=always"]')
+
+    CLANG_DEFAULT = GCC_DEFAULT.replace('compiler = "g++"',
+                                        'compiler = "clang++"')
+
+    def _config(self, root, body):
+        """准备最小工程并加载给定配置。"""
+        prepare_project(root)
+        return load_config_text(root, body)
+
+    def test_gcc_asan_default_flags_pass_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+                "cxx_tools.common.preflight.which", return_value="/fake/tool"):
+            cfg = self._config(Path(tmp), self.GCC_DEFAULT)
+            require_build_env(cfg, "asan")
+
+    def test_gcc_asan_explicit_clang_only_flag_raises(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+                "cxx_tools.common.preflight.which", return_value="/fake/tool"):
+            cfg = self._config(Path(tmp), self.GCC_CLANG_ONLY)
+            with self.assertRaises(ConfigError) as raised:
+                require_build_env(cfg, "asan")
+        message = str(raised.exception)
+        self.assertIn("-fsanitize-address-use-after-return=always", message)
+        self.assertIn("g++", message)
+
+    def test_clang_asan_explicit_clang_only_flag_passes(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+                "cxx_tools.common.preflight.which", return_value="/fake/tool"):
+            cfg = self._config(
+                Path(tmp),
+                self.CLANG_DEFAULT.replace(
+                    'compiler = "clang++"',
+                    'compiler = "clang++"\n'
+                    'cxxflags = ["-fsanitize=address", '
+                    '"-fsanitize-address-use-after-return=always"]'))
+            require_build_env(cfg, "asan")
+
+    UBSAN_GCC_EXT = """
+[project]
+name = "demo"
+root = "."
+build_system = "cmake"
+target = "demo"
+
+[tidy]
+[compat]
+[cpd]
+[asan]
+[debug]
+
+[ubsan]
+compiler = "g++"
+checks = ["undefined", "integer"]
+"""
+
+    def test_gcc_ubsan_clang_extension_check_raises(self):
+        # g++ 只支持 -fsanitize=undefined，扩展组必然在 cmake 阶段失败：
+        # 预检要提前报配置错误（与运行期一致）。
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+                "cxx_tools.common.preflight.which", return_value="/fake/tool"):
+            cfg = self._config(Path(tmp), self.UBSAN_GCC_EXT)
+            with self.assertRaises(ConfigError) as raised:
+                require_build_env(cfg, "ubsan")
+        message = str(raised.exception)
+        self.assertIn("integer", message)
+        self.assertIn("undefined", message)
+
+    def test_clang_ubsan_clang_extension_check_passes(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+                "cxx_tools.common.preflight.which", return_value="/fake/tool"):
+            cfg = self._config(
+                Path(tmp),
+                self.UBSAN_GCC_EXT.replace('compiler = "g++"',
+                                           'compiler = "clang++"'))
+            require_build_env(cfg, "ubsan")
+
+    def test_debug_section_has_no_ldflags_and_still_passes(self):
+        # DebugConfig 没有 ldflags；共用校验不能因此 AttributeError。
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+                "cxx_tools.common.preflight.which", return_value="/fake/tool"):
+            cfg = self._config(Path(tmp), self.GCC_DEFAULT)
+            require_build_env(cfg, "debug")
+
+
 if __name__ == "__main__":
     unittest.main()

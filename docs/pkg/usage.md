@@ -75,7 +75,7 @@ Python 3.11+，只使用标准库（TOML 配置由标准库 `tomllib` 解析）�
 | build | `project_file` | `""` | qmake 多 `.pro` 时的入口，相对项目根 |
 | build | `binary` | `""` | `no_build = true` 时的预编译可执行文件 |
 | build | `qmake` | `""` | qmake 命令；空值时按 prefix/PATH 平台候选查找（Windows：qmake6/qmake/qmake-qt5/qmake5） |
-| build | `make` | `""` | make 命令；空值时按平台候选查找（Windows：mingw32-make/make/jom/nmake） |
+| build | `make` | `""` | make 命令；空值时按平台候选查找（Windows：mingw32-make/make/jom/nmake）；显式写 `make` 时 Windows 上同样映射为平台实际实现 |
 | build | `cmake` | `"cmake"` | cmake 命令 |
 | build | `cmake_args` | `""` | 追加给 cmake configure 的参数文本，按平台引号规则拆分 |
 | build | `jobs` | `4` | 构建并行度；必须是大于等于 1 的整数 |
@@ -92,8 +92,8 @@ Python 3.11+，只使用标准库（TOML 配置由标准库 `tomllib` 解析）�
 | package | `maintainer` | `"unknown"` | deb `Maintainer`；空值按 `unknown` |
 | package | `description` | `""` | 包描述；空时用项目名；rpm `Summary` 取其首行 |
 | package | `license` | `"Proprietary"` | 仅写入 rpm 的 `License` |
-| package | `files` | `[]` | 额外文件数组，每项 `源:目标`，目标相对包根 |
-| package | `dirs` | `[]` | 额外目录数组，每项 `源:目标`，目标相对包根 |
+| package | `files` | `[]` | 额外文件数组，每项 `源:目标`，目标相对包根；Windows 上盘符/UNC 等绝对目标按配置错误拒绝 |
+| package | `dirs` | `[]` | 额外目录数组，每项 `源:目标`，目标相对包根；源树里的绝对符号链接按配置错误拒绝（相对链接保留）；Windows 上盘符/UNC 等绝对目标按配置错误拒绝 |
 | package | `lib_dirs` | `[]` | 额外依赖搜索目录，TOML 数组 |
 | package | `checksums` | `true` | 是否为产物写 `SHA256SUMS` |
 | package | `max_glibc` | `""` | 允许的最高 GLIBC，形如 `2.28`；超出即失败，设置后无法审计也失败 |
@@ -299,6 +299,10 @@ staging 里的符号链接在写包前统一归一，保证四种格式内容一
 - 其余绝对链接（安装树之外的构建机路径、悬空目标）按打包错误拒绝——保留会
   把构建机路径写进包、目标机上悬空，deb 还会把它解引用成宿主文件内容。
 
+`[package].files` / `[package].dirs` 的源树走同一套判定：复制前检查源树里的
+符号链接，绝对链接按配置错误拒绝（`--check-config` 与打包同一结论，避免
+`/etc/hostname` 这类宿主文件内容被解引用进包），相对链接原样保留。
+
 ## 输出格式
 
 | 格式 | 文件名 | 平台 | 外部工具 | 要点 |
@@ -307,7 +311,7 @@ staging 里的符号链接在写包前统一归一，保证四种格式内容一
 | zip | `<name>-<version>-<arch>.zip` | 全部 | 无 | 条目排序、固定时间戳 1980-01-01；文件流式写入（内存不随文件大小增长）；目录（含空目录）显式写目录条目；Windows 按扩展名固定权限，POSIX 保留源文件权限；符号链接写标准链接条目 |
 | run | `<name>-<version>-<arch>.run` | Linux | 无 | shell + gzip 自解压，默认安装到 `/opt/<name>`（写 `/opt` 需相应权限），支持 `DESTDIR`；安装 payload 记录 `root:root`（0:0），以 root 安装后文件属主为 root |
 | deb | `<name>_<version>_<arch>.deb` | Linux | `dpkg-deb`（`fakeroot` 可选；缺失时用 `--root-owner-group`） | `Depends` 来自 `[package].depends` |
-| rpm | `<name>-<version>-1.<arch>.rpm` | Linux | `rpmbuild` | `%files` 覆盖 staging 全部内容；`Summary` 取 description 首个非空行并截断 80 字符；`License` 取 `[package].license`；关闭 debuginfo 子包 |
+| rpm | `<name>-<version>-1.<arch>.rpm` | Linux | `rpmbuild` | `%files` 覆盖 staging 全部内容（含空格的路径加引号转义）；`Summary` 取 description 首个非空行并截断 80 字符；`License` 取 `[package].license`；关闭 debuginfo 子包 |
 | dmg | `<name>-<version>-<arch>.dmg` | macOS | `hdiutil` | 以整个 staging 为源生成 UDZO 镜像；卷名用 `[project].name`；不做签名/公证 |
 
 请求的格式不在当前平台支持范围内按配置错误退出（Windows 只支持 `tar.gz`、
@@ -316,7 +320,8 @@ ELF 机器类型得到 `x86_64`、`aarch64` 等，Windows 按 PE 机器类型得
 等，macOS 按 Mach-O CPU type 得到 `x86_64`/`arm64`，同时含两者的 fat 二进制
 记为 `universal2`；配置 `[package].arch` 时按格式
 归一化常见别名（`x86_64→amd64` deb、`armhf→armv7hl` rpm），未知值原样
-使用。`[package].checksums = true` 时为生成的安装包写出 `SHA256SUMS`。
+使用。`[package].checksums = true` 时为生成的安装包写出 `SHA256SUMS`
+（权限与其它包产物一致，按 umask 默认值）。
 一次运行请求多个格式时，任一格式失败会删除本次运行已写出的包文件（运行
 开始前就存在的同名旧产物不动），失败运行不会在 `out_dir` 留下没有
 `SHA256SUMS` 的半成品。每个 writer 先写同目录临时文件、成功后原子替换最终

@@ -28,7 +28,8 @@ class TestExcludeMatcher(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         for rel in ("build/a.cpp", "src/build/b.cpp",
-                    "src/gen/x.generated.cpp", "src/a.cpp"):
+                    "src/gen/x.generated.cpp", "src/a.cpp",
+                    "src/x.h", "src/inc/y.h", "src/a/gen/x.cpp"):
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("int x;\n", encoding="utf-8")
@@ -40,7 +41,8 @@ class TestExcludeMatcher(unittest.TestCase):
         matcher = ExcludeMatcher(
             self.root, patterns, component_names=component_names)
         relatives = ("build/a.cpp", "src/build/b.cpp",
-                     "src/gen/x.generated.cpp", "src/a.cpp")
+                     "src/gen/x.generated.cpp", "src/a.cpp",
+                     "src/x.h", "src/inc/y.h", "src/a/gen/x.cpp")
         return [rel for rel in relatives if matcher.matches(self.root / rel)]
 
     def test_plain_root_path_matches_only_root_level(self):
@@ -55,7 +57,8 @@ class TestExcludeMatcher(unittest.TestCase):
         self.assertEqual(self._matched(["build/"]), ["build/a.cpp"])
         self.assertEqual(
             sorted(self._matched(["src/"])),
-            ["src/a.cpp", "src/build/b.cpp", "src/gen/x.generated.cpp"])
+            ["src/a.cpp", "src/a/gen/x.cpp", "src/build/b.cpp",
+             "src/gen/x.generated.cpp", "src/inc/y.h", "src/x.h"])
 
     def test_glob_matches_file_name_at_any_level(self):
         self.assertEqual(
@@ -65,8 +68,61 @@ class TestExcludeMatcher(unittest.TestCase):
         self.assertEqual(self._matched(["build/*"]), ["build/a.cpp"])
 
     def test_glob_matches_ancestor_directory(self):
+        """R3C-7：祖先目录命中（此前与上一条用例重复、零覆盖）。
+
+        模式 ``src/*/gen`` 只完整匹配 ``src/a/gen`` 这个祖先目录，路径本身
+        ``src/a/gen/x.cpp`` 不在模式层级上；祖先匹配漏检（变异 PM3 把循环
+        少跑一层）时该用例必须失败。
+        """
         self.assertEqual(
-            self._matched(["*.generated.cpp"]), ["src/gen/x.generated.cpp"])
+            self._matched(["src/*/gen"]), ["src/a/gen/x.cpp"])
+
+    def test_single_star_does_not_cross_directory_separator(self):
+        """R3C-1：``matches`` 与 ``expand`` 同为 shell glob 语义。
+
+        ``src/*.h`` 只命中 ``src`` 直下的头文件，不能命中 ``src/inc/y.h``；
+        旧实现里 ``matches``（fnmatch，``*`` 跨 ``/``）返回 True 而
+        ``expand``（glob，``*`` 不跨 ``/``）返回空列表，两套口径矛盾。
+        """
+        matcher = ExcludeMatcher(self.root, ["src/*.h"])
+        self.assertTrue(matcher.matches(self.root / "src" / "x.h"))
+        self.assertFalse(matcher.matches(self.root / "src" / "inc" / "y.h"))
+        expanded = {self._relative(path) for path in matcher.expand()}
+        self.assertEqual({"src/x.h"}, expanded)
+
+    def test_matches_and_expand_agree_on_glob_patterns(self):
+        """R3C-1：同一 glob 模式下 ``matches`` 命中集与 ``expand`` 展开集一致。
+
+        对每个受测文件，``matches`` 为真当且仅当 ``expand`` 返回了该文件
+        本身或它的某个祖先目录（展开集是“交给外部工具的清单”，matches 是
+        内部过滤，两者必须表达同一集合）。
+        """
+        relatives = [
+            "src/a.cpp", "src/x.h", "src/inc/y.h", "src/a/gen/x.cpp",
+            "src/gen/x.generated.cpp", "build/a.cpp", "src/build/b.cpp",
+            "src/deep/a/b/c.h",
+        ]
+        for name in relatives:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.exists():
+                path.write_text("int x;\n", encoding="utf-8")
+        for pattern in ("src/*.h", "src/*/gen", "build/*", "**/*.h",
+                        "*.generated.cpp"):
+            with self.subTest(pattern=pattern):
+                matcher = ExcludeMatcher(self.root, [pattern])
+                expanded = {self._relative(path)
+                            for path in matcher.expand()}
+                for name in relatives:
+                    covered = any(
+                        name == entry or name.startswith(entry + "/")
+                        for entry in expanded)
+                    self.assertEqual(covered, matcher.matches(self.root / name),
+                                     "%s vs %s" % (pattern, name))
+
+    def _relative(self, path) -> str:
+        """返回相对项目根、以 ``/`` 分隔的路径（断言用）。"""
+        return os.path.relpath(str(path), str(self.root)).replace(os.sep, "/")
 
     def test_absolute_path_matches_subtree(self):
         self.assertEqual(

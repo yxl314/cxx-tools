@@ -7,6 +7,11 @@ root = "."
 [test]
 framework = "ctest"
 
+# 可选：多配置生成器（Visual Studio/Xcode/Ninja Multi-Config）的构建配置，
+# 默认 Debug。build 阶段自动带 --config、ctest 自动带 -C。
+# [build]
+# config = "Release"
+
 # 可选：流水线开始前执行的门禁脚本（全部通过才继续）。
 # [gate]
 # commands = [

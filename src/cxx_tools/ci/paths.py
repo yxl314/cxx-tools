@@ -14,6 +14,43 @@ from cxx_tools.common.paths import is_within, path_key, resolve, same_path
 from ..common.errors import ConfigError
 
 
+#: Windows 扩展长度/设备路径前缀：``\\?\``（长路径）与 ``\\.\``（设备）。
+#: 它们是合法路径写法，不是 UNC 共享；按 UNC 拒绝会提示错误的 ``net use``。
+_EXTENDED_PATH_PREFIXES = ("\\\\?\\", "\\\\.\\", "//?/", "//./",
+                           "\\\\?/", "\\\\./", "//?\\", "//.\\")
+
+
+def is_unc_path(value):
+    r"""判断路径是否为 Windows UNC 共享路径（``\\server\share\...``）。
+
+    UNC 项目根下 CMake 的 ``try_compile`` 经 ``cmd.exe`` 启动会打印
+    ``UNC paths are not supported`` 并失败（CI3-11）；根因在 cmake/cmd，
+    cxx-ci 只能提前给出清晰错误。这里只做形态判断，是否生效由调用方按
+    平台决定（POSIX 的 ``//path`` 是合法的实现定义路径）。
+
+    只认 **``\\server\share`` 形态**：``\\?\C:\...``（扩展长度路径）与
+    ``\\.\...``（设备路径）是合法写法，不能当 UNC 拒绝并提示 ``net use``
+    （CI3-11 的误报）；只有服务器名没有共享名的半截路径也不算 UNC。
+
+    Args:
+        value (str | None): 配置里的路径值或已解析路径。
+
+    Returns:
+        bool: 是 ``\\server\share`` 形态的 UNC 路径时返回 True。
+    """
+    if not value:
+        return False
+    if not (value.startswith("\\\\") or value.startswith("//")):
+        return False
+    folded = value.casefold()
+    if any(folded.startswith(prefix.casefold())
+           for prefix in _EXTENDED_PATH_PREFIXES):
+        return False
+    rest = value[2:]
+    parts = [part for part in rest.replace("/", "\\").split("\\") if part]
+    return len(parts) >= 2
+
+
 def _check_clean_path(path, real, root_real, source_dirs, allowed_dirs):
     """检查清理路径是否越过项目或源码边界。
 

@@ -3,7 +3,9 @@
 
 import contextlib
 import io
+import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -189,3 +191,97 @@ class TestCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCliProjectLock(unittest.TestCase):
+    """CI3-8：CLI 的锁接线——第二实例退出 2、异常路径释放锁。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.config = self.root / "ci.toml"
+        # 用当前解释器执行 ``pass`` 作为构建命令：POSIX 的 ``./build.sh`` 在
+        # Windows 上不可执行，会让"成功流水线"用例在 Windows 上假失败。
+        self.config.write_text(
+            '[build]\nmode = "command"\ncommand = [%s, "-c", "pass"]\n'
+            '[test]\nframework = "none"\n' % json.dumps(sys.executable),
+            encoding="utf-8")
+        self.lock_dir = self.root / "ci-logs"
+        self._locks = []
+
+    def tearDown(self):
+        # Windows 上仍打开的锁文件句柄会阻止临时目录删除（CRT 打开文件不带
+        # FILE_SHARE_DELETE），所以要在 cleanup 之前释放本次测试持有的锁。
+        for held in self._locks:
+            held.release()
+        self._locks.clear()
+        self._tmp.cleanup()
+
+    def _hold_lock(self):
+        from cxx_tools.ci.lock import ProjectLock
+        holder = ProjectLock(str(self.lock_dir))
+        holder.acquire()
+        self._locks.append(holder)
+        return holder
+
+    def test_second_instance_returns_two(self):
+        from cxx_tools.ci.lock import lock_path_for
+        self._hold_lock()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = cli.main(["-c", str(self.config)])
+        self.assertEqual(2, code)
+        message = err.getvalue()
+        self.assertIn("[cxx-ci] error:", message)
+        self.assertIn("already running", message)
+        self.assertIn(lock_path_for(str(self.lock_dir)), message)
+
+    def test_lock_is_released_after_successful_run(self):
+        from cxx_tools.ci.lock import ProjectLock
+        self.assertEqual(0, cli.main(["-c", str(self.config)]))
+        lock = ProjectLock(str(self.lock_dir))
+        try:
+            lock.acquire()
+        finally:
+            lock.release()
+
+    def test_lock_is_released_when_pipeline_raises(self):
+        from unittest import mock
+        from cxx_tools.ci.lock import ProjectLock
+        with mock.patch.object(cli, "_execute_pipeline",
+                               side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                cli.main(["-c", str(self.config)])
+        lock = ProjectLock(str(self.lock_dir))
+        try:
+            lock.acquire()
+        finally:
+            lock.release()
+
+    def test_check_config_and_dry_run_do_not_take_lock(self):
+        self._hold_lock()
+        self.assertEqual(0, cli.main(["-c", str(self.config),
+                                      "--check-config"]))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(0, cli.main(["-c", str(self.config), "--dry-run"]))
+        self.assertIn("[dry-run]", out.getvalue())
+
+    def test_subprocess_second_instance_returns_two(self):
+        """真子进程 + 父进程持锁：锁确实跨进程互斥。"""
+        import os
+        import subprocess
+        import sys
+        from tests.support.bootstrap import REPO_ROOT
+        from cxx_tools.ci.lock import lock_path_for
+        self._hold_lock()
+        env = dict(os.environ)
+        src = str(Path(REPO_ROOT) / "src")
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = src + (os.pathsep + existing if existing else "")
+        completed = subprocess.run(
+            [sys.executable, "-m", "cxx_tools.ci", "-c", str(self.config)],
+            cwd=str(self.root), env=env, capture_output=True, text=True)
+        self.assertEqual(2, completed.returncode, completed.stderr)
+        self.assertIn("already running", completed.stderr)
+        self.assertIn(lock_path_for(str(self.lock_dir)), completed.stderr)

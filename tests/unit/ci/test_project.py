@@ -68,6 +68,21 @@ class TestProject(unittest.TestCase):
         tools = project.parse_tools({"tools": {"cmake": path}})
         self.assertEqual(tools["cmake"], path)
 
+    def test_parse_tools_literal_make_maps_to_platform_default_on_windows(self):
+        """R3C-4：显式 ``make`` 与缺省一样映射为平台 make，与 audit 统一。"""
+        from unittest import mock
+        literal = {"tools": {"make": "make"}}
+        with mock.patch.object(project.host, "is_windows", return_value=True), \
+                mock.patch.object(project.host, "default_make",
+                                  return_value="mingw32-make"):
+            self.assertEqual("mingw32-make",
+                             project.parse_tools(literal)["make"])
+        with mock.patch.object(project.host, "is_windows", return_value=False):
+            self.assertEqual("make", project.parse_tools(literal)["make"])
+        # 其它显式值仍原样使用（不误伤真正的工具名/绝对路径）。
+        tools = project.parse_tools({"tools": {"make": "gmake"}})
+        self.assertEqual("gmake", tools["make"])
+
     def test_parse_tools_probes_default_qmake_in_merged_env_path(self):
         """CI-1：Windows 默认 qmake 探测必须使用合并后的 PATH。"""
         from unittest import mock

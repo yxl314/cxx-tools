@@ -192,6 +192,23 @@ class TestCpdTooling(unittest.TestCase):
         self.assertFalse(result.skipped)
         self.assertTrue(result.ok)
 
+    def test_run_cpd_skipped_does_not_write_report_or_overwrite_cmakelists(self):
+        """NA-1 残留绕过：SKIPPED 不写报告，不能把 report 指向的项目文件覆盖掉。"""
+        with temp_project() as root:
+            original = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+            cfg = load_config_text(
+                root,
+                BASE.replace('report = "reports/cpd.txt"',
+                             'report = "CMakeLists.txt"'))
+            with mock.patch("cxx_tools.audit.checks.cpd.which",
+                            return_value=None):
+                result = run_cpd(cfg)
+            self.assertTrue(result.skipped)
+            self.assertEqual(
+                original,
+                (root / "CMakeLists.txt").read_text(encoding="utf-8"))
+            self.assertFalse((root / "reports" / "cpd.txt").is_file())
+
     def test_run_cpd_pmd_disappears_after_precheck_returns_skipped(self):
         with temp_project() as root:
             cfg = load_config_text(root, BASE)

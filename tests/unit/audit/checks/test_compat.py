@@ -1,11 +1,15 @@
 # -*- coding: utf-8 -*-
 """``cxx_tools.audit.checks.compat`` 的单元测试。"""
 
+import dataclasses
 import tempfile
 import unittest
 from pathlib import Path
 
-from cxx_tools.audit.checks.compat import check_file, run_compat
+import time
+
+from cxx_tools.audit.checks.compat import (check_file, run_compat,
+                                          _line_col, _line_starts)
 from cxx_tools.common.errors import ConfigError
 from tests.support.audit.project import load_config_text, write_text
 from tests.support.audit.project import temp_project
@@ -32,6 +36,51 @@ def _check(text, rules=("nested_class",)):
         source = Path(tmp) / "a.cpp"
         source.write_text(text, encoding="utf-8")
         return check_file(source, list(rules))
+
+class TestLineCol(unittest.TestCase):
+    """行号换算的语义与复杂度（bug-hunt NA-5）。"""
+
+    def test_precomputed_starts_match_naive_scan(self):
+        text = "first\nsecond line\n\nthird\nlast"
+        starts = _line_starts(text)
+        for pos in range(len(text) + 1):
+            line = text.count("\n", 0, pos) + 1
+            last = text.rfind("\n", 0, pos)
+            self.assertEqual(_line_col(text, pos, starts), (line, pos - last),
+                             pos)
+
+    def test_starts_cover_empty_and_trailing_newline(self):
+        self.assertEqual(_line_starts(""), [0])
+        self.assertEqual(_line_starts("a\n"), [0, 2])
+        self.assertEqual(_line_starts("\n\n"), [0, 1, 2])
+
+    def test_large_file_hit_lines_are_correct_and_linear(self):
+        # 旧实现每条命中 text.count 数换行，数据 4×、耗时约 16×；修复后
+        # 预计算一次行首偏移，耗时应接近线性（4× 左右）。
+        sizes = (10000, 40000)
+        elapsed = []
+        for count in sizes:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "big.cpp"
+                path.write_text(
+                    "\n".join("int v{0} = nullptr;".format(i)
+                              for i in range(count)) + "\n",
+                    encoding="utf-8")
+                started = time.perf_counter()
+                findings = check_file(path, ["cxx11"])
+                elapsed.append(time.perf_counter() - started)
+            self.assertEqual(len(findings), count)
+            # 行号：第 1 行 / 中间 / 最后一行都要正确。
+            self.assertEqual(findings[0].line, 1)
+            self.assertEqual(findings[0].column, 10)  # nullptr 起始列
+            middle = count // 2
+            self.assertEqual(findings[middle].line, middle + 1)
+            self.assertEqual(findings[-1].line, count)
+        ratio = elapsed[1] / max(elapsed[0], 1e-6)
+        self.assertLess(ratio, 9.0,
+                        "行号换算超线性：{0:.3f}s -> {1:.3f}s".format(
+                            elapsed[0], elapsed[1]))
+
 
 class TestCompat(unittest.TestCase):
     """兼容性规则检测与检查流程。"""
@@ -126,6 +175,32 @@ class TestCompat(unittest.TestCase):
             (root / "src" / "a.cpp").unlink()
             cfg = load_config_text(root, BASE)
             self.assertFalse(run_compat(cfg).ok)
+
+    def test_run_compat_rejects_report_outside_root_at_runtime(self):
+        # 绕过预检直接调用检查：运行期二次防御同样拒绝越界报告路径。
+        with temp_project() as root:
+            cfg = load_config_text(root, BASE)
+            broken = dataclasses.replace(
+                cfg, compat=dataclasses.replace(
+                    cfg.compat, report=root.parent / "runtime-escape.txt"))
+            with self.assertRaises(ConfigError) as raised:
+                run_compat(broken)
+            escaped = root.parent / "runtime-escape.txt"
+            self.assertFalse(escaped.exists())
+        self.assertIn("outside project root", str(raised.exception))
+
+    def test_run_compat_rejects_report_overwriting_source_at_runtime(self):
+        with temp_project() as root:
+            source = write_text(root / "src" / "util.cpp", "int main(){}\n")
+            cfg = load_config_text(root, BASE)
+            broken = dataclasses.replace(
+                cfg, compat=dataclasses.replace(
+                    cfg.compat, report=source))
+            with self.assertRaises(ConfigError) as raised:
+                run_compat(broken)
+            self.assertEqual(source.read_text(encoding="utf-8"),
+                             "int main(){}\n")
+        self.assertIn("must not overwrite", str(raised.exception))
 
     def test_load_config_rejects_unknown_rule_even_when_disabled(self):
         with temp_project() as root:

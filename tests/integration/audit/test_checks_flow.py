@@ -298,6 +298,30 @@ class TestChecksFlow(unittest.TestCase):
                          if item["name"] == "cpd")
         self.assertFalse(cpd_entry["skipped"])
 
+    def test_cli_single_check_after_combination_invalidates_stale_summary(self):
+        # NA-4：组合运行写过 summary 后，单项运行必须失效旧 summary，
+        # 否则 CI 读到的仍是上一次组合/all 的判定。
+        with temp_project() as root:
+            path = write_text(root / "audit.toml", ALL_PASS)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            _write_pmd_tools(
+                bin_dir,
+                "printf '<pmd-cpd></pmd-cpd>\\n'\nexit 0\n",
+                "echo ^<pmd-cpd^>^</pmd-cpd^>\r\nexit /b 0\r\n")
+            combo = run_cli(["-c", str(path), "compat", "cpd"], bin_dir)
+            summary_json = root / "reports" / "summary.json"
+            summary_txt = root / "reports" / "summary.txt"
+            self.assertEqual(combo, 0)
+            self.assertTrue(summary_json.is_file())
+            self.assertTrue(summary_txt.is_file())
+            single = run_cli(["-c", str(path), "compat"], bin_dir)
+            latest = (root / "reports" / "compat.txt").is_file()
+        self.assertEqual(single, 0)
+        self.assertFalse(summary_json.exists())
+        self.assertFalse(summary_txt.exists())
+        self.assertTrue(latest)
+
     def test_cli_tidy_mingw_database_is_prepared_on_windows(self):
         # MinGW 兼容数据库（文件系统可观察）与 --extra-arg（clang-tidy 调用契约）。
         with temp_project() as root:

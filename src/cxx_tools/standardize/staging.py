@@ -17,6 +17,45 @@ META_NAME = "meta.json"
 META_VERSION = 1
 STAGE_NAME = "stage"
 
+#: 暂存区内由工具自己写出的已知产物（除 ``meta.json``/``stage/`` 外）。
+#: rename 模式会把日志与备份写进同一个 stage_dir；清空暂存区时必须把它们
+#: 当作"本工具产物"，否则用户跑过 `--rename` 后再跑普通模式会被误判为
+#: "stage_dir 指向已有目录"。
+_RENAME_ARTIFACT_PREFIX = "rename-"
+
+
+def _is_stage_area(stage):
+    """判断既有目录是否可识别为 cxx-standardize 的暂存区。
+
+    暂存区在每次运行开始都会被清空（``clear_stage``）。如果没有归属判据，
+    用户把 ``stage_dir`` 误配成 ``src``/``build`` 时就会先删掉源码/构建产物
+    再报错（R3S-2）。这里要求目录里有本工具的标记之一：
+
+    - ``meta.json``（正常暂存区）或 ``stage/`` 子目录；
+    - 只有工具自己的 ``rename-*`` 日志/备份；
+    - 空目录（浮动目录，删除不丢数据）。
+
+    其它形态（含源码文件、构建产物）一律拒绝删除，由调用方报配置错误。
+
+    Args:
+        stage (str): 暂存区绝对路径。
+
+    Returns:
+        bool: 可识别为暂存区时返回 True。
+    """
+    try:
+        names = os.listdir(stage)
+    except OSError:
+        # 读不了就当作"不可识别"：宁可报错也不要盲目 rmtree。
+        return False
+    for name in names:
+        if name in (META_NAME, STAGE_NAME):
+            return True
+        if name.startswith(_RENAME_ARTIFACT_PREFIX):
+            continue
+        return False
+    return True
+
 
 def _write_temp_file(path, data, mode):
     """在目标文件同目录写入唯一临时文件并返回其路径。
@@ -122,19 +161,33 @@ def _stage_root(cfg):
 def clear_stage(cfg):
     """删除上一次运行的暂存区。
 
+    只删除**可识别为本工具暂存区**的目录（见 :func:`_is_stage_area`）：
+    ``stage_dir`` 被误配成 ``src``/``build`` 等已有目录时，先报错而不是
+    递归删除源码/构建产物。空目录与只含工具自身产物的目录仍会删除，保持
+    "每次运行从头开始"的既有语义。
+
     Args:
         cfg (dict): 完整配置。
 
     Raises:
-        StandardizeError: 暂存区存在但无法删除。
+        StandardizeError: 暂存区存在但不是暂存区形态（拒绝误删），或无法
+            删除。
     """
     stage = _stage_root(cfg)
-    if os.path.isdir(stage):
-        try:
-            shutil.rmtree(stage)
-        except OSError as exc:
-            raise StandardizeError(
-                "cannot clear stage directory {0}: {1}".format(stage, exc))
+    if not os.path.isdir(stage):
+        return
+    if not _is_stage_area(stage):
+        raise StandardizeError(
+            "stage_dir points to an existing directory that is not a "
+            "cxx-standardize stage area: {0}; it would delete files that do "
+            "not belong to the tool. Choose a dedicated stage_dir (default "
+            "'.standardize') or move/remove that directory manually".format(
+                stage))
+    try:
+        shutil.rmtree(stage)
+    except OSError as exc:
+        raise StandardizeError(
+            "cannot clear stage directory {0}: {1}".format(stage, exc))
 
 
 def _result_path(cfg, relative_path):

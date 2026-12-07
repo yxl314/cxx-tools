@@ -44,13 +44,13 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 | `exclude` | `[]` | 忽略路径：目录名、相对路径或 glob |
 | `jobs` | `4` | 并行数，必须是大于等于 1 的整数 |
 | `build_dir` | `build/standardize` | 自动生成编译数据库的位置 |
-| `diff` | `standardize.diff` | diff 输出 |
-| `stage_dir` | `.standardize` | 暂存区，必须在项目根内 |
+| `diff` | `standardize.diff` | diff 输出；不得指向已存在的源码/配置文件（正常重跑可覆盖上一次的 `.diff`/`.txt` 报告） |
+| `stage_dir` | `.standardize` | 工具独占的暂存区，必须在项目根内；运行开始会清空，不得等于/包含被处理的 `paths`、`build_dir`，也不得包含 `diff` |
 | `clang_format` | `clang-format` | 命令名或路径 |
 | `clang_tidy` | `clang-tidy` | 命令名、路径或候选数组 |
 | `clang_format_config` | 不设置 | 显式 `.clang-format` 路径，相对项目根且必须存在 |
 | `clang_tidy_config` | 不设置 | 显式 `.clang-tidy` 路径，相对项目根且必须存在 |
-| `tidy_extra_args` | `[]` | 追加给 clang-tidy 的参数 |
+| `tidy_extra_args` | `[]` | 追加给 clang-tidy 的只读参数；写回参数（`--fix*`/`-fix*`/`--export-fixes*`）会被拒绝，修复只经暂存区由 `--apply` 写回 |
 | `cmake` | `cmake` | 自动生成编译数据库用 |
 | `qmake` | 平台探测 | 自动生成编译数据库用 |
 | `compiledb` | `compiledb` | 自动生成编译数据库用 |
@@ -214,6 +214,17 @@ clang-tidy -> clang-format
 
 本次运行没有发现任何源文件时也会写一份空 `meta.json`（并清空 diff），因此
 随后执行 `--apply` 按"无改动"退出 0，而不是报 `no staged result`。
+
+运行互斥：`run`（含 `--check`）与 `--apply` 都会在项目根加非阻塞独占锁
+`.cxx-standardize.lock`（文件内写持锁进程 PID，进程退出自动释放）。同一项目
+的第二个实例拿不到锁时按配置/运行环境错误退出 2，并提示等待另一个实例结束；
+否则两个实例会互相清空/覆盖暂存区与 diff，留下 `meta.json` 与暂存内容对不上
+的混合暂存区。锁文件不放在 `stage_dir` 内：运行开始与 `--apply` 收尾都会清空
+暂存区，锁文件会被一并删除而导致互斥失效。
+
+`stage_dir` 是工具自己的产物目录：运行开始清空前会先确认它可识别为暂存区
+（存在 `meta.json`、`stage/` 子目录、只有 `rename-*` 日志/备份、或是空目录）。
+若指向含源码/构建产物的已有目录，工具报配置错误退出 2 而不是递归删除。
 
 ## 改名模式（`--rename`）
 
@@ -397,7 +408,7 @@ CMake 数据库生成细节：
 | --- | --- |
 | 0 | 无需修改；非 `--check` 模式生成 diff 也返回 0 |
 | 1 | `--check` 发现差异（含扩展 check 退出码 1） |
-| 2 | 工具、配置、文件处理或扩展执行失败 |
+| 2 | 工具、配置、文件处理或扩展执行失败；同一项目已有实例在运行（项目锁被占用）|
 | 130 | 用户中断 |
 
 ## 改名模式的限制

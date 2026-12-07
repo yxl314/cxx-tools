@@ -15,6 +15,10 @@ __pycache__/
 .standardize/
 standardize.diff
 
+# 工具运行锁与默认日志目录（在任意被处理项目的根目录生成）
+.cxx-standardize.lock
+/ci-logs/
+
 # 编辑器
 .idea/
 .vscode/

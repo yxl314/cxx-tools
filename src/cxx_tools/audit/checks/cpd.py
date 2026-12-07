@@ -29,7 +29,8 @@ from ...common.pathmatch import ExcludeMatcher
 from ...common.paths import ensure_dir
 from ...common.process import CommandResult, run_command
 from ..config.model import Config
-from ..report import error_result, skipped_result
+from ..config.validate import check_write_file
+from ..report import error_result
 from ..sources import iter_sources
 from ..types import CheckResult
 
@@ -696,15 +697,26 @@ def run_cpd(cfg: Config) -> CheckResult:
         ``details`` 的 JSON 里。
     """
     report = cfg.cpd.report
-    ensure_dir(report.parent)
+    # 先判定跳过：SKIPPED 不写报告，也就不该在报告路径上产生任何副作用。
+    # 这里不能返回 ``skipped_result``——它会调用 error_result 把原因写进报告，
+    # 如果 report 指向 CMakeLists.txt 之类的项目文件，会在检查"跳过"时把项目
+    # 文件覆盖掉（NA-1 的残留绕过路径）。与预检"缺 pmd 时不校验 cpd 路径"
+    # 的口径保持一致：跳过就是什么都不写。
     reason = unavailable_reason()
     if reason is not None:
-        return skipped_result(report, "cpd", "CPD", reason)
+        return CheckResult("cpd", report, False, reason,
+                           skipped=True, skip_reason=reason)
     pmd = which("pmd")
     if pmd is None:
         # unavailable_reason 与这里之间 PATH 理论上可能变；按同一条预启动
         # 判定降级，不要让 None 混进命令行。
-        return skipped_result(report, "cpd", "CPD", _MISSING_PMD)
+        return CheckResult("cpd", report, False, _MISSING_PMD,
+                           skipped=True, skip_reason=_MISSING_PMD)
+    # 运行期二次防御：报告路径必须仍在项目根内且不覆盖源码（与预检同一
+    # 实现）。放在任何 ensure_dir/写文件之前，避免先创建越界目录。
+    check_write_file(cfg.project.root, report, "cpd.report",
+                     cfg.reports.dir)
+    ensure_dir(report.parent)
 
     files = iter_sources(cfg.project.root, cfg.cpd.dirs, cfg.cpd.excludes)
     if not files:

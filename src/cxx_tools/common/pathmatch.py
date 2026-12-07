@@ -74,11 +74,43 @@ def _normalize_pattern(pattern: str) -> str:
     return normalized
 
 
+def _match_glob_segments(pattern_parts: list[str],
+                         path_parts: list[str]) -> bool:
+    """逐段匹配 glob 模式与路径片段。
+
+    与 shell ``glob`` 一致：``*``、``?``、``[...]`` 只在单个路径段内匹配，
+    不跨 ``/``；``**`` 段匹配零到多段（对应 ``expand()`` 的
+    ``glob.glob(..., recursive=True)``）。
+
+    Args:
+        pattern_parts (list[str]): 已折叠、按 ``/`` 切分的模式片段。
+        path_parts (list[str]): 已折叠、按 ``/`` 切分的路径片段。
+
+    Returns:
+        bool: 模式完整匹配这些路径片段时返回 True。
+    """
+    if not pattern_parts:
+        return not path_parts
+    head = pattern_parts[0]
+    if head == "**":
+        return any(
+            _match_glob_segments(pattern_parts[1:], path_parts[index:])
+            for index in range(len(path_parts) + 1))
+    if not path_parts:
+        return False
+    if not fnmatch.fnmatchcase(path_parts[0], head):
+        return False
+    return _match_glob_segments(pattern_parts[1:], path_parts[1:])
+
+
 def _matches_glob(folded: str, folded_pattern: str) -> bool:
-    """判断已折叠路径是否命中 glob 模式或其祖先目录。
+    """判断已折叠路径是否命中 glob 模式或其某个祖先目录。
 
     ``folded`` 与 ``folded_pattern`` 都应是已经按文件系统大小写语义折叠、
-    并用 ``/`` 分隔的字符串。
+    并用 ``/`` 分隔的字符串。含 ``/`` 的 glob 按根锚定的 shell glob 语义
+    逐段匹配：``*`` 不跨目录分隔符，``**`` 跨任意层；路径本身或它的某个
+    祖先目录完整命中模式即返回 True。这与 :meth:`ExcludeMatcher.expand` 的
+    ``glob.glob`` 是同一套语义（绝对模式从根开始锚定）。
 
     Args:
         folded (str): 已折叠的路径。
@@ -87,11 +119,10 @@ def _matches_glob(folded: str, folded_pattern: str) -> bool:
     Returns:
         bool: 路径本身或它的某个祖先目录命中模式时返回 True。
     """
-    if fnmatch.fnmatchcase(folded, folded_pattern):
-        return True
-    parts = folded.split("/")
-    for index in range(1, len(parts)):
-        if fnmatch.fnmatchcase("/".join(parts[:index]), folded_pattern):
+    path_parts = folded.split("/")
+    pattern_parts = folded_pattern.split("/")
+    for end in range(1, len(path_parts) + 1):
+        if _match_glob_segments(pattern_parts, path_parts[:end]):
             return True
     return False
 
@@ -105,7 +136,10 @@ class ExcludeMatcher:
       （``/build`` 既是合法绝对路径，也常被写成"项目根下的 build"）：该绝对
       路径真实存在（字面路径存在，或 glob 当前能展开出路径）时按绝对路径
       处理，否则按"项目根锚定"的相对写法处理（``/build`` ≡ ``build``）；
-    - 含 ``*``、``?``、``[`` 的 glob：匹配相对路径，也匹配其祖先目录；
+    - 含 ``*``、``?``、``[`` 的 glob：按 shell glob 语义匹配相对路径，也
+      匹配其祖先目录（``*``/``?`` 不跨 ``/``，``**`` 跨任意层；与
+      :meth:`expand` 的 ``glob.glob`` 口径一致）；不含 ``/`` 的 glob 匹配
+      任意层级的同名目录/文件；
     - 含 ``/`` 的相对路径：匹配该路径及其下的内容；
     - 不含 ``/`` 的普通名称：``component_names=True`` 时匹配任意层级的
       同名目录/文件，否则只匹配项目根下的同名路径。
@@ -223,10 +257,18 @@ class ExcludeMatcher:
 
     def _match(self, relative: str, pattern: str,
                path_like: bool = False) -> bool:
-        """判断相对路径是否匹配单个模式。"""
+        """判断相对路径是否匹配单个模式。
+
+        glob 的语义与 :meth:`expand` 统一：不含 ``/`` 的 glob 匹配任意层级
+        的同名目录/文件（``expand`` 用 ``root/**/pattern`` 展开）；含 ``/``
+        的 glob 根锚定、逐段匹配，``*`` 不跨 ``/``、``**`` 跨任意层。
+        """
         folded = _fold(relative)
         folded_pattern = _fold(pattern)
         if has_glob(pattern):
+            if "/" not in folded_pattern:
+                return any(fnmatch.fnmatchcase(part, folded_pattern)
+                           for part in folded.split("/"))
             return _matches_glob(folded, folded_pattern)
         if path_like or "/" in pattern:
             return (folded == folded_pattern

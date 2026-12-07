@@ -25,6 +25,7 @@ from ...common.exit_codes import EXIT_TIMEOUT
 from ...common.tools import require_tool_candidates
 from ..build import Builder, _skipped_dirs
 from ..config.model import Config
+from ..config.validate import check_write_file
 from ..errors import BuildError
 from ...common.errors import ConfigError
 from ...common.paths import display_path, ensure_dir
@@ -106,6 +107,10 @@ def _project_include_dirs(compile_db: Path, root: Path,
 
     * 只收 ``-I``：``-isystem``/``-idirafter`` 等表示系统/第三方头目录，
       纳入会把第三方头文件告警带进审计；
+    * 注意普通 ``-I`` 无法区分"项目自有头目录"与"项目根内 vendored 第三方
+      目录"（例如 ``third_party/`` 用 ``target_include_directories`` 引入）：
+      这类根内 vendored 头会被纳入过滤并可能产生告警，用户文档建议 vendored
+      头改用 ``-isystem`` 引入；
     * 目录必须真实存在、位于项目根内且不是项目根本身（放开整根等于不过滤）；
     * 构建目录（``project.build_dir``、各变体构建目录、测试工程构建目录）下的
       生成头目录跳过，避免对生成代码出告警。
@@ -648,6 +653,10 @@ def run_tidy(cfg: Config) -> CheckResult:
         CheckResult: 检查结果；工具缺失、命令失败或诊断超阈值时失败。
     """
     report = cfg.tidy.report
+    # 运行期二次防御：报告路径必须仍在项目根内且不覆盖源码（与预检同一
+    # 实现）。
+    check_write_file(cfg.project.root, report, "tidy.report",
+                     cfg.reports.dir)
     ensure_dir(report.parent)
     if not any(cfg.tidy.groups.values()):
         # 没有任何组打开时，不能让 clang-tidy 在空检查集上静默通过。

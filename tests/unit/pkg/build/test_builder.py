@@ -67,12 +67,18 @@ class TestBuilder(unittest.TestCase):
             '[package]\nformats= ["tar.gz"]\n' % extra)
 
     def _qmake_config(self, extra=""):
-        """写一份 qmake 构建模式配置（extra 追加在 [build] 段内）。"""
+        """写一份 qmake 构建模式配置（extra 追加在 [build] 段内）。
+
+        ``make`` 写成假工具链里的绝对路径：产品对字面 ``make`` 做平台映射
+        （R3C-4，Windows 上换成 mingw32-make），用绝对路径既保持"调用的是
+        假 make"的用例意图，也不依赖宿主平台。
+        """
         return self._config(
             '[project]\nname= "demo"\n\n[build]\nsystem= "qmake"\n'
-            'make= "make"\nsource= "project"\n'
+            'make= %s\nsource= "project"\n'
             'project_file= "project/app.pro"\ntarget= "demo"\n%s\n'
-            '[package]\nformats= ["tar.gz"]\n' % extra)
+            '[package]\nformats= ["tar.gz"]\n' % (
+                toml_quote(self.chain.bin.tool_path("make")), extra))
 
     def _build_dir(self):
         """返回并创建构建目录。"""

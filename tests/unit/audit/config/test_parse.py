@@ -398,5 +398,157 @@ cxxflags = ["-g3"]
                     load_config_text(root, BASE + body)
 
 
+class TestAsanCompilerDefaults(unittest.TestCase):
+    """[asan] 默认 cxxflags 按编译器家族条件化（bug-hunt NA-2）。"""
+
+    def test_gcc_default_flags_do_not_contain_clang_only_option(self):
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, BASE + '[asan]\ncompiler = "g++"\n')
+        self.assertIn("-fsanitize=address", cfg.asan.cxxflags)
+        self.assertIn("-fno-omit-frame-pointer", cfg.asan.cxxflags)
+        self.assertNotIn(
+            "-fsanitize-address-use-after-return=always",
+            cfg.asan.cxxflags)
+
+    def test_versioned_and_cross_gcc_names_are_treated_as_gcc(self):
+        for compiler in ("g++-15", "gcc", "x86_64-w64-mingw32-g++"):
+            with temp_project() as root:
+                cfg = load_config_text(
+                    root, BASE + '[asan]\ncompiler = "{0}"\n'.format(
+                        compiler))
+            self.assertNotIn(
+                "-fsanitize-address-use-after-return=always",
+                cfg.asan.cxxflags, compiler)
+
+    def test_clang_default_flags_keep_use_after_return_detection(self):
+        for compiler in ("clang++", "clang++-22", "/usr/bin/clang++"):
+            with temp_project() as root:
+                cfg = load_config_text(
+                    root, BASE + '[asan]\ncompiler = "{0}"\n'.format(
+                        compiler))
+            self.assertIn(
+                "-fsanitize-address-use-after-return=always",
+                cfg.asan.cxxflags, compiler)
+
+    def test_explicit_asan_cxxflags_are_used_verbatim(self):
+        # 用户显式配置的参数不被默认值替换；不兼容性由预检报错。
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, BASE + '[asan]\ncompiler = "g++"\n'
+                             'cxxflags = ["-O2"]\n')
+        self.assertEqual(cfg.asan.cxxflags, ["-O2"])
+
+
+class TestUniqueWriteTargets(unittest.TestCase):
+    """各检查报告/产物路径必须唯一，不能指到 summary（bug-hunt NA-3）。"""
+
+    BODY = """
+[project]
+name = "demo"
+root = "."
+build_system = "cmake"
+target = "demo"
+
+[tidy]
+[cpd]
+[asan]
+[debug]
+
+[compat]
+rules = ["enum_class"]
+"""
+
+    def test_same_report_path_for_two_checks_raises(self):
+        body = self.BODY.replace(
+            '[compat]\nrules = ["enum_class"]\n',
+            '[compat]\nrules = ["enum_class"]\n'
+            'report = "reports/shared.txt"\n')
+        body = body.replace("[tidy]\n", '[tidy]\nreport = "reports/shared.txt"\n')
+        with temp_project() as root:
+            with self.assertRaises(ConfigError) as raised:
+                load_config_text(root, body)
+        message = str(raised.exception)
+        self.assertIn("same path", message)
+        self.assertIn("report", message)
+
+    def test_same_path_written_differently_raises(self):
+        body = self.BODY.replace(
+            '[compat]\nrules = ["enum_class"]\n',
+            '[compat]\nrules = ["enum_class"]\n'
+            'report = "reports/shared.txt"\n')
+        body = body.replace(
+            "[tidy]\n",
+            '[tidy]\nreport = "./reports/../reports/shared.txt"\n')
+        with temp_project() as root:
+            with self.assertRaises(ConfigError) as raised:
+                load_config_text(root, body)
+        self.assertIn("same path", str(raised.exception))
+
+    def test_explicit_report_colliding_with_derived_default_raises(self):
+        body = self.BODY.replace(
+            '[compat]\nrules = ["enum_class"]\n',
+            '[compat]\nrules = ["enum_class"]\n'
+            'report = "out/cpd.txt"\n')
+        body = body.replace(
+            '[project]\nname = "demo"',
+            '[reports]\ndir = "out"\n\n[project]\nname = "demo"')
+        with temp_project() as root:
+            with self.assertRaises(ConfigError) as raised:
+                load_config_text(root, body)
+        self.assertIn("same path", str(raised.exception))
+
+    def test_report_pointing_to_summary_file_raises(self):
+        body = self.BODY.replace(
+            '[compat]\nrules = ["enum_class"]\n',
+            '[compat]\nrules = ["enum_class"]\n'
+            'report = "reports/summary.json"\n')
+        with temp_project() as root:
+            with self.assertRaises(ConfigError) as raised:
+                load_config_text(root, body)
+        self.assertIn("summary", str(raised.exception))
+
+    def test_build_output_colliding_with_report_raises(self):
+        body = self.BODY.replace(
+            "[debug]\n", '[debug]\noutput = "reports/compat.txt"\n')
+        with temp_project() as root:
+            with self.assertRaises(ConfigError) as raised:
+                load_config_text(root, body)
+        self.assertIn("same path", str(raised.exception))
+
+    def test_two_build_outputs_same_path_raise(self):
+        body = self.BODY.replace(
+            "[asan]\n", '[asan]\noutput = "artifacts/bin"\n')
+        body = body.replace(
+            "[debug]\n", '[debug]\noutput = "artifacts/bin"\n')
+        with temp_project() as root:
+            with self.assertRaises(ConfigError) as raised:
+                load_config_text(root, body)
+        self.assertIn("same path", str(raised.exception))
+
+    @unittest.skipIf(__import__("os").name == "nt",
+                     "平台不适用: Windows 创建符号链接需要额外权限")
+    def test_symlink_alias_to_other_report_raises(self):
+        body = self.BODY.replace(
+            '[compat]\nrules = ["enum_class"]\n',
+            '[compat]\nrules = ["enum_class"]\n'
+            'report = "reports/shared.txt"\n')
+        body = body.replace(
+            "[tidy]\n", '[tidy]\nreport = "reports/alias.txt"\n')
+        with temp_project() as root:
+            (root / "reports").mkdir()
+            (root / "reports" / "alias.txt").symlink_to(
+                root / "reports" / "shared.txt")
+            with self.assertRaises(ConfigError) as raised:
+                load_config_text(root, body)
+        self.assertIn("same path", str(raised.exception))
+
+    def test_distinct_default_paths_pass(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, self.BODY)
+        self.assertNotEqual(cfg.compat.report, cfg.tidy.report)
+        self.assertNotEqual(cfg.compat.report, cfg.cpd.report)
+
+
 if __name__ == "__main__":
     unittest.main()

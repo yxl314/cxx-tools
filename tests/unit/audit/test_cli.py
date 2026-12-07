@@ -270,6 +270,52 @@ class TestCli(unittest.TestCase):
         self.assertIn("[BUILT] asan", text)
         self.assertFalse((root / "reports" / "asan.txt").exists())
 
+    def test_cmd_checks_single_run_invalidates_stale_summary(self):
+        # 先组合运行写 summary（伪造 8 项历史上限），再单项运行：旧 summary
+        # 必须被删除，CI 不能读到上一次的判定（bug-hunt NA-4）。
+        from cxx_tools.audit.report import (summary_paths,
+                                            write_summary,
+                                            write_text_summary)
+        with temp_project() as root:
+            cfg = load_config_text(root, COMPAT_ONLY)
+            historical = [
+                CheckResult(name=name, report=Path("unused"), ok=False,
+                            summary="old failure")
+                for name in ("compat", "tidy", "cpd", "asan", "debug")]
+            write_summary(cfg.reports.dir, historical)
+            write_text_summary(cfg.reports.dir, historical)
+            json_path, txt_path = summary_paths(cfg.reports.dir)
+            self.assertTrue(json_path.is_file())
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cmd_checks(cfg, ["compat"])
+            text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertFalse(json_path.exists())
+        self.assertFalse(txt_path.exists())
+        self.assertIn("removed stale", text)
+
+    def test_cmd_checks_single_run_without_stale_summary_is_noop(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, COMPAT_ONLY)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cmd_checks(cfg, ["compat"])
+            text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertNotIn("removed stale", text)
+
+    def test_cmd_checks_combination_still_writes_summary(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, CPD_ONLY)
+            with mock.patch("cxx_tools.audit.checks.cpd.which",
+                            return_value=None), \
+                 redirect_stdout(io.StringIO()):
+                code = cmd_checks(cfg, ["compat", "cpd"])
+            summary = read_summary(root)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(summary["checks"]), 2)
+
     def test_cmd_checks_combination_failed_check_returns_1(self):
         with temp_project() as root:
             write_text(root / "src" / "a.cpp",

@@ -11,7 +11,7 @@ import re
 
 from cxx_tools.common.cli import DEFAULT_JOBS
 from cxx_tools.common.config import Reader, load_toml, require_file_target
-from cxx_tools.common.paths import resolve
+from cxx_tools.common.paths import is_within, resolve
 from cxx_tools.common.tools import require_tool_candidates
 
 from ..common import host, test_project as common_test_project
@@ -448,6 +448,122 @@ def _test_project_config(raw, root, main_build_dir, protected_paths=()):
     return result
 
 
+def _real(path):
+    """返回路径的 realpath 绝对形式（用于重叠/覆盖判定）。
+
+    Args:
+        path (str): 路径（可以尚不存在）。
+
+    Returns:
+        str: 解析符号链接后的绝对路径。
+    """
+    return os.path.realpath(os.path.abspath(path))
+
+
+# clang-tidy 的写回参数：``--fix``/``--fix-errors``/``--fix-notes`` 会原地
+# 改写源码，``--export-fixes`` 会把 fix YAML 写到用户指定路径、还会顶掉工具
+# 自己的导出文件。standardize 的暂存模型要求 tidy 只读导出、由 ``--apply``
+# 统一写回，这些参数必须在配置加载阶段拒绝（与 audit 的
+# ``tidy.extra_args`` 同一口径；黑名单各工具自己维护，不跨模块 import）。
+_TIDY_WRITE_BACK_PREFIXES = (
+    "--fix", "-fix", "--export-fixes", "-export-fixes")
+
+
+def _tidy_extra_args(table):
+    """解析并校验 ``tidy_extra_args``。
+
+    Args:
+        table (Reader): ``[standardize]`` 表。
+
+    Returns:
+        list[str]: 合法的追加参数。
+
+    Raises:
+        ConfigError: 类型非法，或包含会写盘的 clang-tidy 参数。
+    """
+    args = table.string_list("tidy_extra_args", _DEFAULTS["tidy_extra_args"])
+    for item in args:
+        if item.startswith(_TIDY_WRITE_BACK_PREFIXES):
+            raise ConfigError(
+                "standardize.tidy_extra_args must not contain write-back "
+                "arguments (--fix/--fix-errors/--fix-notes/--export-fixes): "
+                "{0}; tidy fixes are staged by cxx-standardize and written "
+                "only by --apply".format(item))
+    return args
+
+
+# ``diff`` 是工具主动写出的报告文件：正常重跑要能覆盖上一次的 diff
+# （``.diff``/``.txt`` 等），但绝不能覆盖项目里已有的源码/配置。后缀表与
+# audit 的报告写盘护栏同一口径（各工具各自维护，不跨模块 import）。
+_PROTECTED_DIFF_SUFFIXES = frozenset({
+    # C/C++/Objective-C 源码与头文件
+    ".c", ".cc", ".cp", ".cpp", ".cxx", ".c++", ".h", ".hh", ".hpp", ".hxx",
+    ".h++", ".ipp", ".inl", ".tpp", ".tcc", ".m", ".mm",
+    # 构建/项目配置
+    ".cmake", ".mk", ".mak", ".pro", ".pri", ".prf", ".qrc", ".ui", ".toml",
+    ".ini", ".cfg", ".conf", ".yml", ".yaml", ".json", ".xml",
+    # 脚本
+    ".py", ".sh", ".bash", ".bat", ".cmd", ".ps1",
+})
+
+
+def _validate_write_targets(result, resolved_paths):
+    """校验工具自写路径不会误删/误覆盖用户文件。
+
+    覆盖两类缺陷（R3S-2 / R3S-3）：
+
+    - ``stage_dir`` 在每次运行开始时会被清空：它不能等于/包含任何被处理的
+      源码路径，也不能与 ``build_dir``、``diff`` 重叠。默认配置
+      ``paths = ["."]`` 下 ``stage_dir = ".standardize"`` 位于项目根之内是
+      允许的（发现阶段固定排除暂存区）；危险方向只有一个——暂存区反过来
+      包含某个被处理路径，此时清空暂存区就删掉了源码。
+    - ``diff`` 每次运行都会被覆盖：目标已存在且后缀是源码/配置文件时拒绝，
+      避免 ``diff = "src/main.cpp"`` 把源码截断；``.diff``/``.txt`` 等正常
+      报告后缀仍可覆盖上一次运行的结果。
+
+    Args:
+        result (dict): 解析后的完整配置（``paths`` 尚未替换为 resolved）。
+        resolved_paths (list[str]): 已解析的 ``paths`` 绝对路径。
+
+    Raises:
+        ConfigError: 路径重叠或会覆盖已有源码/配置文件。
+    """
+    root = _real(result["root"])
+    stage = _real(result["stage_dir"])
+    build = _real(result["build_dir"])
+    diff = _real(result["diff"])
+
+    if stage == root:
+        raise ConfigError(
+            "standardize.stage_dir must not be the project root: {0}".format(
+                result["stage_dir"]))
+    for path in resolved_paths:
+        real = _real(path)
+        if is_within(stage, real):
+            raise ConfigError(
+                "standardize.stage_dir must not contain a processed path: "
+                "{0} (stage_dir: {1}); clearing the stage directory would "
+                "delete source files".format(path, result["stage_dir"]))
+    if is_within(stage, build) or is_within(build, stage):
+        raise ConfigError(
+            "standardize.stage_dir must not overlap standardize.build_dir: "
+            "{0} (stage_dir: {1})".format(
+                result["build_dir"], result["stage_dir"]))
+    if is_within(stage, diff):
+        raise ConfigError(
+            "standardize.stage_dir must not contain standardize.diff: "
+            "{0} (stage_dir: {1})".format(
+                result["diff"], result["stage_dir"]))
+
+    if os.path.isfile(diff):
+        suffix = os.path.splitext(diff)[1].lower()
+        if suffix in _PROTECTED_DIFF_SUFFIXES:
+            raise ConfigError(
+                "standardize.diff must not overwrite an existing "
+                "source/configuration file: {0}; choose a dedicated diff "
+                "output path".format(result["diff"]))
+
+
 def load_config(path, require_paths=True):
     """读取 standardize.toml，返回标准化后的配置。
 
@@ -502,8 +618,7 @@ def load_config(path, require_paths=True):
             table, "clang_format_config", root),
         "clang_tidy_config": _optional_config_file(
             table, "clang_tidy_config", root),
-        "tidy_extra_args": table.string_list(
-            "tidy_extra_args", _DEFAULTS["tidy_extra_args"]),
+        "tidy_extra_args": _tidy_extra_args(table),
         "cmake": table.string("cmake", _DEFAULTS["cmake"], empty=False),
         "compiledb": table.string(
             "compiledb", _DEFAULTS["compiledb"], empty=False),
@@ -561,4 +676,5 @@ def load_config(path, require_paths=True):
             raise ConfigError("path does not exist: {0}".format(absolute))
         resolved_paths.append(absolute)
     result["paths"] = resolved_paths
+    _validate_write_targets(result, resolved_paths)
     return result

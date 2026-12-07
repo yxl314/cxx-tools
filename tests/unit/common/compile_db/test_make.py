@@ -153,6 +153,32 @@ class TestParseMakeDryRun(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(Path(entries[0]["directory"]), nested.resolve())
 
+    def test_leaving_directory_pops_back_to_parent(self):
+        """R3C-5：``Leaving`` 必须出栈，父目录编译条目不能被错标成子目录。
+
+        真实 ``make -n -B`` 递归输出必然是
+        ``Entering → 子目录编译 → Leaving → 父目录编译``；旧实现删掉
+        ``Leaving`` 出栈后父目录条目仍会被标成子目录（严格口径还会丢条目），
+        而既有用例只覆盖「进入后编译」，抓不到这个回归。
+        """
+        with temp_project() as root:
+            build_dir = root / "build"
+            nested = build_dir / "sub"
+            nested.mkdir(parents=True)
+            write_text(root / "src" / "a.cpp", "int a;\n")
+            write_text(root / "src" / "b.cpp", "int b;\n")
+            output = (
+                "make[1]: Entering directory '{0}'\n"
+                "g++ -c -o a.o ../../src/a.cpp\n"
+                "make[1]: Leaving directory '{0}'\n"
+                "g++ -c -o b.o ../src/b.cpp\n").format(nested.as_posix())
+            entries = parse_make_dry_run(output, build_dir, root)
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(Path(entries[0]["directory"]), nested.resolve())
+        self.assertEqual(Path(entries[1]["directory"]), build_dir.resolve())
+        self.assertEqual(Path(entries[1]["file"]),
+                         (root / "src" / "b.cpp").resolve())
+
     def test_non_english_locale_directory_hints_are_parsed(self):
         # D1：中文 locale 下 make 输出「进入目录“...”/离开目录“...”」；目录
         # 跟踪不能依赖英文动词（也不能依赖具体翻译文案）。
@@ -222,6 +248,23 @@ class TestParseMakeCompileCommands(unittest.TestCase):
             "make[1]: \u8fdb\u5165\u76ee\u5f55\u201c/proj/sub\u201d\n"
             "gcc -c -O2 sub.c\n"
             "make[1]: \u79bb\u5f00\u76ee\u5f55\u201c/proj/sub\u201d\n"
+            "gcc -c -O2 top.c\n")
+        entries = parse_make_compile_commands(output, "/proj")
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0]["directory"], "/proj/sub")
+        self.assertEqual(entries[1]["directory"], "/proj")
+
+    def test_loose_mode_leaving_directory_returns_to_parent(self):
+        """R3C-5：英文 ``Leaving directory`` 同样要出栈回到父目录。
+
+        与本地化提示用例互补：C locale（调用方固定 ``LC_ALL=C``）下走英文
+        正则分支，漏掉出栈会让 Leaving 之后的父目录编译条目 ``directory``
+        停留在子目录。
+        """
+        output = (
+            "make[1]: Entering directory '/proj/sub'\n"
+            "gcc -c -O2 sub.c\n"
+            "make[1]: Leaving directory '/proj/sub'\n"
             "gcc -c -O2 top.c\n")
         entries = parse_make_compile_commands(output, "/proj")
         self.assertEqual(len(entries), 2)

@@ -13,7 +13,7 @@ from cxx_tools.common.paths import resolve
 from cxx_tools.common.process import run_script
 from cxx_tools.common.tools import resolve_tool
 
-from . import diff, discover, rename, staging, tidy_fixit
+from . import diff, discover, lock, rename, staging, tidy_fixit
 from .compile_db.validate import (prepare_compile_commands,
                                   prepare_tidy_compile_commands)
 from .config import load_config, resolve_clang_tidy
@@ -450,6 +450,11 @@ def _cross_file_entries(cfg, files, merged, tidy_apply):
 def run(cfg, check=False):
     """发现、并行处理内部步骤、执行外部命令扩展并汇总。
 
+    先获取项目级运行锁：两个实例同时处理同一项目会互相清空/覆盖暂存区与
+    diff，留下 ``meta.json`` 与暂存内容对不上的混合暂存区（R3S-4）。
+    ``--check`` 也走这里加锁：它虽然不写源码，但会清空并重写暂存区与 diff，
+    必须与写盘实例互斥。
+
     Args:
         cfg (dict): 完整配置。
         check (bool): 为 True 时存在改动或扩展检查失败即返回 1。
@@ -457,6 +462,23 @@ def run(cfg, check=False):
     Returns:
         int: 0 无改动且全部成功；1 发现改动或扩展检查失败；2 有文件
         处理失败或扩展脚本执行错误。
+
+    Raises:
+        StandardizeError: 另一个 standardize 实例正持有该项目锁。
+    """
+    with lock.project_lock(cfg):
+        return _run_locked(cfg, check)
+
+
+def _run_locked(cfg, check):
+    """在项目锁内执行 :func:`run` 的主体。
+
+    Args:
+        cfg (dict): 完整配置。
+        check (bool): 同 :func:`run`。
+
+    Returns:
+        int: 同 :func:`run`。
     """
     cfg = _configure_tools(cfg)
     staging.clear_stage(cfg)
@@ -591,6 +613,10 @@ def run(cfg, check=False):
 def apply(cfg, keep_stage):
     """应用暂存结果。
 
+    先获取项目级运行锁（与 :func:`run` 同一把）：读暂存区、写回源码、最后
+    清空暂存区必须与另一个实例互斥，否则可能把对方的半成品暂存内容应用到
+    源码。
+
     Args:
         cfg (dict): 完整配置。
         keep_stage (bool): 为 True 时应用后保留暂存区。
@@ -599,7 +625,22 @@ def apply(cfg, keep_stage):
         int: 0 成功。
 
     Raises:
-        StandardizeError: 暂存区缺失、冲突或写回失败。
+        StandardizeError: 暂存区缺失、冲突、写回失败，或另一个实例正持有
+            项目锁。
+    """
+    with lock.project_lock(cfg):
+        return _apply_locked(cfg, keep_stage)
+
+
+def _apply_locked(cfg, keep_stage):
+    """在项目锁内执行 :func:`apply` 的主体。
+
+    Args:
+        cfg (dict): 完整配置。
+        keep_stage (bool): 为 True 时应用后保留暂存区。
+
+    Returns:
+        int: 0 成功。
     """
     # --apply 的契约是“应用暂存区”，与本次运行的 format/tidy 开关无关：
     # 暂存区可能是上一次运行留下的，关闭处理开关不代表丢弃它。只有纯外部
@@ -698,6 +739,13 @@ def _run(argv=None):
         if args.apply:
             return apply(cfg, args.keep_stage)
         return run(cfg, args.check)
+    except RecursionError as exc:
+        # 目录极深/递归上限不足的兜底（discover 已改为显式栈迭代，这里防
+        # 其它递归路径）：不能让 traceback 冒出去，也不能退出 1——1 在
+        # --check 下表示"发现差异"，CI 会把崩溃当成正常差异。
+        print("[cxx-standardize] error: directory nesting too deep or "
+              "recursion limit exceeded: {0}".format(exc), file=sys.stderr)
+        return 2
     except (ConfigError, StandardizeError, OSError) as exc:
         # 配置/工具错误和文件系统错误都以统一前缀收尾，不打印 traceback。
         print("[cxx-standardize] error: {0}".format(exc), file=sys.stderr)

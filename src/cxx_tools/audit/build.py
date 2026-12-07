@@ -8,8 +8,10 @@ import shutil
 from shutil import which
 
 from .rules import SANITIZER_KINDS
+from .compilers import (clang_only_sanitizer_flags, is_clang_family,
+                        is_gcc_family)
 from .config.model import Config, build_section
-from .config.validate import check_build_dir
+from .config.validate import check_artifact_file, check_build_dir
 from .errors import BuildError
 from ..common import host
 from ..common.compile_db.constants import DB_FILENAME
@@ -187,21 +189,6 @@ def describe_compile_db_problems(path: Path, problems: list[str]) -> str:
     return message
 
 
-def _is_clang_family(compiler: str) -> bool:
-    """判断编译器是否是 clang 系列（clang++/clang-cl/版本化后缀）。
-
-    Args:
-        compiler (str): 配置里的 C++ 编译器（命令名或路径）。
-
-    Returns:
-        bool: 基名以 ``clang`` 开头时返回 True。
-    """
-    name = str(compiler or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
-    if name.endswith(".exe"):
-        name = name[:-4]
-    return name.startswith("clang")
-
-
 def _ubsan_sanitizer_flags(checks: list[str]) -> list[str]:
     """把 UBSan 检查组拼成编译/链接开关。
 
@@ -219,6 +206,41 @@ def _ubsan_sanitizer_flags(checks: list[str]) -> list[str]:
     if not checks:
         return []
     return ["-fsanitize=" + ",".join(checks)]
+
+
+def _require_compatible_sanitizer_flags(compiler: str, section: str,
+                                         flags: list[str],
+                                         ldflags: list[str],
+                                         checks: tuple[str, ...] = ()) -> None:
+    """运行期二次防御：gcc 系编译器带 clang 专属 sanitizer 参数时提前报错。
+
+    预检（:func:`cxx_tools.audit.toolchain.require_build_env`）已用同一份判定
+    拦下这种配置；绕过预检直接调用构建器时也给出可操作错误，而不是把 cmake
+    的 ``unrecognized command-line option`` 原样抛出来。
+
+    Args:
+        compiler (str): 配置的 C++ 编译器。
+        section (str): ``asan``/``ubsan``/``debug``。
+        flags (list[str]): 编译参数。
+        ldflags (list[str]): 链接参数。
+        checks (tuple[str, ...]): UBSan 检查组（仅 ``ubsan`` 需要）。
+
+    Raises:
+        BuildError: 编译器不支持配置里的 clang 专属 sanitizer 参数或检查组。
+    """
+    bad = clang_only_sanitizer_flags(compiler, list(flags) + list(ldflags))
+    if bad:
+        raise BuildError(
+            "{0}.compiler={1!r} 不支持 clang 专属 sanitizer 参数：{2}；"
+            "请改用 clang 系编译器，或从 {0}.cxxflags/ldflags 删除这些参数"
+            .format(section, compiler, ", ".join(bad)))
+    if section == "ubsan" and is_gcc_family(compiler):
+        unsupported = [check for check in checks if check != "undefined"]
+        if unsupported:
+            raise BuildError(
+                "ubsan.compiler={0!r} 不支持检查组 {1}；g++/gcc 只支持 "
+                "checks = [\"undefined\"]，其余组需要 clang 系编译器".format(
+                    compiler, ", ".join(unsupported)))
 
 
 @dataclass
@@ -468,7 +490,7 @@ class Builder:
             BuildError: Windows qmake + clang 且找不到 g++ 时。
         """
         if (not compiler or not host.is_windows()
-                or not _is_clang_family(compiler)):
+                or not is_clang_family(compiler)):
             return compiler
         spec = self._qmake_xspec()
         if spec is not None and not spec.lower().startswith("win32-g++"):
@@ -889,10 +911,15 @@ class Builder:
             raise BuildError("未知的测试构建类型：{0}".format(kind))
         spec = build_section(self.cfg, kind)
         if kind == "asan":
-            return list(spec.cxxflags), list(spec.ldflags), spec.compiler
-        sanitizer = _ubsan_sanitizer_flags(spec.checks)
-        return (list(spec.cxxflags) + sanitizer,
-                list(spec.ldflags) + sanitizer, spec.compiler)
+            flags, ldflags = list(spec.cxxflags), list(spec.ldflags)
+        else:
+            sanitizer = _ubsan_sanitizer_flags(spec.checks)
+            flags = list(spec.cxxflags) + sanitizer
+            ldflags = list(spec.ldflags) + sanitizer
+        _require_compatible_sanitizer_flags(
+            spec.compiler, kind, flags, ldflags,
+            tuple(spec.checks) if kind == "ubsan" else ())
+        return flags, ldflags, spec.compiler
 
     def build_tests(self, kind: str) -> TestBuildResult:
         """构建某个 sanitizer 变体的 debug 测试目标。
@@ -1043,6 +1070,9 @@ class Builder:
             raise BuildError(f"未知的构建类型：{kind}")
 
         target_name = self.cfg.project.target
+        _require_compatible_sanitizer_flags(
+            spec.compiler, section, list(flags), list(ldflags),
+            tuple(spec.checks) if section == "ubsan" else ())
         self._require_build_dir(build_dir, section + ".build_dir")
         if self.cfg.project.build_system == "cmake":
             result = self._cmake_configure(build_dir, flags, ldflags, compiler=spec.compiler)
@@ -1071,6 +1101,13 @@ class Builder:
             return found
         if out.is_dir():
             raise BuildError(f"配置的 output 是目录，需要可执行文件路径：{out}")
+        # 运行期二次防御：绕过预检直接调用 Builder（例如库调用/测试）时，
+        # output 也不能越出项目根或覆盖已有源码/配置文件。预检与这里共用
+        # 同一份校验，两处口径不会相反。
+        try:
+            check_artifact_file(self.root, out, section + ".output")
+        except ConfigError as exc:
+            raise BuildError(str(exc))
         if out.resolve() == found.resolve():
             return out
         try:

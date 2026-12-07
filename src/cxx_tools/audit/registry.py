@@ -29,7 +29,8 @@ from .checks.tidy import (resolve_clang_tidy, run_tidy, tidy_checks,
 from ..common.compile_db.generate import make_tool_name
 from ..common.compile_db.database import validate_database
 from .config.model import Config, build_section
-from .config.validate import (check_build_dir, check_report_file,
+from .config.validate import (check_artifact_file, check_build_dir,
+                               check_write_file,
                               require_paths, require_project_file,
                               require_test_cwd, require_test_project,
                               require_test_report)
@@ -85,7 +86,8 @@ def _validate_tidy(cfg: Config) -> None:
     require_paths(cfg.project.root, cfg.project.sources, "source")
     # 报告路径与运行期写盘一致地校验（与 [test].report_* 相同口径）：坏路径
     # 必须在 --check-config 阶段就报配置错误，而不是运行时抛 OSError 退出 2。
-    check_report_file(cfg.tidy.report, "tidy.report")
+    check_write_file(cfg.project.root, cfg.tidy.report, "tidy.report",
+                     cfg.reports.dir)
     # clang-tidy 候选按序探测，全部不可用时错误列出所有已试候选。放在
     # 显式数据库分支之前：显式数据库只省掉"生成 DB"的工具，不省 clang-tidy。
     resolve_clang_tidy(cfg)
@@ -134,7 +136,8 @@ def _validate_build(cfg: Config, section: str) -> None:
     if spec.output is not None:
         # 复制目标必须是可写出的文件路径：output 指向已有目录时运行期会在
         # 复制阶段才失败，预检要提前给出配置错误。
-        check_report_file(spec.output, section + ".output")
+        check_artifact_file(cfg.project.root, spec.output,
+                            section + ".output")
     require_build_env(cfg, section)
 
 
@@ -148,7 +151,8 @@ def _validate_compat(cfg: Config) -> None:
         ConfigError: 源码路径不存在，或报告路径不可写出。
     """
     require_paths(cfg.project.root, cfg.project.sources, "source")
-    check_report_file(cfg.compat.report, "compat.report")
+    check_write_file(cfg.project.root, cfg.compat.report,
+                     "compat.report", cfg.reports.dir)
 
 
 def _validate_cpd(cfg: Config) -> None:
@@ -161,7 +165,8 @@ def _validate_cpd(cfg: Config) -> None:
         ConfigError: 待分析目录不存在，或报告路径不可写出。
     """
     require_paths(cfg.project.root, cfg.cpd.dirs, "cpd directory")
-    check_report_file(cfg.cpd.report, "cpd.report")
+    check_write_file(cfg.project.root, cfg.cpd.report, "cpd.report",
+                     cfg.reports.dir)
 
 
 def _validate_test(cfg: Config, section: str) -> None:

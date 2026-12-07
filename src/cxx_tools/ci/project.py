@@ -8,11 +8,13 @@
 import os
 from shutil import which
 
-from cxx_tools.common.paths import is_absolute_path, resolve
+from cxx_tools.common.compile_db.generate import make_tool_name
+from cxx_tools.common.paths import is_absolute_path, is_within_real, resolve
 
 from ..common import host
-from .constants import (BUILD_KEYS, BUILD_MODES, OUTPUT_BUILD_MODES,
-                        OUTPUT_KEYS, OUTPUT_TEST_MODES, TOOL_KEYS)
+from .constants import (BUILD_KEYS, BUILD_MODES, DEFAULT_BUILD_CONFIG,
+                        OUTPUT_BUILD_MODES, OUTPUT_KEYS, OUTPUT_TEST_MODES,
+                        TOOL_KEYS)
 from ..common.config import Reader
 from ..common.errors import ConfigError
 
@@ -132,18 +134,25 @@ def parse_tools(data, env=None):
                     'tools.{0} must be a command name or an absolute path: '
                     '{1}'.format(key, command))
             result[key] = command
+    # 跨工具统一语义（R3C-4）：字面 ``make`` 在 Windows 上代表"平台默认
+    # make"，audit/standardize 一直按此映射；ci/pkg 此前把显式 ``make`` 按
+    # 字面执行，配置相同却跑不同工具（MinGW/MSVC 环境里 ``make`` 甚至不
+    # 存在）。这里同样交给 :func:`make_tool_name` 归一化。
+    result["make"] = make_tool_name(result["make"])
     return result
 
 
 def parse_build(data, root):
-    """解析 [build] 自定义构建模式。
+    """解析 [build] 自定义构建模式与多配置生成器的构建配置。
 
     Args:
         data (dict): 根配置表。
         root (str): 项目根目录，用于解析脚本路径。
 
     Returns:
-        dict: ``auto``、``script`` 或 ``command`` 构建配置。
+        dict: ``auto``、``script`` 或 ``command`` 构建配置；``auto`` 模式
+            额外带 ``config``（多配置生成器使用的配置名，默认 Debug）与
+            ``config_explicit``（用户是否显式配置）。
 
     Raises:
         ConfigError: 模式、脚本或命令配置非法。
@@ -160,7 +169,17 @@ def parse_build(data, root):
         if has_script or has_command:
             raise ConfigError(
                 "build.script/command require build.mode=script or command")
-        return {"mode": "auto"}
+        return {
+            "mode": "auto",
+            "config": value.string(
+                "config", DEFAULT_BUILD_CONFIG, empty=False).strip(),
+            "config_explicit": value.has("config"),
+        }
+    if value.has("config"):
+        # 自定义构建完全由 script/command 负责，配置名对 cxx-ci 没有意义。
+        raise ConfigError(
+            "build.config requires build.mode=auto; custom builds own their "
+            "configuration")
     if mode == "script":
         if has_command:
             raise ConfigError("build.script and build.command are mutually exclusive")
@@ -185,6 +204,10 @@ def parse_build(data, root):
 def parse_output(data, root):
     """解析 [output] 输出过滤和日志配置。
 
+    日志目录必须在项目根内（解析符号链接后仍在根内）：它是工具自己的产物
+    目录，clean 的日志保留逻辑、项目级锁也都假定它属于项目。允许 ``..``/
+    绝对路径写到根外会让日志落在项目之外、clean 语义失效（CI3-10）。
+
     Args:
         data (dict): 根配置表。
         root (str): 项目根目录，用于解析日志路径。
@@ -193,7 +216,8 @@ def parse_output(data, root):
         dict: 构建模式、测试模式和日志目录。
 
     Raises:
-        ConfigError: ``[output]`` 不是表、含未知键或取值非法。
+        ConfigError: ``[output]`` 不是表、含未知键、取值非法，或日志目录
+            越出项目根（含经符号链接越界）。
     """
     value = Reader(data, "config").table("output")
     value.check_keys(OUTPUT_KEYS)
@@ -208,8 +232,18 @@ def parse_output(data, root):
     raw_dir = value.string("dir", "ci-logs")
     if not raw_dir.strip():
         raw_dir = "ci-logs"
+    log_dir = resolve(root, raw_dir)
+    if not is_within_real(root, log_dir):
+        # 越界的可能是配置写出的路径，也可能是它解析后的目标（目录符号链接
+        # 穿透）。只打印未解析路径会让用户看不出真正写到哪，两个都给出来。
+        resolved = os.path.realpath(log_dir)
+        detail = "" if os.path.normcase(resolved) == os.path.normcase(
+            os.path.abspath(log_dir)) else " (resolves to: {0})".format(resolved)
+        raise ConfigError(
+            "output.dir must be inside project root: {0}{1}".format(
+                log_dir, detail))
     return {
         "build": build_mode,
         "test": test_mode,
-        "dir": resolve(root, raw_dir),
+        "dir": log_dir,
     }

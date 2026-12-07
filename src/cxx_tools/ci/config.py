@@ -11,9 +11,11 @@ from ..common.buildtools import BUILD_SYSTEMS
 from .constants import PROJECT_KEYS, TOP_KEYS
 from ..common.config import Reader, load_toml, reject_jobs_args
 from ..common.errors import ConfigError
+from .env import validate_env_map
+from .generator import split_config_args
 from .hooks import parse_hooks
 from .gate import parse_gate
-from .paths import resolve_clean_patterns
+from .paths import is_unc_path, resolve_clean_patterns
 from ..common.test_project import (checked_build_dir, detect_build_system,
                                    resolve_project_file)
 from .project import parse_build, parse_output, parse_tools
@@ -32,6 +34,16 @@ def _resolve_directories(root_reader, config_path):
     if not raw_root.strip():
         raw_root = "."
     root = resolve(config_dir, raw_root)
+    # UNC 项目根下 CMake 的 try_compile 经 cmd.exe 启动必然失败（cmd 不支持
+    # UNC 工作目录，CI3-11）。根因在外部工具，提前给出带 workaround 的错误
+    # 比让用户在 configure 日志里猜要好；判断放在 isdir 之前，UNC 共享不可
+    # 访问时也能得到同一条提示。
+    if host.is_windows() and (is_unc_path(raw_root) or is_unc_path(root)):
+        raise ConfigError(
+            "project.root must not be a UNC path: {0}; CMake cannot run "
+            "from a UNC working directory (cmd.exe limit). Map a drive "
+            'letter (net use X: "\\\\server\\share") or use a local path'
+            .format(root))
     if not os.path.isdir(root):
         raise ConfigError('project.root is not a directory: {0}'.format(root))
 
@@ -129,6 +141,18 @@ def load_config(path):
     configure_args = root_reader.string_list("configure_args", [])
     build_args = root_reader.string_list("build_args", [])
     reject_jobs_args(build_args, "build_args")
+    # [build].config 与 build_args 里的 --config 是同一件事的两个入口：
+    # 两者都写且不一致时直接报配置错误，避免 build 用 Release、test 用
+    # Debug 的静默错配。
+    arg_config = split_config_args(build_args)[0]
+    if (build_config["mode"] == "auto"
+            and build_config.get("config_explicit")
+            and arg_config is not None
+            and arg_config != build_config["config"]):
+        raise ConfigError(
+            "build.config ({0!r}) conflicts with --config in build_args "
+            "({1!r}); set only one".format(
+                build_config["config"], arg_config))
     main_info = {"source": source, "build": build}
     test_project = parse_test_project(data, root, main_info)
     test = parse_test(data, root, build, test_project)
@@ -155,6 +179,10 @@ def load_config(path):
     # test_project 保留规范化后的只读字段（source_dir/build_dir/...），
     # 与 cxx-standardize 的同名字段含义一致；clean/build 边界已在加载期校验。
     env_config = root_reader.string_map("env")
+    # [env] 的非法变量名/值（含 = 或 NUL）会让子进程启动直接抛 ValueError，
+    # 运行期表现为 127 而不是配置错误（CI3-9）；加载期按 subprocess 的口径
+    # 校验，退出码回到 2。
+    validate_env_map(env_config)
     # 默认工具探测（Windows 的 qmake/make 候选链）必须与预检、执行使用同一份
     # PATH：[env] 可能提供或屏蔽工具目录。
     tools_env = host.merge_env(dict(os.environ), env_config)

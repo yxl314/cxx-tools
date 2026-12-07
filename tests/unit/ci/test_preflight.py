@@ -60,12 +60,20 @@ class TestPreflight(unittest.TestCase):
                 preflight.check_config(cfg)
 
     def test_check_config_finds_tool_in_merged_env_path(self):
-        """CI-1：只在 [env] PATH 里存在的工具不能在预检阶段被挡下。"""
+        """CI-1：只在 [env] PATH 里存在的工具不能在预检阶段被挡下。
+
+        ``[env] PATH`` 只含假工具目录时，默认 make 探测会退到 ``nmake``，
+        从而触发 NMake/VS 开发环境预检（CI3-4）；本用例只关心 CMake 工具
+        的 PATH 解析，因此显式配置 make 为同一目录里的假工具，避免被
+        NMake 预检拦截。
+        """
         toolbin = self.root / "toolbin"
         self._install_tool(toolbin, "mycmake")
+        self._install_tool(toolbin, "mymake")
         cfg = self._config(
             '[env]\nPATH = "{0}"\n[tools]\ncmake = "mycmake"\n'
-            '[test]\nframework = "none"\n'.format(str(toolbin).replace("\\", "/")))
+            'make = "mymake"\n[test]\nframework = "none"\n'.format(
+                str(toolbin).replace("\\", "/")))
         preflight.check_config(cfg, env=self._merged_env(cfg))
 
     def test_check_config_respects_env_path_hiding_tools(self):
@@ -218,6 +226,161 @@ class TestPreflight(unittest.TestCase):
             '[gate]\ncommands = [["scripts/gate.sh"]]\n')
         with self.assertRaises(ConfigError):
             preflight.check_config(cfg)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestNMakeEnvironment(unittest.TestCase):
+    """CI3-4：NMake 生成器下预检 nmake/cl，缺失时报可操作的 vcvars 错误。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _cfg(self, make="make", configure_args=None, mode="auto", env=None):
+        return {
+            "root": str(self.root),
+            "build_system": "cmake",
+            "build": str(self.root / "build" / "ci"),
+            "configure_args": list(configure_args or []),
+            "build_config": {"mode": mode},
+            "tools": {"make": make},
+            "env": dict(env or {}),
+        }
+
+    def _check(self, cfg, found):
+        """在 Windows 平台上调用预检，``found`` 决定 which 结果。"""
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        calls = []
+
+        def fake_which(name, path=None):
+            calls.append((name, path))
+            return found(name)
+
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.which", side_effect=fake_which):
+            preflight._check_nmake_environment(
+                cfg, preflight._search_path(cfg["env"]) and cfg["env"])
+        return calls
+
+    def test_nmake_generator_missing_tools_is_config_error(self):
+        cfg = self._cfg(configure_args=["-G", "NMake Makefiles"])
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.which", return_value=None):
+            with self.assertRaises(ConfigError) as caught:
+                preflight._check_nmake_environment(cfg, None)
+        message = str(caught.exception)
+        self.assertIn("vcvars", message)
+        self.assertIn("nmake", message)
+        self.assertIn("cl", message)
+        self.assertIn("PATH", message)
+
+    def test_tools_make_nmake_triggers_without_generator_flag(self):
+        cfg = self._cfg(make="nmake")
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.which", return_value=None):
+            with self.assertRaises(ConfigError) as caught:
+                preflight._check_nmake_environment(cfg, None)
+        self.assertIn("vcvars", str(caught.exception))
+
+    def test_tools_make_nmake_absolute_path_triggers(self):
+        cfg = self._cfg(make="C:\\Program Files\\Microsoft Visual Studio\\nmake.exe")
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.which", return_value=None):
+            with self.assertRaises(ConfigError):
+                preflight._check_nmake_environment(cfg, None)
+
+    def test_non_windows_does_not_check_nmake(self):
+        cfg = self._cfg(make="nmake")
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, False), mock.patch(
+                "cxx_tools.ci.preflight.which", return_value=None) as which:
+            preflight._check_nmake_environment(cfg, None)
+        which.assert_not_called()
+
+    def test_non_nmake_generator_does_not_check(self):
+        cfg = self._cfg(configure_args=["-G", "Ninja"])
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.which", return_value=None) as which:
+            preflight._check_nmake_environment(cfg, None)
+        which.assert_not_called()
+
+    def test_custom_build_mode_does_not_check(self):
+        cfg = self._cfg(make="nmake", mode="command")
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.which", return_value=None) as which:
+            preflight._check_nmake_environment(cfg, None)
+        which.assert_not_called()
+
+    def test_complete_msvc_env_path_passes_and_is_used(self):
+        cfg = self._cfg(configure_args=["-G", "NMake Makefiles"],
+                        env={"PATH": "C:/VS/bin"})
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        calls = []
+
+        def fake_which(name, path=None):
+            calls.append((name, path))
+            return "C:/VS/bin/{0}.exe".format(name)
+
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.which", side_effect=fake_which):
+            preflight._check_nmake_environment(cfg, {"PATH": "C:/VS/bin"})
+        self.assertEqual(["nmake", "cl"], [name for name, _path in calls])
+        self.assertTrue(all(path == "C:/VS/bin" for _name, path in calls))
+
+    def test_only_cl_missing_names_cl(self):
+        cfg = self._cfg(configure_args=["-G", "NMake Makefiles"])
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+
+        def fake_which(name, path=None):
+            return "C:/VS/bin/nmake.exe" if name == "nmake" else None
+
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.which", side_effect=fake_which):
+            with self.assertRaises(ConfigError) as caught:
+                preflight._check_nmake_environment(cfg, None)
+        message = str(caught.exception)
+        self.assertIn("cl", message)
+        self.assertNotIn("nmake, cl", message)
+
+    def test_check_config_wires_nmake_check(self):
+        """check_config 端到端：Windows + NMake 生成器时返回配置错误。"""
+        path = self.root / "ci.toml"
+        path.write_text(
+            "configure_args = [\"-G\", \"NMake Makefiles\"]\n"
+            "[tools]\nmake = \"nmake\"\n[test]\nframework = \"none\"\n",
+            encoding="utf-8")
+        (self.root / "CMakeLists.txt").write_text(
+            "project(test CXX)\n", encoding="utf-8")
+        cfg = config.load_config(str(path))
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.require_tool"), \
+                mock.patch("cxx_tools.ci.preflight.which",
+                           return_value=None):
+            with self.assertRaises(ConfigError) as caught:
+                preflight.check_config(cfg)
+        self.assertIn("vcvars", str(caught.exception))
 
 
 if __name__ == "__main__":

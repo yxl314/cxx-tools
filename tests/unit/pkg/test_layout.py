@@ -146,6 +146,16 @@ class TestLayout(unittest.TestCase):
                          layout.find_make(self._config(
                              '[build]\nmake= "gmake"\n')))
 
+    def test_find_make_literal_make_maps_to_platform_default_on_windows(self):
+        """R3C-4：显式``make``在 Windows 上与 audit/standardize 同样映射。"""
+        config = self._config('[build]\nmake= "make"\n')
+        with mock.patch.object(layout.host, "is_windows", return_value=True), \
+                mock.patch.object(layout.host, "default_make",
+                                  return_value="mingw32-make"):
+            self.assertEqual("mingw32-make", layout.find_make(config))
+        with mock.patch.object(layout.host, "is_windows", return_value=False):
+            self.assertEqual("make", layout.find_make(config))
+
     def test_find_cmake_empty_value_falls_back_to_path(self):
         """显式空值按未设置处理，回退 PATH 中的 cmake。"""
         config = self._config('[build]\ncmake= ""\n')

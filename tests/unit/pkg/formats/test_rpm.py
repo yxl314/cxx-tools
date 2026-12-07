@@ -116,6 +116,25 @@ class TestRpm(FormatTestCase):
             self._context(extra_paths=["/opt/100%app/notes.txt"]))
         self.assertIn("/opt/100%%app/notes.txt", text)
 
+    def test_spec_quotes_file_paths_with_spaces(self):
+        """R3P-3：%files 里含空格的路径用双引号包裹，rpm 不按空白分词。"""
+        text = self._write_and_read_spec(
+            self._context(extra_paths=["/share/dir with space"]))
+        self.assertIn('"/share/dir with space"', text)
+        # 未加引号的裸路径会把 "with"/"space" 变成独立条目（rpmbuild 报
+        # "File must begin with \"/\": with"）。
+        bare = [line for line in text.splitlines()
+                if line == "/share/dir with space"]
+        self.assertEqual([], bare)
+
+    def test_spec_quotes_paths_with_quotes_and_percent(self):
+        """R3P-3：内部引号按 rpm 规则转义，% 仍先转义成 %% 再进引号。"""
+        text = self._write_and_read_spec(
+            self._context(extra_paths=['/share/a"b c',
+                                       "/share/100%dir with space"]))
+        self.assertIn('"/share/a\\"b c"', text)
+        self.assertIn('"/share/100%%dir with space"', text)
+
     def test_spec_license_defaults_to_proprietary(self):
         """未配置许可证时 spec 写 Proprietary，保持既有行为。"""
         text = self._write_and_read_spec(self._context())

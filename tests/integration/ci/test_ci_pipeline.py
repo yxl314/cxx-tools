@@ -145,8 +145,12 @@ class TestCiPipeline(unittest.TestCase):
         self._write("CMakeLists.txt",
                     "cmake_minimum_required(VERSION 3.12)\nproject(x CXX)\n")
         self._install_bare_tool("toolbin", "fake-cmake")
+        # [env] PATH 只含假工具目录时，默认 make 探测会退到 nmake 并触发
+        # CI3-4 的 NMake/VS 预检；显式配置 make 为同目录假工具，聚焦 CI-1。
+        self._install_bare_tool("toolbin", "fake-make")
         config = self._write("ci.toml",
             '[env]\nPATH = "{0}"\n[tools]\ncmake = "fake-cmake"\n'
+            'make = "fake-make"\n'
             '[test]\nframework = "none"\n'.format(
                 str(self.root / "toolbin").replace("\\", "/")))
         code, _output = _run(config)

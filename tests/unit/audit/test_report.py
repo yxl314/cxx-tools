@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 
 
-from cxx_tools.audit.report import (error_result, skipped_result,
+from cxx_tools.audit.report import (error_result, invalidate_summary,
+                              skipped_result, summary_paths,
                               write_summary, write_text_summary)
 from cxx_tools.audit.types import CheckResult, result_label
 
@@ -96,6 +97,43 @@ class TestReport(unittest.TestCase):
         self.assertTrue(result.skipped)
         self.assertFalse(result.ok)
         self.assertEqual(result.skip_reason, "missing pmd")
+
+
+class TestInvalidateSummary(unittest.TestCase):
+    """单项运行前失效旧 summary（bug-hunt NA-4）。"""
+
+    def test_summary_paths_are_fixed_names_under_reports_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "reports"
+            self.assertEqual(summary_paths(reports),
+                             (reports / "summary.json",
+                              reports / "summary.txt"))
+
+    def test_invalidate_removes_both_summary_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "reports"
+            json_path, txt_path = summary_paths(reports)
+            write_summary(reports, [_entry("compat")])
+            write_text_summary(reports, [_entry("compat")])
+            removed = invalidate_summary(reports)
+            self.assertEqual(sorted(removed), sorted([json_path, txt_path]))
+            self.assertFalse(json_path.exists())
+            self.assertFalse(txt_path.exists())
+
+    def test_invalidate_missing_files_is_noop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "reports"
+            self.assertEqual(invalidate_summary(reports), [])
+            self.assertFalse(reports.exists())
+
+    def test_invalidate_keeps_check_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "reports"
+            write_summary(reports, [_entry("compat")])
+            check_report = reports / "compat.txt"
+            check_report.write_text("report\n", encoding="utf-8")
+            invalidate_summary(reports)
+            self.assertTrue(check_report.is_file())
 
 
 if __name__ == "__main__":

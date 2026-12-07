@@ -8,7 +8,35 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...common.cli import DEFAULT_JOBS
+from ..compilers import is_clang_family
 from ..rules import DEFAULT_TIDY_GROUPS
+
+# clang 系可用的 ASan 默认编译参数。use-after-return 检测是 clang 专属：
+# g++/gcc 不认这个选项，cmake 配置阶段就会失败。默认参数因此按编译器家族
+# 条件化（见 :func:`default_asan_cxxflags`），gcc 系只保留通用参数。
+ASAN_COMMON_CXXFLAGS = (
+    "-fsanitize=address", "-fno-omit-frame-pointer", "-g")
+
+ASAN_CLANG_ONLY_CXXFLAGS = (
+    "-fsanitize-address-use-after-return=always",)
+
+
+def default_asan_cxxflags(compiler: str) -> list[str]:
+    """按编译器家族返回 ``[asan].cxxflags`` 的默认值。
+
+    clang 系保留更强的 use-after-return 检测；其它编译器（g++/gcc、未知
+    编译器）只给通用参数，避免默认配置在 gcc 上必然失败。
+
+    Args:
+        compiler (str): ``[asan].compiler``。
+
+    Returns:
+        list[str]: 默认 ASan 编译参数。
+    """
+    flags = list(ASAN_COMMON_CXXFLAGS)
+    if is_clang_family(compiler):
+        flags[1:1] = list(ASAN_CLANG_ONLY_CXXFLAGS)
+    return flags
 
 
 @dataclass(frozen=True)
@@ -111,10 +139,8 @@ class AsanConfig:
     build_dir: Path = Path("build/asan")
     output: Path | None = None
     compiler: str = "clang++"
-    cxxflags: list[str] = field(default_factory=lambda: [
-        "-fsanitize=address", "-fsanitize-address-use-after-return=always",
-        "-fno-omit-frame-pointer", "-g",
-    ])
+    cxxflags: list[str] = field(
+        default_factory=lambda: default_asan_cxxflags("clang++"))
     ldflags: list[str] = field(default_factory=lambda: ["-fsanitize=address"])
 
 

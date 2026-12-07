@@ -58,7 +58,7 @@ def output_path(ctx, fmt):
 
 
 @contextlib.contextmanager
-def atomic_output(ctx, fmt):
+def atomic_output(ctx, fmt, *, suffix=".tmp"):
     """让 writer 先写临时文件，成功后原子替换最终产物。
 
     多数写包工具（``tarfile.open(..., "w:gz")``、``zipfile.ZipFile(..., "w")``、
@@ -74,6 +74,10 @@ def atomic_output(ctx, fmt):
     Args:
         ctx (PackageContext): 打包上下文。
         fmt (str): 格式名，例如 ``tar.gz``、``deb``。
+        suffix (str): 临时文件名后缀。默认 ``.tmp``；写包工具按扩展名决定
+            实际输出名时必须显式指定（``hdiutil`` 会给自己追加 ``.dmg``，
+            临时名不以 ``.dmg`` 结尾时 writer 实际写出的路径就与
+            ``os.replace`` 的源路径不一致）。
 
     Yields:
         str: 供 writer 写入的临时文件路径（文件尚未创建）。
@@ -84,7 +88,7 @@ def atomic_output(ctx, fmt):
     final = output_path(ctx, fmt)
     directory = os.path.dirname(final) or "."
     handle, temporary = tempfile.mkstemp(
-        prefix="." + os.path.basename(final) + ".", suffix=".tmp",
+        prefix="." + os.path.basename(final) + ".", suffix=suffix,
         dir=directory)
     os.close(handle)
     # mkstemp 会先创建空文件；写包工具（tarfile/zipfile/dpkg-deb）需要自己

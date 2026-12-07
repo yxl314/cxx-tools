@@ -135,32 +135,41 @@ def discover_files(cfg):
         seen.add(key)
         found.append(path)
 
-    def _walk(path):
-        """递归遍历目录，跳过黑名单路径与符号链接。
+    def _walk(start):
+        """迭代遍历目录树，跳过黑名单路径与符号链接。
 
         符号链接不跟随：链接自身既不被当作源文件，也不会被递归进入，避免
         越界到项目外和目录循环。
 
+        用**显式栈**而不是递归：``paths`` 下极深目录（约上千层）时递归会
+        爆栈成 ``RecursionError`` traceback，且 ``--check`` 下的退出码 1 会
+        被误读成"发现了差异"（R3S-5）。迭代遍历没有深度上限，结果与递归
+        版本一致（最终 ``sorted`` 输出，顺序不影响语义）。
+
         Args:
-            path (str): 当前遍历到的路径。
+            start (str): 起始路径（可以是文件或目录）。
         """
-        if os.path.islink(path) or any(
-                is_within(item, path) for item in fixed_dirs):
-            return
-        # 固定排除任意层级的 VCS 元数据；只检查 root 下的固定路径会漏掉
-        # sub/.git 这类被复制进来的嵌套仓库。
-        if os.path.basename(path) in (".git", ".svn", ".hg"):
-            return
-        if matcher.matches(path):
-            return
-        if os.path.isfile(path):
-            if _has_source_suffix(path):
-                _add_file(path)
-            return
-        if not os.path.isdir(path):
-            return
-        for entry in _sorted_entries(path):
-            _walk(entry)
+        stack = [start]
+        while stack:
+            path = stack.pop()
+            if os.path.islink(path) or any(
+                    is_within(item, path) for item in fixed_dirs):
+                continue
+            # 固定排除任意层级的 VCS 元数据；只检查 root 下的固定路径会漏掉
+            # sub/.git 这类被复制进来的嵌套仓库。
+            if os.path.basename(path) in (".git", ".svn", ".hg"):
+                continue
+            if matcher.matches(path):
+                continue
+            if os.path.isfile(path):
+                if _has_source_suffix(path):
+                    _add_file(path)
+                continue
+            if not os.path.isdir(path):
+                continue
+            # 逆序入栈，pop 时按名字升序访问，与递归版本的遍历顺序一致。
+            for entry in reversed(_sorted_entries(path)):
+                stack.append(entry)
 
     for target in cfg["paths"]:
         if not is_within(root, target):

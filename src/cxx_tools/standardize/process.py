@@ -131,18 +131,28 @@ def _parse_comment_settings(text):
     # 标量（``AlignTrailingComments: true``），中间版本是嵌套的
     # ``Enabled: true``，clang-format 21 起是嵌套的 ``Kind: Always/Never``。
     # 三种写法都要能解析，否则 --dump-config 会静默回退成默认值。
+    #
+    # clang-format 22/23 的嵌套块里 ``Kind`` 不是第一行（前面还有
+    # ``AlignPPAndNotPP``），所以不能在块首就要求 ``Enabled|Kind``：
+    # 先取出整个缩进块，再在块内查找这两类键。
     match = re.search(
         r"^\s*AlignTrailingComments\s*:\s*(true|false)\b",
         text, re.M | re.I)
     if match:
         aligns = match.group(1).lower() == "true"
     else:
-        match = re.search(
-            r"^\s*AlignTrailingComments\s*:\s*\n"
-            r"\s+(?:Enabled|Kind)\s*:\s*(\w+)",
+        block = re.search(
+            r"^[ \t]*AlignTrailingComments[ \t]*:[ \t]*\r?\n"
+            r"((?:[ \t]+\S[^\n]*\r?\n?)*)",
             text, re.M | re.I)
-        if match:
-            aligns = match.group(1).lower() in ("true", "always")
+        if block:
+            for line in block.group(1).splitlines():
+                nested = re.match(
+                    r"[ \t]+(?:Enabled|Kind)[ \t]*:[ \t]*(\w+)",
+                    line, re.I)
+                if nested:
+                    aligns = nested.group(1).lower() in ("true", "always")
+                    break
     return limit, aligns
 
 

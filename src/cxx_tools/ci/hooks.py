@@ -68,4 +68,5 @@ def run_post_hook(cfg, base_env, pipeline_failed):
         command, cfg["root"], hook["timeout_sec"], env,
         log_dir=os.path.join(cfg["output"]["dir"], "hooks"),
         log_name="post",
-        label="[hook] post")
+        label="[hook] post",
+        root=cfg["root"])

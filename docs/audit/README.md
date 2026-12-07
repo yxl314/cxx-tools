@@ -44,7 +44,14 @@ cxx-audit -c audit.toml asan-test ubsan-test  # 配置 [test] 后运行 sanitize
 ```
 
 检查报告默认写入 `reports/`；`all` 与多检查组合另生成 `summary.txt` 与
-`summary.json`。单项检查不写 summary。构建变体只输出产物路径，不运行程序、
+`summary.json`。单项检查不写 summary，并会删除上一次运行残留的 summary
+（避免 CI 读到陈旧判定）。报告/产物路径必须在项目根内，且**不能覆盖已存在
+的普通文件**：只有明确属于本工具的旧输出可以覆盖——报告位于专用
+`[reports].dir` 内、或内容可识别为上一次的报告（首行是检查标题/summary 头），
+构建产物则须是上一次的产物（二进制后缀或可执行文件）。因此
+`report = "CMakeLists.txt"` / `Makefile` / `.gitignore` / `README.md` 这类
+"看起来像普通项目文件"的目标会在写盘前按配置错误拒绝；各检查报告路径必须
+唯一。构建变体只输出产物路径，不运行程序、
 不写运行期报告；配置 `[test]` 后 `asan-test`/`ubsan-test` 会构建并运行测试，
 报告默认写入 `reports/test-asan.txt` / `reports/test-ubsan.txt`，可用
 `[test].report_asan` / `report_ubsan` 单独指定（相对项目根）。
@@ -83,7 +90,7 @@ cxx-audit -c audit.toml asan-test ubsan-test  # 配置 [test] 后运行 sanitize
 | 构建 / 编译数据库 | cmake 或 qmake + make + 编译器；CMake 由实际生成器调用构建工具，预检只校验 cmake；qmake 可用 bear/compiledb，都不可用时回退内置 `make -n` 解析 |
 | clang-tidy | clang-tidy（可用候选列表按序探测） |
 | cpd | pmd（需要 Java） |
-| asan / ubsan / asan-test / ubsan-test | clang++ / g++（Linux）；测试运行另需测试框架自带运行时，ctest 框架需 ctest |
+| asan / ubsan / asan-test / ubsan-test | clang++ / g++（Linux；默认参数按编译器家族条件化：clang 系保留 clang 专属 ASan 参数，g++/gcc 只用通用参数；g++ 的 `ubsan.checks` 只支持 `undefined`）；测试运行另需测试框架自带运行时，ctest 框架需 ctest |
 | debug | 不要求：audit 只构建 Debug 版本 |
 
 ## 文档

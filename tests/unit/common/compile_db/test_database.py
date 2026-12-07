@@ -2,8 +2,11 @@
 """``cxx_tools.common.compile_db`` 数据库读写与校验的用例。"""
 
 import json
+import os
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from cxx_tools.common.compile_db.database import (database_path,
                                                   database_source_files,
@@ -308,6 +311,129 @@ class TestInspectDatabase(TempRootCase):
         self.assertFalse(inspect_database(database).readable)
         database.write_text("{}", encoding="utf-8")
         self.assertFalse(inspect_database(database).readable)
+
+
+class TestWriteDatabaseAtomic(unittest.TestCase):
+    """R3C-2：``write_database`` 必须原子写（临时文件 + ``os.replace``）。
+
+    旧实现直接 ``open(path, "w") + json.dump`` 多段写入：中途 Ctrl-C/磁盘满
+    会留下截断 JSON，并发读者也会读到半个文件。这里用可控的 ``json.dump``
+    在写出前缀后抛中断，断言旧库完好、目标不被截断、没有临时文件残留。
+    """
+
+    def _db_path(self, root: Path) -> Path:
+        """返回待写数据库路径（父目录尚不存在时由 write_database 创建）。"""
+        return root / "build" / "compile_commands.json"
+
+    def _entries(self, count: int, prefix: str) -> list:
+        """构造 ``count`` 条可区分来源的编译数据库条目。"""
+        return [{"directory": "/tmp/build",
+                 "file": "/tmp/build/%s%d.cpp" % (prefix, index),
+                 "arguments": ["g++", "-c", "%s%d.cpp" % (prefix, index)]}
+                for index in range(count)]
+
+    @staticmethod
+    def _interrupt_after_prefix() -> mock.Mock:
+        """返回"先写一段真实前缀、再抛 KeyboardInterrupt"的 json.dump 替身。"""
+        def dump(entries, stream, **kwargs):
+            """模拟写到一半被 Ctrl-C 打断。"""
+            stream.write('[\n  {"directory": "/tmp/build",\n')
+            stream.flush()
+            raise KeyboardInterrupt()
+        return mock.patch(
+            "cxx_tools.common.compile_db.database.json.dump", side_effect=dump)
+
+    def _leftovers(self, path: Path) -> list[str]:
+        """返回目标目录里除数据库文件外的残留文件名。"""
+        if not path.parent.is_dir():
+            return []
+        return sorted(item.name for item in path.parent.iterdir()
+                      if item.name != path.name)
+
+    def test_interrupted_write_keeps_previous_database(self):
+        """写入被中断时旧数据库保持完整可解析，目标不被截断。"""
+        with temp_root() as root:
+            path = self._db_path(root)
+            old = self._entries(3, "old")
+            write_database(path, old)
+            with self._interrupt_after_prefix():
+                with self.assertRaises(KeyboardInterrupt):
+                    write_database(path, self._entries(200, "new"))
+            self.assertEqual(load_entries(path), old)
+            self.assertEqual(self._leftovers(path), [])
+
+    def test_interrupted_first_write_leaves_no_partial_database(self):
+        """首次写被中断时不能留下半截数据库（路径保持不存在）。"""
+        with temp_root() as root:
+            path = self._db_path(root)
+            with self._interrupt_after_prefix():
+                with self.assertRaises(KeyboardInterrupt):
+                    write_database(path, self._entries(200, "new"))
+            self.assertFalse(path.exists())
+            self.assertEqual(self._leftovers(path), [])
+
+    def test_target_is_untouched_until_complete_database_exists(self):
+        """``os.replace`` 之前目标仍是旧库，临时文件内容已完整可解析。"""
+        with temp_root() as root:
+            path = self._db_path(root)
+            old = self._entries(2, "old")
+            new = self._entries(5, "new")
+            write_database(path, old)
+            real_replace = os.replace
+            observed = {}
+
+            def spy_replace(source, destination):
+                """记录替换前目标与临时文件各自的解析结果。"""
+                observed["target"] = load_entries(destination)
+                observed["temporary"] = load_entries(source)
+                real_replace(source, destination)
+
+            with mock.patch(
+                    "cxx_tools.common.compile_db.database.os.replace",
+                    side_effect=spy_replace):
+                write_database(path, new)
+            self.assertEqual(observed["target"], old)
+            self.assertEqual(observed["temporary"], new)
+            self.assertEqual(load_entries(path), new)
+
+    def test_concurrent_readers_never_see_truncated_database(self):
+        """并发读写同一数据库：读者只会看到完整旧库或完整新库。"""
+        with temp_root() as root:
+            path = self._db_path(root)
+            first = self._entries(400, "one")
+            second = self._entries(500, "two")
+            write_database(path, first)
+            sizes = {len(first), len(second)}
+            errors = []
+            stop = threading.Event()
+
+            def reader():
+                """循环读取，直到写者结束；非完整数据库即记录失败。"""
+                while not stop.is_set():
+                    entries = load_entries(path)
+                    if entries is None:
+                        errors.append("unparsable")
+                        return
+                    if len(entries) not in sizes:
+                        errors.append("partial %d" % len(entries))
+                        return
+
+            def writer(entries):
+                """反复覆盖写同一数据库。"""
+                for _ in range(25):
+                    write_database(path, entries)
+
+            reader_thread = threading.Thread(target=reader)
+            writer_threads = [threading.Thread(target=writer, args=(first,)),
+                              threading.Thread(target=writer, args=(second,))]
+            reader_thread.start()
+            for thread in writer_threads:
+                thread.start()
+            for thread in writer_threads:
+                thread.join()
+            stop.set()
+            reader_thread.join()
+            self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

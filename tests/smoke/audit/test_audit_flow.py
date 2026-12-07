@@ -45,6 +45,13 @@ class TestAuditFlow(unittest.TestCase):
                 bin_dir, "pmd",
                 "printf '<pmd-cpd></pmd-cpd>\\n'\nexit 0\n",
                 "echo ^<pmd-cpd^>^</pmd-cpd^>\r\nexit /b 0\r\n")
+            # Windows 的 pmd 启动器（.bat/.cmd）要求 PATH 里有 java，否则
+            # cpd 按环境缺工具 SKIPPED、不写报告（覆盖后门修复后的既定
+            # 行为）。本用例验证"组合检查各自写报告"，因此补一个假 java。
+            write_fake_tool(
+                bin_dir, "java",
+                "exit 0\n",
+                "exit /b 0\r\n")
             env = subprocess_env()
             env["PATH"] = str(bin_dir)
             proc = subprocess.Popen(

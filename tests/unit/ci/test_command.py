@@ -220,3 +220,92 @@ class TestResolveCommand(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCommandLogLinkSafety(unittest.TestCase):
+    """CI3-7：日志文件/目录是符号链接时拒绝写入，且不写穿到链接目标。"""
+
+    def test_log_file_symlink_is_refused_and_victim_untouched(self):
+        if os.name == "nt":
+            self.skipTest("平台不适用: Windows 创建符号链接需要额外权限")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            victim = root / "victim.txt"
+            victim.write_text("ORIGINAL\n", encoding="utf-8")
+            log_dir = root / "ci-logs"
+            log_dir.mkdir()
+            (log_dir / "configure.log").symlink_to(victim)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                result = command.write_command_log(
+                    str(log_dir), "configure", "cmake -S .", str(root),
+                    "output\n", 0, root=str(root))
+            self.assertIsNone(result)
+            self.assertEqual("ORIGINAL\n",
+                             victim.read_text(encoding="utf-8"))
+            self.assertTrue((log_dir / "configure.log").is_symlink())
+            warning = err.getvalue()
+            self.assertIn("refusing to write log", warning)
+            self.assertIn("symbolic link", warning)
+            self.assertIn("configure.log", warning)
+
+    def test_log_dir_symlink_outside_root_is_refused(self):
+        if os.name == "nt":
+            self.skipTest("平台不适用: Windows 创建符号链接需要额外权限")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root.parent / (root.name + "-outside-logs")
+            outside.mkdir()
+            self.addCleanup(lambda: __import__("shutil").rmtree(
+                str(outside), ignore_errors=True))
+            (root / "ci-logs").symlink_to(outside, target_is_directory=True)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                result = command.write_command_log(
+                    str(root / "ci-logs"), "build", "cmake --build .",
+                    str(root), "output\n", 0, root=str(root))
+            self.assertIsNone(result)
+            self.assertEqual([], list(outside.iterdir()))
+            warning = err.getvalue()
+            self.assertIn("refusing to write log", warning)
+            self.assertIn("outside project root", warning)
+            self.assertIn(str(outside), warning)
+
+    def test_log_dir_symlink_inside_root_is_allowed(self):
+        if os.name == "nt":
+            self.skipTest("平台不适用: Windows 创建符号链接需要额外权限")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real = root / "real-logs"
+            real.mkdir()
+            (root / "ci-logs").symlink_to(real, target_is_directory=True)
+            result = command.write_command_log(
+                str(root / "ci-logs"), "build", "cmake --build .", str(root),
+                "output\n", 0, root=str(root))
+            self.assertIsNotNone(result)
+            self.assertTrue((real / "build.log").is_file())
+
+    def test_run_command_reports_success_but_skips_link_log(self):
+        if os.name == "nt":
+            self.skipTest("平台不适用: Windows 创建符号链接需要额外权限")
+        from tests.support.ci.fakes import FakeProcess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            victim = root / "victim.txt"
+            victim.write_text("ORIGINAL\n", encoding="utf-8")
+            log_dir = root / "ci-logs"
+            log_dir.mkdir()
+            (log_dir / "build.log").symlink_to(victim)
+            out = io.StringIO()
+            err = io.StringIO()
+            process = FakeProcess(returncode=0, stdout=b"ok\n")
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err), \
+                    mock.patch("subprocess.Popen", return_value=process):
+                ok = command.run_command(
+                    ["fake"], str(root), {}, "build", str(root),
+                    log_dir=str(log_dir), log_name="build")
+            self.assertTrue(ok)
+            self.assertEqual("ORIGINAL\n",
+                             victim.read_text(encoding="utf-8"))
+            self.assertIn("refusing to write log", err.getvalue())

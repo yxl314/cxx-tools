@@ -291,6 +291,27 @@ class TestFs(unittest.TestCase):
             fs.copy_tree(source, os.path.join(self.tmp, "out"))
         self.assertEqual(errno.ELOOP, caught.exception.errno)
 
+    @posix_only("符号链接是 POSIX 语义")
+    def test_copy_tree_rejects_link_above_copy_root_cycle(self):
+        """R3C-6：链接指向拷贝根之上（父目录）时立即报 ELOOP 并清理目标。
+
+        上一条用例的目标在链接目标之外，``active`` 集合靠"递归一层后撞回
+        源树"也能兜成 ELOOP，因此测不出 ``is_within_real`` 祖先判断。这里把
+        目标放在链接目标（父目录）内部：缺少祖先判断时会先把新目标目录也
+        卷进递归，最终以 RecursionError/ENAMETOOLONG 收场，而不是立即
+        ELOOP + 清理半成品。
+        """
+        base = os.path.join(self.tmp, "project")
+        source = os.path.join(base, "tree")
+        paths.ensure_dir(source)
+        write_text(os.path.join(source, "payload.txt"), "x\n")
+        os.symlink(base, os.path.join(source, "up"))
+        destination = os.path.join(base, "dist", "out")
+        with self.assertRaises(OSError) as caught:
+            fs.copy_tree(source, destination)
+        self.assertEqual(errno.ELOOP, caught.exception.errno)
+        self.assertFalse(os.path.exists(destination))
+
 
     @posix_only("符号链接是 POSIX 语义")
     def test_copy_file_keeps_dangling_symlink(self):

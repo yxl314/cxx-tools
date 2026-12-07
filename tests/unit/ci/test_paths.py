@@ -11,6 +11,35 @@ from cxx_tools.ci import paths
 from cxx_tools.common.errors import ConfigError
 
 
+class TestUncPath(unittest.TestCase):
+    """CI3-11：只把 ``\\server\\share`` 形态判为 UNC，扩展/设备前缀不误报。"""
+
+    def test_real_unc_paths_are_detected(self):
+        for value in (r"\\server\share", r"\\server\share\proj",
+                      r"\\localhost\C$\proj", "//server/share",
+                      "//server/share/proj"):
+            with self.subTest(value=value):
+                self.assertTrue(paths.is_unc_path(value))
+
+    def test_extended_length_prefix_is_not_unc(self):
+        # ``\\?\C:\...`` 是合法长路径写法，不能提示 net use。
+        for value in (r"\\?\C:\very\long\path", "//?/C:/very/long",
+                      r"\\?\UNC\server\share"):
+            with self.subTest(value=value):
+                self.assertFalse(paths.is_unc_path(value))
+
+    def test_device_prefix_is_not_unc(self):
+        for value in (r"\\.\C:", r"\\.\pipe\name", "//./C:"):
+            with self.subTest(value=value):
+                self.assertFalse(paths.is_unc_path(value))
+
+    def test_incomplete_or_relative_paths_are_not_unc(self):
+        for value in (r"\\server", "//server", "", None, "/tmp/x",
+                      "C:/local", "relative/path"):
+            with self.subTest(value=value):
+                self.assertFalse(paths.is_unc_path(value))
+
+
 class TestPaths(unittest.TestCase):
     """clean 目标边界检查：错误路径必须在删除前被拒绝。"""
 

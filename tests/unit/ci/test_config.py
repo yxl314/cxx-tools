@@ -226,5 +226,176 @@ class TestConfig(unittest.TestCase):
                 self._load(text)
 
 
+class TestRound3Config(unittest.TestCase):
+    """第三轮：多配置构建入口、[env] 校验、路径边界与 UNC 根。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.16)\nproject(test CXX)\n",
+            encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _load(self, text):
+        path = self.root / "ci.toml"
+        path.write_text(text, encoding="utf-8")
+        return config.load_config(str(path))
+
+    # --- CI3-2：多配置生成器的构建配置入口 ---
+
+    def test_build_config_defaults_to_debug(self):
+        cfg = self._load("")
+        self.assertEqual("Debug", cfg["build_config"]["config"])
+        self.assertFalse(cfg["build_config"]["config_explicit"])
+
+    def test_build_config_accepts_explicit_value(self):
+        cfg = self._load('[build]\nconfig = "Release"\n')
+        self.assertEqual("Release", cfg["build_config"]["config"])
+        self.assertTrue(cfg["build_config"]["config_explicit"])
+
+    def test_build_config_empty_is_config_error(self):
+        for value in ('""', '"  "'):
+            with self.subTest(value=value):
+                with self.assertRaises(ConfigError):
+                    self._load("[build]\nconfig = {0}\n".format(value))
+
+    def test_build_config_rejected_in_custom_mode(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[build]\nmode = "command"\ncommand = ["true"]\n'
+                       'config = "Release"\n')
+        self.assertIn("build.config", str(caught.exception))
+
+    def test_build_config_conflicts_with_build_args_config(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('build_args = ["--config", "Debug"]\n'
+                       '[build]\nconfig = "Release"\n')
+        self.assertIn("conflicts", str(caught.exception))
+
+    def test_build_config_and_build_args_matching_is_ok(self):
+        cfg = self._load('build_args = ["--config", "Release"]\n'
+                         '[build]\nconfig = "Release"\n')
+        self.assertEqual("Release", cfg["build_config"]["config"])
+
+    # --- CI3-9：[env] 非法变量名/值 ---
+
+    def test_env_rejects_name_with_equals(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[env]\n"A=B" = "x"\n')
+        self.assertIn("=", str(caught.exception))
+
+    def test_env_rejects_empty_name(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[env]\n"" = "x"\n')
+        self.assertIn("must not be empty", str(caught.exception))
+
+    def test_env_rejects_nul_in_value(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[env]\nX = "a\\u0000b"\n')
+        self.assertIn("NUL", str(caught.exception))
+
+    def test_env_rejects_nul_in_name(self):
+        with self.assertRaises(ConfigError):
+            self._load('[env]\n"a\\u0000b" = "x"\n')
+
+    def test_env_accepts_spaces_and_normal_names(self):
+        cfg = self._load('[env]\n"A B" = "1"\nNORMAL_NAME = "2"\n')
+        self.assertEqual({"A B": "1", "NORMAL_NAME": "2"}, cfg["env"])
+
+    # --- CI3-10：[output].dir 边界 ---
+
+    def test_output_dir_parent_escape_is_config_error(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[output]\ndir = "../outside-logs"\n')
+        self.assertIn("inside project root", str(caught.exception))
+
+    def test_output_dir_absolute_outside_root_is_config_error(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, outside,
+                        ignore_errors=True)
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[output]\ndir = "{0}"\n'.format(
+                str(Path(outside) / "logs").replace("\\", "/")))
+        self.assertIn("inside project root", str(caught.exception))
+
+    def test_output_dir_absolute_inside_root_is_ok(self):
+        target = self.root / "logs"
+        cfg = self._load('[output]\ndir = "{0}"\n'.format(
+            str(target).replace("\\", "/")))
+        self.assertEqual(str(target), cfg["output"]["dir"])
+
+    @unittest.skipIf(__import__("os").name == "nt",
+                     "平台不适用: Windows 创建符号链接需要额外权限")
+    def test_output_dir_symlink_outside_root_is_config_error(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, outside,
+                        ignore_errors=True)
+        __import__("os").symlink(outside, str(self.root / "ci-logs"))
+        with self.assertRaises(ConfigError) as caught:
+            self._load("")
+        message = str(caught.exception)
+        self.assertIn("inside project root", message)
+        # CI3-10 文案：越界的是符号链接解析后的目标，必须同时给出真实路径。
+        self.assertIn("resolves to", message)
+        self.assertIn(outside, message)
+
+    @unittest.skipIf(__import__("os").name == "nt",
+                     "平台不适用: Windows 创建符号链接需要额外权限")
+    def test_output_dir_symlink_inside_root_is_ok(self):
+        # 目录链接解析后仍在根内：允许（日志目录是本工具产物目录）。
+        target = self.root / "real-logs"
+        target.mkdir()
+        __import__("os").symlink(target, str(self.root / "ci-logs"))
+        cfg = self._load("")
+        self.assertEqual(str(self.root / "ci-logs"), cfg["output"]["dir"])
+
+    # --- CI3-11：UNC 项目根 ---
+
+    def test_unc_project_root_rejected_on_windows(self):
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        path = self.root / "ci.toml"
+        path.write_text('[project]\nroot = "//server/share/proj"\n',
+                        encoding="utf-8")
+        with FakeWindowsHost(host, True):
+            with self.assertRaises(ConfigError) as caught:
+                config.load_config(str(path))
+        message = str(caught.exception)
+        self.assertIn("UNC", message)
+        self.assertIn("net use", message)
+
+    def test_extended_length_prefix_is_not_reported_as_unc(self):
+        """CI3-11 误报：``\\?\C:\...`` 是合法长路径，不应提示 net use。"""
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        path = self.root / "ci.toml"
+        # TOML literal string（单引号）无需转义反斜杠，避免两层转义写错。
+        path.write_text(
+            "[project]\nroot = '\\\\?\\C:\\no-such-proj'\n",
+            encoding="utf-8")
+        with FakeWindowsHost(host, True):
+            with self.assertRaises(ConfigError) as caught:
+                config.load_config(str(path))
+        message = str(caught.exception)
+        self.assertNotIn("UNC", message)
+        self.assertNotIn("net use", message)
+        self.assertIn("not a directory", message)
+
+    def test_unc_project_root_allowed_on_posix(self):
+        """POSIX 上 ``//`` 是合法的实现定义路径，不做 UNC 限制。"""
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        path = self.root / "ci.toml"
+        path.write_text('[project]\nroot = "//server/share/proj"\n',
+                        encoding="utf-8")
+        with FakeWindowsHost(host, False):
+            with self.assertRaises(ConfigError) as caught:
+                config.load_config(str(path))
+        # POSIX 上按普通路径处理：root 不存在（不是 UNC 专属错误）。
+        self.assertNotIn("UNC", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

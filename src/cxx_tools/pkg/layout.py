@@ -8,6 +8,7 @@ import os
 import shutil
 
 from ..common.buildtools import BUILD_SYSTEMS
+from ..common.compile_db.generate import make_tool_name
 from ..common import host
 from ..common.test_project import pro_files
 from .deps.elf import ARCH_TRIPLES, machine_arch
@@ -140,9 +141,12 @@ def find_make(config):
         config (Config): 项目配置。
 
     Returns:
-        str: ``[build] make``；空配置回退到平台默认 make。
+        str: ``[build] make``；空配置回退到平台默认 make。字面 ``make``
+        在 Windows 上按平台实际实现映射（R3C-4：与 audit/standardize 同一
+        语义，见 :func:`make_tool_name`）。
     """
-    return config.get("build", "make") or host.default_make()
+    value = config.get("build", "make") or host.default_make()
+    return make_tool_name(value)
 
 
 def find_cmake(config):

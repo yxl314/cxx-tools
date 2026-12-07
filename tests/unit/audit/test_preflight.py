@@ -4,8 +4,10 @@
 import io
 import json
 import os
+import tempfile
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 from cxx_tools.common.errors import ConfigError
@@ -362,6 +364,98 @@ class TestPreflightReportPaths(unittest.TestCase):
                     'rules = ["nested_class"]',
                     'rules = ["nested_class"]\n'
                     'report = "artifacts/compat/report.txt"'))
+            check_config(cfg, "compat")
+
+class TestPreflightWriteBoundary(unittest.TestCase):
+    """--check-config 必须拦下越界/覆盖源码的报告与产物路径（bug-hunt NA-1）。"""
+
+    def test_compat_report_parent_escape_is_config_error(self):
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, COMPAT_ONLY_BODY.replace(
+                    'rules = ["nested_class"]',
+                    'rules = ["nested_class"]\n'
+                    'report = "../escape.txt"'))
+            with self.assertRaises(ConfigError) as context:
+                check_config(cfg, "compat")
+        self.assertIn("outside project root", str(context.exception))
+
+    def test_compat_report_absolute_outside_is_config_error(self):
+        absolute = (Path(tempfile.gettempdir()) / "abs-escape.txt").as_posix()
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, COMPAT_ONLY_BODY.replace(
+                    'rules = ["nested_class"]',
+                    'rules = ["nested_class"]\n'
+                    'report = "{0}"'.format(absolute)))
+            with self.assertRaises(ConfigError) as context:
+                check_config(cfg, "compat")
+        self.assertIn("outside project root", str(context.exception))
+
+    def test_compat_report_overwriting_source_is_config_error(self):
+        # 破坏性配置：报告指向已有源码，运行期会把源码覆盖成报告。
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, COMPAT_ONLY_BODY.replace(
+                    'rules = ["nested_class"]',
+                    'rules = ["nested_class"]\n'
+                    'report = "src/a.cpp"'))
+            with self.assertRaises(ConfigError) as context:
+                check_config(cfg, "compat")
+        self.assertIn("must not overwrite", str(context.exception))
+
+    def test_reports_dir_parent_escape_is_config_error(self):
+        body = COMPAT_ONLY_BODY.replace(
+            '[project]\nname = "demo"',
+            '[reports]\ndir = "../escape-reports"\n\n[project]\nname = "demo"')
+        with temp_project() as root:
+            cfg = load_config_text(root, body)
+            with self.assertRaises(ConfigError) as context:
+                check_config(cfg, "compat")
+        self.assertIn("outside project root", str(context.exception))
+
+    @unittest.skipIf(os.name == "nt",
+                     "平台不适用: Windows 创建符号链接需要额外权限")
+    def test_reports_dir_symlink_escape_is_config_error(self):
+        with temp_project() as root:
+            outside = root.parent / "audit-outside-reports-dir"
+            outside.mkdir(exist_ok=True)
+            try:
+                (root / "reports").symlink_to(outside, target_is_directory=True)
+                cfg = load_config_text(root, COMPAT_ONLY_BODY)
+                with self.assertRaises(ConfigError) as context:
+                    check_config(cfg, "compat")
+                self.assertIn("outside project root", str(context.exception))
+            finally:
+                outside.rmdir()
+
+    @unittest.skipIf(
+        os.name == "nt",
+        "平台不适用: Windows 上 asan/ubsan 整体 SKIPPED，预检不校验构建路径")
+    def test_asan_output_parent_escape_is_config_error(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, ASAN_ONLY + '\noutput = "../asan-bin"\n')
+            with self.assertRaises(ConfigError) as context:
+                check_config(cfg, "asan")
+        self.assertIn("outside project root", str(context.exception))
+
+    @unittest.skipIf(
+        os.name == "nt",
+        "平台不适用: Windows 上 asan/ubsan 整体 SKIPPED，预检不校验构建路径")
+    def test_asan_output_overwriting_source_is_config_error(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, ASAN_ONLY + '\noutput = "src/a.cpp"\n')
+            with self.assertRaises(ConfigError) as context:
+                check_config(cfg, "asan")
+        self.assertIn("must not overwrite", str(context.exception))
+
+    def test_in_root_report_paths_still_pass(self):
+        with temp_project() as root:
+            cfg = load_config_text(
+                root, COMPAT_ONLY_BODY.replace(
+                    'rules = ["nested_class"]',
+                    'rules = ["nested_class"]\n'
+                    'report = "reports/deep/compat.txt"'))
             check_config(cfg, "compat")
 
 

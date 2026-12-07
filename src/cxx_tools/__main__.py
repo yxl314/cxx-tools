@@ -4,6 +4,8 @@
 import importlib
 import sys
 
+from cxx_tools.common import host
+
 USAGE = """用法: cxx-tools <command> [args...]
 
 command:
@@ -28,12 +30,19 @@ COMMANDS = {
 def main(argv=None):
     """运行统一入口。
 
+    与四个子工具入口一样先收口 Windows stdio：系统 ANSI 代码页非 UTF-8 且
+    stdout/stderr 被重定向（管道/文件/CI 日志）时，直接写含中文的用法/错误
+    提示会抛 ``UnicodeEncodeError`` traceback；无参用法还会退化成
+    ``\\uXXXX`` 转义串。所有 ``cxx-tools`` 入口（``--help``、无参、未知命令）
+    都在写输出之前完成 reconfigure。
+
     Args:
         argv (list[str] | None): 参数列表；None 表示进程参数。
 
     Returns:
         int: 子工具退出码；用法错误 2；用户中断 130。
     """
+    host.configure_stdio()
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         # 漏给子命令属于用法错误：提示走 stderr，避免被管道/重定向当成正常输出。

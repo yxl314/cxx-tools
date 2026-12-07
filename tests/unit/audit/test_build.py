@@ -165,6 +165,36 @@ class TestBuild(unittest.TestCase):
             item == "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined,integer"
             for item in configure))
 
+    def test_builder_run_build_rejects_output_outside_root_at_runtime(self):
+        # 绕过预检直接调用 Builder：复制产物前二次校验 output 边界。
+        with temp_project() as root:
+            _touch_executable(root / "build/asan/demo")
+            cfg = load_config_text(root, CMAKE)
+            broken = dataclasses.replace(
+                cfg, asan=dataclasses.replace(
+                    cfg.asan, output=root.parent / "runtime-asan-bin"))
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            return_value=OK):
+                with self.assertRaises(BuildError) as raised:
+                    Builder(broken).run_build("asan")
+            self.assertFalse((root.parent / "runtime-asan-bin").exists())
+        self.assertIn("outside project root", str(raised.exception))
+
+    def test_builder_run_build_rejects_output_overwriting_source_at_runtime(self):
+        with temp_project() as root:
+            _touch_executable(root / "build/asan/demo")
+            source = root / "src" / "a.cpp"
+            original = source.read_text(encoding="utf-8")
+            cfg = load_config_text(root, CMAKE)
+            broken = dataclasses.replace(
+                cfg, asan=dataclasses.replace(cfg.asan, output=source))
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            return_value=OK):
+                with self.assertRaises(BuildError) as raised:
+                    Builder(broken).run_build("asan")
+            self.assertEqual(source.read_text(encoding="utf-8"), original)
+        self.assertIn("must not overwrite", str(raised.exception))
+
     def test_builder_run_build_asan_project_root_dir_raises(self):
         with temp_project() as root:
             cfg = load_config_text(
@@ -184,6 +214,70 @@ class TestBuild(unittest.TestCase):
                             side_effect=AssertionError("不应执行构建命令")):
                 with self.assertRaises(BuildError):
                     Builder(cfg).run_build("asan")
+
+    def test_builder_run_build_gcc_default_flags_exclude_clang_only_option(self):
+        # 预检与运行期一致：g++ 的默认 ASan 参数不能带 clang 专属选项。
+        with temp_project() as root:
+            _touch_executable(root / "build/asan/demo")
+            cfg = load_config_text(root, CMAKE.replace(
+                'build_dir = "build/asan"',
+                'build_dir = "build/asan"\ncompiler = "g++"'))
+            commands = []
+
+            def fake_run(command, **kwargs):
+                commands.append(list(command))
+                return OK
+
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=fake_run):
+                Builder(cfg).run_build("asan")
+        configure = next(cmd for cmd in commands if "-S" in cmd)
+        cxx_flags = next(item for item in configure
+                         if item.startswith("-DCMAKE_CXX_FLAGS="))
+        self.assertNotIn("use-after-return", cxx_flags)
+        self.assertIn("-fsanitize=address", cxx_flags)
+
+    def test_builder_run_build_gcc_clang_only_flags_raise_before_commands(self):
+        # 绕过预检直接调用构建器：g++ + clang 专属参数报可操作构建错误，
+        # 不把 cmake 的 unrecognized command-line option 原样抛出。
+        with temp_project() as root:
+            _touch_executable(root / "build/asan/demo")
+            cfg = load_config_text(root, CMAKE.replace(
+                'build_dir = "build/asan"',
+                'build_dir = "build/asan"\ncompiler = "g++"\n'
+                'cxxflags = ["-fsanitize=address", '
+                '"-fsanitize-address-use-after-return=always"]'))
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=AssertionError("不应执行构建命令")):
+                with self.assertRaises(BuildError) as raised:
+                    Builder(cfg).run_build("asan")
+        message = str(raised.exception)
+        self.assertIn("-fsanitize-address-use-after-return=always", message)
+        self.assertIn("g++", message)
+
+    def test_builder_run_build_gcc_ubsan_extension_check_raises(self):
+        with temp_project() as root:
+            _touch_executable(root / "build/ubsan/demo")
+            cfg = load_config_text(root, UBSAN.replace(
+                'checks = ["undefined", "integer"]',
+                'checks = ["undefined", "integer"]\ncompiler = "g++"'))
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=AssertionError("不应执行构建命令")):
+                with self.assertRaises(BuildError) as raised:
+                    Builder(cfg).run_build("ubsan")
+        self.assertIn("integer", str(raised.exception))
+
+    def test_builder_build_tests_gcc_clang_only_flags_raise_before_commands(self):
+        with temp_project() as root:
+            cfg = load_config_text(root, CMAKE.replace(
+                'build_dir = "build/asan"',
+                'build_dir = "build/asan"\ncompiler = "g++"\n'
+                'cxxflags = ["-fsanitize=address", '
+                '"-fsanitize-address-use-after-return=always"]'))
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=AssertionError("不应执行构建命令")):
+                with self.assertRaises(BuildError):
+                    Builder(cfg).build_tests("asan")
 
     def test_builder_ensure_compile_commands_explicit_missing_raises(self):
         with temp_project() as root:

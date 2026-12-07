@@ -68,6 +68,29 @@ def _escape_percent(text):
     return str(text).replace("%", "%%")
 
 
+def _files_entry(entry):
+    """把一条安装路径写成 rpm ``%files`` 语法。
+
+    ``%files`` 按空白分词，路径里的空格会让 rpm 把后半段当成新条目，报
+    ``File must begin with "/": with``。含空白/引号/反斜杠的路径必须用双引
+    号包裹，并按 rpm 的引号规则转义内部 ``"`` 与 ``\\``；``%`` 在任何位置
+    都先按宏字符转义成 ``%%``（rpm 在引号内同样展开宏）。
+
+    Args:
+        entry (str): 安装路径（以 ``/`` 开头）。
+
+    Returns:
+        str: 可直接写进 ``%files`` 的条目文本。
+    """
+    text = _escape_percent(entry)
+    needs_quotes = (any(char.isspace() for char in text) or
+                    bool(set(text) & {'"', "\\"}))
+    if not needs_quotes:
+        return text
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    return '"%s"' % escaped
+
+
 def _summary(description):
     """从 description 提取单行 rpm Summary。
 
@@ -230,7 +253,7 @@ def write_rpm(ctx):
         stream.write("%install\nrm -rf %{buildroot}\n")
         stream.write("mkdir -p %{buildroot}\ncp -a . %{buildroot}/\n\n")
         stream.write("%%files\n%s\n" % "\n".join(
-            _escape_percent(entry) for entry in file_entries))
+            _files_entry(entry) for entry in file_entries))
     ctx.commands.run(
         [rpmbuild, "-bb", "--define", "_topdir " + top, spec])
     directory = os.path.join(top, "RPMS", ctx.arch[2])

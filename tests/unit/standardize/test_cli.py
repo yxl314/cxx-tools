@@ -666,5 +666,83 @@ class TestCli(unittest.TestCase):
                          "struct Common {\n    int v_count;\n};\n")
 
 
+    def test_configure_tools_disables_format_without_clang_format_file(self):
+        """M7：缺 .clang-format 时必须关闭 format，不能退回 LLVM 默认风格。"""
+        from unittest import mock
+        cfg = {
+            "root": str(self.root),
+            "format": True,
+            "tidy": False,
+            "clang_format": "clang-format",
+            "extensions": [{"name": "ext", "check": ["true"],
+                            "apply": ["true"], "timeout_sec": 300}],
+        }
+        out = io_module.StringIO()
+        with mock.patch.object(cli, "resolve_tool",
+                               return_value="/fake/clang-format"), \
+                mock.patch.object(cli, "validate_style") as validate_style, \
+                contextlib.redirect_stdout(out):
+            adjusted = cli._configure_tools(cfg)
+        self.assertFalse(adjusted["format"])
+        validate_style.assert_not_called()
+        self.assertIn("format disabled", out.getvalue())
+
+    def test_check_extensions_see_staged_content(self):
+        """M10：扩展 check 在物化的临时视图里运行，看到的是暂存后内容。"""
+        import sys
+        from cxx_tools.standardize import staging
+        (self.root / "src").mkdir()
+        source = self.root / "src" / "a.cpp"
+        original = b"int original;\n"
+        source.write_bytes(original)
+        script = (
+            "import sys; "
+            "sys.exit(0 if open('src/a.cpp', encoding='utf-8').read() "
+            "== 'int staged;\\n' else 1)")
+        cfg = {
+            "root": str(self.root),
+            "stage_dir": str(self.root / ".standardize"),
+            "build_dir": str(self.root / "build"),
+            "diff": str(self.root / "standardize.diff"),
+            "extensions": [{
+                "name": "sees-stage",
+                "check": [sys.executable, "-c", script],
+                "apply": [sys.executable, "-c", "pass"],
+                "timeout_sec": 300,
+            }],
+        }
+        entry = staging.save_result(
+            cfg, "src/a.cpp", b"int staged;\n",
+            staging.sha256_hex(original), os.stat(str(source)).st_mode)
+        self.assertEqual(cli._run_check_extensions(cfg, [entry]), 0)
+        # 真实项目根必须保持原样：check 视图是副本。
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_recursion_error_is_reported_as_config_error(self):
+        """R3S-5：递归爆栈兜底为 rc=2，不能 traceback/误报为"有差异"。"""
+        from unittest import mock
+        (self.root / "src").mkdir()
+        (self.root / "src" / "a.cpp").write_text("int a;\n", encoding="utf-8")
+        (self.root / ".clang-format").write_text("BasedOnStyle: LLVM\n",
+                                                 encoding="utf-8")
+        config_path = self.root / "standardize.toml"
+        config_path.write_text(
+            '[standardize]\npaths = ["src"]\ntidy = false\n',
+            encoding="utf-8")
+        err = io_module.StringIO()
+        with mock.patch.object(cli, "resolve_tool",
+                               return_value="/fake/clang-format"), \
+                mock.patch.object(cli, "validate_style"), \
+                mock.patch.object(
+                    cli.discover, "discover_files",
+                    side_effect=RecursionError("maximum recursion depth "
+                                               "exceeded")), \
+                contextlib.redirect_stderr(err):
+            code = cli.main(["-c", str(config_path)])
+        self.assertEqual(code, 2)
+        self.assertIn("recursion", err.getvalue().lower())
+        self.assertNotIn("traceback", err.getvalue().lower())
+
+
 if __name__ == "__main__":
     unittest.main()

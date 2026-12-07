@@ -185,12 +185,29 @@ class TestStager(unittest.TestCase):
         self.assertEqual("b.txt:etc/x", destination)
 
     def test_split_extra_item_windows_drive_source(self):
-        """Windows 盘符冒号从最后一个冒号拆分。"""
+        """Windows 盘符冒号不是分隔符：按盘符之后的冒号拆分。"""
         with fake_host(True):
             source, destination = stager_module._split_extra_item(
                 "C:\\data\\app.bin:etc/x", lambda value: True)
         self.assertEqual("C:\\data\\app.bin", source)
         self.assertEqual("etc/x", destination)
+
+    def test_split_extra_item_windows_drive_destination_stays_in_destination(self):
+        """R3P-4：目标里的盘符冒号不能被当成"最后一个冒号"吃掉源路径。"""
+        with fake_host(True):
+            source, destination = stager_module._split_extra_item(
+                "data.txt:C:/Windows/Temp/escapeA.txt", lambda value: True)
+        self.assertEqual("data.txt", source)
+        self.assertEqual("C:/Windows/Temp/escapeA.txt", destination)
+
+    def test_split_extra_item_windows_unc_destination_stays_in_destination(self):
+        """R3P-4：UNC 目标完整留在目标部分，不被当成源路径的一部分。"""
+        with fake_host(True):
+            source, destination = stager_module._split_extra_item(
+                "data.txt:\\\\server\\share\\escapeB.txt",
+                lambda value: True)
+        self.assertEqual("data.txt", source)
+        self.assertEqual("\\\\server\\share\\escapeB.txt", destination)
 
     @posix_only("POSIX 允许文件名含冒号；Windows 文件系统不允许")
     def test_copy_extra_posix_source_with_colon(self):
@@ -243,6 +260,105 @@ class TestStager(unittest.TestCase):
             'files= ["/definitely/missing:etc/app.conf"]\n')
         with self.assertRaises(ConfigError):
             stager.copy_extra(config)
+
+    def test_parse_extra_item_windows_rejects_drive_destination(self):
+        """R3P-4：盘符绝对目标按配置错误拒绝，错误信息指向目标而非源。"""
+        source = write_text(os.path.join(self.tmp, "data.txt"), "x")
+        config = self._config('[project]\nname= "demo"\n')
+        with fake_host(True):
+            with self.assertRaises(ConfigError) as caught:
+                stager_module._parse_extra_item(
+                    config, "data.txt:C:/Windows/Temp/escapeA.txt",
+                    "package.files")
+        message = str(caught.exception)
+        self.assertIn("destination must be relative to the package root",
+                      message)
+        self.assertIn("C:/Windows/Temp/escapeA.txt", message)
+        self.assertTrue(os.path.isfile(source))
+
+    def test_parse_extra_item_windows_rejects_unc_destination(self):
+        """R3P-4：UNC 绝对目标按配置错误拒绝，不再被静默改写成包内路径。"""
+        write_text(os.path.join(self.tmp, "data.txt"), "x")
+        config = self._config('[project]\nname= "demo"\n')
+        with fake_host(True):
+            with self.assertRaises(ConfigError) as caught:
+                stager_module._parse_extra_item(
+                    config, "data.txt:\\\\server\\share\\escapeB.txt",
+                    "package.files")
+        message = str(caught.exception)
+        self.assertIn("destination must be relative to the package root",
+                      message)
+
+    def test_validate_extra_windows_rejects_absolute_destination(self):
+        """R3P-4：--check-config 走的 validate_extra 与复制阶段同一结论。"""
+        write_text(os.path.join(self.tmp, "data.txt"), "x")
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\nfiles= [%s]\n'
+            % toml_quote("data.txt:C:/Windows/Temp/escapeA.txt"))
+        with fake_host(True):
+            with self.assertRaises(ConfigError) as caught:
+                stager_module.validate_extra(config)
+        self.assertIn("destination must be relative to the package root",
+                      str(caught.exception))
+
+    def test_parse_extra_item_windows_accepts_relative_destination(self):
+        """R3P-4：相对包根的目标照常通过（Windows 分支）。"""
+        write_text(os.path.join(self.tmp, "data.txt"), "x")
+        config = self._config('[project]\nname= "demo"\n')
+        with fake_host(True):
+            source, destination = stager_module._parse_extra_item(
+                config, "data.txt:etc/app.conf", "package.files")
+        self.assertEqual("etc/app.conf", destination)
+        self.assertTrue(os.path.isfile(source))
+
+    @posix_only("符号链接需要 POSIX 语义")
+    def test_copy_extra_dirs_rejects_absolute_source_link(self):
+        """R3P-2：package.dirs 源树里的绝对链接按配置错误拒绝，不复制宿主内容。"""
+        source = os.path.join(self.tmp, "data")
+        os.makedirs(source)
+        write_text(os.path.join(source, "target.txt"), "payload\n")
+        os.symlink("/etc/hostname", os.path.join(source, "abs_bad"))
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\n'
+            'dirs= [%s]\n' % toml_quote(source + ":share/data"))
+        with self.assertRaises(ConfigError) as caught:
+            stager.copy_extra(config)
+        message = str(caught.exception)
+        self.assertIn("absolute symbolic link", message)
+        self.assertIn("self-contained", message)
+        self.assertFalse(os.path.lexists(
+            os.path.join(self.root, "share", "data", "abs_bad")))
+
+    @posix_only("符号链接需要 POSIX 语义")
+    def test_validate_extra_rejects_absolute_source_link(self):
+        """R3P-2：预检（--check-config）与复制阶段都拒绝源树绝对链接。"""
+        source = os.path.join(self.tmp, "data")
+        os.makedirs(source)
+        os.symlink("/etc/hostname", os.path.join(source, "abs_bad"))
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\n'
+            'dirs= [%s]\n' % toml_quote(source + ":share/data"))
+        with self.assertRaises(ConfigError):
+            stager_module.validate_extra(config)
+
+    @posix_only("符号链接需要 POSIX 语义")
+    def test_copy_extra_dirs_keeps_relative_links(self):
+        """R3P-2：相对链接在 package.dirs 复制后仍是链接（与 usage.md 一致）。"""
+        source = os.path.join(self.tmp, "data")
+        os.makedirs(source)
+        os.symlink("target.txt", os.path.join(source, "rel_link"))
+        write_text(os.path.join(source, "target.txt"), "payload\n")
+        stager = self._stager()
+        config = self._config(
+            '[project]\nname= "demo"\n\n[package]\n'
+            'dirs= [%s]\n' % toml_quote(source + ":share/data"))
+        stager.copy_extra(config)
+        copied = os.path.join(self.root, "share", "data", "rel_link")
+        self.assertTrue(os.path.islink(copied))
+        self.assertEqual("target.txt", os.readlink(copied))
+        with open(copied, encoding="utf-8") as stream:
+            self.assertEqual("payload\n", stream.read())
 
     def test_fix_rpath_is_noop_on_windows(self):
         """Windows 没有 RPATH，fix_rpath 直接返回。"""
