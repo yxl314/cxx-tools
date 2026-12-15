@@ -227,5 +227,46 @@ class TestCiPipeline(unittest.TestCase):
         self.assertIn("[clean] removed 3 path(s)", output)
 
 
+class TestRecursiveCleanGlob(unittest.TestCase):
+    """clean_paths 的 ``**`` 是加载期配置错误（不静默降级成单段 glob）。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _write(self, name, text):
+        path = self.root / name
+        if not path.parent.is_dir():
+            os.makedirs(str(path.parent))
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def _config(self):
+        self._write("src/CMakeLists.txt",
+                    "cmake_minimum_required(VERSION 3.12)\nproject(x CXX)\n")
+        build_tool = FakeTool(str(self.root), name="fake-build")
+        config = self._write(
+            "ci.toml",
+            'source_dir = "src"\nclean_paths = ["artifacts/**"]\n'
+            '[build]\nmode = "command"\ncommand = ["{0}"]\n'
+            '[test]\nframework = "none"\n'.format(build_tool.config_path))
+        return config, build_tool
+
+    def test_check_config_and_execution_both_exit_two(self):
+        config, build_tool = self._config()
+        for extra in (["--check-config"], None):
+            if extra is None:
+                code, _output = _run(config)
+            else:
+                code, _output = _run(config, extra)
+            self.assertEqual(2, code)
+        # 配置错误在产生任何副作用之前收口（不跑 build、不建日志目录）。
+        self.assertFalse(os.path.exists(build_tool.calls_path))
+        self.assertFalse((self.root / "ci-logs").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

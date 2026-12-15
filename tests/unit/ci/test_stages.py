@@ -818,6 +818,17 @@ class TestMultiConfigCommands(_StageTestCase):
         cfg.update(overrides)
         return cfg
 
+    def _single_config_cfg(self, **overrides):
+        """单配置生成器（Ninja/Unix Makefiles）的缓存。"""
+        cfg = self._auto_cfg()
+        build_dir = Path(cfg["build"])
+        build_dir.mkdir(parents=True, exist_ok=True)
+        (build_dir / "CMakeCache.txt").write_text(
+            "CMAKE_GENERATOR:INTERNAL=Ninja\n", encoding="utf-8")
+        cfg["test"] = self._test_cfg(framework="ctest", cwd=str(build_dir))
+        cfg.update(overrides)
+        return cfg
+
     def test_ctest_gets_dash_c_for_multi_config_generator(self):
         cfg = self._multi_config_cfg()
         steps = stages.plan_test(cfg, 4)
@@ -865,20 +876,81 @@ class TestMultiConfigCommands(_StageTestCase):
         self.assertNotIn("-C", ctest)
 
     def test_configure_appends_explicit_build_type(self):
-        cfg = self._multi_config_cfg()
+        """单配置生成器：显式 [build].config 仍落到 CMAKE_BUILD_TYPE。"""
+        cfg = self._single_config_cfg()
         cfg["build_config"] = {"mode": "auto", "config": "Release",
                                "config_explicit": True}
         command = list(stages.plan_configure(cfg)[0].command)
         self.assertIn("-DCMAKE_BUILD_TYPE=Release", command)
 
-    def test_configure_does_not_override_user_build_type(self):
+    def test_configure_skips_build_type_for_multi_config_generator(self):
+        """多配置生成器（缓存已判定）：configure 不塞 CMAKE_BUILD_TYPE。
+
+        配置名只通过 build 的 ``--config`` 与 ctest 的 ``-C`` 生效；再追加
+        ``-DCMAKE_BUILD_TYPE`` 会触发 CMake 的 "Manually-specified variables
+        were not used by the project" 警告。
+        """
         cfg = self._multi_config_cfg()
+        cfg["build_config"] = {"mode": "auto", "config": "Release",
+                               "config_explicit": True}
+        command = list(stages.plan_configure(cfg)[0].command)
+        self.assertNotIn("-DCMAKE_BUILD_TYPE=Release", command)
+        for arg in command:
+            self.assertFalse(arg.startswith("-DCMAKE_BUILD_TYPE="), command)
+        build = list(stages.plan_build(cfg, 4)[0].command)
+        self.assertEqual("Release", build[build.index("--config") + 1])
+        ctest = list(stages.plan_test(cfg, 4)[0].command)
+        self.assertEqual("Release", ctest[ctest.index("-C") + 1])
+
+    def test_configure_skips_build_type_for_explicit_multi_config_generator(self):
+        """未 configure 过（无缓存）但显式 ``-G Ninja Multi-Config``：同样跳过。"""
+        cfg = self._auto_cfg()
+        build_dir = Path(cfg["build"])
+        build_dir.mkdir(parents=True, exist_ok=True)
+        cfg["configure_args"] = ["-G", "Ninja Multi-Config"]
+        cfg["test"] = self._test_cfg(framework="ctest", cwd=str(build_dir))
+        cfg["build_config"] = {"mode": "auto", "config": "Release",
+                               "config_explicit": True}
+        command = list(stages.plan_configure(cfg)[0].command)
+        for arg in command:
+            self.assertFalse(arg.startswith("-DCMAKE_BUILD_TYPE="), command)
+        build = list(stages.plan_build(cfg, 4)[0].command)
+        self.assertEqual("Release", build[build.index("--config") + 1])
+        ctest = list(stages.plan_test(cfg, 4)[0].command)
+        self.assertEqual("Release", ctest[ctest.index("-C") + 1])
+
+    def test_configure_does_not_override_user_build_type(self):
+        cfg = self._single_config_cfg()
         cfg["build_config"] = {"mode": "auto", "config": "Release",
                                "config_explicit": True}
         cfg["configure_args"] = ["-DCMAKE_BUILD_TYPE=Debug"]
         command = list(stages.plan_configure(cfg)[0].command)
         self.assertNotIn("-DCMAKE_BUILD_TYPE=Release", command)
         self.assertIn("-DCMAKE_BUILD_TYPE=Debug", command)
+
+
+class TestCtestParallelCompatibility(_StageTestCase):
+    """ctest ``--parallel``：始终传显式 level，兼容所有受支持的 CMake 版本。
+
+    ``--parallel`` 别名早于 CMake 3.0（3.0–4.2 的 release notes 无新增记录，
+    3.29 只是允许 ``<level>`` 省略/为 0），项目最低的 3.12 足够；但不能退化成
+    ``-j``/``--parallel`` 不带 level 的写法（那才是 3.29+ 语义）。
+    """
+
+    def test_ctest_parallel_always_has_explicit_level(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(framework="ctest", cwd=cfg["build"])
+        command = list(stages.plan_test(cfg, 3)[0].command)
+        self.assertIn("--parallel", command)
+        self.assertEqual("3", command[command.index("--parallel") + 1])
+        self.assertNotIn("-j", command)
+
+    def test_ctest_without_jobs_has_no_parallel_flag(self):
+        cfg = self._auto_cfg()
+        cfg["test"] = self._test_cfg(framework="ctest", cwd=cfg["build"])
+        command = list(stages.plan_test(cfg, 0)[0].command)
+        self.assertNotIn("--parallel", command)
+        self.assertNotIn("-j", command)
 
 
 class TestNMakeCommands(_StageTestCase):

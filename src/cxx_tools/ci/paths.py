@@ -131,6 +131,25 @@ def _validate_pattern(absolute, root_real, source_dirs, allowed_dirs):
                           source_dirs, allowed_dirs)
 
 
+def _reject_recursive_glob(pattern):
+    """拒绝 clean 模式里的 ``**``（递归 glob）。
+
+    ``common.pathmatch.expand_glob`` 是 ``glob.glob(recursive=False)``：
+    ``**`` 会被静默当成单段 ``*``，只删一层（清理目标少删、用户以为递归
+    已生效）。与 ``test.executables`` 的口径一致，加载期直接报配置错误。
+
+    Args:
+        pattern (str): 已解析为绝对路径的清理模式。
+
+    Raises:
+        ConfigError: 模式里含 ``**``。
+    """
+    if "**" in pattern:
+        raise ConfigError(
+            "clean_paths does not support '**' (recursive glob): {0}".format(
+                pattern))
+
+
 def resolve_clean_patterns(raw_paths, root, source_dirs, allowed_dirs=()):
     """加载期：校验清理配置并返回绝对模式串（glob 不展开）。
 
@@ -155,6 +174,7 @@ def resolve_clean_patterns(raw_paths, root, source_dirs, allowed_dirs=()):
         if not raw:
             raise ConfigError("clean_paths entries must not be empty")
         absolute = resolve(root, raw)
+        _reject_recursive_glob(absolute)
         _validate_pattern(absolute, root_real, sources_real, allowed_real)
         # 去重键用 path_key（abspath + normcase，不解析符号链接）：两个指向
         # 同一目标的符号链接是两个不同的待删条目，不能按 realpath 合并。
@@ -194,6 +214,7 @@ def expand_clean_targets(patterns, root, source_dirs, allowed_dirs=()):
         if not pattern:
             raise ConfigError("clean_paths entries must not be empty")
         absolute = resolve(root, pattern)
+        _reject_recursive_glob(absolute)
         if os.path.lexists(absolute):
             # 字面路径存在时按字面处理：`build[1]` 是合法目录名，当 glob
             # 展开会删错目标。

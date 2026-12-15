@@ -29,7 +29,9 @@ Qt5 的 `qmake`/`qmake-qt5`）。预检失败时错误信息列出已试候选�
 ## 行为差异
 
 - gtest/qtest 测试程序写基名时自动补 `.exe`；custom 框架 argv 中指向
-  `build_dir` 内的构建产物同样按基名补 `.exe`。
+  `build_dir` 内的构建产物同样按基名补 `.exe`。gate/hook/自定义 build 的
+  相对 argv 命令写基名（`scripts/build`）时执行层同样按 `.exe` 补全，
+  `--check-config` 使用同一口径，不会把执行时能跑的命令判成不可执行。
 - argv 中带路径分隔符的**相对**命令按该命令自己的 cwd（gate/hook/自定义
   build 为项目根，test 为 `test.cwd`）解析成绝对路径再执行，预检使用同一
   基准。原因：Windows 的 `CreateProcess` 解析相对可执行路径时以调用方进程
@@ -79,6 +81,13 @@ gtest/qtest 的 `executables` 不会自动进 `<config>/`，多配置生成器�
 实际产物路径，例如 `executables = ["build/ci/Debug/tst_app"]`（Debug）或
 `build/ci/Release/tst_app`（Release）。
 
+`[build].config` 在多配置生成器下只影响 build 的 `--config` 与 ctest 的
+`-C`：configure 命令**不**追加 `-DCMAKE_BUILD_TYPE`（否则 CMake 会警告
+"Manually-specified variables were not used by the project"，并可能误导按
+`CMAKE_BUILD_TYPE` 分支的工程）。生成器在 configure 之前未知（未写
+`-G`/`CMAKE_GENERATOR` 且构建目录还没有缓存）时按单配置处理，仍会追加
+`-DCMAKE_BUILD_TYPE`——首次 configure 无法预判 Visual Studio 默认生成器。
+
 `--dry-run` 在 configure 之前执行：配置里没有显式 `-G`/`CMAKE_GENERATOR`
 时无法得知默认生成器，因此可能不打印 `--config`/`-C`；真实执行在 configure
 之后按 `CMakeCache.txt` 判定，命令始终带配置参数。
@@ -110,3 +119,6 @@ gtest/qtest 的 `executables` 不会自动进 `<config>/`，多配置生成器�
 - 日志写入拒绝跟随符号链接/junction：仓库里提交的 `ci-logs/*.log` 链接或
   `ci-logs/` 目录链接不会被跟随，写入被拒绝并打印 `[warn] refusing to
   write log ...`（`[output].dir` 解析后越出项目根则是加载期配置错误）。
+- clean 删除链接/junction 只删目录项本身：junction 用 `rmdir` 删除重解析点，
+  不会递归进目标目录；`[output].dir` 只有穿过链接才位于清理目标内时不保留
+  日志目录（避免跟随链接删除目标内容）。

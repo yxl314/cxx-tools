@@ -174,6 +174,21 @@ class TestPaths(unittest.TestCase):
         target = str(self.root / "build")
         self.assertEqual(self._expand([target, target]), [target])
 
+    def test_resolve_clean_patterns_rejects_recursive_glob(self):
+        """``**`` 在加载期报配置错误，不做静默单段降级。"""
+        for pattern in ("**", "build/**", str(self.root / "build" / "**"),
+                        str(self.root / "**" / "*.o")):
+            with self.subTest(pattern=pattern):
+                with self.assertRaises(ConfigError) as caught:
+                    self._patterns([pattern])
+                self.assertIn("**", str(caught.exception))
+
+    def test_expand_clean_targets_rejects_recursive_glob(self):
+        """执行期同样拒绝 ``**``（直接调用 expand 的 API 也不能静默降级）。"""
+        with self.assertRaises(ConfigError) as caught:
+            self._expand([str(self.root / "build" / "**")])
+        self.assertIn("**", str(caught.exception))
+
     def test_expand_clean_targets_rejects_boundary_crossing_match(self):
         """加载后出现的越界匹配（符号链接指向源码）必须拒绝。"""
         if os.name == "nt":

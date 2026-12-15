@@ -44,7 +44,7 @@ gtest/qtest 的 `executables` 与 custom 框架指向 `build_dir` 内路径的 a
 | `build_system` | 自动检测 | `cmake` 或 `qmake`；两种入口同时存在时必须显式指定 |
 | `build_dir` | `build/ci` | 构建目录，必须在项目根内，不能等于或包含源码目录 |
 | `jobs` | `4` | 构建与测试并行度；必须是大于等于 1 的整数 |
-| `clean_paths` | `[]` | 构建目录之外的额外清理路径，支持 glob |
+| `clean_paths` | `[]` | 构建目录之外的额外清理路径，支持 glob；不支持 `**`（含 `**` 在加载期报配置错误） |
 | `configure_args` | `[]` | 传给 cmake 或 qmake 的参数 |
 | `build_args` | `[]` | 传给原生构建工具的额外参数；不允许 `-jN` |
 | `project_file` | 自动查找 | 构建入口文件：cmake 必须是 `CMakeLists.txt`，qmake 必须是 `.pro` |
@@ -105,9 +105,14 @@ Windows 上都会映射为平台实际实现（`mingw32-make`/`make`/`jom`/`nmak
 - `config` 只在 `mode = "auto"` 下有效（自定义模式由 `script`/`command` 决定
   一切，显式写 `config` 是配置错误）。多配置生成器（Visual Studio、Xcode、
   Ninja Multi-Config）下它变成 build 阶段的 `--config <config>` 与 ctest 的
-  `-C <config>`；单配置生成器（Ninja/Makefiles）下**显式**配置时追加
-  `-DCMAKE_BUILD_TYPE=<config>`（用户自己写了 `CMAKE_BUILD_TYPE` 则不覆盖）。
-  默认值 `Debug` 不会改动单配置生成器的既有行为。
+  `-C <config>`，**不再**追加 `-DCMAKE_BUILD_TYPE`（多配置生成器用不到它，
+  CMake 会打印 "Manually-specified variables were not used by the project"，
+  还可能误导按 `CMAKE_BUILD_TYPE` 分支的工程）；单配置生成器（Ninja/Makefiles）
+  下**显式**配置时追加 `-DCMAKE_BUILD_TYPE=<config>`（用户自己写了
+  `CMAKE_BUILD_TYPE` 则不覆盖）。生成器在 configure 之前只能从
+  `-G`/`CMAKE_GENERATOR`/既有缓存判定：**未知时按单配置处理**（保持既有
+  行为，默认生成器无法可靠预判）。默认值 `Debug` 不会改动单配置生成器的
+  既有行为。
 - `build_args` 里的 `--config <名字>`/`--build-config <名字>` 会被识别成
   CMake 构建配置并提到 `--` 之前（否则会被透传给 MSBuild，报
   `MSB1001: 未知开关`）；与 `[build].config` 同时写且不一致是配置错误。
@@ -146,7 +151,11 @@ write log ...`（该日志缺失，但不改变流水线退出码）。
 会删除构建目录。为不丢本次运行的 gate 日志，clean 检测到 `dir` 严格位于某个
 清理目标内时只保留该日志目录子树、照常删除其余构建产物（输出
 `removed ... (kept log dir ...)`）；`dir` 正好等于 clean 目标（如等于
-`build_dir`）时无法既清理又保留，仍会被删除并打印警告。
+`build_dir`）时日志无法保留，仍会被删除并打印警告，但其中的 `.cxx-ci.lock`
+会留下（删掉正在持有的锁文件会让第二个实例立刻拿到新锁，项目级互斥失效；
+Windows 上删除打开中的锁文件还会让 clean 阶段失败）。
+`dir` 只有穿过符号链接/junction 才位于清理目标内时同样不保留（不跟随链接，
+按清理目标整体删除并打印警告），否则会删掉链接目标里不属于清理目标的文件。
 
 失败命令始终打印完整输出，完整输出始终写入日志。构建/配置过滤按文本匹配
 warning/error/fatal/failed/failure；测试的 `skipped` 只显示跳过行，`failures`
@@ -163,7 +172,7 @@ ctest 成功退出但输出 `No tests were found` 时按测试失败处理，零
 | `args` | 追加给 ctest 或每个 gtest/qtest 程序 |
 | `commands` | custom 命令；字符串走 shell，数组直接执行 argv。argv 中带路径分隔符的命令按 `cwd` 解析；位于 `build_dir` 内的视为构建产物，`--check-config` 不要求已存在，Windows 上写基名自动补 `.exe` |
 | `cwd` | 显式指定时相对项目根且必须在根内，执行时必须存在；未指定时 ctest 用构建目录（有 `test_project` 时用它），其他框架用项目根 |
-| `env` | 测试阶段额外环境变量，覆盖顶层 `[env]`（Windows 按大小写不敏感合并） |
+| `env` | 测试阶段额外环境变量，覆盖顶层 `[env]`（Windows 按大小写不敏感合并）；变量名/值按与 `[env]` 相同的口径在加载期校验（空名、含 `=`/NUL、值含 NUL 报配置错误） |
 
 约束：`gtest`/`qtest` 必须有 `executables` 且不能用 `commands`；`custom` 必须有
 `commands`，不能用 `executables`/`args`；`ctest` 不能用 `executables`/
@@ -285,9 +294,19 @@ gtest/qtest 的 `executables` 需要把配置目录写进模式（例如
 - 字面路径存在时按字面路径处理，不做 glob 展开；不存在且含 `*?[` 时按 glob 展开。
   glob 在 clean 执行前重新展开（门禁等步骤在配置加载之后生成的文件同样会被
   清理），每个匹配都重新做边界校验；`--dry-run` 显示模式串与当前匹配数。
+- **不支持 `**`（递归 glob）**：`clean_paths` 的展开走非递归 `glob.glob`，
+  `**` 会被静默当成单段 `*` 而少删。与 `test.executables` 同口径，含 `**`
+  的清理模式在加载期（`--check-config`/`--dry-run`/真实执行都先经过）直接
+  报配置错误（退出码 2），需要递归时请显式列出每一层或用构建目录整体清理。
 - clean 只删除配置列出的路径（文件或目录），不是 `git clean`，不会改动源码。
   `[output].dir` 严格位于某个清理目标内时，clean 保留该日志目录（gate 日志
-  是 clean 之前写的），其余内容照常删除。
+  是 clean 之前写的），其余内容照常删除；路径经过符号链接/junction 时不保留。
+  `dir` 正好等于清理目标时日志被删除，但本进程持有的 `.cxx-ci.lock` 保留，
+  以免锁在运行中被删除、互斥失效。
+- clean 删除符号链接/junction 时只删除目录项本身，不跟随到链接目标；Windows
+  junction 用 `rmdir` 删除重解析点（不能按文件删除）。
+- `--dry-run` 与执行期同一口径：字面路径已存在时按字面显示（即使名字里带
+  `*?[`），只有尚不存在的模式串才显示 glob 匹配数。
 
 ## 退出码
 
@@ -321,5 +340,10 @@ gate→clean→configure→build→test 顺序执行；门禁全部通过才进�
 - 不内置 sanitizer 或 Valgrind 集成；需要时通过 `configure_args`、
   `build_args` 或自定义 `[build]` 命令接入。
 - 输出过滤是基于文本的近似规则，不是编译器级分类。
+- ctest 的 `--parallel <level>` 别名早于 CMake 3.0：CMake 3.0–4.2 的
+  release notes 都没有"ctest 新增 `--parallel`"的记录，3.29 只是允许省略
+  `<level>`（或传 `0`）。cxx-ci 始终传显式 level（`--parallel N`），因此项目
+  最低 CMake 3.12（含 Ubuntu 24.04 自带的 3.28）足够，不需要按版本切换
+  `-j`，也不能退化成不带 level 的 `-j`（那是 3.29+ 语义）。
 - 除并行度与多配置生成器的配置参数外不推断构建工具参数；其余 `build_args`
   原样传给构建工具。

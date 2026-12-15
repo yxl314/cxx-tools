@@ -300,6 +300,29 @@ class TestRound3Config(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self._load('[env]\n"a\\u0000b" = "x"\n')
 
+    # --- CI3-9 补充：[test].env 与顶层 [env] 同一校验口径 ---
+
+    def test_test_env_rejects_name_with_equals(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[test]\nframework = "custom"\n'
+                       'commands = [["true"]]\n'
+                       '[test.env]\n"A=B" = "x"\n')
+        self.assertIn("test.env", str(caught.exception))
+        self.assertIn("=", str(caught.exception))
+
+    def test_test_env_rejects_nul_in_value(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[test]\nframework = "custom"\n'
+                       'commands = [["true"]]\n'
+                       '[test.env]\nX = "a\\u0000b"\n')
+        self.assertIn("NUL", str(caught.exception))
+
+    def test_test_env_accepts_valid_names(self):
+        cfg = self._load('[test]\nframework = "custom"\n'
+                         'commands = [["true"]]\n'
+                         '[test.env]\n"A B" = "1"\n')
+        self.assertEqual({"A B": "1"}, cfg["test"]["env"])
+
     def test_env_accepts_spaces_and_normal_names(self):
         cfg = self._load('[env]\n"A B" = "1"\nNORMAL_NAME = "2"\n')
         self.assertEqual({"A B": "1", "NORMAL_NAME": "2"}, cfg["env"])
@@ -325,6 +348,31 @@ class TestRound3Config(unittest.TestCase):
         cfg = self._load('[output]\ndir = "{0}"\n'.format(
             str(target).replace("\\", "/")))
         self.assertEqual(str(target), cfg["output"]["dir"])
+
+    # --- clean_paths 的递归 glob：加载期报配置错误 ---
+
+    def test_clean_paths_rejects_recursive_glob(self):
+        with self.assertRaises(ConfigError) as caught:
+            self._load('clean_paths = ["build/**"]\n')
+        message = str(caught.exception)
+        self.assertIn("clean_paths", message)
+        self.assertIn("**", message)
+
+    def test_clean_paths_rejects_bare_double_star(self):
+        with self.assertRaises(ConfigError):
+            self._load('clean_paths = ["artifacts/**/*.o"]\n')
+
+    def test_test_project_clean_paths_rejects_recursive_glob(self):
+        tests = self.root / "tests"
+        tests.mkdir()
+        (tests / "CMakeLists.txt").write_text(
+            "project(t CXX)\n", encoding="utf-8")
+        with self.assertRaises(ConfigError) as caught:
+            self._load(
+                '[test_project]\nsource_dir = "tests"\n'
+                'clean_paths = ["**/*.o"]\n'
+                '[test]\nframework = "ctest"\n')
+        self.assertIn("**", str(caught.exception))
 
     @unittest.skipIf(__import__("os").name == "nt",
                      "平台不适用: Windows 创建符号链接需要额外权限")
@@ -367,7 +415,7 @@ class TestRound3Config(unittest.TestCase):
         self.assertIn("net use", message)
 
     def test_extended_length_prefix_is_not_reported_as_unc(self):
-        """CI3-11 误报：``\\?\C:\...`` 是合法长路径，不应提示 net use。"""
+        r"""CI3-11 误报：``\\?\C:\...`` 是合法长路径，不应提示 net use。"""
         from tests.support.ci.fakes import FakeWindowsHost
         from cxx_tools.common import host
         path = self.root / "ci.toml"

@@ -172,7 +172,14 @@ class TestCustomArgvBuildArtifact(_PipelineTestCase):
         # 构建产物是一个能直接执行的程序：复制当前解释器并按平台补 .exe，
         # 执行时追加 -c pass 立即成功退出（文件内容在 Windows 上必须是真实
         # 可执行体，空文件会被 CreateProcess 拒绝）。
+        #
+        # Windows 上不能只复制 python.exe：它依赖解释器目录里的 python3xx.dll/
+        # vcruntime（应用目录、System32、PATH 依次查找）。非交互环境（例如
+        # git-bash 里用绝对路径启动解释器）PATH 通常不含解释器目录，复制件会
+        # 以 STATUS_DLL_NOT_FOUND (0xC0000135) 失败；把 DLL 一并复制到产物旁边
+        # 让本用例与宿主 PATH 无关。
         self._write("make_artifact.py", "\n".join([
+            "import glob",
             "import os",
             "import shutil",
             "import sys",
@@ -180,6 +187,11 @@ class TestCustomArgvBuildArtifact(_PipelineTestCase):
             "name = 'artifact' + ('.exe' if os.name == 'nt' else '')",
             "path = os.path.join('build/ci', name)",
             "shutil.copy2(sys.executable, path)",
+            "if os.name == 'nt':",
+            "    interpreter = os.path.dirname(sys.executable)",
+            "    for dll in glob.glob(os.path.join(interpreter, '*.dll')):",
+            "        if os.path.isfile(dll):",
+            "            shutil.copy2(dll, 'build/ci')",
             "os.chmod(path, 0o755)",
             "",
         ]))

@@ -78,7 +78,7 @@ def _filter_test_output(text, mode):
     return "\n".join(line for line in text.splitlines() if SKIP_RE.search(line))
 
 
-def _is_link(path):
+def is_link(path):
     """判断路径是否为符号链接（含 Windows 的 junction/reparse point）。
 
     Args:
@@ -124,9 +124,9 @@ def _log_target_problem(log_dir, path, root):
     Returns:
         str | None: 拒绝原因；可以安全写入时返回 None。
     """
-    if _is_link(path):
+    if is_link(path):
         return "log file is a symbolic link"
-    if _is_link(log_dir) and not root:
+    if is_link(log_dir) and not root:
         return "log directory is a symbolic link"
     if not root:
         return None
@@ -259,7 +259,7 @@ def has_path_separator(value):
     return os.altsep is not None and os.altsep in value
 
 
-def _executable_suffix_candidate(path):
+def executable_suffix_candidate(path):
     """返回"补可执行文件后缀"后的候选路径。
 
     gtest/qtest 的 ``executables`` 写基名时 Windows 会自动补 ``.exe``；自定义
@@ -305,7 +305,7 @@ def _resolve_relative(command, cwd):
         return None
     path = os.path.normpath(os.path.join(cwd, name))
     if host.is_windows() and not os.path.isfile(path):
-        suffixed = _executable_suffix_candidate(path)
+        suffixed = executable_suffix_candidate(path)
         if suffixed is not None and os.path.isfile(suffixed):
             path = suffixed
     return tuple([path] + list(command[1:]))

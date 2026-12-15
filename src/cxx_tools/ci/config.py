@@ -156,6 +156,11 @@ def load_config(path):
     main_info = {"source": source, "build": build}
     test_project = parse_test_project(data, root, main_info)
     test = parse_test(data, root, build, test_project)
+    # [test].env 与顶层 [env] 同一口径（CI3-9）：非法变量名/值在加载期按配置
+    # 错误报出。漏掉这一层时，坏键要到 test 阶段合并进子进程环境才以
+    # "illegal environment variable name"/127 失败，退出码变成 1。
+    if test is not None:
+        validate_env_map(test["env"], "test.env")
     output_config = parse_output(data, root)
 
     # clean 目标：主构建目录 + 顶层 clean_paths + 测试工程构建目录与

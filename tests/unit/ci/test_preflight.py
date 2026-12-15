@@ -87,13 +87,25 @@ class TestPreflight(unittest.TestCase):
             preflight.check_config(cfg, env=self._merged_env(cfg))
 
     def test_check_config_test_stage_uses_test_env_path(self):
-        """CI-1：[test].env 的 PATH 同样参与测试阶段工具预检。"""
+        """CI-1：[test].env 的 PATH 同样参与测试阶段工具预检。
+
+        配置必须自洽，不能依赖宿主机 PATH 上真有 cmake/make：macOS 的非交互
+        环境里 homebrew toolchain 不在 PATH，隐含依赖会让本用例在那里假失败。
+        因此 configure/build 用的 cmake/make 也装成假工具并由 ``[env] PATH``
+        提供，只有测试阶段用的 ctest 放在 ``[test.env] PATH`` 里。
+        """
+        base_bin = self.root / "base-bin"
+        self._install_tool(base_bin, "mycmake")
+        self._install_tool(base_bin, "mymake")
         toolbin = self.root / "toolbin"
         self._install_tool(toolbin, "myctest")
         cfg = self._config(
+            '[env]\nPATH = "{0}"\n'
+            '[tools]\ncmake = "mycmake"\nmake = "mymake"\nctest = "myctest"\n'
             '[test]\nframework = "ctest"\n'
-            '[test.env]\nPATH = "{0}"\n[tools]\nctest = "myctest"\n'
-            .format(str(toolbin).replace("\\", "/")))
+            '[test.env]\nPATH = "{1}"\n'
+            .format(str(base_bin).replace("\\", "/"),
+                    str(toolbin).replace("\\", "/")))
         env = self._merged_env(cfg)
         preflight.check_config(cfg, env=env)
         empty = self.root / "empty-bin"
@@ -381,6 +393,129 @@ class TestNMakeEnvironment(unittest.TestCase):
             with self.assertRaises(ConfigError) as caught:
                 preflight.check_config(cfg)
         self.assertIn("vcvars", str(caught.exception))
+
+
+class TestOutputDirDanglingSymlink(unittest.TestCase):
+    """悬空的 output.dir 目录链接必须在预检期报错，而不是放行到加锁阶段。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "CMakeLists.txt").write_text(
+            "project(test CXX)\n", encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    @unittest.skipIf(os.name == "nt", "Windows 创建符号链接需要额外权限")
+    def test_dangling_output_dir_symlink_is_config_error(self):
+        os.symlink("missing-logs", str(self.root / "ci-logs"))
+        config_path = self.root / "ci.toml"
+        config_path.write_text(
+            '[output]\ndir = "ci-logs"\n[test]\nframework = "none"\n',
+            encoding="utf-8")
+        cfg = config.load_config(str(config_path))
+        # 工具存在性不参与本用例：只验证悬空链接在预检期被判成目录错误。
+        with mock.patch("cxx_tools.ci.preflight.require_tool"):
+            with self.assertRaises(ConfigError) as caught:
+                preflight.check_config(cfg)
+        self.assertIn("output.dir", str(caught.exception))
+
+
+class TestWindowsRelativeCommandSuffix(unittest.TestCase):
+    """Windows 预检与执行对"相对命令 + .exe 补全"必须同一口径。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "scripts").mkdir()
+        # 只存在 ``build.exe``：执行层 resolve_command 会补 .exe 后执行成功。
+        (self.root / "scripts" / "build.exe").write_text("", encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_relative_command_accepts_exe_completion(self):
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True):
+            # 修复前会抛 ConfigError（--check-config 退出 2），而真实执行
+            # 用的是 scripts/build.exe。
+            preflight._check_argv_command(
+                ["scripts/build"], str(self.root), "build")
+
+    def test_absolute_command_is_not_suffix_completed(self):
+        """执行层不会给绝对路径补 .exe，预检也不能放宽绝对路径。"""
+
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        absolute = str(self.root / "scripts" / "build")
+        with FakeWindowsHost(host, True):
+            with self.assertRaises(ConfigError):
+                preflight._check_argv_command([absolute], str(self.root),
+                                              "build")
+
+    def test_missing_relative_command_still_rejected(self):
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True):
+            with self.assertRaises(ConfigError):
+                preflight._check_argv_command(
+                    ["scripts/missing"], str(self.root), "build")
+
+
+class TestWindowsRootedPathPreflight(unittest.TestCase):
+    """rooted path（``\\foo``/``/foo``）按公共路径语义判定为绝对路径。
+
+    预检与执行层（``resolve_command``）必须同口径：Python 3.13+ 的
+    ``os.path.isabs`` 在 Windows 上不再把 rooted path 当绝对路径，若预检继续
+    用它，会把 ``\\tools\\gate`` 这类路径 join 到项目根上检查，与
+    ``CreateProcess`` 的真实解析（当前盘符根）不一致。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _checked_path(self, executable):
+        """用假 Windows 宿主 + 假 isfile 捕获预检实际检查的路径。"""
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        checked = []
+
+        def fake_isfile(path):
+            checked.append(path)
+            return True
+
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.os.path.isfile",
+                side_effect=fake_isfile):
+            preflight._check_argv_command(
+                [executable], str(self.root), "gate")
+        return checked
+
+    def test_backslash_rooted_path_is_not_joined_to_cwd(self):
+        self.assertEqual([r"\tools\gate"],
+                         self._checked_path(r"\tools\gate"))
+
+    def test_forward_slash_rooted_path_is_not_joined_to_cwd(self):
+        self.assertEqual(["/tools/gate"],
+                         self._checked_path("/tools/gate"))
+
+    @unittest.skipIf(os.name == "nt",
+                     "POSIX 语义验证：Windows 上反斜杠本来就是分隔符")
+    def test_posix_backslash_is_not_a_path_separator(self):
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, False), mock.patch(
+                "cxx_tools.ci.preflight.os.path.isfile") as isfile:
+            # POSIX 上反斜杠是合法文件名字符：裸名字不该被 join 检查。
+            preflight._check_argv_command(
+                [r"\tools\gate"], str(self.root), "gate")
+        isfile.assert_not_called()
 
 
 if __name__ == "__main__":

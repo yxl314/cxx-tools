@@ -14,7 +14,7 @@ import shutil
 
 from ..common import host
 
-from .command import display_command, run_command
+from .command import display_command, is_link, run_command
 from cxx_tools.common.pathmatch import expand_glob, has_glob
 from cxx_tools.common.paths import (display_path, is_within,
                                     path_key)
@@ -22,6 +22,7 @@ from ..common.errors import ConfigError
 from . import generator as generator_info
 from .env import get_env, set_env
 from .errors import StageError
+from .lock import lock_path_for
 from .paths import expand_clean_targets
 from .steps import (Step, as_command, build_units, command_executable,
                     expand_executables, unit_tool_names)
@@ -52,9 +53,12 @@ def plan_configure(cfg):
     """返回每个构建单元的 configure 命令。
 
     configure 不使用并行度：并行参数只属于 build/test 阶段。多配置生成器
-    不需要在 configure 阶段选配置；但用户显式配置了 ``[build].config`` 时
-    同时追加 ``-DCMAKE_BUILD_TYPE=<config>``，让单配置生成器（Ninja/
-    Makefiles）与多配置生成器共用同一个配置入口（CI3-2）。用户自己写了
+    （Visual Studio/Xcode/Ninja Multi-Config）在 configure 阶段不选配置，配置
+    名只通过 build 的 ``--config`` 与 ctest 的 ``-C`` 生效；已知是多配置时
+    不再追加 ``-DCMAKE_BUILD_TYPE``（CMake 会报 "Manually-specified variables
+    were not used by the project"，且按 ``CMAKE_BUILD_TYPE`` 分支的工程会被
+    误导）。单配置生成器（Ninja/Makefiles）与"生成器未知"时仍按显式
+    ``[build].config`` 追加 ``-DCMAKE_BUILD_TYPE``（CI3-2）；用户自己写了
     ``CMAKE_BUILD_TYPE`` 时不覆盖。
 
     Args:
@@ -75,7 +79,14 @@ def plan_configure(cfg):
             explicit = generator_info.explicit_build_config(
                 cfg, unit.build_args)
             if explicit and not generator_info.has_cmake_build_type(args):
-                args.append("-DCMAKE_BUILD_TYPE={0}".format(explicit))
+                # 生成器在 configure 前只能从 -G/CMAKE_GENERATOR/既有缓存
+                # 判定：已知是多配置时不要往 configure 塞 CMAKE_BUILD_TYPE
+                # （配置名由 build 的 --config、ctest 的 -C 负责）；未知时
+                # 保持原行为，无法可靠预判默认生成器。
+                generator = generator_info.unit_generator(unit, cfg.get("env"))
+                if not generator.multi_config:
+                    args.append(
+                        "-DCMAKE_BUILD_TYPE={0}".format(explicit))
         steps.append(Step(
             label="{0}:configure".format(unit.label),
             command=tuple(base + args),
@@ -451,7 +462,11 @@ def describe_stage(name, cfg, jobs):
         parts = []
         for pattern in targets:
             display = display_path(pattern, cfg["root"])
-            if has_glob(pattern):
+            # 与执行期 expand_clean_targets 同一口径：字面路径已存在时按字面
+            # 处理，即使名字里带 ``*?[`` 也不当 glob（``build[1]`` 是合法目录
+            # 名）。dry-run 若仍按 glob 展开，会显示"0/1 matches"并把用户引向
+            # 另一个（或根本不存在的）目标。
+            if has_glob(pattern) and not os.path.lexists(pattern):
                 count = len(expand_glob(pattern))
                 parts.append("{0} ({1} {2})".format(
                     display, count, "match" if count == 1 else "matches"))
@@ -508,15 +523,27 @@ def _run_steps(name, cfg, env, steps, fail_on_no_tests=False):
 
 
 def _remove_entry(path):
-    """删除单个文件、符号链接或目录。
+    """删除单个文件、符号链接、junction 或目录。
+
+    链接只删除目录项本身，绝不跟随：``shutil.rmtree`` 不把 Windows junction
+    当链接（``os.path.islink`` 为 False），会递归进链接目标删掉那里的真实
+    文件；junction 也不能按文件删除（``DeleteFile`` 失败），需要退回
+    ``os.rmdir`` 删除重解析点本身。
 
     Args:
         path (str): 要删除的路径。
     """
-    if os.path.islink(path) or not os.path.isdir(path):
-        os.remove(path)
-    else:
+    if is_link(path):
+        try:
+            os.remove(path)
+        except OSError:
+            # Windows junction / 目录重解析点：只能 rmdir 目录项本身。
+            os.rmdir(path)
+        return
+    if os.path.isdir(path):
         shutil.rmtree(path)
+    else:
+        os.remove(path)
 
 
 def _remove_tree_keeping(path, keep):
@@ -535,6 +562,11 @@ def _remove_tree_keeping(path, keep):
     for entry in os.listdir(path):
         child = os.path.join(path, entry)
         if path_key(child) == path_key(keep):
+            continue
+        if is_link(child):
+            # 链接只删目录项，不递归：递归会跟到链接目标，把不属于清理目标
+            # 的内容一并删掉。
+            _remove_entry(child)
             continue
         if is_within(child, keep):
             _remove_tree_keeping(child, keep)
@@ -569,9 +601,70 @@ def _log_dir_to_preserve(cfg, path, warn=False):
                   "logs written before clean are removed".format(
                       display_path(path, cfg["root"])))
         return None
-    if is_within(path, log_dir):
+    if not is_within(path, log_dir):
+        return None
+    if not _reached_through_links(path, log_dir):
         return log_dir
+    if warn:
+        print("[clean] warning: output.dir {0} is reached through a symbolic "
+              "link; it is removed with the clean target instead of being "
+              "kept (following the link would delete unrelated files)".format(
+                  display_path(log_dir, cfg["root"])))
     return None
+
+
+def _reached_through_links(path, target):
+    """判断从 ``path`` 走到 ``target`` 是否需要穿过链接/重解析点。
+
+    保留子树时只要路径上有一层是符号链接/junction，递归保留就会跟到链接
+    目标去，删除那里不属于清理目标的文件。这类目标不保留（打印/日志都比
+    删错内容次要）；``target`` 本身是链接时同样返回 True。
+
+    Args:
+        path (str): 清理目标（已确认 ``target`` 位于其内）。
+        target (str): 期望保留的路径。
+
+    Returns:
+        bool: 路径上（含 ``target`` 本身）存在链接时返回 True。
+    """
+    relative = os.path.relpath(target, path)
+    if relative == os.curdir:
+        return False
+    current = path
+    for part in relative.split(os.sep):
+        current = os.path.join(current, part)
+        if is_link(current):
+            return True
+    return False
+
+
+def _lock_file_to_preserve(cfg, path):
+    """返回 clean 目标内必须保留的项目锁文件。
+
+    ``[output].dir`` 正好等于清理目标时整个日志目录会被删除，其中包括本进程
+    正在持有的 ``.cxx-ci.lock``：POSIX 上 unlink 只让旧 inode 的锁失效，第二
+    个实例会在同一路径新建锁文件并成功加锁，项目级互斥形同虚设；Windows 上
+    删除仍被本进程打开的文件直接失败，clean 阶段报错退出。这里把锁文件留在
+    删除范围之外，其余内容照常清理。
+
+    Args:
+        cfg (dict): 完整配置。
+        path (str): clean 候选路径。
+
+    Returns:
+        str | None: 位于 ``path`` 内且需要保留的锁文件；不需要时返回 None。
+    """
+    log_dir = (cfg.get("output") or {}).get("dir")
+    if not log_dir or os.path.islink(path) or not os.path.isdir(path):
+        return None
+    lock_path = lock_path_for(log_dir)
+    if not os.path.lexists(lock_path):
+        return None
+    if not is_within(path, lock_path):
+        return None
+    if _reached_through_links(path, lock_path):
+        return None
+    return lock_path
 
 
 def _execute_clean(cfg):
@@ -615,6 +708,12 @@ def _execute_clean(cfg):
             seen.add(key)
             item = display_path(path, cfg["root"])
             keep = _log_dir_to_preserve(cfg, path, warn=True)
+            keep_label = "log dir"
+            if keep is None:
+                # 日志目录正好等于清理目标时整目录删除，但正在持有的项目锁
+                # 必须留下，否则同一项目的第二个实例能立刻拿到新锁。
+                keep = _lock_file_to_preserve(cfg, path)
+                keep_label = "lock file"
             try:
                 if keep is not None:
                     _remove_tree_keeping(path, keep)
@@ -624,8 +723,8 @@ def _execute_clean(cfg):
                 print("[clean] cannot remove {0}: {1}".format(item, exc))
                 return False
             if keep is not None:
-                print("[clean] removed {0} (kept log dir {1})".format(
-                    item, display_path(keep, cfg["root"])))
+                print("[clean] removed {0} (kept {1} {2})".format(
+                    item, keep_label, display_path(keep, cfg["root"])))
             else:
                 print("[clean] removed {0}".format(item))
             removed += 1

@@ -13,9 +13,10 @@ from ..common import host
 from ..common.test_config import DIRECT_TEST_FRAMEWORKS
 from ..common.errors import ConfigError
 from ..common.preflight import require_tool, tool_base_name
-from cxx_tools.common.paths import display_path, is_within
+from cxx_tools.common.paths import (display_path, is_absolute_path,
+                                    is_within)
 from . import generator as generator_info
-from .command import display_command
+from .command import display_command, executable_suffix_candidate
 from .stages import (STAGE_NAMES, run_stage, skip_reason,
                      tools_for_stage)
 from .steps import command_executable
@@ -149,16 +150,31 @@ def _check_argv_command(command, cwd, label, build_dirs=()):
     if isinstance(command, str) or not command:
         return
     executable = command[0]
-    if not (os.path.isabs(executable) or os.sep in executable
+    # 绝对路径判定必须用公共层语义：Python 3.13+ 的 ``os.path.isabs`` 在
+    # Windows 上不再把 ``\foo``/``/foo`` 这类 rooted path（当前盘符根）当
+    # 绝对路径，而执行层用的正是 :func:`is_absolute_path`。两边口径不一致时
+    # 预检会把 rooted path 错误地 join 到 cwd 上（或在 POSIX 上把反斜杠当
+    # 分隔符），与真实执行结果不符。
+    absolute = is_absolute_path(executable)
+    if not (absolute or os.sep in executable
             or (os.altsep and os.altsep in executable)):
         return
-    path = executable if os.path.isabs(executable) else os.path.join(
-        cwd, executable)
+    path = executable if absolute else os.path.join(cwd, executable)
     if _is_build_artifact(path, build_dirs):
         return
-    if not (os.path.isfile(path) and host.is_executable(path)):
-        raise ConfigError(
-            "{0} command not executable: {1}".format(label, path))
+    candidates = [path]
+    if not absolute:
+        # 与执行阶段的 resolve_command 同一口径：Windows 上含路径分隔符的
+        # 相对命令写基名时补 .exe 再解析。预检若只认未补后缀的路径，会把
+        # "执行时能跑"的配置在 --check-config 判成不可执行（退出码 2）。
+        suffixed = executable_suffix_candidate(path)
+        if suffixed is not None:
+            candidates.append(suffixed)
+    for candidate in candidates:
+        if os.path.isfile(candidate) and host.is_executable(candidate):
+            return
+    raise ConfigError(
+        "{0} command not executable: {1}".format(label, path))
 
 
 def check_config(cfg, env=None):
@@ -180,7 +196,10 @@ def check_config(cfg, env=None):
         ConfigError: 所需工具缺失。
     """
     log_dir = cfg["output"]["dir"]
-    if os.path.exists(log_dir) and not os.path.isdir(log_dir):
+    # 用 lexists：悬空的目录符号链接 exists() 为 False，但同样建不出日志目录
+    # （makedirs 会因链接本身已存在而失败）。放行的话 --check-config 说 ok，
+    # 真实运行却拿不到项目锁、以"cannot create ... File exists"退出 2。
+    if os.path.lexists(log_dir) and not os.path.isdir(log_dir):
         raise ConfigError(
             "output.dir is not a directory: {0}".format(log_dir))
     gate = cfg.get("gate")
