@@ -19,6 +19,10 @@
 ## 限制
 
 - 自定义 POSIX shell 脚本需自行提供 shell，或改用 argv 形式的扩展命令。
+- 源文件带**只读属性**时 `--apply`/`--rename --apply` 的原子替换会失败
+  （Windows 不允许用 `os.replace` 覆盖只读文件），工具报错且源码保持原样；
+  失败路径残留的临时文件会被清理（先去掉只读位再删）。需要写回时先去掉只读
+  属性；POSIX 上只读属性不阻止替换。
 - 行尾归一由 format 步骤（clang-format）完成，与 `header_steps` 开关无关：
   混合行尾文件按**首行**行尾归一（首行 LF → 全文 LF，首行 CRLF → 全文
   CRLF），纯 CR 文件按 CRLF 处理；纯 LF 或纯 CRLF 文件保持原行尾。tidy

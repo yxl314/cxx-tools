@@ -7,6 +7,7 @@ from cxx_tools.common.compile_db.constants import SOURCE_SUFFIXES
 from cxx_tools.common.pathmatch import ExcludeMatcher
 from cxx_tools.common.paths import is_within
 
+from . import pathkey
 from .errors import StandardizeError
 
 
@@ -126,10 +127,11 @@ def discover_files(cfg):
         Args:
             path (str): 源文件路径。
         """
-        real = os.path.realpath(path)
-        # Windows 路径大小写不敏感：同一文件写成不同大小写时 realpath 未必
-        # 归一化大小写，去重键统一用 normcase，避免重复处理同一文件。
-        key = os.path.normcase(real)
+        # 去重按文件身份（st_dev, st_ino）：Windows 与 macOS 的大小写不敏感
+        # 文件系统上，同一文件的不同大小写拼写 realpath 未必归一，用路径键
+        # 会重复发现、重复 diff/staging。取不到 inode 时在 pathkey 里退回
+        # normcase(realpath)。
+        key = pathkey.file_key(path)
         if key in seen:
             return
         seen.add(key)

@@ -35,13 +35,20 @@ _OPTION_LINE = re.compile(
 _CHECK_OPTIONS_LINE = re.compile(r"^(?P<indent>[ \t]*)CheckOptions:[ \t]*$")
 
 
-def dump_config(tidy, database, tu):
+def dump_config(tidy, database, tu, config_file=None):
     """返回一个 TU 的生效 clang-tidy 配置。
+
+    ``config_file`` 是配置里显式指定的 ``clang_tidy_config``：改名模式与
+    普通流水线必须用同一份规则文件，否则项目把 ``.clang-tidy`` 放在集中
+    目录时，这里的 ``--dump-config`` 读不到命名规则，改名会误报"项目没有
+    命名规则"。
 
     Args:
         tidy (str): clang-tidy 可执行文件。
         database (str): 编译数据库所在目录。
         tu (str): 翻译单元路径。
+        config_file (str | None): 显式配置文件的绝对路径；None 表示按
+            clang-tidy 自己的就近查找规则。
 
     Returns:
         str: ``--dump-config`` 输出的 YAML 文本。
@@ -50,9 +57,12 @@ def dump_config(tidy, database, tu):
         StandardizeError: clang-tidy 无法执行、不支持 ``--dump-config`` 或
             返回空配置。
     """
-    result = run_command(
-        [tidy, "--dump-config", "--checks=-*,readability-identifier-naming",
-         "-p", database, tu])
+    command = [tidy, "--dump-config",
+               "--checks=-*,readability-identifier-naming"]
+    if config_file:
+        command.append("--config-file=" + config_file)
+    command.extend(["-p", database, tu])
+    result = run_command(command)
     if result.returncode != 0:
         message = (result.stderr or result.stdout or "").strip()
         raise StandardizeError(

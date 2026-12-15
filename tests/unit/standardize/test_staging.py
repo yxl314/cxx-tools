@@ -108,6 +108,33 @@ class TestStaging(unittest.TestCase):
         staging.clear_stage(self.cfg)
         self.assertFalse((self.root / ".standardize").exists())
 
+    def test_stage_area_detection_is_order_independent(self):
+        """识别结果不能依赖 ``os.listdir`` 顺序。
+
+        旧实现遇到"第一个名字不是工具产物"就立刻拒绝，但遇到标记（``stage/``
+        或 ``meta.json``）就立刻接受：同一个目录在不同文件系统上可能得到相反
+        结论——一次拒绝误删，一次把用户文件当工具产物删掉。
+        """
+        from unittest import mock
+        stage = self.root / ".standardize"
+        os.makedirs(str(stage / "stage"))
+        (stage / "notes.txt").write_text("user file\n", encoding="utf-8")
+        for order in (["stage", "notes.txt"], ["notes.txt", "stage"]):
+            with mock.patch("os.listdir", return_value=order):
+                self.assertFalse(staging._is_stage_area(str(stage)))
+
+    def test_stage_area_with_only_tool_artifacts_is_recognized(self):
+        """正常暂存区（meta.json + stage/ + rename-* 产物）仍要能清空。"""
+        from unittest import mock
+        stage = self.root / ".standardize"
+        os.makedirs(str(stage / "stage"))
+        (stage / "meta.json").write_text("{}\n", encoding="utf-8")
+        (stage / "rename-compile.log").write_text("log\n", encoding="utf-8")
+        for order in (["stage", "meta.json", "rename-compile.log"],
+                      ["rename-compile.log", "meta.json", "stage"]):
+            with mock.patch("os.listdir", return_value=order):
+                self.assertTrue(staging._is_stage_area(str(stage)))
+
     def test_save_result_recovers_when_parent_appeared(self):
         from unittest import mock
         cfg = {"root": str(self.root),
@@ -430,6 +457,73 @@ class TestStaging(unittest.TestCase):
         staging.write_meta(self.cfg, [], [{"path": "a.cpp", "error": "boom"}])
         with self.assertRaises(StandardizeError):
             staging.apply_stage(self.cfg)
+
+
+class TestRemoveFileReadOnly(unittest.TestCase):
+    """失败路径的临时文件清理：Windows 只读属性不能挡住 unlink。
+
+    ``staging._write_temp_file`` 把临时文件权限设成源文件模式：源文件只读
+    （Windows 的只读属性）时临时文件也带只读属性，``os.replace`` 失败后的
+    清理会删不掉，把 ``.cxx-standardize-*.tmp`` 留在源码目录。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_remove_file_clears_windows_readonly_bit(self):
+        """跨平台用 mock 验证降级路径：首删失败 → chmod S_IWRITE → 再删。"""
+        from unittest import mock
+        import stat
+        target = self.root / "ro.tmp"
+        target.write_bytes(b"x")
+        real_unlink = os.unlink
+        calls = []
+
+        def fake_unlink(path):
+            calls.append(path)
+            if len(calls) == 1:
+                raise PermissionError("read-only")
+            return real_unlink(path)
+
+        with mock.patch.object(
+                staging.host, "is_windows", return_value=True), \
+                mock.patch.object(staging.os, "unlink",
+                                  side_effect=fake_unlink), \
+                mock.patch.object(staging.os, "chmod") as chmod:
+            staging._remove_file(str(target))
+        chmod.assert_called_once_with(str(target), stat.S_IWRITE)
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(target.exists())
+
+    def test_remove_file_does_not_chmod_posix(self):
+        """POSIX 上不做额外的 chmod 降级（只读位不阻止 unlink）。"""
+        from unittest import mock
+        target = self.root / "missing.tmp"
+        with mock.patch.object(
+                staging.host, "is_windows", return_value=False), \
+                mock.patch.object(staging.os, "chmod") as chmod:
+            staging._remove_file(str(target))
+        chmod.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt",
+                         "只读属性语义仅 Windows 可验证")
+    def test_readonly_target_failure_leaves_no_temporary_file(self):
+        """真实 Windows：只读源文件替换失败后源码不变、目录里无临时文件。"""
+        import stat
+        target = self.root / "ro.cpp"
+        target.write_bytes(b"old\n")
+        os.chmod(str(target), stat.S_IREAD)
+        mode = os.stat(str(target)).st_mode
+        with self.assertRaises(OSError):
+            staging.write_file_atomic(str(target), b"new\n", mode)
+        self.assertEqual(target.read_bytes(), b"old\n")
+        leftovers = [name for name in os.listdir(str(self.root))
+                     if name.startswith(".cxx-standardize-")]
+        self.assertEqual([], leftovers)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import tempfile
 
 from cxx_tools.common.paths import is_within, is_within_real, same_path
@@ -29,13 +30,16 @@ def _is_stage_area(stage):
 
     暂存区在每次运行开始都会被清空（``clear_stage``）。如果没有归属判据，
     用户把 ``stage_dir`` 误配成 ``src``/``build`` 时就会先删掉源码/构建产物
-    再报错（R3S-2）。这里要求目录里有本工具的标记之一：
+    再报错（R3S-2）。这里要求目录里的**每一项**都是本工具自己的产物：
 
     - ``meta.json``（正常暂存区）或 ``stage/`` 子目录；
-    - 只有工具自己的 ``rename-*`` 日志/备份；
+    - ``rename-*`` 日志/备份；
     - 空目录（浮动目录，删除不丢数据）。
 
-    其它形态（含源码文件、构建产物）一律拒绝删除，由调用方报配置错误。
+    其它形态（含源码文件、构建产物、混进来的任何用户文件）一律拒绝删除，
+    由调用方报配置错误。判定按"全部条目都合法"做，不能一看到标记就接受：
+    目录里同时有 ``stage/`` 和用户文件时，删/不删不能取决于 ``os.listdir``
+    的返回顺序（不同文件系统的顺序不同）。
 
     Args:
         stage (str): 暂存区绝对路径。
@@ -48,9 +52,13 @@ def _is_stage_area(stage):
     except OSError:
         # 读不了就当作"不可识别"：宁可报错也不要盲目 rmtree。
         return False
+    # 只认工具自己的产物：``meta.json``、``stage/`` 与 ``rename-*`` 日志/备份。
+    # 结果不能依赖 ``os.listdir`` 顺序（不同文件系统/哈希顺序不同）：一条
+    # 一条检查，遇到任何非工具产物就拒绝，不能先看到标记就接受——否则目录里
+    # 同时有 ``stage/`` 和用户文件时，删/不删取决于列举顺序。
     for name in names:
         if name in (META_NAME, STAGE_NAME):
-            return True
+            continue
         if name.startswith(_RENAME_ARTIFACT_PREFIX):
             continue
         return False
@@ -87,8 +95,26 @@ def _write_temp_file(path, data, mode):
 
 
 def _remove_file(path):
-    """尽力删除文件，忽略不存在/无权限等错误。"""
+    """尽力删除文件，忽略不存在/无权限等错误。
+
+    Windows 上只读文件不能直接 ``unlink``：``_write_temp_file`` 会把临时
+    文件权限设成源文件模式，源文件只读时临时文件也带只读属性，原子替换
+    失败后的清理会因 PermissionError 失败，把 ``.cxx-standardize-*.tmp``
+    永久留在源码目录（POSIX 上只读位不阻止 unlink，无需处理）。这里在
+    Windows 上先去掉只读位再删一次。
+
+    Args:
+        path (str): 待删除文件路径。
+    """
     try:
+        os.unlink(path)
+        return
+    except OSError:
+        pass
+    if not host.is_windows():
+        return
+    try:
+        os.chmod(path, stat.S_IWRITE)
         os.unlink(path)
     except OSError:
         pass

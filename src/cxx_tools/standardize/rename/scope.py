@@ -19,6 +19,7 @@ from cxx_tools.common.compile_db.entries import (entry_arguments,
 from cxx_tools.common.pathmatch import ExcludeMatcher
 from cxx_tools.common.paths import is_within
 
+from .. import pathkey
 from ..errors import StandardizeError
 
 
@@ -121,8 +122,8 @@ def _header_filter(paths):
     永远匹配不到 → 诊断在 clang-tidy 端就被丢弃，头文件改名静默漏掉，
     重检同样被架空。
 
-    真正的越界判定放在合并阶段 :func:`_scope_verdict`（按 realpath 与
-    ``scope.files`` 比对）和重检 :func:`verify.detect`（同样按 realpath
+    真正的越界判定放在合并阶段 :func:`_scope_verdict`（按文件身份与
+    ``Scope.file_keys`` 比对）和重检 :func:`verify.detect`（同样按身份
     过滤），所以 ``.*`` 粗放行不会改写工程外文件：工程外/系统头文件的
     修复会作为 "outside" 整组丢弃。
 
@@ -171,6 +172,10 @@ class Scope(object):
         self.root = root
         self.tus = tus
         self.files = files
+        #: 作用域文件的身份键集合。macOS/Windows 大小写不敏感文件系统上，
+        #: clang-tidy 报出的同一文件可能带不同大小写拼写；用 realpath 字符串
+        #: 比对会把它误判成"作用域外"并整组丢弃修复。
+        self.file_keys = frozenset(pathkey.file_key(path) for path in files)
         self.header_filter = header_filter
         self.uncovered = uncovered
         self.include_dirs = include_dirs
@@ -178,6 +183,21 @@ class Scope(object):
         self._excluded_dirs = excluded_dirs
         self.database = database
         self.tu_directories = tu_directories or {}
+
+    def contains(self, path):
+        """按文件身份判断路径是否属于本次作用域（可改写的文件）。
+
+        与 ``path in self.files`` 的区别：同一个文件的大小写变体/硬链接
+        拼写也算属于作用域，避免大小写不敏感文件系统上把合法修复判成
+        "作用域外"整组丢弃。
+
+        Args:
+            path (str): 文件路径。
+
+        Returns:
+            bool: 文件身份在 ``file_keys`` 中时返回 True。
+        """
+        return pathkey.file_key(path) in self.file_keys
 
     def excluded(self, path):
         """判断路径是否被配置（exclude）排除。
@@ -269,6 +289,12 @@ def build_scope(cfg, candidates, database):
         if excluded(path):
             continue
         allowed[key] = path
+    # 编译数据库里的拼写可能与发现阶段的拼写只有大小写不同（大小写不敏感
+    # 文件系统上很常见）；按文件身份补一份索引，否则 TU 会被判成"不在
+    # paths 内"，改名直接报没有可处理的翻译单元。
+    allowed_by_identity = {}
+    for path in allowed.values():
+        allowed_by_identity.setdefault(pathkey.file_key(path), path)
 
     tus = []
     tu_directories = {}
@@ -282,9 +308,12 @@ def build_scope(cfg, candidates, database):
         if not os.path.isabs(file):
             file = os.path.join(base, file)
         key = normalized(file)
-        if key in allowed and os.path.isfile(key):
-            tus.append(allowed[key])
-            tu_directories[key] = base
+        matched = allowed.get(key)
+        if matched is None:
+            matched = allowed_by_identity.get(pathkey.file_key(file))
+        if matched is not None and os.path.isfile(matched):
+            tus.append(matched)
+            tu_directories[normalized(matched)] = base
     tus.sort(key=normalized)
     if not tus:
         raise StandardizeError(
@@ -293,20 +322,24 @@ def build_scope(cfg, candidates, database):
                 os.path.join(database, DB_FILENAME)))
 
     include_dirs = _collect_include_dirs(entries, database)
+    # include 图的"可达"按文件身份记录：同一头文件被不同大小写拼写 include
+    # 时（大小写不敏感文件系统上很常见）仍是同一个文件，不能被误报成
+    # "没有被任何 TU 覆盖"。
     reachable = set()
     pending = [normalized(path) for path in tus]
     while pending:
         current = pending.pop()
-        if current in reachable:
+        identity = pathkey.file_key(current)
+        if identity in reachable:
             continue
-        reachable.add(current)
+        reachable.add(identity)
         for target in _include_targets(current, include_dirs, root):
-            if target not in reachable:
+            if pathkey.file_key(target) not in reachable:
                 pending.append(target)
 
     uncovered = sorted(
         _relative(root, path) for key, path in allowed.items()
-        if key not in reachable)
+        if pathkey.file_key(path) not in reachable)
     return Scope(root, tus, set(allowed), _header_filter(cfg["paths"]),
                  uncovered, include_dirs, matcher, excluded_dirs,
                  database=database, tu_directories=tu_directories)

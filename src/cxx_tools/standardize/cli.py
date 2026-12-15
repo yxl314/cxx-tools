@@ -13,7 +13,7 @@ from cxx_tools.common.paths import resolve
 from cxx_tools.common.process import run_script
 from cxx_tools.common.tools import resolve_tool
 
-from . import diff, discover, lock, rename, staging, tidy_fixit
+from . import diff, discover, lock, pathkey, rename, staging, tidy_fixit
 from .compile_db.validate import (prepare_compile_commands,
                                   prepare_tidy_compile_commands)
 from .config import load_config, resolve_clang_tidy
@@ -304,15 +304,20 @@ def _print_summary(cfg, files, results):
 
 
 def _real_key(path):
-    """返回路径的比较键（realpath + Windows 大小写归一）。
+    """返回文件的比较键（文件身份优先，取不到 inode 时退回路径键）。
+
+    大小写不敏感文件系统（Windows/macOS）上同一文件的不同拼写必须得到同一
+    个键，否则 tidy 导出结果、跨文件合并目标与"已处理文件"集合会对不上，
+    同一文件被处理/暂存两次。键由 :func:`pathkey.file_key` 统一计算，与
+    ``tidy_fixit.merge_exports`` 的 changes 键保持一致。
 
     Args:
         path (str): 文件路径。
 
     Returns:
-        str: 归一化后的 realpath。
+        tuple: 可哈希的去重键（``("inode", dev, ino)`` 或 ``("path", ...)``）。
     """
-    return os.path.normcase(os.path.realpath(path))
+    return pathkey.file_key(path)
 
 
 def _export_tidy_fixes(cfg, files, compile_dir, workers):

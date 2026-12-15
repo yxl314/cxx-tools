@@ -6,6 +6,7 @@ import contextlib
 import io as io_module
 import json
 import os
+import sys
 import tempfile
 import unittest
 
@@ -420,10 +421,15 @@ class TestCli(unittest.TestCase):
             "extensions": [],
         }
         if extensions:
+            # 用解释器自身当 no-op 命令，不依赖 POSIX 的 true/false：
+            # 原生 Windows（无 msys2 coreutils）PATH 里没有 true.exe 时，
+            # 真执行扩展的用例会因 127 失败成 failure，而这里只想验证
+            # apply/扩展编排本身。
+            noop = [sys.executable, "-c", "pass"]
             cfg["extensions"] = [{
                 "name": "external",
-                "check": ["true"],
-                "apply": ["true"],
+                "check": list(noop),
+                "apply": list(noop),
                 "timeout_sec": 300,
             }]
         return cfg

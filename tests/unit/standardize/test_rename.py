@@ -10,7 +10,7 @@ from unittest import mock
 
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.pathmatch import ExcludeMatcher
-from cxx_tools.standardize import config
+from cxx_tools.standardize import config, yaml_scalar
 from cxx_tools.standardize.rename import (database, derived, edits,
                                            export, scope, verify)
 from cxx_tools.standardize.errors import StandardizeError
@@ -153,6 +153,61 @@ class TestDerivedConfig(RenameTestCase):
         with self.assertRaises(StandardizeError):
             derived.patch_prefixes("Checks: '-*'\n", ["Member"])
 
+    def test_dump_config_honours_explicit_config_file(self):
+        """显式 ``clang_tidy_config`` 必须传给 ``--dump-config``。
+
+        否则项目把 ``.clang-tidy`` 放在集中目录（配置里已用
+        ``clang_tidy_config`` 指定）时，改名模式读不到命名规则，直接报
+        "add naming rules to .clang-tidy first"——与普通流水线的口径不一致。
+        """
+        from cxx_tools.common.process import CommandResult
+        with mock.patch.object(
+                derived, "run_command",
+                return_value=CommandResult([], 0, self._DUMP, "", 0.0)
+        ) as runner:
+            derived.dump_config("tidy", "db", "tu.cpp",
+                                config_file="/proj/tools/.clang-tidy")
+        command = runner.call_args.args[0]
+        self.assertIn("--config-file=/proj/tools/.clang-tidy", command)
+
+    def test_dump_config_without_explicit_file_omits_config_file(self):
+        from cxx_tools.common.process import CommandResult
+        with mock.patch.object(
+                derived, "run_command",
+                return_value=CommandResult([], 0, self._DUMP, "", 0.0)
+        ) as runner:
+            derived.dump_config("tidy", "db", "tu.cpp")
+        command = runner.call_args.args[0]
+        self.assertFalse(any(
+            item.startswith("--config-file=") for item in command))
+
+
+class TestDeriveConfigsExplicitConfig(RenameTestCase):
+    """改名流水线把 ``clang_tidy_config`` 一路带到 ``--dump-config``。"""
+
+    def test_derive_configs_forwards_explicit_config(self):
+        from unittest import mock
+        from cxx_tools.common.pathmatch import ExcludeMatcher
+        from cxx_tools.standardize.rename import driver, scope as scope_module
+        tu = self._write("src/a.cpp", "int main() { return 0; }\n")
+        scope_obj = scope_module.Scope(
+            str(self.root), [tu], {os.path.realpath(tu)}, ".*", [], set(),
+            ExcludeMatcher(str(self.root), [], component_names=True), [])
+        work = str(self.root / "work")
+        os.makedirs(work)
+        with mock.patch.object(driver.derived, "dump_config") as dump:
+            dump.return_value = (
+                "Checks: '-*'\nCheckOptions:\n"
+                "  readability-identifier-naming.VariableCase: CamelCase\n")
+            with mock.patch.object(driver.derived, "write_config",
+                                   return_value=os.path.join(work, "c.yaml")):
+                driver._derive_configs(
+                    scope_obj, "tidy", "db", work, [], 1, {},
+                    config_file="/proj/tools/.clang-tidy")
+        self.assertEqual(
+            dump.call_args.kwargs.get("config_file"),
+            "/proj/tools/.clang-tidy")
+
 
 class TestParseFixes(RenameTestCase):
     """fix YAML 的行级解析。"""
@@ -203,6 +258,68 @@ class TestParseFixes(RenameTestCase):
         path = self._write("block.yaml", text)
         with self.assertRaises(StandardizeError):
             export.parse_fixes(path, "/p/src/a.cpp")
+
+
+class TestParseFixesDoubleQuoted(RenameTestCase):
+    """llvm::yaml 的双引号标量（非 ASCII 路径的真实形状）。
+
+    ``llvm::yaml`` 只在必须加引号时加引号：路径含非 ASCII 字符（中文目录）
+    时输出双引号标量，而 Message 仍是单引号。只脱单引号的旧实现会把引号留在
+    路径里，之后按相对路径拼到编译数据库目录上，改名整条流程以
+    "cannot read .../\"/abs/中文/a.cpp\"" 致命失败。
+    """
+
+    _YAML = (
+        "---\n"
+        "MainSourceFile:  \"/\u684c\u9762/p/src/a.cpp\"\n"
+        "Diagnostics:\n"
+        "  - DiagnosticName:  readability-identifier-naming\n"
+        "    DiagnosticMessage:\n"
+        "      Message:         'invalid case style for struct ''Doorbell'''\n"
+        "      FilePath:        \"/\u684c\u9762/p/src/a.h\"\n"
+        "      FileOffset:      4151\n"
+        "      Replacements:\n"
+        "        - FilePath:        \"/\u684c\u9762/p/src/a.cpp\"\n"
+        "          Offset:          1868\n"
+        "          Length:          8\n"
+        "          ReplacementText: doorbell\n")
+
+    def test_double_quoted_paths_are_decoded(self):
+        path = self._write("dq.yaml", self._YAML)
+        fixes = export.parse_fixes(path, "/\u684c\u9762/p/src/a.cpp")
+        self.assertEqual(len(fixes), 1)
+        # 引号必须脱掉，否则这个拼写既不绝对也不存在。
+        self.assertEqual(fixes[0].path, "/\u684c\u9762/p/src/a.cpp")
+        self.assertEqual(fixes[0].kind, "struct")
+        self.assertEqual(fixes[0].offset, 1868)
+        self.assertEqual(fixes[0].text, "doorbell")
+
+    def test_mixed_quote_styles_share_one_decoder(self):
+        # 同一份 YAML 里 Message 是单引号、FilePath 是双引号：两种风格都要对。
+        path = self._write("mixed.yaml", self._YAML)
+        fixes = export.parse_fixes(path, "tu")
+        self.assertEqual(fixes[0].kind, "struct")
+        self.assertFalse(any('"' in fix.path for fix in fixes))
+
+
+class TestYamlScalar(unittest.TestCase):
+    """共用标量解码器的三种标量形状。"""
+
+    def test_bare_value_untouched(self):
+        self.assertEqual(yaml_scalar.decode_scalar("main.cpp"), "main.cpp")
+
+    def test_single_quote_undoubling(self):
+        self.assertEqual(
+            yaml_scalar.decode_scalar("'it''s.cpp'"), "it's.cpp")
+
+    def test_double_quote_unescaping(self):
+        # YAML 双引号里 \\ 表示一个反斜杠，\" 表示一个双引号。
+        self.assertEqual(yaml_scalar.decode_scalar(r'"a\\b"'), "a\\b")
+        self.assertEqual(yaml_scalar.decode_scalar(r'"say \"hi\""'),
+                         'say "hi"')
+
+    def test_single_char_is_not_a_quoted_scalar(self):
+        self.assertEqual(yaml_scalar.decode_scalar("'"), "'")
 
 
 class TestFinalName(unittest.TestCase):
@@ -372,6 +489,35 @@ class TestBuildPlan(RenameTestCase):
         self.assertEqual(plan.total, 1)
         self.assertEqual(plan.edits[os.path.realpath(inside)][0].text,
                          "t_other")
+
+
+    def test_ambiguous_name_is_not_readded_after_third_kind(self):
+        """同名三种 kind 时名称级映射必须保持"不可判定"，不能回填单值。
+
+        成员、参数、局部变量都叫 ``key`` 时终名各不相同：预处理残留扫描
+        不能用其中任意一个终名替换全部同名 token，否则会把宏体里的用法改错。
+        """
+        text = "int key;\nint key;\nint key;\n"
+        source = self._write("include/a.h", text)
+        scope_obj = self._scope(["include/a.h"])
+        reader = self._reader({"include/a.h": text})
+        data = text.encode("utf-8")
+        offsets = [index for index in range(len(text))
+                   if text.startswith("key", index)]
+        fixes = [
+            self._fix(source, offsets[0], 3, "__cxx_rn_Member_key",
+                      kind="member", group=0),
+            self._fix(source, offsets[1], 3, "__cxx_rn_Parameter_key",
+                      kind="parameter", group=1),
+            self._fix(source, offsets[2], 3, "__cxx_rn_LocalVariable_key",
+                      kind="local variable", group=2),
+        ]
+        plan = edits.build_plan(
+            fixes, scope_obj, reader,
+            [("Member", "m_", "t_"), ("Parameter", "a_", "a_"),
+             ("LocalVariable", "v_", "l_")])
+        self.assertEqual(plan.finals["key"], {"t_key", "a_key", "l_key"})
+        self.assertNotIn("key", plan.renames)
 
 
 class TestRender(RenameTestCase):
@@ -654,7 +800,7 @@ class TestPerformanceHelpers(unittest.TestCase):
             tus = []
             for index in range(3):
                 tu = os.path.join(tmp, "a{0}.cpp".format(index))
-                open(tu, "w").close()
+                Path(tu).write_bytes(b"")
                 tus.append(tu)
             scope_obj = scope_module.Scope(
                 tmp, tus, {os.path.realpath(tu) for tu in tus}, ".*", [],
@@ -685,7 +831,7 @@ class TestDetectSkipNames(unittest.TestCase):
         from cxx_tools.common.process import CommandResult
         with tempfile.TemporaryDirectory() as tmp:
             tu = os.path.join(tmp, "a.cpp")
-            open(tu, "w").close()
+            Path(tu).write_bytes(b"")
             scope_obj = scope_module.Scope(
                 tmp, [tu], {os.path.realpath(tu)}, ".*", [], set(),
                 ExcludeMatcher(tmp, []), [])
@@ -800,6 +946,104 @@ class TestConsequenceRepairs(RenameTestCase):
             output, self._cfg(), {"Print": "t_Print"}, None)
         self.assertEqual(repairs, [("src/a.cpp", 3, 13, "Print", "t_Print")])
 
+    def test_lvalue_error_after_non_ascii_literal_keeps_column(self):
+        """非 ASCII 字面量在报错 token 之前时列号按原文换算。
+
+        ``strip_cpp_literals`` 把每个中文字符压成一个空格：用**掩码**前缀的
+        字节长度当偏移会少算字节，换算出的显示列与编译器报的列号对不上，
+        定点修复被静默放弃（编译门禁可能因此整体失败）。
+        """
+        from cxx_tools.standardize.rename import driver, verify
+        line = '    foo(u8"一二三四五", Print) = x;'
+        self._write("src/a.cpp", "int f() {\n" + line + "\n}\n")
+        raw = line.encode("utf-8")
+        column = verify.display_column(raw, raw.index(b"Print"))
+        output = (
+            "src/a.cpp:2:{0}: error: lvalue required as left operand of "
+            "assignment\n"
+            "  2 | {1}\n").format(column, line)
+        repairs = driver._consequence_repairs(
+            output, self._cfg(), {"Print": "t_Print"}, None)
+        self.assertEqual(
+            repairs, [("src/a.cpp", 2, column, "Print", "t_Print")])
+
+    def test_arrow_error_after_non_ascii_literal_keeps_column(self):
+        """``->`` 报错位置前的 token 定位同样不能用掩码字节偏移。"""
+        from cxx_tools.standardize.rename import driver, verify
+        line = '\tfoo(u8"中文", Print->go());'
+        self._write("src/a.cpp", "int f() {\n" + line + "\n}\n")
+        raw = line.encode("utf-8")
+        column = verify.display_column(raw, raw.index(b"->"))
+        output = (
+            "src/a.cpp:2:{0}: error: base operand of '->' is not a "
+            "pointer\n"
+            "  2 | {1}\n").format(column, line)
+        repairs = driver._consequence_repairs(
+            output, self._cfg(), {"Print": "t_Print"}, None)
+        self.assertEqual(
+            repairs, [("src/a.cpp", 2, column, "Print", "t_Print")])
+
+    def test_initializer_column_after_non_ascii_literal_is_correct(self):
+        """初始化列表块里补的列号也要按原文计算。"""
+        from cxx_tools.standardize.rename import driver, verify
+        line = '        {1, u8"中文", Print},'
+        self._write(
+            "src/a.cpp",
+            "void f() {\n"
+            "    items = {\n"
+            + line + "\n"
+            "        {2, Keep},\n"
+            "    };\n"
+            "}\n")
+        raw = line.encode("utf-8")
+        column = verify.display_column(raw, raw.index(b"Print"))
+        output = (
+            "src/a.cpp:5:5: error: no match for 'operator=' (operand types "
+            "are 'std::vector<X>' and '<brace-enclosed initializer list>')\n"
+            "  5 |     };\n"
+            "    |     ^\n")
+        repairs = driver._consequence_repairs(
+            output, self._cfg(), {"Print": "t_Print"}, None)
+        self.assertEqual(
+            repairs, [("src/a.cpp", 3, column, "Print", "t_Print")])
+
+
+class TestKeepGoing(unittest.TestCase):
+    """修补轮按构建工具追加 keep-going 开关（Windows 的工具名也要认得出）。
+
+    make 系（含 mingw32-make 与 .exe/.cmd/.bat 路径）用 GNU make 的 ``-k``；
+    nmake 用 ``/K``；jom 是 nmake 兼容克隆，同样用 ``/K``。
+    """
+
+    def test_make_family_names_get_gdash_k(self):
+        from cxx_tools.standardize.rename import driver
+        for command in (["make", "-j4"], ["gmake"], ["mingw32-make", "-j4"],
+                        ["/usr/bin/make.exe"], ["make.cmd"]):
+            with self.subTest(command=command):
+                self.assertEqual(driver._keep_going(command),
+                                 command + ["-k"])
+
+    def test_nmake_and_jom_get_slash_k(self):
+        from cxx_tools.standardize.rename import driver
+        for command in (["nmake"], ["nmake.exe"], ["C:/VS/nmake.cmd"],
+                        ["jom", "-j4"], ["jom.exe"]):
+            with self.subTest(command=command):
+                self.assertEqual(driver._keep_going(command),
+                                 command + ["/K"])
+
+    def test_existing_keep_going_flag_is_not_duplicated(self):
+        from cxx_tools.standardize.rename import driver
+        for command in (["make", "-k"], ["nmake", "/K"], ["jom", "/k"]):
+            with self.subTest(command=command):
+                self.assertEqual(driver._keep_going(command), command)
+
+    def test_non_build_tool_commands_are_untouched(self):
+        from cxx_tools.standardize.rename import driver
+        for command in (["cmake", "--build", "build"], ["ninja"],
+                        ["ninja-build"], []):
+            with self.subTest(command=command):
+                self.assertEqual(driver._keep_going(command), command)
+
 
 class TestDisplayColumns(unittest.TestCase):
     """GCC 显示列（Tab 展开、CJK 双宽）与字节偏移的换算。"""
@@ -911,7 +1155,7 @@ class TestCompileRepairs(RenameTestCase):
             originals, reader, scope_obj, [str(self.root)], skipped=skipped)
         self.assertEqual(applied, 0)
         self.assertEqual(skipped, [(str(source), "m_amount", "offset")])
-        self.assertEqual(open(source, encoding="utf-8").read(),
+        self.assertEqual(Path(source).read_text(encoding="utf-8"),
                          "x = m_amount + m_amount;\n")
 
     def test_unique_final_wins_over_compiler_suggestion(self):
@@ -952,9 +1196,9 @@ class TestCompileRepairs(RenameTestCase):
              (inside, 1, 5, "m_amount", "t_amount")],
             originals, reader, scope_obj, [str(self.root)])
         self.assertEqual(applied, 1)
-        self.assertEqual(open(inside, encoding="utf-8").read(),
+        self.assertEqual(Path(inside).read_text(encoding="utf-8"),
                          "int t_amount;\n")
-        self.assertEqual(open(outside, encoding="utf-8").read(),
+        self.assertEqual(Path(outside).read_text(encoding="utf-8"),
                          "int m_amount;\n")
 
 
@@ -980,8 +1224,8 @@ class TestDatabaseAbsolutize(RenameTestCase):
              "-iquote=../q", "-c", "../src/a.cpp"])
         target = database.absolutize(build)
         entries = json.loads(
-            open(os.path.join(target, "compile_commands.json"),
-                 encoding="utf-8").read())
+            Path(os.path.join(target, "compile_commands.json")).read_text(
+                encoding="utf-8"))
         arguments = entries[0]["arguments"]
         self.assertIn("-I" + str(self.root / "build"), arguments)
         self.assertIn("-I" + str(self.root / "include"), arguments)
@@ -1173,7 +1417,7 @@ class TestUncoveredRepairHint(RenameTestCase):
         scope_obj = self._scope_with_uncovered(["src/b.cpp"])
         plan = self._plan(["v_count"])
         hits = driver._uncovered_repair_hits(
-            scope_obj, plan, lambda path: open(path, "rb").read())
+            scope_obj, plan, opened)
         self.assertEqual(hits, [("src/b.cpp", 1)])
         self.assertTrue(uncovered)
 
@@ -1188,7 +1432,7 @@ class TestUncoveredRepairHint(RenameTestCase):
         buffer = io_module.StringIO()
         with redirect_stdout(buffer):
             driver._print_uncovered_repair_hint(
-                scope_obj, plan, lambda path: open(path, "rb").read())
+                scope_obj, plan, opened)
         output = buffer.getvalue()
         self.assertIn("may require 1 repair edit(s) after apply", output)
         self.assertIn("src/b.cpp", output)
@@ -1201,8 +1445,76 @@ class TestUncoveredRepairHint(RenameTestCase):
         plan = self._plan(["v_count"])
         self.assertEqual(
             driver._uncovered_repair_hits(
-                scope_obj, plan, lambda path: open(path, "rb").read()),
+                scope_obj, plan, opened),
             [])
+
+
+class TestPlanGapHint(RenameTestCase):
+    """覆盖文件里计划改不掉的旧名也要进 dry-run，不能只报未覆盖文件。
+
+    singleproc 的 ``detail::Doorbell *`` 在编译数据库内、却不在 clang-tidy
+    fix-it 计划里；dry-run 一句没提，apply 之后才由编译门禁报
+    ``expected type-specifier``——dry-run 给了一个比实际乐观的承诺。
+    """
+
+    def _scope(self, covered, uncovered):
+        matcher = ExcludeMatcher(str(self.root), [], component_names=True)
+        return scope.Scope(
+            str(self.root), [str(self.root / "src" / "a.cpp")],
+            set(os.path.realpath(str(self.root / item)) for item in covered),
+            ".*", list(uncovered), set(), matcher, [], database=None)
+
+    def _plan(self, names):
+        from cxx_tools.standardize.rename import edits
+        plan = edits.Plan()
+        plan.renames = dict((name, name.lower()) for name in names)
+        return plan
+
+    def _hits(self, scope_obj, plan, changes):
+        from cxx_tools.standardize.rename import driver
+        return driver._plan_gap_hits(
+            scope_obj, plan, changes, opened)
+
+    def test_unplanned_reference_in_covered_file_is_reported(self):
+        self._write("src/a.cpp",
+                    "// Doorbell 的旧注释\nvoid f(detail::Doorbell *p);\n")
+        self._write("src/c.cpp", "struct doorbell g;\n")
+        scope_obj = self._scope(["src/a.cpp", "src/c.cpp"], ["src/b.cpp"])
+        # 注释里的旧名不算：只有真代码里的引用才是计划缺口。
+        # display 路径用平台原生分隔符（Windows 是反斜杠）。
+        self.assertEqual(
+            self._hits(scope_obj, self._plan(["Doorbell"]), {}),
+            [(os.path.normpath("src/a.cpp"), 1)])
+
+    def test_planned_file_is_not_reported(self):
+        original = self._write("src/c.cpp", "struct Doorbell g;\n")
+        changes = {os.path.realpath(original): b"struct doorbell g;\n"}
+        scope_obj = self._scope(["src/c.cpp"], [])
+        self.assertEqual(
+            self._hits(scope_obj, self._plan(["Doorbell"]), changes), [])
+
+    def test_uncovered_file_is_left_to_the_other_hint(self):
+        self._write("src/a.cpp", "int main() {}\n")
+        self._write("src/b.cpp", "void f(Doorbell *p);\n")
+        scope_obj = self._scope(["src/a.cpp", "src/b.cpp"], ["src/b.cpp"])
+        self.assertEqual(
+            self._hits(scope_obj, self._plan(["Doorbell"]), {}), [])
+
+    def test_hint_text_says_the_gate_only_patches_compiled_files(self):
+        from contextlib import redirect_stdout
+        import io as io_module
+        from cxx_tools.standardize.rename import driver
+        self._write("src/a.cpp", "void f(Doorbell *p);\n")
+        scope_obj = self._scope(["src/a.cpp"], [])
+        buffer = io_module.StringIO()
+        with redirect_stdout(buffer):
+            driver._print_plan_gap_hint(
+                scope_obj, self._plan(["Doorbell"]), {},
+                opened)
+        output = buffer.getvalue()
+        self.assertIn("the plan does not cover", output)
+        self.assertIn("not in plan: {0} (1)".format(
+            os.path.normpath("src/a.cpp")), output)
 
 
 class TestSilentExportWarning(RenameTestCase):

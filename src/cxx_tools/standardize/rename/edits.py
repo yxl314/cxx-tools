@@ -15,6 +15,7 @@ import re
 
 from cxx_tools.common.cpp import strip_cpp_literals
 
+from .. import pathkey
 from ..errors import StandardizeError
 from .derived import MARKER, marker_for
 
@@ -101,6 +102,9 @@ class Plan(object):
         self.member_renames = {}
         self.finals = {}
         self.skipped_names = set()
+        #: 同名但终名不唯一的旧名：名称级映射（renames）对它们不可判定，
+        #: 一旦判定冲突就永久排除，不能被后续同名替换重新加回。
+        self._ambiguous = set()
         self.warnings = []
         self.generated = 0
         self.outside = 0
@@ -213,7 +217,9 @@ def _scope_verdict(path, scope, cache=None):
     key = os.path.realpath(path)
     if cache is not None and key in cache:
         return cache[key]
-    if key in scope.files:
+    # 按文件身份判断：大小写不敏感文件系统上 clang-tidy 报的拼写可能与
+    # 发现阶段不同（同一文件），不能因此整组丢弃。
+    if scope.contains(path):
         verdict = "allow"
     elif scope.generated(path):
         verdict = "generated"
@@ -238,8 +244,20 @@ def _fix_name(fix, absolute, read_original):
 
 
 def _merge_group(group, plan, scope, read_original, swaps, unique,
-                 verdict_cache=None):
-    """合并同一符号的一组 fix；组内任一前提不满足时整组丢弃。"""
+                 verdict_cache=None, canonical=None):
+    """合并同一符号的一组 fix；组内任一前提不满足时整组丢弃。
+
+    Args:
+        group (list[RawFix]): 同一条诊断的替换。
+        plan (Plan): 输出的编辑计划。
+        scope (Scope): 改名作用域。
+        read_original (callable): 读取原始文件字节。
+        swaps (list[tuple[str, str, str]]): ``(kind, 旧前缀, 新前缀)``。
+        unique (dict): 去重键到终名的映射（跨组合并）。
+        verdict_cache (dict[str, str] | None): 按 realpath 缓存作用域判定。
+        canonical (dict | None): 文件身份键到首次见到的路径拼写；编辑挂在该
+            拼写上，渲染时用它读写文件。
+    """
     resolved = [(fix, _absolute_fix_path(fix.path, scope, fix.tu))
                 for fix in group]
     verdicts = [_scope_verdict(absolute, scope, verdict_cache)
@@ -275,7 +293,12 @@ def _merge_group(group, plan, scope, read_original, swaps, unique,
         final = final_name(fix.text, swaps)
         if final == name:
             continue
-        key = (os.path.realpath(absolute), fix.offset, fix.length)
+        # 去重键用文件身份而不是 realpath 字符串：大小写不敏感文件系统上
+        # 同一文件可能带两种拼写（甚至硬链接），按字符串去重会把同一条编辑
+        # 记两次、渲染两遍。编辑仍挂在第一次见到的具体路径拼写上，渲染时
+        # 用它读写文件。
+        identity = pathkey.file_key(absolute)
+        key = (identity, fix.offset, fix.length)
         if key in unique:
             # 同一个声明会被多个 TU 各报一次；文本一致就是同一条编辑。
             if unique[key] != final:
@@ -285,17 +308,21 @@ def _merge_group(group, plan, scope, read_original, swaps, unique,
                                    final))
             continue
         unique[key] = final
-        plan.edits.setdefault(key[0], []).append(
+        edit_path = canonical.setdefault(identity, os.path.realpath(absolute))
+        plan.edits.setdefault(edit_path, []).append(
             Edit(fix.offset, fix.length, final, fix.kind))
         plan.total += 1
         plan.finals.setdefault(name, set()).add(final)
-        if name not in plan.renames:
-            plan.renames[name] = final
-        elif plan.renames[name] != final:
-            # 同名不同 kind（成员 key 与参数 key）会有不同终名；
-            # 名称级残留与修复不能再用单值映射。
-            plan.renames.pop(name, None)
-            plan.callable_renames.pop(name, None)
+        if name not in plan._ambiguous:
+            if name not in plan.renames:
+                plan.renames[name] = final
+            elif plan.renames[name] != final:
+                # 同名不同 kind（成员 key 与参数 key）会有不同终名；
+                # 名称级残留与修复不能再用单值映射。标记为不可判定后，后续
+                # 同名替换**不能**把它重新加回单值映射。
+                plan._ambiguous.add(name)
+                plan.renames.pop(name, None)
+                plan.callable_renames.pop(name, None)
         if _is_callable(fix.kind):
             plan.callable_renames[name] = final
         if _is_macro(fix.kind):
@@ -321,6 +348,7 @@ def build_plan(raw_fixes, scope, read_original, swaps):
     """
     plan = Plan()
     unique = {}
+    canonical = {}
     verdict_cache = {}
     groups = {}
     for fix in raw_fixes:
@@ -331,7 +359,7 @@ def build_plan(raw_fixes, scope, read_original, swaps):
 
     for group in groups.values():
         _merge_group(group, plan, scope, read_original, swaps, unique,
-                     verdict_cache)
+                     verdict_cache, canonical)
 
     for path, edits in plan.edits.items():
         edits.sort(key=lambda item: item.offset)

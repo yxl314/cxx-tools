@@ -191,7 +191,7 @@ def _ensure_marker_absent(scope, read_original, marker):
 
 
 def _derive_configs(scope, tidy, database, work, swaps, workers=1,
-                    cache=None):
+                    cache=None, config_file=None):
     """按 TU 所在目录派生 clang-tidy 配置。
 
     Args:
@@ -203,6 +203,8 @@ def _derive_configs(scope, tidy, database, work, swaps, workers=1,
         workers (int): 并发数（线程）；每个线程执行一次 clang-tidy。
         cache (dict[str, str] | None): 目录到原始 dump 文本的缓存；只在
             一次运行内复用，避免每个 kind 轮次重复 dump。
+        config_file (str | None): 显式 ``clang_tidy_config`` 路径；
+            ``--dump-config`` 必须读取与普通流水线相同的规则文件。
 
     Returns:
         dict[str, str]: 目录到派生配置路径的映射。
@@ -219,7 +221,8 @@ def _derive_configs(scope, tidy, database, work, swaps, workers=1,
         directory, tu = item
         if cache is not None and directory in cache:
             return directory, cache[directory]
-        text = derived.dump_config(tidy, database, tu)
+        text = derived.dump_config(tidy, database, tu,
+                                   config_file=config_file)
         if cache is not None:
             cache[directory] = text
         return directory, text
@@ -318,14 +321,18 @@ def _token_at(line, column, before=False):
     Returns:
         str | None: 可安全修复的标识符；定不下来时为 None。
     """
-    masked = strip_cpp_literals(line.decode("utf-8", "replace"))
+    text = line.decode("utf-8", "replace")
+    masked = strip_cpp_literals(text)
     best = None
     for match in _TOKEN_RE.finditer(masked):
         if masked[:match.start()].rstrip().endswith(("->", ".", "::")):
             continue
-        start = verify.display_column(line, len(masked[:match.start()].encode(
+        # 显示列必须按**原文**前缀的字节数换算：掩码把注释/字面量里的每个
+        # 字符换成单个空格，非 ASCII 字符的字节数被压缩，用掩码前缀的长度
+        # 当偏移会少算字节，算出的列号与编译器报的列号对不上。
+        start = verify.display_column(line, len(text[:match.start()].encode(
             "utf-8")))
-        end = verify.display_column(line, len(masked[:match.end()].encode(
+        end = verify.display_column(line, len(text[:match.end()].encode(
             "utf-8")))
         if before:
             tail = masked[match.end():]
@@ -334,7 +341,7 @@ def _token_at(line, column, before=False):
                 continue
             arrow = match.end() + len(tail) - len(stripped)
             if verify.display_column(
-                    line, len(masked[:arrow].encode("utf-8"))) != column:
+                    line, len(text[:arrow].encode("utf-8"))) != column:
                 continue
             if end <= column:
                 best = match.group(0)
@@ -385,7 +392,7 @@ def _consequence_repairs(output, cfg, renames, scope,
         if path is None:
             continue
         path = os.path.realpath(path)
-        if scope is not None and path not in scope.files:
+        if scope is not None and not scope.contains(path):
             continue
         if content is not None and path in content:
             data = content[path]
@@ -412,7 +419,8 @@ def _consequence_repairs(output, cfg, renames, scope,
                 break
         for line_index in range(start, min(stop - 1, len(file_lines))):
             raw = file_lines[line_index]
-            masked = strip_cpp_literals(raw.decode("utf-8", "replace"))
+            text_line = raw.decode("utf-8", "replace")
+            masked = strip_cpp_literals(text_line)
             for token in _TOKEN_RE.finditer(masked):
                 old = token.group(0)
                 if old not in renames or renames[old] == old:
@@ -422,7 +430,8 @@ def _consequence_repairs(output, cfg, renames, scope,
                     # 限定/访问形式属于别的声明（如枚举常量），不在
                     # 初始化块里按成员终名改。
                     continue
-                offset = len(masked[:token.start()].encode("utf-8"))
+                # 列号按原文前缀的字节数换算（掩码会压缩非 ASCII 字节）。
+                offset = len(text_line[:token.start()].encode("utf-8"))
                 column = verify.display_column(raw, offset)
                 repairs.append((file, line_index + 1, column,
                                 old, renames[old]))
@@ -496,7 +505,7 @@ def _repairs_by_file(repairs, scope, bases, skipped):
                 skipped.append((file, old, "unresolved"))
             continue
         resolved = os.path.realpath(resolved)
-        if scope is not None and resolved not in scope.files:
+        if scope is not None and not scope.contains(resolved):
             if skipped is not None:
                 skipped.append((resolved, old, "outside scope"))
             continue
@@ -580,24 +589,47 @@ def _apply_repairs(repairs, originals, read_original, scope=None, bases=None,
     return applied
 
 
-def _keep_going(command):
-    """修补轮用的编译命令：让 make 尽量把所有错误都报出来。
+#: 各构建工具的"遇到错误尽量继续"开关。GNU make 系用 ``-k``；nmake 用
+#: ``/K``。jom 按 Qt 文档是 nmake 的兼容克隆，命令行选项沿用 nmake 语法
+#: （keep-going 为 ``/K``），因此同样追加 ``/K``。工具名比较前统一剥掉
+#: Windows 的 ``.exe``/``.cmd``/``.bat`` 后缀。
+_KEEP_GOING_FLAGS = {
+    "make": "-k",
+    "gmake": "-k",
+    "mingw32-make": "-k",
+    "nmake": "/K",
+    "jom": "/K",
+}
+_TOOL_SUFFIXES = (".exe", ".cmd", ".bat")
 
-    ``make`` 默认在第一个失败目标后不再启动新任务，一轮只能看到一小部分
-    错误；加 ``-k`` 先把全部错误收集齐，再一次性修补。
+
+def _keep_going(command):
+    """修补轮用的编译命令：尽量一次收集全部编译错误。
+
+    构建工具默认在第一个失败目标后不再启动新任务，一轮只能看到一小部分
+    错误；加 keep-going 开关（make 系 ``-k``、nmake/jom ``/K``）先把全部
+    错误收集齐，再一次性修补。
 
     Args:
         command (list[str]): 配置的编译命令。
 
     Returns:
-        list[str]: 加了 ``-k`` 的命令；非 make 命令原样返回。
+        list[str]: 追加了 keep-going 开关的命令；未知工具或命令里已有该
+        开关时原样返回。
     """
     if not command:
         return command
-    tool = os.path.basename(command[0])
-    if tool not in ("make", "gmake") or "-k" in command:
+    tool = os.path.basename(command[0]).lower()
+    for suffix in _TOOL_SUFFIXES:
+        if tool.endswith(suffix):
+            tool = tool[:-len(suffix)]
+            break
+    flag = _KEEP_GOING_FLAGS.get(tool)
+    if flag is None:
         return command
-    return command + ["-k"]
+    if any(item.lower() == flag.lower() for item in command[1:]):
+        return command
+    return command + [flag]
 
 
 def _save_compile_log(cfg, output):
@@ -816,6 +848,36 @@ def _print_scope(scope):
                 len(scope.uncovered) - 20))
 
 
+def _old_name_pattern(plan):
+    """返回匹配计划里所有旧名的正则；没有改名时返回 ``None``。
+
+    Args:
+        plan (edits.Plan): 合并后的改名计划。
+
+    Returns:
+        re.Pattern: 旧名 token 的匹配式；计划为空时 ``None``。
+    """
+    names = set(plan.renames) | set(plan.member_renames)
+    names |= set(plan.callable_renames)
+    if not names:
+        return None
+    return re.compile(r"\b(?:{0})\b".format(
+        "|".join(re.escape(name) for name in sorted(names))))
+
+
+def _count_old_names(text, pattern):
+    """统计代码文本里的旧名 token 数（注释与字面量不算）。
+
+    Args:
+        text (str): 文件文本。
+        pattern (re.Pattern): ``_old_name_pattern`` 的结果。
+
+    Returns:
+        int: 命中次数。
+    """
+    return len(pattern.findall(strip_cpp_literals(text)))
+
+
 def _uncovered_repair_hits(scope, plan, read_original):
     """统计未覆盖文件里仍含旧名的位置（dry-run 预览用）。
 
@@ -832,12 +894,9 @@ def _uncovered_repair_hits(scope, plan, read_original):
     Returns:
         list[tuple[str, int]]: ``(显示路径, 旧名 token 命中数)``，按路径排序。
     """
-    names = set(plan.renames) | set(plan.member_renames)
-    names |= set(plan.callable_renames)
-    if not names:
+    pattern = _old_name_pattern(plan)
+    if pattern is None:
         return []
-    pattern = re.compile(r"\b(?:{0})\b".format(
-        "|".join(re.escape(name) for name in sorted(names))))
     hits = []
     for display in scope.uncovered:
         path = (display if os.path.isabs(display)
@@ -846,11 +905,84 @@ def _uncovered_repair_hits(scope, plan, read_original):
             data = read_original(path)
         except (OSError, KeyError):
             continue
-        text = data.decode("utf-8", "replace")
-        count = len(pattern.findall(strip_cpp_literals(text)))
+        count = _count_old_names(data.decode("utf-8", "replace"), pattern)
         if count:
             hits.append((display, count))
     return sorted(hits)
+
+
+def _plan_gap_hits(scope, plan, changes, read_original):
+    """统计 TU 覆盖到的作用域文件里，计划改掉之后仍剩下的旧名。
+
+    导出计划来自 clang-tidy 的 fix-it，它并不覆盖所有引用形状：本仓库
+    singleproc 的 ``detail::Doorbell *`` 这种带限定名的声明就在计划外，
+    dry-run 一句没提，直到 ``--apply`` 的编译门禁报
+    ``expected type-specifier``。"未覆盖文件"那套提示只扫描
+    ``scope.uncovered``，覆盖到的文件的缺口当时无人报告，于是 dry-run 给出
+    了一个比实际乐观的承诺。
+
+    这里对每个作用域文件取**计划渲染后**的文本（在 ``changes`` 里就用新
+    内容，否则原样），再数旧名 token：注释与字符串已被
+    ``strip_cpp_literals`` 剥掉，剩下的都是真代码。计数不为 0 就是计划缺口。
+
+    Args:
+        scope (Scope): 改名作用域。
+        plan (edits.Plan): 合并后的改名计划。
+        changes (dict): ``_render_changes`` 的结果（路径 → 新内容）。
+        read_original (callable): 读取原始内容的函数。
+
+    Returns:
+        list[tuple[str, int]]: ``(显示路径, 计划没改掉的 token 数)``，按路径
+        排序；未覆盖文件不在这里重复报告。
+    """
+    pattern = _old_name_pattern(plan)
+    if pattern is None:
+        return []
+    skip = set()
+    for display in scope.uncovered:
+        path = (display if os.path.isabs(display)
+                else os.path.join(scope.root, display))
+        skip.add(scope_module.normalized(path))
+    hits = []
+    rendered = dict((scope_module.normalized(path), text)
+                    for path, text in changes.items())
+    for path in sorted(scope.files):
+        if path in skip:
+            continue
+        data = rendered.get(path)
+        if data is None:
+            try:
+                data = read_original(path)
+            except (OSError, KeyError):
+                continue
+        count = _count_old_names(data.decode("utf-8", "replace"), pattern)
+        if count:
+            hits.append((scope.display(path), count))
+    return sorted(hits)
+
+
+def _print_plan_gap_hint(scope, plan, changes, read_original):
+    """dry-run：报告覆盖文件里计划改不掉的旧名，避免 dry-run 过度承诺。
+
+    Args:
+        scope (Scope): 改名作用域。
+        plan (edits.Plan): 合并后的改名计划。
+        changes (dict): 计划渲染出的"文件 → 新内容"。
+        read_original (callable): 读取原始内容的函数。
+    """
+    hits = _plan_gap_hits(scope, plan, changes, read_original)
+    if not hits:
+        return
+    total = sum(count for _display, count in hits)
+    print("[cxx-standardize] rename: {0} covered file(s) keep old name "
+          "token(s) the plan does not cover ({1} occurrence(s)); the compile "
+          "gate patches what it compiles, the rest needs a manual edit"
+          .format(len(hits), total))
+    for display, count in hits[:20]:
+        print("[cxx-standardize]   not in plan: {0} ({1})".format(
+            display, count))
+    if len(hits) > 20:
+        print("[cxx-standardize]   ... {0} more".format(len(hits) - 20))
 
 
 def _print_uncovered_repair_hint(scope, plan, read_original):
@@ -1097,7 +1229,8 @@ def _dry_run(cfg, scope, tidy, database, work, swaps, read_original,
              workers, dump_cache):
     """只导出并渲染 diff，不写源码。"""
     configs = _derive_configs(scope, tidy, database, work, swaps,
-                              workers, dump_cache)
+                              workers, dump_cache,
+                              config_file=cfg.get("clang_tidy_config"))
     raw = _export_all(cfg, scope, tidy, database, configs, work)
     _warn_silent_export(raw, dump_cache)
     plan = edits.build_plan(raw, scope, read_original, swaps)
@@ -1105,6 +1238,7 @@ def _dry_run(cfg, scope, tidy, database, work, swaps, read_original,
     diff_path = _display_diff(cfg, changes, read_original)
     _print_plan(scope, plan, changes)
     _print_uncovered_repair_hint(scope, plan, read_original)
+    _print_plan_gap_hint(scope, plan, changes, read_original)
     print("[cxx-standardize] rename diff: {0}".format(diff_path))
     if not changes:
         print("[cxx-standardize] rename: already compliant; nothing to do")
@@ -1120,7 +1254,8 @@ def _apply_passes(cfg, scope, tidy, database, work, swaps, pass_kinds,
     for kind in pass_kinds:
         pass_swaps = [item for item in swaps if item[0] == kind]
         configs = _derive_configs(scope, tidy, database, work, pass_swaps,
-                                  workers, dump_cache)
+                                  workers, dump_cache,
+                                  config_file=cfg.get("clang_tidy_config"))
         raw = _fixes_for_kind(
             _export_all(cfg, scope, tidy, database, configs, work), kind)
         if not raw:
@@ -1159,7 +1294,8 @@ def _verify_apply(cfg, scope, tidy, database, work, swaps, skipped_names,
     print("[cxx-standardize] rename: naming violations: 0")
     fresh_read = _reader()
     configs = _derive_configs(scope, tidy, database, work, swaps,
-                              workers, dump_cache)
+                              workers, dump_cache,
+                              config_file=cfg.get("clang_tidy_config"))
     again = edits.build_plan(
         _export_all(cfg, scope, tidy, database, configs, work),
         scope, fresh_read, swaps)
@@ -1192,7 +1328,8 @@ def _discover_fixes(cfg, scope, tidy, database, work, swaps, workers,
         list[RawFix]: 全部替换（只用于收集 kind 与空导出告警）。
     """
     configs = _derive_configs(scope, tidy, database, work, swaps, workers,
-                              dump_cache)
+                              dump_cache,
+                              config_file=cfg.get("clang_tidy_config"))
     return _export_all(cfg, scope, tidy, database, configs, work)
 
 

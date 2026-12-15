@@ -103,6 +103,13 @@ clang-tidy -> clang-format
 ```
 
 - clang-format 从 stdin 读取，`--assume-filename` 定位配置；最多 3 轮收敛。
+- **include 有硬顺序依赖时用 `// clang-format off/on` 锁住**。clang-format 只按
+  `.clang-format` 的 `SortIncludes`/`IncludeBlocks` 排序，不知道某些平台头必须
+  先于另一些（典型是 Windows SDK：`windows.h` 要在 `sddl.h`/`shellapi.h` 之前，
+  否则 `WINADVAPI` 一类的宏还没定义就展开函数声明）。`IncludeBlocks: Regroup`
+  会把它们并进同一个字母序块，把依赖顺序打散。这类文件常常不在本平台的编译
+  数据库里，format 与 tidy 都不会报错，四个 Linux 门禁也照不出来——只有交叉
+  编译才会炸。工具不猜平台头之间的依赖，保护区间由项目自己声明。
 - clang-tidy 分两步执行：先对每个文件 `--export-fixes` 只读导出 fixit，再
   把**全部 TU** 的 fix YAML 交给官方 `clang-apply-replacements` 对目标文件的
   临时副本做一次全局合并（冲突由官方工具检测、报错即整体失败）。
@@ -150,10 +157,13 @@ clang-tidy -> clang-format
     `clang_format_config` 时执行 `clang-format --dump-config`，由 clang-format
     自己的查找规则读项目根**及上溯目录**的 `.clang-format`，monorepo 里配置在
     项目根之上同样生效）判断 `AlignTrailingComments`，开启时交给 formatter，
-    否则由 `align_comments` 负责；`ColumnLimit` 同样取自实际生效配置，用于
-    保证对齐结果不会被下一次 formatter 折行。clang-format 不可执行/执行失败/
-    输出无法解析时降级读项目根 `.clang-format`（不向上查找），仍无配置则退回
-    默认值 `(不限制列宽, 不接管行尾注释对齐)`。
+    否则由 `align_comments` 负责；`ColumnLimit` 取自实际生效配置，用于尽量
+    保证对齐结果不会被下一次 formatter 折行。注意显式配置
+    `clang_format_config` 时只读该文件本身：文件里没写 `ColumnLimit` 就按
+    "不限制列宽"处理，不会去解析 `BasedOnStyle` 的默认列宽——这种配置下
+    对齐结果仍可能被单独运行的 clang-format 折行（见"限制"节）。
+    clang-format 不可执行/执行失败/输出无法解析时降级读项目根 `.clang-format`
+    （不向上查找），仍无配置则退回默认值 `(不限制列宽, 不接管行尾注释对齐)`。
   - 执行统计打印为 `header step <name>: ...`，阶段归因记录在
     `stages.header_steps`（未开启时没有该阶段）。
 - 外部命令扩展项：`{ name, check, apply, timeout_sec = 300 }`；`check`/`apply`
@@ -222,13 +232,15 @@ clang-tidy -> clang-format
 的混合暂存区。锁文件不放在 `stage_dir` 内：运行开始与 `--apply` 收尾都会清空
 暂存区，锁文件会被一并删除而导致互斥失效。
 
-`stage_dir` 是工具自己的产物目录：运行开始清空前会先确认它可识别为暂存区
-（存在 `meta.json`、`stage/` 子目录、只有 `rename-*` 日志/备份、或是空目录）。
-若指向含源码/构建产物的已有目录，工具报配置错误退出 2 而不是递归删除。
+`stage_dir` 是工具自己的产物目录：运行开始清空前会先确认目录里**每一项**
+都是工具产物（`meta.json`、`stage/` 子目录、`rename-*` 日志/备份），或目录
+为空。若指向含源码/构建产物/任何用户文件的已有目录，工具报配置错误退出 2
+而不是递归删除；判定与 `os.listdir` 的顺序无关（不能先看到标记就接受）。
 
 ## 改名模式（`--rename`）
 
-按项目 `.clang-tidy` 的 `readability-identifier-naming` 修复命名：每个 TU
+按项目 `.clang-tidy`（配置了 `clang_tidy_config` 时按该文件，与普通流水线
+同一份规则）的 `readability-identifier-naming` 修复命名：每个 TU
 只读导出 fix-it，全树合并后按 kind 分轮写入，每轮先过编译门禁，全部完成后
 再做重检与幂等判卷；任一步失败整体回滚。`--rename` 是独立模式，不读写暂存
 区，与普通 `--apply` 的暂存语义无关。
@@ -278,7 +290,9 @@ clang-tidy -> clang-format
    按成员终名修；同一轮里旧名有多种终名时，只接受"建议名属于终名集合"或
    成员上下文能判定的情况，判不了就记入未修复清单，不猜。
 7. 判卷：先编译（改过头文件后 `build/` 里的 moc/autogen 是旧的，直接重检会把
-   生成文件过期误报成源码错误）。编译命令是 `make` 时，修补轮自动加 `-k`
+   生成文件过期误报成源码错误）。编译命令是 make 系（`make`/`gmake`/
+   `mingw32-make`，含 `.exe`/`.cmd`/`.bat` 后缀的完整路径）时，修补轮
+   自动加 `-k`；`nmake`/`jom`（jom 是 nmake 兼容克隆）自动加 `/K`——都是
    一次收齐报错，最多 50 轮（某轮一条修复都应用不了时立即失败，不再空转）；
    完整输出落到 `<stage>/rename-compile.log`，每轮接受/跳过/拒绝的修复明细
    落到 `<stage>/rename-repairs.log`。行列号按 **GCC 显示列**（Tab 展开、
@@ -286,8 +300,9 @@ clang-tidy -> clang-format
    换算不出唯一位置时宁可跳过并记录，不按"最近列"盲改；限定访问
    （`obj.Print->x`）与括号包住的基底（`foo(Print)->x`）不属于计划能判定
    的同一符号，直接跳过并写入修复日志。
-   然后按 realpath 过滤后重检 0 违规（`--header-filter` 匹配的是原始拼写，
-   `../../public/x.h` 可能字符串前缀命中），最后二次导出 0 替换。失败按内存
+   然后按**文件身份**过滤后重检 0 违规（`--header-filter` 匹配的是原始拼写，
+   `../../public/x.h` 可能字符串前缀命中；大小写变体拼写按同一文件处理），
+   最后二次导出 0 替换。失败按内存
    中的原始内容整体回滚，并尽力重建一次，让生成文件与恢复后的源码一致。
 
 `rename_swaps` 的 kind 就是 CheckOption 的前缀名（`Member`、`LocalVariable`、
@@ -421,6 +436,12 @@ CMake 数据库生成细节：
   "未覆盖"报告；但 apply 的编译门禁按编译器报错定点修复时目标不限于覆盖
   文件，所以这些文件仍可能被补改——dry-run 会对仍含旧名 token 的未覆盖文件
   打印 `may require N repair edit(s) after apply` 提示。
+- 计划本身也可能有缺口：clang-tidy 的 fix-it 不覆盖所有引用形状（限定名
+  声明 `detail::Old *p;`、宏体里的用法都可能没有 fix-it），文件在编译数据库
+  内也可能漏改。dry-run 因此对**每个作用域文件**取"计划落地后"的文本再扫一遍
+  旧名 token（注释与字面量不计），报不上的打印 `not in plan: <file> (N)`：
+  能编译到的由编译门禁补改，编译不到的必须人工处理。没有这行提示时 dry-run
+  等于承诺"计划就是全部改动"，而 singleproc 的实测结论是它不是。
 - 按名反射（Qt `Q_PROPERTY`、`.ui`、字符串查名）不在编译判卷范围内，需要
   `IgnoredRegexp` 或人工确认。
 - 公共头文件里的类名/枚举/成员改名会改变 ABI。
@@ -432,12 +453,20 @@ CMake 数据库生成细节：
 - `order_header_sections` 为文本启发式：公共库等对 ABI 敏感的头文件在开启
   `header_steps = true` 前需要评估（默认关闭，见"流水线"）。无法可靠切分的
   类（写回前自检不通过）会被跳过并计入 `skipped`，不会写出损坏的头文件。
-- `align_comments` 的结果可能不满足单独的 `clang-format --dry-run`。
+- `align_comments` 的结果可能不满足单独的 `clang-format --dry-run`：
+  对齐按取到的 `ColumnLimit` 约束，但显式 `clang_format_config` 未写
+  `ColumnLimit` 时按不限宽处理，可能比 `BasedOnStyle` 的默认列宽更长。
 - `--apply` 使用已有暂存区，不要求源码路径仍存在；纯外部命令扩展且没有暂存区时仍会执行 apply 命令。
 - tidy 的跨文件合并会改写 `paths` 之外但项目根内的目标文件（stdout 会列出
   `tidy cross-file: ...`）；需要严格控制改写范围时，把相关文件纳入 `paths`
   或加进 `exclude`（被排除的目标会让整条诊断组丢弃并告警）。命名规则的全
   链路改名仍推荐用 `--rename`（显式 header-filter、按 kind 分轮 + 编译判卷）。
+- 大小写不敏感文件系统（macOS APFS/HFS+、Windows NTFS）上，源文件发现、
+  tidy 跨文件合并目标、改名作用域都按**文件身份 `(st_dev, st_ino)`** 去重，
+  同一文件的不同大小写拼写（以及硬链接）只处理一次。`st_ino == 0`
+  （少数网络共享/瘦文件系统）时退回 `normcase(realpath)` 路径键：这类文件
+  系统上若同一文件用了不同大小写拼写，仍可能被重复处理，保持路径拼写一致
+  即可规避。
 - 行尾归一由 **format 步骤（clang-format）** 完成，与 `header_steps` 无关：
   混合行尾（同一文件 CRLF 与 LF 并存）文件按**首行**行尾归一——首行 LF
   则全文 LF、首行 CRLF 则全文 CRLF；纯 CR（老 Mac）文件按 CRLF 处理。

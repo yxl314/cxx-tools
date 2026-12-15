@@ -16,6 +16,7 @@ from cxx_tools.common.exit_codes import (EXIT_CANNOT_EXECUTE,
 from cxx_tools.common.process import run_command
 
 from ..errors import StandardizeError
+from ..yaml_scalar import decode_scalar
 
 
 _DIAG_NAME = re.compile(
@@ -88,18 +89,21 @@ class RawFix(object):
 
 
 def _scalar(text):
-    """还原 YAML 单引号标量：去掉可选外层引号并还原双写单引号。
+    """还原 YAML 标量：识别单/双引号并还原常见转义。
+
+    clang-tidy 的 fix YAML 由 ``llvm::yaml`` 生成，只在必须加引号时加引号。
+    **路径含非 ASCII 字符（中文目录）时输出的是双引号标量**，只脱单引号会
+    把引号留在路径里，之后按相对路径拼到编译数据库目录上，报出一条读不到
+    文件的致命错误。解码规则与 tidy 修复合并共用同一份实现，避免两条路对
+    同一份 YAML 得出不同结论。
 
     Args:
-        text (str): YAML 里的原始值（可能带也可能不带单引号）。
+        text (str): YAML 里的原始值（可能带单/双引号，也可能裸值）。
 
     Returns:
         str: 还原后的文本。
     """
-    text = text.strip()
-    if len(text) >= 2 and text[0] == "'" and text[-1] == "'":
-        text = text[1:-1]
-    return text.replace("''", "'")
+    return decode_scalar(text)
 
 
 def _kind_of(message):

@@ -10,7 +10,7 @@ from unittest import mock
 
 
 from cxx_tools.common.process import CommandResult
-from cxx_tools.standardize import tidy_fixit
+from cxx_tools.standardize import pathkey, tidy_fixit
 from cxx_tools.common.compile_db.tidy import framework_header_advice
 from cxx_tools.standardize.errors import StandardizeError
 from tests.support.ci.fakes import FakeTool
@@ -372,10 +372,10 @@ class TestMergeExports(unittest.TestCase):
         changes = merged["changes"]
         self.assertEqual(len(changes), 2)
         self.assertIn(b"t_v_count",
-                      changes[os.path.normcase(
+                      changes[pathkey.file_key(
                           str(self.header.resolve()))]["updated"])
         self.assertIn(b"t_v_count",
-                      changes[os.path.normcase(
+                      changes[pathkey.file_key(
                           str(self.source.resolve()))]["updated"])
         # merge 阶段只写临时副本：源码保持原样，写入由暂存/apply 负责。
         self.assertEqual(self.header.read_text(encoding="utf-8"),
@@ -581,6 +581,64 @@ class TestWindowsMinGWTargetArguments(unittest.TestCase):
         lines = Path(tool.calls_path).read_text(encoding="utf-8").splitlines()
         argv = json.loads(lines[-1])
         self.assertFalse([item for item in argv if "--target=" in item])
+
+
+class TestMergeTargetIdentity(unittest.TestCase):
+    """跨文件合并按文件身份去重：同一文件的两个拼写只落一个目标副本。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "src").mkdir()
+        self.source = self.root / "src" / "main.cpp"
+        self.source.write_text("int x = 0;\n", encoding="utf-8")
+        self.header = self.root / "src" / "common.h"
+        self.header.write_text("#pragma once\nint v_count;\n",
+                               encoding="utf-8")
+        self.alias = self.root / "src" / "Common.h"
+        try:
+            os.link(str(self.header), str(self.alias))
+        except OSError as exc:  # pragma: no cover - 文件系统限制
+            self.skipTest("文件系统不支持硬链接: {0}".format(exc))
+        self.tool = FakeTool.clang_tidy(str(self.root), "")
+        self.cfg = {"root": str(self.root),
+                    "clang_tidy_path": self.tool.path,
+                    "build_dir": str(self.root / "build"),
+                    "stage_dir": str(self.root / ".standardize"),
+                    "diff": str(self.root / "standardize.diff")}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _yaml(self, path):
+        offset = self.header.read_bytes().index(b"v_count")
+        return (
+            "---\n"
+            "MainSourceFile:  '{0}'\n"
+            "Diagnostics:\n"
+            "  - DiagnosticName:  readability-identifier-naming\n"
+            "    DiagnosticMessage:\n"
+            "      Message:         naming\n"
+            "      FilePath:        '{1}'\n"
+            "      FileOffset:      {2}\n"
+            "      Replacements:\n"
+            "        - FilePath:        '{1}'\n"
+            "          Offset:          {2}\n"
+            "          Length:          7\n"
+            "          ReplacementText: t_v_count\n"
+            "    Level:           Warning\n"
+            "...\n").format(self.source, path, offset)
+
+    def test_two_spellings_share_one_merge_target(self):
+        merged = tidy_fixit.merge_exports(
+            self.cfg,
+            [{"path": str(self.source),
+              "yamls": [self._yaml(str(self.header)),
+                        self._yaml(str(self.alias))]}])
+        self.assertEqual(merged["skipped_groups"], 0)
+        self.assertEqual(len(merged["changes"]), 1)
+        key = list(merged["changes"])[0]
+        self.assertEqual(key, pathkey.file_key(str(self.header)))
 
 
 if __name__ == "__main__":

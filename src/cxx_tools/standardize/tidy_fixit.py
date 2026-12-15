@@ -33,8 +33,9 @@ from cxx_tools.common.paths import is_within, is_within_real
 from cxx_tools.common.process import run_command
 from cxx_tools.common.tools import require_tool_candidates
 
-from . import discover
+from . import discover, pathkey
 from .errors import StandardizeError
+from .yaml_scalar import decode_scalar, decode_scalar_with_quote
 
 
 # 官方合并工具的名字：通常与 clang-tidy 同目录，版本后缀也一致。
@@ -141,10 +142,11 @@ def _fix_path_forms(path, bases):
 def _decode_fix_path(quote, value):
     """去掉 YAML 标量的引号，得到 fix 里的路径文本。
 
-    clang-tidy 的路径几乎总是单引号标量（单引号内只有 ``''`` 需要还原）；
-    含引号等特殊字符时可能用双引号，反斜杠在双引号里会被转义，这里只还原
-    反斜杠和双引号两种情况。路径里出现其它转义时当作“不是当前文件”处理，
-    宁可跳过该条 fix，也不会把源码路径改错。
+    解码规则与改名导出共用同一份实现（见 ``yaml_scalar``）：clang-tidy 的
+    路径几乎总是单引号标量（单引号内只有 ``''`` 需要还原）；含引号或非
+    ASCII 字符（中文目录）时是双引号标量，反斜杠在双引号里会被转义，这里
+    只还原反斜杠和双引号两种情况。路径里出现其它转义时当作"不是当前文件"
+    处理，宁可跳过该条 fix，也不会把源码路径改错。
 
     Args:
         quote (str): 标量引号字符；无引号时为空字符串。
@@ -153,11 +155,7 @@ def _decode_fix_path(quote, value):
     Returns:
         str: 去掉引号、还原常见转义后的路径文本。
     """
-    if quote == "'":
-        return value.replace("''", "'")
-    if quote == '"':
-        return value.replace("\\\\", "\\").replace('\\"', '"')
-    return value
+    return decode_scalar_with_quote(quote, value)
 
 
 def _decode_scalar(value):
@@ -169,11 +167,7 @@ def _decode_scalar(value):
     Returns:
         str: 去引号、还原转义后的文本。
     """
-    value = value.strip()
-    if (len(value) >= 2 and value[0] == value[-1]
-            and value[0] in ("'", '"')):
-        return _decode_fix_path(value[0], value[1:-1])
-    return value
+    return decode_scalar(value)
 
 
 def parse_fix_yaml(text):
@@ -570,7 +564,7 @@ def merge_exports(cfg, exports, compile_dir=None):
         compile_dir (str | None): compile_commands.json 所在目录。
 
     Returns:
-        dict: ``{"changes": {规范化 realpath: {"path", "real",
+        dict: ``{"changes": {文件身份键: {"path", "real",
         "original", "updated"}}, "applied_groups": int,
         "skipped_groups": int, "skipped_targets": list[str]}``；
         ``changes`` 只含内容确实变化的文件（含未被 standardize 处理、但被
@@ -622,7 +616,9 @@ def merge_exports(cfg, exports, compile_dir=None):
                 applied_groups += 1
                 for target in resolved:
                     real = os.path.realpath(target)
-                    key = os.path.normcase(real)
+                    # 按文件身份去重：macOS/Windows 大小写不敏感文件系统上
+                    # 同一文件的不同拼写要落到同一个目标副本。
+                    key = pathkey.file_key(target)
                     if key in targets:
                         continue
                     targets[key] = {
@@ -662,7 +658,7 @@ def merge_exports(cfg, exports, compile_dir=None):
                     for (index, _prefix, _value), target in zip(
                             group, resolved):
                         line_targets[index] = copies[
-                            os.path.normcase(os.path.realpath(target))]
+                            pathkey.file_key(target)]
                 rewritten = _rewrite_fix_yaml(
                     yaml_text, line_targets, placeholder)
                 target = os.path.join(

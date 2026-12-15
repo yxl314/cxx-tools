@@ -131,10 +131,11 @@ def detect(scope, tidy, database, skip_names=(), workers=1):
             path = match.group("file")
             absolute = path if os.path.isabs(path) else os.path.normpath(
                 os.path.join(base, path))
-            if os.path.realpath(absolute) not in scope.files:
+            if not scope.contains(absolute):
                 # --header-filter 的正则匹配的是 clang-tidy 报的原始拼写，
-                # "../../public/x.h" 这类相对拼写可能前缀命中工程根；按
-                # realpath 再判一次作用域。
+                # "../../public/x.h" 这类相对拼写可能前缀命中工程根；再按
+                # 文件身份判一次作用域（大小写不敏感文件系统上同一文件的
+                # 不同拼写不能互相误伤）。
                 continue
             name_match = _NAMING_NAME.search(line)
             if (name_match is not None
