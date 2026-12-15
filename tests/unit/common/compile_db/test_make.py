@@ -461,3 +461,79 @@ class TestRecipeTokenizationPlatform(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWindowsSpacePathRecovery(unittest.TestCase):
+    """Windows：``make -n`` 输出的含空格路径（如 ``Program Files``）还原。
+
+    Windows 的 make 不会给 recipe 里的路径加引号；项目/构建目录含空格时
+    ``cd D:\\Program Files\\...\\sub``、``g++ -c D:\\Program Files\\...\\a.cpp``
+    会被空白切成多段。解析器必须按 ``cd`` 只接受一个目标、以及"多段拼起来
+    恰好是真实存在的翻译单元"这两条把路径还原，否则 win11 上严格口径 0 条目、
+    ``cd`` 前缀只拿到 ``D:\\Program``。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        # 根目录与子目录都带空格，模拟 win11 上 gettempdir() 落在
+        # "Program Files" 下：源文件路径与构建目录同样会被空白切开。
+        self.root = Path(self._tmp.name) / "proj dir"
+        self.build = self.root / "Program Files" / "build"
+        self.nested = self.build / "sub"
+        self.nested.mkdir(parents=True)
+        (self.root / "src").mkdir(parents=True)
+        self.source = self.root / "src" / "a.cpp"
+        self.source.write_text("int a;\n", encoding="utf-8")
+
+    def _windows(self):
+        """让解析器走 Windows 语义（真机与 POSIX 模拟同一套用例）。"""
+        return mock.patch.object(host, "is_windows", return_value=True)
+
+    def test_windows_cd_target_rejoins_space_split_path(self):
+        """``cd`` 只接受一个目标：被空白拆开的 token 必须拼回完整目录。"""
+        with self._windows():
+            tokens = _recipe_tokens(
+                "cd /d {0} && g++ -c -o a.o a.cpp".format(self.nested))
+            segments = compile_db_make._split_segments(tokens)
+            directory = compile_db_make._apply_cd(segments[0], str(self.build))
+        self.assertEqual(os.path.normpath(str(self.nested)), directory)
+
+    def test_strict_parse_recovers_space_split_cd_and_source(self):
+        """严格口径：含空格的 cd 前缀与源文件都要还原成 1 条有效条目。"""
+        output = "cd {0} && g++ -c {1} -o a.o\n".format(
+            self.nested, self.source)
+        with self._windows():
+            entries = parse_make_dry_run(output, self.build, self.root)
+        self.assertEqual(1, len(entries))
+        self.assertEqual(
+            self.nested.resolve(), Path(entries[0]["directory"]).resolve())
+        self.assertEqual(
+            self.source.resolve(), Path(entries[0]["file"]).resolve())
+
+    def test_strict_parse_recovers_space_split_source_under_directory_hint(self):
+        """严格口径：目录提示跟踪正确时，含空格源文件同样要能还原。"""
+        output = ("make[1]: Entering directory '{0}'\n"
+                  "g++ -c {1} -o a.o\n").format(self.build, self.source)
+        with self._windows():
+            entries = parse_make_dry_run(output, self.build, self.root)
+        self.assertEqual(1, len(entries))
+        self.assertEqual(
+            self.source.resolve(), Path(entries[0]["file"]).resolve())
+        self.assertEqual(
+            self.build.resolve(), Path(entries[0]["directory"]).resolve())
+
+    def test_loose_parse_recovers_space_split_cd_target(self):
+        """宽松口径：``cd`` 目标目录不能只取空白切分后的第一段。"""
+        output = "cd {0} && g++ -c -o a.o a.cpp\n".format(self.nested)
+        with self._windows():
+            entries = parse_make_compile_commands(output, self.build)
+        self.assertEqual(1, len(entries))
+        self.assertEqual(os.path.normpath(str(self.nested)),
+                         entries[0]["directory"])
+
+    def test_posix_cd_keeps_single_token_semantics(self):
+        """POSIX 行为不变：``cd`` 目标仍按 shell 语义取单个 token。"""
+        with mock.patch.object(host, "is_windows", return_value=False):
+            self.assertEqual("build", compile_db_make._cwd_target(
+                ["cd", "build", "extra"]))

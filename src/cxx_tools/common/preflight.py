@@ -63,6 +63,30 @@ def missing_tool_message(name, label):
     return message
 
 
+def _absolute_tool_exists(path) -> bool:
+    """判断绝对路径对应的工具在本平台能否被启动。
+
+    裸命令名走 ``shutil.which``（Windows 上按 ``PATHEXT`` 补后缀），绝对路径
+    分支必须保持同一口径：Windows 的 ``CreateProcess`` 在文件名没有扩展名时
+    自动补 ``.exe``，配置里写 ``C:/Qt/6.12/mingw_64/bin/qmake`` 与实际文件
+    ``qmake.exe`` 等价。只做 ``isfile`` 会把这种合法配置误报成"工具不存在"。
+    带其它扩展名的路径不猜后缀（``CreateProcess`` 也不会补，``.cmd``/``.bat``
+    需要显式 ``cmd.exe`` 才能执行）。
+
+    Args:
+        path (str): 绝对路径。
+
+    Returns:
+        bool: 平台能直接作为可执行文件启动时返回 True。
+    """
+    if os.path.isfile(path) and os.access(path, os.X_OK):
+        return True
+    if not host.is_windows() or os.path.splitext(path)[1]:
+        return False
+    executable = path + ".exe"
+    return os.path.isfile(executable) and os.access(executable, os.X_OK)
+
+
 def require_tool(name, label, error_cls=None, env=None):
     """要求工具存在且可执行。
 
@@ -85,7 +109,7 @@ def require_tool(name, label, error_cls=None, env=None):
     if not name:
         raise error("{0} is empty".format(label))
     if is_absolute_path(name):
-        if not (os.path.isfile(name) and os.access(name, os.X_OK)):
+        if not _absolute_tool_exists(name):
             raise error(missing_tool_message(name, label))
         return name
     if env is None:
@@ -101,6 +125,11 @@ def require_tool(name, label, error_cls=None, env=None):
             if str(key).upper() == "PATH":
                 search_path = value
                 break
+    if search_path is None:
+        # 传入环境没有 PATH 时，执行期的查找口径是平台的默认搜索路径
+        # （POSIX execvp 在 PATH 缺失时用 confstr 默认值），不能退回进程
+        # 环境：否则预检会放行一条实际子进程找不到的工具。
+        search_path = os.defpath
     if which(name, path=search_path) is None:
         raise error(missing_tool_message(name, label))
     return name

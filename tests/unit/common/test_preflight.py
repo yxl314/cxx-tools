@@ -78,6 +78,30 @@ class TestRequireTool(unittest.TestCase):
                 self.assertEqual(str(path),
                                  preflight.require_tool(str(path), "tool"))
 
+    def test_windows_absolute_path_resolves_exe_suffix(self):
+        """Windows 上绝对路径按 CreateProcess 语义补 ``.exe``。
+
+        ``CreateProcess`` 在文件名没有扩展名时自动补 ``.exe``：配置里写
+        ``C:/Qt/6.12/mingw_64/bin/qmake`` 与实际文件 ``qmake.exe`` 等价。
+        裸命令名的探测走 ``shutil.which``（按 PATHEXT 补后缀），绝对路径分支
+        若只做 ``isfile`` 会把这种合法配置误报成"工具不存在"。
+        """
+        name = "C:/Qt/6.12/mingw_64/bin/qmake"
+
+        def fake_isfile(value):
+            return os.path.normcase(str(value)).endswith(".exe")
+
+        with mock.patch("cxx_tools.common.preflight.host.is_windows",
+                        return_value=True), \
+                mock.patch("cxx_tools.common.preflight.os.path.isfile",
+                           side_effect=fake_isfile), \
+                mock.patch("cxx_tools.common.preflight.os.access",
+                           return_value=True):
+            self.assertEqual(name, preflight.require_tool(name, "qmake"))
+            # 带其它扩展名的绝对路径不按 .exe 猜测（CreateProcess 也不补）。
+            with self.assertRaises(ConfigError):
+                preflight.require_tool("C:/tools/build.cmd", "gate tool")
+
     def test_empty_name_raises(self):
         with self.assertRaises(ConfigError) as raised:
             preflight.require_tool("", "tool")
@@ -118,6 +142,25 @@ class TestRequireTool(unittest.TestCase):
             preflight.require_tool("cmake", "cmake",
                                    env={"Path": "C:/tools"})
         which.assert_called_once_with("cmake", path="C:/tools")
+
+    def test_env_without_path_uses_platform_default(self):
+        """env 没有 PATH 时按平台默认搜索路径探测，不能退回进程 PATH。
+
+        执行期子进程拿到的是传入的稀疏环境：预检若用进程 PATH 找到工具，
+        会放行一条实际跑不起来的命令（口径不一致）。
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            tool = Path(tmp) / "cxx-env-only-tool"
+            tool.write_text("#!/bin/sh\n", encoding="utf-8")
+            os.chmod(str(tool), 0o755)
+            process_path = tmp + os.pathsep + os.environ.get("PATH", "")
+            with mock.patch.dict(os.environ, {"PATH": process_path}):
+                with self.assertRaises(ConfigError):
+                    preflight.require_tool("cxx-env-only-tool", "tool", env={})
+                # PATH 显式为空字符串同样不能退回进程 PATH（执行期相对 cwd 查找）。
+                with self.assertRaises(ConfigError):
+                    preflight.require_tool(
+                        "cxx-env-only-tool", "tool", env={"PATH": ""})
 
     @unittest.skipIf(os.name == "nt", "POSIX 可执行位用于构造假工具")
     def test_env_path_finds_tool_only_in_that_directory(self):

@@ -4,9 +4,12 @@
 import errno
 import os
 import shutil
+import stat
 import subprocess
+import types
 import tempfile
 import unittest
+from unittest import mock
 
 
 from tests.support.pkg.fake_host import fake_host
@@ -413,6 +416,162 @@ class TestFs(unittest.TestCase):
         copied = os.path.join(destination, "dirlink")
         self.assertFalse(os.path.isjunction(copied))
         self.assertTrue(os.path.isfile(os.path.join(copied, "inner.txt")))
+
+
+    def test_write_text_writes_utf8_file(self):
+        """write_text 是带长路径处理的最小写入口（默认 UTF-8、LF 可指定）。"""
+        target = os.path.join(self.tmp, "nested", "note.txt")
+        paths.ensure_dir(os.path.dirname(target))
+        fs.write_text(target, "中文\n", newline="\n")
+        with open(target, "r", encoding="utf-8", newline="") as stream:
+            self.assertEqual("中文\n", stream.read())
+
+    def test_remove_tree_clears_readonly_and_retries(self):
+        """首删 PermissionError（只读）→ chmod S_IWRITE → 重试成功（回归）。"""
+        target = write_text(os.path.join(self.tmp, "readonly.txt"), "x")
+        real_unlink = fs.os.unlink
+        attempts = []
+
+        def flaky_unlink(path):
+            attempts.append(path)
+            if len(attempts) == 1:
+                raise PermissionError(13, "read only")
+            return real_unlink(path)
+
+        with mock.patch.object(fs.os, "unlink", side_effect=flaky_unlink), \
+                mock.patch.object(fs.os, "chmod") as chmod, \
+                mock.patch.object(fs.time, "sleep"):
+            fs.remove_tree(target)
+        self.assertEqual(2, len(attempts))
+        # Windows 上 remove_tree 内部用 \\?\ 扩展路径操作（长路径支持），
+        # 断言按同一形态比较。
+        chmod.assert_called_once_with(paths.extend_path(target), stat.S_IWRITE)
+        self.assertFalse(os.path.exists(target))
+
+    def test_remove_tree_retries_directory_permission_error(self):
+        """目录树删除遇瞬时 PermissionError（被杀软占用）时有限重试后成功。"""
+        directory = os.path.join(self.tmp, "retry-tree")
+        paths.ensure_dir(directory)
+        write_text(os.path.join(directory, "a.txt"), "x")
+        real_rmtree = fs.shutil.rmtree
+        attempts = []
+
+        def flaky_rmtree(path, **kwargs):
+            attempts.append(path)
+            if len(attempts) == 1:
+                raise PermissionError(13, "in use")
+            return real_rmtree(path, **kwargs)
+
+        with mock.patch.object(fs.shutil, "rmtree", side_effect=flaky_rmtree), \
+                mock.patch.object(fs.time, "sleep"):
+            fs.remove_tree(directory)
+        self.assertEqual(2, len(attempts))
+        self.assertFalse(os.path.exists(directory))
+
+    @windows_only("Windows 只读属性阻止删除")
+    def test_remove_tree_removes_readonly_file_and_tree(self):
+        """Windows 只读文件/含只读文件的目录树也能删掉（清只读属性后重试）。"""
+        directory = os.path.join(self.tmp, "readonly-tree")
+        paths.ensure_dir(directory)
+        single = write_text(os.path.join(directory, "locked.txt"), "x")
+        os.chmod(single, stat.S_IREAD)
+        fs.remove_tree(single)
+        self.assertFalse(os.path.exists(single))
+        inner = write_text(os.path.join(directory, "inner.txt"), "x")
+        os.chmod(inner, stat.S_IREAD)
+        fs.remove_tree(directory)
+        self.assertFalse(os.path.exists(directory))
+
+    @windows_only("Windows 长路径语义")
+    def test_long_path_create_copy_and_remove(self):
+        """≥260 字符的深路径：ensure_dir/write_text/copy_tree/remove_tree。"""
+        source_root = os.path.join(self.tmp, "long-source")
+        paths.ensure_dir(source_root)
+        current = source_root
+        index = 0
+        while len(current) < 300:
+            current = os.path.join(
+                current, "long-path-segment-{0:04d}".format(index))
+            paths.ensure_dir(current)
+            index += 1
+        payload = os.path.join(current, "payload.txt")
+        fs.write_text(payload, "payload\n", newline="\n")
+        self.assertTrue(os.path.isfile(paths.extend_path(payload)))
+        destination = os.path.join(self.tmp, "long-destination")
+        fs.copy_tree(source_root, destination)
+        copied = os.path.join(
+            destination, os.path.relpath(payload, source_root))
+        self.assertTrue(os.path.isfile(paths.extend_path(copied)))
+        with open(paths.extend_path(copied), "r",
+                  encoding="utf-8") as stream:
+            self.assertEqual("payload\n", stream.read())
+        fs.remove_tree(destination)
+        self.assertFalse(os.path.lexists(paths.extend_path(destination)))
+
+
+class TestJunctionFallback(unittest.TestCase):
+    """Python ≤3.11 无 ``os.path.isjunction`` 时的重解析标签兜底（回归）。
+
+    旧实现用 ``getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0)`` 取常量，而
+    标准库 ``stat`` 并不导出该名字，默认值 0 让 ``reparse_tag == mount_point``
+    恒 False：Windows 上 junction 一律判不出来，删除/复制/扫描的保护全部失效。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-junction-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def _lstat_info(reparse_tag, attributes=0x400):
+        """构造 lstat 结果替身（posixpath.islink 需要 st_mode 存在）。"""
+        return types.SimpleNamespace(
+            st_file_attributes=attributes,
+            st_reparse_tag=reparse_tag,
+            st_mode=stat.S_IFDIR)
+
+    def test_junction_tag_helper(self):
+        """纯函数：MOUNT_POINT → True，SYMLINK/0 → False，无 reparse 属性 → False。"""
+        self.assertTrue(fs._is_junction_attributes(0x400, 0xA0000003))
+        self.assertFalse(fs._is_junction_attributes(0x400, 0xA000000C))
+        self.assertFalse(fs._is_junction_attributes(0x400, 0))
+        self.assertFalse(fs._is_junction_attributes(0, 0xA0000003))
+
+    def test_fallback_detects_mount_point_tag(self):
+        """模拟 Python 3.11：没有 isjunction 时按 tag 判定。"""
+        cases = (
+            (0xA0000003, True),   # MOUNT_POINT（junction）
+            (0xA000000C, False),  # SYMLINK（由 islink 处理，不是 junction）
+            (0, False),           # 普通目录
+        )
+        for tag, expected in cases:
+            with self.subTest(tag=hex(tag)), \
+                    fake_host(True), \
+                    mock.patch.object(fs.os.path, "isjunction", None), \
+                    mock.patch.object(fs.os, "lstat",
+                                      return_value=self._lstat_info(tag)):
+                self.assertEqual(expected, fs._is_junction("/proj/link"))
+
+    def test_directory_link_uses_the_same_fallback(self):
+        """``_is_directory_link``（remove_tree/copy_tree/find_executables 的
+        统一入口）走同一份 junction 判定。"""
+        with fake_host(True), \
+                mock.patch.object(fs.os.path, "isjunction", None), \
+                mock.patch.object(fs.os, "lstat",
+                                  return_value=self._lstat_info(0xA0000003)):
+            self.assertTrue(fs._is_directory_link("/proj/link"))
+
+    def test_remove_tree_removes_junction_via_fallback(self):
+        """3.11 兜底判出 junction 时只删重解析点，不能走 rmtree。"""
+        link = os.path.join(self.tmp, "junction-link")
+        paths.ensure_dir(link)
+        with fake_host(True), \
+                mock.patch.object(fs.os.path, "isjunction", None), \
+                mock.patch.object(fs.os, "lstat",
+                                  return_value=self._lstat_info(0xA0000003)), \
+                mock.patch.object(fs.shutil, "rmtree") as rmtree:
+            fs.remove_tree(link)
+        rmtree.assert_not_called()
+        self.assertFalse(os.path.exists(link))
 
 
 if __name__ == "__main__":

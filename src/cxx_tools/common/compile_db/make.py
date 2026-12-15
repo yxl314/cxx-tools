@@ -20,6 +20,7 @@ import posixpath
 import re
 from pathlib import Path
 
+from .. import host
 from ..paths import is_absolute_path
 from ..process import split_args
 from .constants import SOURCE_SUFFIXES, TRANSLATION_UNIT_SUFFIXES
@@ -142,6 +143,11 @@ def _split_segments(tokens: list[str]) -> list[list[str]]:
 def _cwd_target(tokens: list[str]) -> str | None:
     """取 ``cd`` 命令的目标目录（处理 Windows 的 ``/d`` 开关）。
 
+    ``cd`` 只接受一个目标。Windows 的 make 不给 recipe 里的路径加引号：
+    构建目录含空格（``D:\\Program Files\\...``）时目标会被空白切成多段，
+    因此 Windows 上把剩余 token 用单个空格拼回完整目录；POSIX 保持"取第一个
+    token"的原有语义。
+
     Args:
         tokens (list[str]): 一段命令的 token 列表，首项应为 ``cd``。
 
@@ -156,6 +162,9 @@ def _cwd_target(tokens: list[str]) -> str | None:
             continue
         if token.startswith("-"):
             return None
+        if host.is_windows():
+            # cd 的目标是剩余全部 token（含空格路径被空白拆开的部分）。
+            return " ".join(tokens[index:])
         return token
     return None
 
@@ -465,6 +474,52 @@ def _resolve_source(token: str, cwd: Path, root: Path | None) -> Path | None:
     return None
 
 
+def _find_source(command: list[str], cwd: Path, root: Path | None):
+    """在编译命令参数里定位源文件。
+
+    先按原口径取"最后一个单独就能解析成翻译单元的非选项 token"。Windows 的
+    make 不给含空格的路径加引号（构建目录落在 ``Program Files`` 下很常见），
+    源文件会被空白切成多段：单 token 解析失败时再尝试把连续 token 用单个空格
+    拼回，仍要求拼出的路径真实存在且后缀是翻译单元。拼接只在 Windows 启用，
+    POSIX 的解析口径不变。
+
+    Args:
+        command (list[str]): 从编译器开始的纯编译命令 token。
+        cwd (Path): recipe 的工作目录。
+        root (Path | None): 项目根目录，作为相对路径的第二候选。
+
+    Returns:
+        tuple[int, int, Path] | None: 源文件在 ``command`` 里的起始下标、
+        占用的 token 数、解析出的真实路径；找不到时为 None。
+    """
+    for index in range(len(command) - 1, -1, -1):
+        token = command[index]
+        if token.startswith("-"):
+            continue
+        resolved = _resolve_source(token, cwd, root)
+        if resolved is not None:
+            return index, 1, resolved
+    if not host.is_windows():
+        return None
+    suffixes = tuple(TRANSLATION_UNIT_SUFFIXES)
+    for start in range(len(command) - 1, -1, -1):
+        if command[start].startswith("-"):
+            continue
+        joined = command[start]
+        for end in range(start + 1, len(command)):
+            fragment = command[end]
+            if fragment.startswith("-"):
+                # 后面的 token 是选项/别的参数，不再是同一个路径的片段。
+                break
+            joined += " " + fragment
+            if not joined.lower().endswith(suffixes):
+                continue
+            resolved = _resolve_source(joined, cwd, root)
+            if resolved is not None:
+                return start, end - start + 1, resolved
+    return None
+
+
 def parse_make_dry_run(text: str, build_dir: Path,
                        root: Path | None = None) -> list[dict]:
     """按 UTF-8 文本解析 ``make -n -B`` 输出，生成编译数据库条目。
@@ -489,22 +544,24 @@ def parse_make_dry_run(text: str, build_dir: Path,
         if not command:
             continue
         cwd = Path(directory)
-        sources = [(token, _resolve_source(token, cwd, root))
-                   for token in command
-                   if not token.startswith("-")]
-        source = next(((token, path) for token, path in reversed(sources)
-                       if path is not None), None)
-        if source is None:
+        found = _find_source(command, cwd, root)
+        if found is None:
             continue
-        file_path = source[1]
+        source_start, source_tokens, file_path = found
+        arguments = list(command)
+        if source_tokens > 1:
+            # Windows 上被空白拆开的路径还原成单个参数，条目保持自洽：
+            # 否则 clang-tidy 会把后面的片段当成额外输入文件。
+            arguments[source_start:source_start + source_tokens] = [
+                " ".join(command[source_start:source_start + source_tokens])]
         output = None
-        for index, token in enumerate(command):
-            if token == "-o" and index + 1 < len(command):
-                output = command[index + 1]
+        for index, token in enumerate(arguments):
+            if token == "-o" and index + 1 < len(arguments):
+                output = arguments[index + 1]
         entry = {
             "directory": str(cwd),
             "file": str(file_path),
-            "arguments": list(command),
+            "arguments": arguments,
         }
         if output:
             entry["output"] = output

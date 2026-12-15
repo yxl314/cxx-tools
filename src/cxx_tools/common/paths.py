@@ -8,6 +8,7 @@
 
 import glob
 import os
+import tempfile
 from pathlib import Path
 
 from . import host
@@ -39,6 +40,42 @@ def is_absolute_path(value):
     if value.startswith(("/", "\\")):
         return True
     return len(value) > 2 and value[1] == ":" and value[2] in ("/", "\\")
+
+
+def extend_path(path: str | os.PathLike) -> str:
+    r"""给 Windows 长路径加 ``\\?\`` 前缀（其它平台原样返回）。
+
+    Windows 的普通 Win32 API 受 ``MAX_PATH``（260）限制；超过后创建/删除/
+    复制文件会以 ``ENAMETOOLONG`` 或 ``WinError 3/123`` 失败。``\\?\``
+    前缀让路径按长路径处理（不经过 Win32 归一化）。UNC 路径用
+    ``\\?\UNC\server\share\...`` 形式。只有绝对路径才能加前缀：
+    相对路径与缺少盘符的 rooted path 原样返回，避免拼出非法路径。
+
+    Args:
+        path (str | os.PathLike): 任意路径。
+
+    Returns:
+        str: Windows 上加了长路径前缀的路径；其它平台/无法加前缀时原样返回。
+    """
+    value = os.fspath(path)
+    if isinstance(value, bytes):
+        return value
+    text = str(value)
+    if not host.is_windows():
+        return text
+    if text.startswith("\\\\?\\"):
+        # 已经是扩展路径（含 \\?\UNC\ 形式），不重复加前缀。
+        return text
+    normalized = text.replace("/", "\\")
+    if not is_absolute_path(normalized):
+        return text
+    if normalized.startswith("\\\\"):
+        # UNC：\\server\share\... → \\?\UNC\server\share\...
+        return "\\\\?\\UNC\\" + normalized[2:]
+    if len(normalized) > 1 and normalized[1] == ":":
+        return "\\\\?\\" + normalized
+    # 单前导分隔符的 rooted path 没有盘符，加前缀会得到非法路径。
+    return text
 
 
 def resolve(base, value):
@@ -133,17 +170,118 @@ def is_within_real(root, path):
     return is_within(root_real, path_real)
 
 
+#: 大小写不敏感文件系统探测结果缓存：键是目录绝对路径。
+_CASE_INSENSITIVE_CACHE: dict[str, bool] = {}
+
+#: 探测用临时文件前缀。带大写字符，才能用大小写变体访问同一路径。
+_CASE_PROBE_PREFIX = ".CxxCaseProbe-"
+
+
+def _probe_case_insensitive(directory):
+    """在目录里创建临时文件，用大小写变体访问判断文件系统是否大小写不敏感。
+
+    Args:
+        directory (str): 已存在的目录。
+
+    Returns:
+        bool | None: 不敏感为 True、敏感为 False；目录不可写/探测出错时为
+        None，由调用方保守按敏感处理。
+    """
+    path = None
+    try:
+        handle, path = tempfile.mkstemp(
+            prefix=_CASE_PROBE_PREFIX, suffix=".tmp", dir=directory)
+        os.close(handle)
+        parent, name = os.path.split(path)
+        variant = name.swapcase()
+        if variant == name:
+            return None
+        return os.path.exists(os.path.join(parent, variant))
+    except (OSError, ValueError):
+        return None
+    finally:
+        if path is not None:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def _detect_case_insensitive(directory: str) -> bool:
+    """在目录（或最近的已存在祖先）上探测文件系统大小写语义。
+
+    探测失败（只读目录、权限不足、目录全部不存在等）保守返回 False，
+    与"大小写敏感"的保守语义一致。
+
+    Args:
+        directory (str): 绝对目录路径。
+
+    Returns:
+        bool: 文件系统大小写不敏感时返回 True。
+    """
+    candidate = directory
+    while True:
+        if os.path.isdir(candidate):
+            try:
+                return _probe_case_insensitive(candidate) is True
+            except Exception:  # 探测绝不能影响路径判断：失败按敏感处理
+                return False
+        parent = os.path.dirname(candidate)
+        if not parent or parent == candidate:
+            return False
+        candidate = parent
+
+
+def is_case_insensitive(directory=None) -> bool:
+    """判断目录所在文件系统是否大小写不敏感（结果按目录缓存）。
+
+    Windows 恒为 True（NTFS 默认不敏感，``os.path.normcase`` 也按此语义）。
+    其它平台在目录里创建临时文件、再用大小写变体访问来判断：macOS 默认
+    APFS 不敏感，Linux ext4 敏感。目录不存在时用最近的已存在祖先探测；
+    探测失败保守视为敏感。缓存按目录绝对路径生效，避免每个文件都探测。
+
+    Args:
+        directory (str | os.PathLike | None): 目录；None 表示当前目录。
+
+    Returns:
+        bool: 文件系统大小写不敏感时返回 True。
+    """
+    if host.is_windows():
+        return True
+    if directory is None or str(directory) == "":
+        key = os.getcwd()
+    else:
+        key = os.path.abspath(os.fspath(directory))
+    if key in _CASE_INSENSITIVE_CACHE:
+        return _CASE_INSENSITIVE_CACHE[key]
+    result = _detect_case_insensitive(key)
+    _CASE_INSENSITIVE_CACHE[key] = result
+    return result
+
+
 def same_path(left, right):
     """判断两个路径是否等价。
 
+    Windows 用 ``normcase`` 折叠大小写；POSIX 上若所在文件系统不区分大小写
+    （macOS 默认 APFS），同样把大小写差异视为同一路径，避免同一文件在
+    大小写写法不同时被当成两个路径（去重/边界判断会漏）。
+
     Args:
-        left (str): 第一个路径。
-        right (str): 第二个路径。
+        left (str | os.PathLike): 第一个路径。
+        right (str | os.PathLike): 第二个路径。
 
     Returns:
         bool: 规范化大小写后相同返回 True。
     """
-    return os.path.normcase(left) == os.path.normcase(right)
+    if host.is_windows():
+        return os.path.normcase(left) == os.path.normcase(right)
+    left_text = os.fspath(left)
+    right_text = os.fspath(right)
+    if isinstance(left_text, bytes) or isinstance(right_text, bytes):
+        return left_text == right_text
+    if is_case_insensitive(os.path.dirname(os.path.abspath(left_text))):
+        return left_text.casefold() == right_text.casefold()
+    return left_text == right_text
 
 
 def path_key(path) -> str:
@@ -174,7 +312,9 @@ def ensure_dir(path: str | os.PathLike) -> Path:
         Path: 同一个目录路径。
     """
     target = Path(path)
-    target.mkdir(parents=True, exist_ok=True)
+    # Windows 长路径（≥260）的目录创建同样需要 \\?\ 前缀，否则深目录树
+    # 在半路就以 ENAMETOOLONG 失败；返回值仍是原路径形态。
+    Path(extend_path(target)).mkdir(parents=True, exist_ok=True)
     return target
 
 

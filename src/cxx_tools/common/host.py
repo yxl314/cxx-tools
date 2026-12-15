@@ -188,6 +188,30 @@ def configure_stdio():
         except (OSError, ValueError):
             continue
 
+def _locale_encoding() -> str:
+    """返回与解释器 UTF-8 模式无关的系统 locale 编码。
+
+    ``locale.getpreferredencoding(False)`` 在 UTF-8 模式下固定返回
+    ``utf-8``：Python 3.15 起默认开启 UTF-8 模式（PEP 686），``PYTHONUTF8=1``
+    也会触发。但外部工具（MSVC ``cl.exe``/cmake 等）仍按系统 ANSI 代码页
+    （中文 Windows 是 cp936/GBK）输出，用它判断"系统首选编码"会让逐行回退
+    静默失效、中文诊断全部变成替换符。``locale.getencoding()``（3.11+，
+    :mod:`cxx_tools.common.host` 的最低版本）返回真正的 locale 编码，不受
+    UTF-8 模式影响；取不到时退回旧实现。
+
+    Returns:
+        str: 系统 locale 编码名。
+    """
+    getencoding = getattr(locale, "getencoding", None)
+    if getencoding is not None:
+        try:
+            encoding = getencoding()
+        except (LookupError, ValueError):
+            encoding = ""
+        if encoding:
+            return encoding
+    return locale.getpreferredencoding(False) or "utf-8"
+
 def decode_output(raw: bytes) -> str:
     """把外部工具输出解码成文本。
 
@@ -214,7 +238,7 @@ def decode_output(raw: bytes) -> str:
     except UnicodeDecodeError:
         pass
     if is_windows():
-        encoding = locale.getpreferredencoding(False) or "utf-8"
+        encoding = _locale_encoding()
         if not _is_utf8_codec(encoding):
             return _decode_lines_with_fallback(raw, encoding)
     return raw.decode("utf-8", "replace")

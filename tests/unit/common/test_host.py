@@ -137,6 +137,21 @@ class TestDecodeOutput(unittest.TestCase):
         self.assertEqual(host.decode_output(None), "")
         self.assertEqual(host.decode_output(b""), "")
 
+    def test_gbk_output_decodes_under_utf8_mode(self):
+        """UTF-8 模式（Python 3.15 默认 / ``PYTHONUTF8=1``）下仍按系统代码页回退。
+
+        ``locale.getpreferredencoding(False)`` 在 UTF-8 模式下固定返回
+        ``utf-8``，用它判断"系统首选编码"会让 Windows GBK 回退静默失效、中文
+        诊断全部变成替换符；``locale.getencoding()`` 不受 UTF-8 模式影响。
+        """
+        raw = "中文诊断".encode("gbk")
+        with _windows_only(), \
+                mock.patch(HOST + ".locale.getpreferredencoding",
+                           return_value="utf-8"), \
+                mock.patch(HOST + ".locale.getencoding",
+                           return_value="cp936", create=True):
+            self.assertEqual(host.decode_output(raw), "中文诊断")
+
 
 class TestProcessPrimitives(unittest.TestCase):
     """进程树收尾命令。"""

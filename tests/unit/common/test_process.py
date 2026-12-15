@@ -30,6 +30,22 @@ class TestCommandResult(unittest.TestCase):
         result = CommandResult(["cmd"], 0, "out", "err", 0.0)
         self.assertEqual(result.output, "out\nerr")
 
+    def test_output_uses_single_newline_between_streams(self):
+        """stdout 以换行结尾时只保留一个换行，不插入多余空行（回归）。"""
+        self.assertEqual(
+            "out\nerr",
+            CommandResult(["cmd"], 1, "out\n", "err\n", 0.0).output)
+        self.assertEqual(
+            "out\nerr",
+            CommandResult(["cmd"], 1, "out", "err", 0.0).output)
+
+    def test_output_with_single_stream(self):
+        """只有一侧有输出时不做任何拼接。"""
+        self.assertEqual(
+            "out", CommandResult(["cmd"], 1, "out\n", "", 0.0).output)
+        self.assertEqual(
+            "err", CommandResult(["cmd"], 1, "", "err\n", 0.0).output)
+
     def test_ok_follows_returncode(self):
         self.assertTrue(CommandResult([], 0, "", "", 0.0).ok)
         self.assertFalse(CommandResult([], 1, "", "", 0.0).ok)
@@ -106,7 +122,12 @@ class TestRunCommand(unittest.TestCase):
     def test_run_command_windows_gbk_stdout_decodes(self):
         script = ("import sys; "
                   "sys.stdout.buffer.write('中文诊断'.encode('gbk'))")
+        # 回退编码取 locale.getencoding()（不受 UTF-8 模式影响）；同时保留
+        # getpreferredencoding 补丁，覆盖旧解释器上的回退实现。
         with mock.patch("cxx_tools.common.host.is_windows", return_value=True), \
+             mock.patch(
+                 "cxx_tools.common.host.locale.getencoding",
+                 return_value="cp936", create=True), \
              mock.patch(
                  "cxx_tools.common.host.locale.getpreferredencoding",
                  return_value="cp936"):

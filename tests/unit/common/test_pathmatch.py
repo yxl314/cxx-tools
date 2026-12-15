@@ -7,6 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from unittest import mock
+
+from cxx_tools.common import paths
 from cxx_tools.common.pathmatch import ExcludeMatcher, expand_glob, has_glob
 from tests.support.pkg.fake_host import fake_host
 
@@ -25,6 +28,8 @@ class TestExcludeMatcher(unittest.TestCase):
     """排除模式的路径匹配。"""
 
     def setUp(self):
+        paths._CASE_INSENSITIVE_CACHE.clear()
+        self.addCleanup(paths._CASE_INSENSITIVE_CACHE.clear)
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         for rel in ("build/a.cpp", "src/build/b.cpp",
@@ -124,6 +129,24 @@ class TestExcludeMatcher(unittest.TestCase):
         """返回相对项目根、以 ``/`` 分隔的路径（断言用）。"""
         return os.path.relpath(str(path), str(self.root)).replace(os.sep, "/")
 
+    def test_expand_keeps_path_semantics_for_component_names(self):
+        """``component_names=True`` 时 ``build/`` 仍只匹配项目根下的 build。
+
+        尾随/前导分隔符表达"按路径而不是裸名称"的意图（``matches`` 的
+        ``path_like`` 判定）。若 ``expand`` 先做词法归一化再按"无斜杠即裸
+        名称"处理，会把任意层级的同名目录也展开出来：交给外部工具的排除
+        清单与内部 ``matches`` 过滤就不再是同一集合（``src/build`` 被外部
+        工具排除、却仍被内部扫描）。
+        """
+        for pattern in ("build/", "./build", "/build", "build//"):
+            with self.subTest(pattern=pattern):
+                matcher = ExcludeMatcher(
+                    self.root, [pattern], component_names=True)
+                expanded = {self._relative(path) for path in matcher.expand()}
+                self.assertEqual({"build"}, expanded)
+                self.assertFalse(matcher.matches(self.root / "src" / "build"))
+                self.assertTrue(matcher.matches(self.root / "build"))
+
     def test_absolute_path_matches_subtree(self):
         self.assertEqual(
             self._matched([str(self.root / "src" / "build")]),
@@ -159,9 +182,33 @@ class TestExcludeMatcher(unittest.TestCase):
             self.assertEqual(self._matched(["BUILD"]), ["build/a.cpp"])
 
     def test_case_sensitive_matching_keeps_other_case(self):
-        if os.name == "nt":
-            self.skipTest("Windows 文件系统大小写不敏感")
+        if paths.is_case_insensitive(self.root):
+            self.skipTest("文件系统大小写不敏感（Windows / macOS 默认 APFS）")
         self.assertEqual(self._matched(["BUILD"]), [])
+
+    def test_insensitive_filesystem_folds_case(self):
+        """文件系统不区分大小写时（macOS 默认 APFS），模式大小写变体也命中。"""
+        with mock.patch("cxx_tools.common.paths._probe_case_insensitive",
+                        return_value=True):
+            self.assertEqual(self._matched(["BUILD"]), ["build/a.cpp"])
+            self.assertTrue(self._matched(["src/BUILD"])
+                            == ["src/build/b.cpp"])
+
+    def test_sensitive_filesystem_keeps_case(self):
+        """文件系统区分大小写时（Linux ext4）保持严格区分。"""
+        if os.name == "nt":
+            self.skipTest("Windows 文件系统恒为大小写不敏感")
+        with mock.patch("cxx_tools.common.paths._probe_case_insensitive",
+                        return_value=False):
+            self.assertEqual(self._matched(["BUILD"]), [])
+
+    def test_probe_failure_falls_back_to_sensitive(self):
+        """探测失败保守视为敏感，不影响匹配结果。"""
+        if os.name == "nt":
+            self.skipTest("Windows 文件系统恒为大小写不敏感")
+        with mock.patch("cxx_tools.common.paths._probe_case_insensitive",
+                        side_effect=OSError("denied")):
+            self.assertEqual(self._matched(["BUILD"]), [])
 
     def test_dot_relative_patterns_are_normalized(self):
         """``./build``、``src/./gen``、``src//gen`` 与裸路径写法等价（回归）。"""

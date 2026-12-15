@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -164,6 +165,100 @@ class TestPathHelpers(TempRootCase):
         literal = self._write_executable(self.root / "nested" / "demo[1]")
         self.assertEqual(find_executable(self.root, "demo[1]"), literal)
         self.assertNotEqual(find_executable(self.root, "demo[1]"), decoy)
+
+
+class TestCaseInsensitiveDetection(unittest.TestCase):
+    """文件系统大小写语义探测（macOS 默认 APFS 不敏感、Linux ext4 敏感）。"""
+
+    def setUp(self):
+        paths._CASE_INSENSITIVE_CACHE.clear()
+        self.addCleanup(paths._CASE_INSENSITIVE_CACHE.clear)
+
+    def test_same_path_folds_case_on_insensitive_filesystem(self):
+        """探测为不敏感时，仅大小写不同的路径视为同一路径。"""
+        with mock.patch.object(paths, "_probe_case_insensitive",
+                               return_value=True):
+            self.assertTrue(paths.same_path("/tmp/A/B", "/tmp/a/b"))
+            self.assertTrue(paths.same_path("/tmp/a/b", "/tmp/A/B"))
+
+    def test_same_path_keeps_case_on_sensitive_filesystem(self):
+        """探测为敏感时保持严格区分（Linux ext4 行为不变）。"""
+        if os.name == "nt":
+            self.skipTest("Windows 文件系统恒为大小写不敏感")
+        with mock.patch.object(paths, "_probe_case_insensitive",
+                               return_value=False):
+            self.assertFalse(paths.same_path("/tmp/A/B", "/tmp/a/b"))
+            self.assertTrue(paths.same_path("/tmp/a/b", "/tmp/a/b"))
+
+    def test_probe_failure_is_conservative(self):
+        """探测抛异常时保守视为敏感，不能影响路径判断。"""
+        if os.name == "nt":
+            self.skipTest("Windows 文件系统恒为大小写不敏感")
+        with mock.patch.object(paths, "_probe_case_insensitive",
+                               side_effect=OSError("denied")):
+            self.assertFalse(paths.same_path("/tmp/A/B", "/tmp/a/b"))
+
+    def test_detection_is_cached_per_directory(self):
+        """同一目录只探测一次（matches 对每个文件都会查大小写语义）。"""
+        if os.name == "nt":
+            self.skipTest("Windows 走常量分支，不做探测")
+        with mock.patch.object(paths, "_probe_case_insensitive",
+                               return_value=True) as probe:
+            self.assertTrue(paths.is_case_insensitive(tempfile.gettempdir()))
+            self.assertTrue(paths.is_case_insensitive(tempfile.gettempdir()))
+        self.assertEqual(1, probe.call_count)
+
+    def test_windows_is_always_case_insensitive(self):
+        """Windows 恒为不敏感，不做临时文件探测。"""
+        with mock.patch.object(paths.host, "is_windows", return_value=True), \
+                mock.patch.object(paths, "_probe_case_insensitive") as probe:
+            self.assertTrue(paths.is_case_insensitive("/anything"))
+        probe.assert_not_called()
+
+    def test_real_probe_matches_platform_filesystem(self):
+        """真实探测：macOS 默认不敏感，Linux 敏感。"""
+        if os.name == "nt":
+            self.skipTest("Windows 走常量分支，不做探测")
+        with tempfile.TemporaryDirectory() as tmp:
+            probed = paths._probe_case_insensitive(tmp)
+        self.assertIsInstance(probed, bool)
+        if sys.platform == "darwin":
+            self.assertTrue(probed)
+        else:
+            self.assertFalse(probed)
+
+
+class TestExtendPath(unittest.TestCase):
+    r"""Windows 长路径 ``\\?\`` 前缀（纯函数，nt 路径语义）。"""
+
+    def _extend(self, value):
+        """按 Windows 语义调用 extend_path。"""
+        with mock.patch.object(paths.host, "is_windows", return_value=True):
+            return paths.extend_path(value)
+
+    def test_drive_absolute_path_gets_prefix(self):
+        self.assertEqual("\\\\?\\C:\\proj\\a",
+                         self._extend("C:\\proj\\a"))
+        # 配置里常见的正斜杠写法先统一成反斜杠再加前缀。
+        self.assertEqual("\\\\?\\C:\\proj\\a",
+                         self._extend("C:/proj/a"))
+
+    def test_unc_path_uses_unc_prefix(self):
+        self.assertEqual("\\\\?\\UNC\\server\\share\\x",
+                         self._extend("\\\\server\\share\\x"))
+
+    def test_already_extended_path_is_unchanged(self):
+        for value in ("\\\\?\\C:\\x",
+                      "\\\\?\\UNC\\server\\share"):
+            self.assertEqual(value, self._extend(value))
+
+    def test_relative_and_rooted_paths_are_unchanged(self):
+        self.assertEqual("a\\b", self._extend("a\\b"))
+        self.assertEqual("\\foo", self._extend("\\foo"))
+
+    def test_posix_path_is_unchanged(self):
+        with mock.patch.object(paths.host, "is_windows", return_value=False):
+            self.assertEqual("/tmp/x", paths.extend_path("/tmp/x"))
 
 
 if __name__ == "__main__":

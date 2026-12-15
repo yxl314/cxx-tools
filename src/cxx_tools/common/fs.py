@@ -11,6 +11,8 @@ import os
 import re
 import shutil
 import stat
+import sys
+import time
 
 from . import host, paths
 
@@ -34,13 +36,43 @@ def _is_library_name(name):
     return _LIBRARY_NAME_RE.search(name.lower()) is not None
 
 
+#: Windows 重解析点标签：junction 是 MOUNT_POINT，符号链接是 SYMLINK（后者
+#: 由 ``os.path.islink`` 处理，不能当 junction）。标准库 ``stat`` 不导出
+#: ``IO_REPARSE_TAG_*`` 常量，Python ≤3.11 的 ``lstat`` 兜底只能用 SDK 字面量
+#: （旧实现 ``getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0)`` 恒取 0，
+#: 导致兜底分支永远判不出 junction）。
+_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_REPARSE_TAG_SYMLINK = 0xA000000C
+
+#: 文件属性：重解析点。``stat`` 在 Windows 上导出同名常量，这里保留字面量
+#: 兜底（非 Windows 平台没有该常量）。
+_FILE_ATTRIBUTE_REPARSE_POINT = getattr(
+    stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+
+def _is_junction_attributes(file_attributes, reparse_tag) -> bool:
+    """按 ``lstat`` 的文件属性与重解析标签判断是否是 junction（纯函数）。
+
+    Args:
+        file_attributes (int): ``st_file_attributes``（缺失时传 0）。
+        reparse_tag (int): ``st_reparse_tag``（缺失时传 0）。
+
+    Returns:
+        bool: 带 reparse 属性且标签为 MOUNT_POINT 时返回 True；符号链接
+        （SYMLINK 标签）、普通文件/目录都返回 False。
+    """
+    return bool(file_attributes & _FILE_ATTRIBUTE_REPARSE_POINT) and (
+        reparse_tag == _REPARSE_TAG_MOUNT_POINT)
+
+
 def _is_junction(path) -> bool:
     """判断路径是否是 Windows directory junction（重解析点）。
 
     Windows 上 ``mklink /J`` 创建的 junction 在 ``os.path.islink`` 看来不是
     符号链接（``isdir`` 为 True），但语义上同样是「目录链接」：删除只能删
     链接本身、复制不能无条件当普通目录、扫描不能走进去。Python 3.12+ 有
-    ``os.path.isjunction``；更老的解释器按 ``lstat`` 的 reparse 属性兜底。
+    ``os.path.isjunction``；更老的解释器按 ``lstat`` 的重解析标签兜底，
+    判定逻辑与属性标签的纯函数 :func:`_is_junction_attributes` 共用一份。
 
     Args:
         path (str): 待判定路径。
@@ -60,11 +92,9 @@ def _is_junction(path) -> bool:
         info = os.lstat(path)
     except OSError:
         return False
-    attributes = getattr(info, "st_file_attributes", 0)
-    reparse_tag = getattr(info, "st_reparse_tag", 0)
-    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-    mount_point = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0)
-    return bool(attributes & reparse) and reparse_tag == mount_point
+    return _is_junction_attributes(
+        getattr(info, "st_file_attributes", 0),
+        getattr(info, "st_reparse_tag", 0))
 
 
 def _is_directory_link(path) -> bool:
@@ -177,6 +207,10 @@ def copy_file(source, destination):
         source (str): 源文件路径。
         destination (str): 目标文件路径。
     """
+    # Windows 长路径（≥260）的复制/建链接同样需要 \\?\ 前缀；入口统一
+    # 扩展后，内部的读源、建目录、复制都落在长路径 API 上。
+    source = paths.extend_path(source)
+    destination = paths.extend_path(destination)
     paths.ensure_dir(os.path.dirname(destination))
     if _copy_dangling_link(source, destination):
         return
@@ -248,7 +282,7 @@ def _copy_tree(source, destination, active):
                     # 重建链接前先清掉，否则 os.unlink 会抛 IsADirectoryError。
                     if (os.path.isdir(target)
                             and not _is_directory_link(target)):
-                        shutil.rmtree(target)
+                        _remove_tree_with_retry(target)
                     if not _keep_symbolic_link(child, target):
                         _copy_directory_entity(
                             child, real_source, target, active)
@@ -285,6 +319,9 @@ def copy_tree(source, destination):
     Raises:
         OSError: 目录符号链接构成环（``errno.ELOOP``）。
     """
+    # 长路径入口统一加 \\?\ 前缀（子路径由 os.path.join 继承前缀）。
+    source = paths.extend_path(source)
+    destination = paths.extend_path(destination)
     created = not os.path.lexists(destination)
     try:
         _copy_tree(source, destination, set())
@@ -293,10 +330,118 @@ def copy_tree(source, destination):
         # 已存在的目标可能含调用方原有内容，不能整目录删掉）。
         if created:
             try:
-                shutil.rmtree(destination)
+                _remove_tree_with_retry(destination)
             except OSError:
                 pass
         raise
+
+
+#: 删除文件/目录树的有限重试次数与间隔。Windows 上只读属性、杀毒/索引服务
+#: 的瞬时句柄占用都会让删除以 PermissionError 失败，稍后重试即可；只读属性
+#: 在重试前显式清掉（POSIX 上删除只读文件不依赖文件自身写权限）。
+_REMOVE_ATTEMPTS = 3
+_REMOVE_RETRY_DELAY = 0.05
+
+
+def _clear_readonly(path):
+    """尽力清掉只读属性：Windows 上删除只读文件会报 PermissionError。
+
+    Args:
+        path (str): 文件或目录路径。
+    """
+    try:
+        os.chmod(path, stat.S_IWRITE)
+    except OSError:
+        pass
+
+
+def _rmtree_error_hook(func, path, exc):
+    """rmtree 单项删除失败时的回调：只读属性导致失败时清掉再删一次。
+
+    Args:
+        func (callable): rmtree 内部失败的函数（``os.unlink``/``os.rmdir`` 等）。
+        path (str): 失败路径。
+        exc (BaseException): 失败原因。
+    """
+    if isinstance(exc, PermissionError):
+        _clear_readonly(path)
+        func(path)
+        return
+    raise exc
+
+
+def _rmtree_options():
+    """按解释器版本返回 rmtree 的错误回调关键字参数。
+
+    Returns:
+        dict: ``{"onexc": ...}``（3.12+）或 ``{"onerror": ...}``（3.11）。
+    """
+    if sys.version_info >= (3, 12):
+        def onexc(func, path, exc):
+            _rmtree_error_hook(func, path, exc)
+        return {"onexc": onexc}
+
+    def onerror(func, path, exc_info):
+        _rmtree_error_hook(func, path, exc_info[1])
+    return {"onerror": onerror}
+
+
+def _remove_file_with_retry(path):
+    """删除单文件：只读属性/瞬时占用时清只读并有限重试。
+
+    Args:
+        path (str): 文件路径。
+
+    Raises:
+        PermissionError: 重试耗尽后仍无法删除。
+    """
+    for attempt in range(_REMOVE_ATTEMPTS):
+        try:
+            os.unlink(path)
+            return
+        except PermissionError:
+            if attempt + 1 >= _REMOVE_ATTEMPTS:
+                raise
+            _clear_readonly(path)
+            time.sleep(_REMOVE_RETRY_DELAY)
+
+
+def _remove_tree_with_retry(path):
+    """删除目录树：只读/占用项清只读属性并有限重试。
+
+    Args:
+        path (str): 目录路径。
+
+    Raises:
+        PermissionError: 重试耗尽后仍无法删除。
+    """
+    options = _rmtree_options()
+    for attempt in range(_REMOVE_ATTEMPTS):
+        try:
+            shutil.rmtree(path, **options)
+            return
+        except PermissionError:
+            if attempt + 1 >= _REMOVE_ATTEMPTS:
+                raise
+            time.sleep(_REMOVE_RETRY_DELAY)
+
+
+def write_text(path, text, encoding="utf-8", newline=None):
+    r"""把文本写入文件（Windows 长路径自动加 ``\\?\`` 前缀）。
+
+    与 ``Path.write_text`` 的差别只在长路径：Windows 上目标路径 ≥260 字符时
+    普通 ``open`` 会失败，这里走扩展路径。父目录需调用方自行创建（与本模块
+    其它写操作的调用约定一致）。
+
+    Args:
+        path (str | os.PathLike): 目标文件路径。
+        text (str): 要写入的文本。
+        encoding (str): 文本编码，默认 UTF-8。
+        newline (str | None): 换行转换，语义同内置 ``open``。
+    """
+    with open(paths.extend_path(path), "w", encoding=encoding,
+              newline=newline) as stream:
+        stream.write(text)
 
 
 def remove_tree(path):
@@ -317,16 +462,20 @@ def remove_tree(path):
     if not path:
         return
     path = os.path.abspath(path)
-    if os.path.islink(path):
-        os.unlink(path)
-    elif _is_junction(path):
+    # Windows 长路径（≥260）的删除需要 \\?\ 前缀；islink/isdir/junction
+    # 判定都基于扩展后的同一形态，避免混用两种路径写法。
+    target = paths.extend_path(path)
+    if os.path.islink(target):
+        os.unlink(target)
+    elif _is_junction(target):
         # Windows junction：os.rmdir 只删除重解析点本身，不触碰目标目录
         # 内容（rmtree 会抛 "Cannot call rmtree on a symbolic link"）。
-        os.rmdir(path)
-    elif os.path.isdir(path):
-        shutil.rmtree(path)
-    elif os.path.lexists(path):
-        os.unlink(path)
+        os.rmdir(target)
+    elif os.path.isdir(target):
+        _remove_tree_with_retry(target)
+    elif os.path.lexists(target):
+        # 只读文件（Windows）先清属性再删，杀软瞬时占用有限重试。
+        _remove_file_with_retry(target)
 
 
 def find_executables(root):

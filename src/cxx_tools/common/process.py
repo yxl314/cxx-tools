@@ -50,11 +50,16 @@ class CommandResult:
     def output(self) -> str:
         """返回合并后的命令输出。
 
+        stdout 与 stderr 之间只用一个换行分隔：stdout 已经以换行结尾时不再
+        额外插入空行（``"a\n" + "b"`` 合并为 ``"a\nb"``，不是 ``"a\n\nb"``）。
+
         Returns:
             str: stdout 与 stderr 合并后的文本，去除首尾空白。
         """
-        return (self.stdout + (("\n" if self.stdout and self.stderr else "")
-                               + self.stderr)).strip()
+        separator = ""
+        if self.stdout and self.stderr and not self.stdout.endswith("\n"):
+            separator = "\n"
+        return (self.stdout + separator + self.stderr).strip()
 
     @property
     def ok(self) -> bool:
