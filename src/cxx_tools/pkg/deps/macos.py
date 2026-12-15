@@ -262,8 +262,13 @@ class MachODependencyCollector(object):
             if os.path.abspath(source_root) != os.path.abspath(
                     destination_root):
                 try:
+                    # 必须保留符号链接：macOS framework 的
+                    # ``Versions/Current``、``Foo.framework/Foo`` 都是相对
+                    # 链接。按实体复制会得到两份内容（体积翻倍），并破坏
+                    # code signature 与 ``Versions/Current`` 的版本跳转语义。
                     shutil.copytree(os.path.realpath(source_root),
-                                    destination_root, dirs_exist_ok=True)
+                                    destination_root, symlinks=True,
+                                    dirs_exist_ok=True)
                 except OSError as exc:
                     raise PackError(
                         "cannot copy framework %s: %s" % (source_root, exc))

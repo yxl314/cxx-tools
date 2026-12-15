@@ -21,7 +21,7 @@ import zipfile
 
 from ...common.log import log
 from .common import (archive_directory_mode, archive_entry_mode,
-                     atomic_output, output_path)
+                     atomic_output, is_junction, output_path)
 
 # 固定时间戳（zip 能表示的最早时间），保证同样输入产生同样字节。
 _FIXED_DATE_TIME = (1980, 1, 1, 0, 0, 0)
@@ -37,6 +37,10 @@ def _stage_entries(stage_root):
     出现在 ``files`` 里时 ``open()`` 跟随目标又会抛 FileNotFoundError。
     ZIP 与 tar 一样支持符号链接条目（``external_attr`` 高 16 位写
     ``S_IFLNK``，内容为链接目标），因此这里显式保留链接，语义与 tar 一致。
+
+    Windows 的 directory junction（``mklink /J``）在 ``os.path.islink`` 看来
+    不是链接，但同样是「目录链接」：只写目录条目、不递归，否则目标内容会被
+    重复打包、越出 staging 根，junction 指回祖先目录时还会无限递归。
 
     Args:
         stage_root (str): staging 根目录。
@@ -61,6 +65,11 @@ def _stage_entries(stage_root):
             arcname = relative + name
             if os.path.islink(path):
                 entries.append((path, arcname, os.readlink(path)))
+            elif is_junction(path):
+                # junction 与目录符号链接同一语义：保留目录条目，不进入
+                # 目标（junction 没有可移植的 readlink 目标，也不应打包目标
+                # 内容）。
+                entries.append((path, arcname + "/", None))
             elif os.path.isdir(path):
                 # 目录自身也要写条目：空目录只能靠它保留，非空目录的权限位
                 # 也靠它记录（解包器会按条目创建目录）。

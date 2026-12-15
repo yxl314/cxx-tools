@@ -143,6 +143,28 @@ class TestCore(unittest.TestCase):
         self.assertFalse(os.path.isfile(
             os.path.join(self.tmp, "dist", "SHA256SUMS")))
 
+    def test_run_checksums_failure_rolls_back_created_packages(self):
+        """写 SHA256SUMS 失败时删除本次写出的包，不留没有校验和的半成品。
+
+        ``dist/`` 里运行前已存在的其它产物（本次未请求的格式）必须原样保留：
+        回滚范围只有本次 ``created`` 集合。
+        """
+        dist = os.path.join(self.tmp, "dist")
+        os.makedirs(dist)
+        unrelated = write_text(
+            os.path.join(dist, "demo-0.9.0-x86_64.zip"), "previous-zip")
+        with mock.patch("cxx_tools.pkg.report.write_checksums",
+                        side_effect=OSError("disk full")):
+            with self.assertRaises(PackError) as caught:
+                Packager(self._prebuilt(), quiet=True,
+                         commands=self.chain.runner).run()
+        message = str(caught.exception)
+        self.assertIn("SHA256SUMS", message)
+        self.assertIn("checksums = false", message)
+        self.assertEqual(["demo-0.9.0-x86_64.zip"], os.listdir(dist))
+        with open(unrelated, encoding="utf-8") as stream:
+            self.assertEqual("previous-zip", stream.read())
+
     def test_run_multiple_formats_creates_each_package(self):
         """一次运行可生成多种格式的包。"""
         outputs = Packager(

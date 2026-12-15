@@ -673,5 +673,59 @@ class TestMakeInstallRoot(unittest.TestCase):
                     "C:\\Users\\x\\dist\\stage"))
 
 
+class TestFallbackBinaryNaming(unittest.TestCase):
+    """install 规则缺失时的回退：构建产物按目标名挑选。
+
+    多目标工程（库 + 测试 + 示例）的产物散在子目录里，"最短路径优先"的
+    第一个往往是测试程序。旧实现复制 ``find_executables()[0]``，包里没有
+    主程序，报出来的却是"没有安装主程序"，把真正的配置问题藏起来。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cxx-pkg-fallback-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.chain = use_fake_toolchain(self, self.tmp)
+        config = Config(write_text(
+            os.path.join(self.tmp, "cxx_pkg.toml"),
+            '[project]\nname= "app"\nversion= "1.0.0"\n\n'
+            '[build]\nsystem= "cmake"\nsource= "project"\n'
+            'target= "demo"\n\n[package]\nformats= ["tar.gz"]\n'))
+        root = os.path.join(self.tmp, "stage")
+        os.makedirs(root)
+        self.stager = Stager(root, default_install_dir(),
+                             commands=self.chain.runner)
+        self.stager.prepare()
+        self.builder = Builder(config, self.stager, "app", False, 4,
+                               commands=self.chain.runner)
+        self.build_dir = os.path.join(self.tmp, "build")
+
+    def _artifact(self, *parts):
+        """在构建目录里写一个可执行产物。"""
+        path = os.path.join(self.build_dir, *parts)
+        ensure_parent(path)
+        return write_binary(path)
+
+    def test_target_name_wins_over_shortest_path(self):
+        self._artifact("tests", executable_name("smoke_test"))
+        self._artifact("examples", "cpp_demo", executable_name("demo"))
+        copied = self.builder._fallback_binary(self.build_dir)
+        self.assertEqual(os.path.basename(copied), executable_name("demo"))
+        self.assertTrue(os.path.isfile(copied))
+
+    def test_unmatched_names_raise_with_listing(self):
+        self._artifact("tests", executable_name("smoke_test"))
+        self._artifact("tests", executable_name("other_test"))
+        with self.assertRaises(PackError) as caught:
+            self.builder._fallback_binary(self.build_dir)
+        message = str(caught.exception)
+        self.assertIn("demo", message)
+        self.assertIn(executable_name("smoke_test"), message)
+
+    def test_flat_build_dir_still_works(self):
+        self._artifact(executable_name("demo"))
+        copied = self.builder._fallback_binary(self.build_dir)
+        self.assertEqual(os.path.basename(copied), executable_name("demo"))
+
+
 if __name__ == "__main__":
     unittest.main()

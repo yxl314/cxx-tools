@@ -11,6 +11,7 @@ from cxx_tools.pkg.deps.macho import (LC_LOAD_DYLIB, LC_RPATH,
                                       MH_EXECUTE)
 from cxx_tools.pkg.deps.macos import (MachODependencyCollector,
                                       is_system_dylib)
+from tests.support.pkg.platform import requires_symlinks
 
 
 class FakeConfig(object):
@@ -183,6 +184,36 @@ class TestMacOSCollector(unittest.TestCase):
         self.assertTrue(is_system_dylib(
             "/System/Library/Frameworks/AppKit.framework/AppKit"))
         self.assertFalse(is_system_dylib("/opt/homebrew/lib/libz.dylib"))
+
+    @requires_symlinks("framework 的 Versions/Current 与顶层二进制都是符号链接")
+    def test_framework_copy_keeps_bundle_symlink_layout(self):
+        """第三方 .framework 整体复制时保留符号链接，不把链接解引用成实体。
+
+        framework 的 ``Versions/Current``、``Foo.framework/Foo`` 都是相对
+        符号链接；按实体复制会得到两份内容（体积翻倍）并破坏 code signature
+        与版本跳转语义。
+        """
+        framework = self.root / "vendor" / "QtCore.framework"
+        binary = framework / "Versions" / "A" / "QtCore"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(_macho([], filetype=6))
+        (framework / "Versions" / "Current").symlink_to("A")
+        (framework / "QtCore").symlink_to("Versions/Current/QtCore")
+        app = self.root / "bundle_app"
+        app.write_bytes(_macho([
+            _dylib(str(framework / "Versions" / "A" / "QtCore")),
+        ]))
+        app.chmod(0o755)
+        commands = FakeCommands()
+        collector = MachODependencyCollector(
+            FakeConfig(), str(self.lib_dir), str(app), commands=commands)
+        collector.collect()
+        copied = self.lib_dir / "QtCore.framework"
+        self.assertTrue((copied / "Versions" / "A" / "QtCore").is_file())
+        self.assertTrue((copied / "Versions" / "Current").is_symlink(),
+                        "Versions/Current 必须仍是符号链接")
+        self.assertTrue((copied / "QtCore").is_symlink(),
+                        "framework 顶层二进制必须仍是符号链接")
 
 
 if __name__ == "__main__":

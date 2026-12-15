@@ -40,6 +40,47 @@ def reject_multiline(value, label, detail):
             "{0} must be a single line ({1})".format(label, detail))
 
 
+# Windows 重解析标签：directory junction（挂载点）。Python 3.11 的 ``stat``
+# 模块既没有 ``IO_REPARSE_TAG_MOUNT_POINT`` 常量，也没有 ``os.path.isjunction``，
+# 只能按 Windows SDK 里的取值兜底（0xA0000003）。
+_IO_REPARSE_TAG_MOUNT_POINT = getattr(
+    stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+
+
+def is_junction(path):
+    """判断路径是否是 Windows directory junction（重解析点）。
+
+    Windows 上 ``mklink /J`` 创建的 junction 在 ``os.path.islink`` 看来不是
+    符号链接（``os.path.isdir`` 为 True），但语义上同样是「目录链接」：归档
+    写入不能无条件递归进去，否则会把目标目录内容重复打包、越出 staging 根，
+    成环时（junction 指回祖先目录）直接无限递归。Python 3.12+ 有
+    ``os.path.isjunction``；更老的解释器按 ``lstat`` 的重解析属性兜底（Python
+    3.11 的 ``stat`` 模块没有对应的标签常量，用 Windows SDK 的 0xA0000003）。
+
+    Args:
+        path (str): 待判定路径。
+
+    Returns:
+        bool: Windows 上是 junction 返回 True；其它平台恒为 False。
+    """
+    if not host.is_windows():
+        return False
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None:
+        try:
+            return bool(isjunction(path))
+        except (OSError, ValueError):
+            return False
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    attributes = getattr(info, "st_file_attributes", 0)
+    reparse_tag = getattr(info, "st_reparse_tag", 0)
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return bool(attributes & reparse) and reparse_tag == _IO_REPARSE_TAG_MOUNT_POINT
+
+
 def output_path(ctx, fmt):
     """返回某个包格式的输出路径。
 
@@ -212,8 +253,37 @@ def _payload_filter(tarinfo):
     return _owner_filter(_archive_filter(tarinfo))
 
 
+def _add_tree(archive, path, arcname, archive_filter):
+    """把一条路径写入 tar 归档，并自行递归普通目录（不穿越 junction）。
+
+    标准库 ``tarfile.add`` 把 Windows directory junction 当普通目录递归进去：
+    目标内容被重复打包、越出 staging 根，junction 指回祖先目录时还会无限
+    递归。这里用 ``recursive=False`` 只写当前条目、递归由本函数控制：
+    junction 与目录符号链接一样只保留自身条目、不进入目标。POSIX 行为与
+    ``tarfile.add`` 一致（先写条目，再按名字排序递归子项）。
+
+    Args:
+        archive (tarfile.TarFile): 目标 tar 归档对象。
+        path (str): 磁盘上的源路径。
+        arcname (str): 归档内路径（以 ``/`` 分隔）。
+        archive_filter (callable): 条目过滤器（权限位/属主归一）。
+    """
+    archive.add(path, arcname=arcname, recursive=False,
+                filter=archive_filter)
+    if not (os.path.isdir(path) and not os.path.islink(path)
+            and not is_junction(path)):
+        return
+    for name in sorted(os.listdir(path)):
+        _add_tree(archive, os.path.join(path, name),
+                  arcname + "/" + name, archive_filter)
+
+
 def add_stage(ctx, archive, prefix="", *, normalize_owner=False):
     """把 staging 根目录内容加入 tar 归档。
+
+    ``tar.gz``、rpm 的 Source 归档与 ``.run`` 的安装 payload 共用这一份写入：
+    三种 tar 必须给出同一套条目集合，目录链接（符号链接与 Windows junction）
+    只保留自身条目、不递归进目标。
 
     Args:
         ctx (PackageContext): 打包上下文。
@@ -224,8 +294,8 @@ def add_stage(ctx, archive, prefix="", *, normalize_owner=False):
     """
     archive_filter = _payload_filter if normalize_owner else _archive_filter
     for name in sorted(os.listdir(ctx.stage_root)):
-        archive.add(os.path.join(ctx.stage_root, name),
-                    arcname=prefix + name, filter=archive_filter)
+        _add_tree(archive, os.path.join(ctx.stage_root, name),
+                  prefix + name, archive_filter)
 
 
 def payload_tar(ctx):

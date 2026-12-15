@@ -54,6 +54,24 @@ class TestRpm(FormatTestCase):
         self.assertIn("Version: 1.0.0", text)
         self.assertIn("/opt/demo", text)
 
+    def test_rpmbuild_tmppath_stays_inside_workdir(self):
+        """`_tmppath` 重定向到 work_dir：/var/tmp 只读的容器里也能打包。
+
+        BuildRoot 默认落在 ``%{_tmppath}``（``/var/tmp``）下。容器与沙箱常把
+        ``/var/tmp`` 挂成只读，rpmbuild 连构建目录都建不出来，用户看到的只是
+        一条笼统的 ``command failed``；rpmdb 不可读不影响 ``-bb``。
+        """
+        self.chain.runner.expect(
+            tool("rpmbuild"),
+            effect=write_rpm_effect("x86_64"))
+        write_rpm(self._context())
+        expected = "_tmppath " + os.path.join(self.work, "rpmbuild", "TMP")
+        command = self.chain.runner.command_with("--define")
+        self.assertIn(expected, command)
+        # rpmbuild 不会自建 _tmppath 的父目录，缺失时先建好再调用。
+        self.assertTrue(os.path.isdir(os.path.join(self.work, "rpmbuild",
+                                                   "TMP")))
+
     def test_spec_summary_uses_first_description_line(self):
         """Summary 取 description 首个非空行，不把多行描述塞进单行字段。"""
         text = self._write_and_read_spec(

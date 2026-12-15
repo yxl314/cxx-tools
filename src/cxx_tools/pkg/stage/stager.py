@@ -159,6 +159,12 @@ def _parse_extra_item(config, item, label):
         raise ConfigError("%s must be src:dest: %s" % (label, item))
     source, destination = _split_extra_item(
         item, lambda value: os.path.exists(resolve(config.root, value)))
+    if not source:
+        # 空源会被 resolve(root, "") 解析成项目根：staging 在项目根内时
+        # 报出的是"源包含 staging"，在项目根之外时更会把整个项目树静默
+        # 复制进包。笔误必须按配置错误报出。
+        raise ConfigError(
+            "%s source must not be empty: %r" % (label, item))
     if host.is_windows():
         # 目标里的反斜杠统一成 / 便于校验。
         destination = destination.replace("\\", "/")
@@ -627,8 +633,13 @@ class Stager(object):
                     "(%s), or install a real file / relative link instead"
                     % (self._display_path(path), target,
                        self.install_dir or "the package root"))
+            # Windows 上符号链接的「文件/目录」类型在创建时固定：目录链接
+            # 不带 target_is_directory 建出来是文件链接，os.path.isdir 返回
+            # False、按目录访问报"目录名无效"。POSIX 忽略该参数，统一传。
+            is_directory = os.path.isdir(
+                os.path.join(os.path.dirname(path), relative))
             os.unlink(path)
-            os.symlink(relative, path)
+            os.symlink(relative, path, target_is_directory=is_directory)
             log("staging: absolute symlink rewritten as relative: %s -> %s"
                 % (self._display_path(path), relative))
 
@@ -691,9 +702,11 @@ class Stager(object):
             # 目标机安装树内的绝对路径：按安装路径换算相对目标。
             link_install = install_path(self.root, path)
             target_install = posixpath.normpath(target)
-            if (install_dir != "/"
+            if (install_dir != "/" and target_install != install_dir
                     and not target_install.startswith(install_dir + "/")):
-                # normpath 之后跳出了安装树（含 ..）：按无法归一处理。
+                # normpath 之后跳出了安装树（含 ..）：按无法归一处理。目标
+                # 恰好是安装目录根自身时 normpath 不会跳出安装树，仍是合法的
+                # 目标机绝对路径。
                 return None
             return posixpath.relpath(
                 target_install, posixpath.dirname(link_install))

@@ -150,13 +150,16 @@ def read_imports(path):
                 return []
             import_rva, import_size = struct.unpack_from(
                 "<II", optional, directories + _IMPORT_DIRECTORY_OFFSET)
-            if not import_rva:
-                return []
             stream.seek(pe_offset + 24 + optional_size)
             section_table = _read_exact(stream, 40 * section_count, path)
             sections = _parse_sections(section_table, section_count)
-            names = _read_import_descriptors(
-                stream, sections, import_rva, import_size, path)
+            # 导入目录 RVA 为 0 只表示没有普通导入表，不表示没有 delay-load
+            # 导入表：只有 delay-load 依赖的 PE（例如可选功能插件）同样要
+            # 收集，否则目标机触发延迟加载时缺 DLL。
+            names = []
+            if import_rva:
+                names = _read_import_descriptors(
+                    stream, sections, import_rva, import_size, path)
             # 延迟加载（delay-load）的 DLL 在运行时才加载，但打包时同样要
             # 随包提供，否则目标机触发延迟加载时会缺 DLL。
             names.extend(_read_delay_import_descriptors(

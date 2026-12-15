@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 
 from tests.support.pkg.binaries import (default_install_dir, executable_name,
@@ -14,7 +15,7 @@ from tests.support.pkg.elf import (build_static_pie, write_elf,
 from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fs import ensure_parent, toml_quote, write_text
-from tests.support.pkg.platform import posix_only
+from tests.support.pkg.platform import posix_only, requires_symlinks
 
 from cxx_tools.pkg import Config, ConfigError, PackError
 from cxx_tools.common import host
@@ -261,6 +262,25 @@ class TestStager(unittest.TestCase):
         with self.assertRaises(ConfigError):
             stager.copy_extra(config)
 
+    def test_copy_extra_empty_source_raises_config_error(self):
+        """``files = [":dest"]`` 的空源是配置错误，不能解析成项目根。
+
+        空源会被 ``resolve(root, "")`` 解析成项目根：staging 不在项目根内时
+        整个项目树会被静默复制进包；在项目根内时报出的又是"源包含 staging"
+        这种与配置笔误无关的信息。
+        """
+        project = os.path.join(self.tmp, "project")
+        os.makedirs(project)
+        write_text(os.path.join(project, "CMakeLists.txt"), "")
+        config = Config(write_text(
+            os.path.join(project, "cxx_pkg.toml"),
+            '[project]\nname= "demo"\n\n[package]\nfiles= [":copied"]\n'))
+        stager = self._stager()
+        with self.assertRaises(ConfigError) as caught:
+            stager.copy_extra(config)
+        self.assertIn("source", str(caught.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "copied")))
+
     def test_parse_extra_item_windows_rejects_drive_destination(self):
         """R3P-4：盘符绝对目标按配置错误拒绝，错误信息指向目标而非源。"""
         source = write_text(os.path.join(self.tmp, "data.txt"), "x")
@@ -312,6 +332,7 @@ class TestStager(unittest.TestCase):
         self.assertTrue(os.path.isfile(source))
 
     @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_copy_extra_dirs_rejects_absolute_source_link(self):
         """R3P-2：package.dirs 源树里的绝对链接按配置错误拒绝，不复制宿主内容。"""
         source = os.path.join(self.tmp, "data")
@@ -331,6 +352,7 @@ class TestStager(unittest.TestCase):
             os.path.join(self.root, "share", "data", "abs_bad")))
 
     @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_validate_extra_rejects_absolute_source_link(self):
         """R3P-2：预检（--check-config）与复制阶段都拒绝源树绝对链接。"""
         source = os.path.join(self.tmp, "data")
@@ -343,6 +365,7 @@ class TestStager(unittest.TestCase):
             stager_module.validate_extra(config)
 
     @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_copy_extra_dirs_keeps_relative_links(self):
         """R3P-2：相对链接在 package.dirs 复制后仍是链接（与 usage.md 一致）。"""
         source = os.path.join(self.tmp, "data")
@@ -624,6 +647,7 @@ class TestStagerNormalizeLinks(unittest.TestCase):
         return path
 
     @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_absolute_link_into_install_tree_becomes_relative(self):
         """指向目标机安装树内的绝对链接改写为等价相对链接。"""
         write_text(os.path.join(self.share, "real.txt"), "payload\n")
@@ -635,6 +659,40 @@ class TestStagerNormalizeLinks(unittest.TestCase):
             self.assertEqual("payload\n", stream.read())
 
     @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
+    def test_absolute_link_to_install_root_becomes_relative(self):
+        """指向安装目录根自身的绝对链接也是安装树内路径，应改写为相对链接。"""
+        link = self._link("root_link", self.install_dir)
+        self.stager.normalize_links()
+        self.assertEqual("..", os.readlink(link))
+        self.assertTrue(os.path.isdir(link))
+
+    @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
+    def test_directory_link_rebuilt_with_target_is_directory(self):
+        """重建目录链接时标记 target_is_directory。
+
+        Windows 上符号链接的文件/目录类型在创建时固定：目录链接不带
+        ``target_is_directory`` 建出来是文件链接，解包后按目录访问会失败。
+        """
+        real_dir = os.path.join(self.share, "real_dir")
+        os.makedirs(real_dir)
+        link = self._link(
+            "dir_link", os.path.join(self.install_dir, "share", "real_dir"))
+        original = stager_module.os.symlink
+        recorded = []
+
+        def spy(source, destination, *args, **kwargs):
+            recorded.append(kwargs.get("target_is_directory"))
+            return original(source, destination, *args, **kwargs)
+
+        with mock.patch.object(stager_module.os, "symlink", side_effect=spy):
+            self.stager.normalize_links()
+        self.assertEqual([True], recorded)
+        self.assertTrue(os.path.isdir(link))
+
+    @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_relative_link_is_kept(self):
         """相对链接原样保留。"""
         write_text(os.path.join(self.share, "real.txt"), "x")
@@ -643,6 +701,7 @@ class TestStagerNormalizeLinks(unittest.TestCase):
         self.assertEqual("real.txt", os.readlink(link))
 
     @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_absolute_link_to_staged_build_path_becomes_relative(self):
         """指向 staging 内构建机真实路径的绝对链接改写为相对链接。"""
         real = write_text(os.path.join(self.share, "real.txt"), "x")
@@ -652,6 +711,7 @@ class TestStagerNormalizeLinks(unittest.TestCase):
         self.assertTrue(os.path.isfile(link))
 
     @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_host_absolute_link_is_rejected(self):
         """安装树之外的主机绝对链接按 PackError 拒绝（不泄漏构建机路径）。"""
         outside = write_text(os.path.join(self.tmp, "outside.txt"), "host")
@@ -662,6 +722,7 @@ class TestStagerNormalizeLinks(unittest.TestCase):
         self.assertIn("self-contained", str(caught.exception))
 
     @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_dangling_absolute_link_is_rejected(self):
         """悬空绝对链接按 PackError 拒绝（各格式行为一致）。"""
         self._link("dangling", "/nonexistent/target/xyz")

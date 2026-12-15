@@ -13,7 +13,7 @@ from tests.support.pkg.fake_command import use_fake_toolchain
 from tests.support.pkg.fake_host import fake_host
 from tests.support.pkg.fake_stager import StubStager
 from tests.support.pkg.fs import toml_quote, write_bytes, write_text
-from tests.support.pkg.platform import posix_only
+from tests.support.pkg.platform import posix_only, requires_symlinks
 
 from cxx_tools.pkg import Config, ConfigError, PackError
 from cxx_tools.pkg.deps import collector
@@ -374,6 +374,7 @@ class TestCollectorCrossSysrootLinks(unittest.TestCase):
         return target.collect()
 
     @posix_only("Windows 无 POSIX 符号链接语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_absolute_symlink_resolves_inside_sysroot(self):
         """绝对符号链接指向目标机根：按 sysroot 根解析并复制真实文件。"""
         target_bytes = build_elf() + b"sysroot-target"
@@ -386,6 +387,7 @@ class TestCollectorCrossSysrootLinks(unittest.TestCase):
         self.assertEqual(target_bytes, _read_file(copied))
 
     @posix_only("Windows 无 POSIX 符号链接语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_absolute_symlink_never_falls_back_to_host_file(self):
         """绝对链接目标只在宿主存在时必须报错，不能静默打包宿主库。"""
         host = os.path.join(self.tmp, "host", "libz.so.1")
@@ -399,6 +401,7 @@ class TestCollectorCrossSysrootLinks(unittest.TestCase):
             os.path.join(self.lib_dir, "libfoo.so.1")))
 
     @posix_only("Windows 无 POSIX 符号链接语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_relative_symlink_still_resolves_inside_sysroot(self):
         """相对符号链接保持原行为：按链接所在目录解析。"""
         target_bytes = build_elf() + b"relative-target"
@@ -412,6 +415,7 @@ class TestCollectorCrossSysrootLinks(unittest.TestCase):
 
 
     @posix_only("Windows 无 POSIX 符号链接语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_broken_symlink_outside_sysroot_keeps_generic_message(self):
         """R6：sysroot 外的坏链接不能报成 inside cross sysroot。"""
         crosslibs = os.path.join(self.tmp, "crosslibs")

@@ -10,7 +10,7 @@ import tempfile
 
 from ...common.errors import ConfigError
 from ...common.log import warn
-from .common import output_path
+from .common import _remove_if_exists, output_path
 from .deb import validate_metadata as validate_deb_metadata
 from .deb import write_deb
 from .dmg import write_dmg
@@ -87,7 +87,7 @@ def _discard_packages(paths):
             warn("cannot remove partial package %s: %s" % (path, exc))
 
 
-def _backup_preexisting(paths):
+def _backup_preexisting(paths, backups):
     """把本次运行开始前就已存在的同名旧产物移到临时备份名。
 
     各 writer 现在都先写临时文件、成功后原子替换，因此写入过程本身不会截断
@@ -96,13 +96,15 @@ def _backup_preexisting(paths):
     文件先移到同目录备份名，失败时移回来，成功时删除备份，才是"运行开始前
     就存在的同名旧产物不动"。
 
+    备份本身也可能中途失败（磁盘满、权限、共享冲突）：已搬到备份名的旧产物
+    必须能被调用方移回，因此逐条写进调用方的 ``backups`` 而不是返回一个新
+    字典——返回新字典时中途抛错会连同已完成的备份一起丢掉，旧产物永远留在
+    隐藏的备份名下。
+
     Args:
         paths (list[str]): 旧产物路径（调用方已确认存在）。
-
-    Returns:
-        dict[str, str]: 旧产物路径 → 备份路径。
+        backups (dict[str, str]): 旧产物路径 → 备份路径，原地填充。
     """
-    backups = {}
     for path in paths:
         if not os.path.isfile(path):
             continue
@@ -111,10 +113,14 @@ def _backup_preexisting(paths):
             prefix="." + os.path.basename(path) + ".", suffix=".old",
             dir=directory)
         os.close(handle)
-        # mkstemp 创建的空文件会被 os.replace 原子覆盖。
-        os.replace(path, temporary)
+        try:
+            # mkstemp 创建的空文件会被 os.replace 原子覆盖。
+            os.replace(path, temporary)
+        except BaseException:
+            # 覆盖失败时留一个空的 .old 占位文件，删掉再抛。
+            _remove_if_exists(temporary)
+            raise
         backups[path] = temporary
-    return backups
 
 
 def _restore_preexisting(backups):
@@ -183,14 +189,18 @@ def write_packages(ctx, formats):
     backups = {}
     created = []
     try:
-        backups = _backup_preexisting(preexisting)
+        _backup_preexisting(preexisting, backups)
         for writer in writers:
             created.append(writer(ctx))
     except BaseException:
         # created 覆盖已完成的格式；outputs 覆盖"正在写但尚未返回"的当前
         # 格式。旧产物已移到备份名，这里可以安全地删掉本次写出的一切，再把
         # 旧产物移回。
-        _discard_packages(set(created) | set(outputs))
+        #
+        # 备份阶段可能中途失败：还没轮到备份的旧产物仍是运行开始前的文件，
+        # 不能当成本次写出的半成品删掉。
+        untouched = set(preexisting) - set(backups)
+        _discard_packages((set(created) | set(outputs)) - untouched)
         _restore_preexisting(backups)
         raise
     _drop_backups(backups)

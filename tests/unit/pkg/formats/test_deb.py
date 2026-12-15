@@ -7,7 +7,7 @@ import unittest
 from tests.support.pkg.fake_command import (any_tool,
                                         write_deb_effect)
 from tests.support.pkg.fs import write_text
-from tests.support.pkg.platform import posix_only
+from tests.support.pkg.platform import posix_only, requires_symlinks
 
 from tests.support.pkg.formats_case import FormatTestCase
 
@@ -46,6 +46,7 @@ class TestDeb(FormatTestCase):
         self.assertIn("Maintainer: unknown", text)
 
     @posix_only("符号链接需要 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_write_deb_preserves_versioned_library_symlinks(self):
         """P-K5：deb 重拷 staging 时保留版本化共享库的符号链接链。
 

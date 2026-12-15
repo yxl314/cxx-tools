@@ -11,9 +11,10 @@ import zipfile
 
 
 from tests.support.pkg.fake_host import fake_host
-from tests.support.pkg.fs import write_text
+from tests.support.pkg.fs import ensure_parent, write_text
 from tests.support.pkg.pe import write_pe
-from tests.support.pkg.platform import posix_only
+from tests.support.pkg.platform import (make_junction, posix_only,
+                                        requires_symlinks, windows_only)
 
 from tests.support.pkg.fake_command import FakeCommandRunner
 
@@ -111,6 +112,7 @@ class TestZip(unittest.TestCase):
         self.assertEqual(0o755, modes["data/models/"])
 
     @posix_only("符号链接需要 POSIX 语义（Windows 创建链接需管理员权限）")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_write_zip_preserves_symbolic_links(self):
         """zip 保留文件/目录/断链符号链接（与 tar 一致），不崩溃、不丢条目。"""
         os.makedirs(os.path.join(self.stage, "real"))
@@ -137,6 +139,42 @@ class TestZip(unittest.TestCase):
         output = write_zip(self._context())
         self.assertEqual("zipfixture-1.2.3-win64.zip",
                          os.path.basename(output))
+
+    @windows_only("junction 是 Windows 重解析点，其它平台没有该语义")
+    def test_write_zip_does_not_recurse_into_junction(self):
+        """junction 只写目录条目、不递归：不重复打包目标内容、不成环。
+
+        旧实现只看 ``os.path.isdir``（junction 在 ``os.path.islink`` 看来不是
+        链接），会把 junction 当普通目录走进去：目标内容被重复打包、越出
+        staging 根，junction 指回 staging 祖先时直接无限递归。
+        """
+        target = os.path.join(self.tmp, "target")
+        inside = os.path.join(target, "sub", "inside.txt")
+        ensure_parent(inside)
+        write_text(inside, "x\n")
+        link = os.path.join(self.stage, "jdir")
+        if not make_junction(link, target):
+            self.skipTest("cannot create a directory junction with mklink /J")
+        loop = os.path.join(self.stage, "loop")
+        looped = make_junction(loop, self.stage)
+        try:
+            output = write_zip(self._context())
+            with zipfile.ZipFile(output) as archive:
+                names = archive.namelist()
+        finally:
+            # junction 必须用 os.rmdir 只删重解析点本身（rmtree 会动目标）。
+            for path in (loop, link):
+                try:
+                    if os.path.isdir(path):
+                        os.rmdir(path)
+                except OSError:
+                    pass
+        self.assertIn("jdir/", names)
+        self.assertNotIn("jdir/sub/", names)
+        self.assertNotIn("jdir/sub/inside.txt", names)
+        if looped:
+            self.assertIn("loop/", names)
+            self.assertNotIn("loop/data/", names)
 
     @posix_only("目录权限位来自 POSIX stat")
     def test_write_zip_keeps_empty_directories(self):

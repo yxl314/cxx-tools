@@ -26,6 +26,10 @@ BYTES_PER_UNIT = 1024
 # 流式读取校验和的块大小。
 CHUNK_SIZE = 1024 * 1024
 
+# SHA256SUMS 的规范行格式：``<64 位小写 hex><两个空格><文件名>``（与
+# ``sha256sum`` 的输出一致）。只用来判断"这份清单是不是本工具写的"。
+_CHECKSUM_LINE_RE = re.compile(r"^([0-9a-f]{64})  (.+)$")
+
 
 def human_size(size):
     """把字节数转换为便于阅读的大小。
@@ -187,8 +191,64 @@ def _default_file_mode():
     return 0o666 & ~mask
 
 
+def _remove_stale_checksums(out_dir, name):
+    """删除上一次运行留下、且确认由本工具生成的 SHA256SUMS。
+
+    只在 ``[package].checksums = false`` 时调用：本次运行不写校验和，若不清
+    理，上一次的清单会继续指向旧包甚至已删除的包，自动化脚本会把它当成当前
+    产物（``sha256sum -c`` 报文件不存在，或校验的是上一版包）。
+
+    保守判定——只有"看起来就是本工具"的清单才删：每行必须是
+    ``<64 位小写 hex><两个空格><裸文件名>``、文件非空、文件名不含路径分隔符
+    （天然落在 ``out_dir`` 内），且全部以本次 ``[project].name`` 的包名前缀
+    （``name-``/``name_``）开头。任何一条不满足都当作手工维护的文件原样
+    保留，绝不误删。
+
+    Args:
+        out_dir (str): 输出目录。
+        name (str): 本次运行的项目名（包名前缀）。
+
+    Returns:
+        str or None: 实际删除的路径；没有删除时返回 None。
+    """
+    path = os.path.join(out_dir, "SHA256SUMS")
+    if not os.path.isfile(path):
+        return None
+    try:
+        # newline="" 保留原始行尾：本工具只写 LF，出现 CR 就不是本工具的产物。
+        with open(path, "r", encoding="utf-8", newline="") as stream:
+            lines = [line.rstrip("\n") for line in stream]
+    except (OSError, UnicodeDecodeError):
+        return None
+    entries = [line for line in lines if line]
+    if not entries:
+        # 本工具不会写出空清单：内容异常，按用户文件保留。
+        return None
+    prefixes = (name + "-", name + "_")
+    for line in entries:
+        if "\r" in line:
+            return None
+        match = _CHECKSUM_LINE_RE.match(line)
+        if match is None:
+            return None
+        filename = match.group(2)
+        if (filename in (".", "..")
+                or os.path.basename(filename) != filename
+                or "\\" in filename):
+            return None
+        if not filename.startswith(prefixes):
+            return None
+    try:
+        os.remove(path)
+    except OSError as exc:
+        warn("cannot remove stale checksums %s: %s" % (path, exc))
+        return None
+    log("checksums: removed stale %s ([package].checksums = false)" % path)
+    return path
+
+
 def write_checksums(config, out_dir, created):
-    """为本次生成的包写入 SHA256SUMS。
+    """为本次生成的包写入 SHA256SUMS（关闭校验和时清理陈旧清单）。
 
     Args:
         config (Config): 项目配置。
@@ -198,7 +258,10 @@ def write_checksums(config, out_dir, created):
     Returns:
         str or None: 校验和文件路径；关闭校验和或没有产物时返回 None。
     """
-    if not created or not config.get_bool("package", "checksums"):
+    if not config.get_bool("package", "checksums"):
+        _remove_stale_checksums(out_dir, config.name)
+        return None
+    if not created:
         return None
     path = os.path.join(out_dir, "SHA256SUMS")
     lines = []

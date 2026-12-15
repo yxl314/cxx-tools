@@ -225,6 +225,13 @@ class TestPe(unittest.TestCase):
                            build_pe(["KERNEL32.dll"], import_rva=0))
         self.assertEqual([], pe.read_imports(path))
 
+    def test_read_imports_delay_only_pe_keeps_delay_imports(self):
+        """没有普通导入目录时仍要读出 delay-load 导入（否则依赖静默漏收）。"""
+        path = write_bytes(
+            os.path.join(self.tmp, "delayonly.exe"),
+            build_pe([], import_rva=0, delay_imports=["delayed.dll"]))
+        self.assertEqual(["delayed.dll"], pe.read_imports(path))
+
     def test_is_system_dll_empty_name_returns_false(self):
         """空名字不是系统 DLL。"""
         self.assertFalse(pe.is_system_dll(""))

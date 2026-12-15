@@ -198,6 +198,37 @@ class TestWritePackagesRollback(unittest.TestCase):
             write_packages(self._context(), ["tar.gz", "msi"])
         self.assertEqual([], os.listdir(self.out))
 
+    def test_write_packages_backup_failure_keeps_preexisting_artifacts(self):
+        """备份旧产物阶段中途失败时，全部旧产物原样保留、不留备份残留。
+
+        回滚既不能丢掉"已经搬到备份名"的旧产物，也不能删掉"还没轮到备份、
+        仍是运行前产物"的那个文件。
+        """
+        tar_path = os.path.join(self.out, "demo-1.0.0-x86_64.tar.gz")
+        zip_path = os.path.join(self.out, "demo-1.0.0-x86_64.zip")
+        write_text(tar_path, "previous-tar")
+        write_text(zip_path, "previous-zip")
+        real_replace = os.replace
+        calls = {"count": 0}
+
+        def flaky_replace(source, destination):
+            calls["count"] += 1
+            if calls["count"] == 2:
+                raise OSError("simulated backup failure")
+            return real_replace(source, destination)
+
+        with mock.patch("cxx_tools.pkg.formats.os.replace",
+                        side_effect=flaky_replace):
+            with self.assertRaises(OSError):
+                write_packages(self._context(), ["tar.gz", "zip"])
+        self.assertEqual(
+            ["demo-1.0.0-x86_64.tar.gz", "demo-1.0.0-x86_64.zip"],
+            sorted(os.listdir(self.out)))
+        with open(tar_path, encoding="utf-8") as stream:
+            self.assertEqual("previous-tar", stream.read())
+        with open(zip_path, encoding="utf-8") as stream:
+            self.assertEqual("previous-zip", stream.read())
+
 
 class TestAtomicOutput(unittest.TestCase):
     """P-K7：atomic_output 先写临时文件、成功后原子替换。"""

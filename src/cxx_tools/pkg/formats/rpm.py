@@ -224,8 +224,13 @@ def write_rpm(ctx):
         raise ConfigError("rpmbuild not found; cannot build rpm")
     validate_metadata(ctx.name, ctx.version, ctx.license or "Proprietary")
     top = os.path.join(ctx.work_dir, "rpmbuild")
+    # _tmppath 也必须搬进 work_dir：默认值是 /var/tmp，容器/沙箱里常是只读挂载，
+    # rpmbuild 连 BuildRoot 都建不出来（"只读文件系统"），包却离工作目录只差一步。
+    # rpmdb 不可读（容器里常见）不影响 -bb，只有 _tmppath 是硬依赖。
+    tmppath = os.path.join(top, "TMP")
     for sub in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
         ensure_dir(os.path.join(top, sub))
+    ensure_dir(tmppath)
     source_tar = os.path.join(
         top, "SOURCES", "%s-%s.tar.gz" % (ctx.name, ctx.version))
     prefix = "%s-%s" % (ctx.name, ctx.version)
@@ -255,7 +260,9 @@ def write_rpm(ctx):
         stream.write("%%files\n%s\n" % "\n".join(
             _files_entry(entry) for entry in file_entries))
     ctx.commands.run(
-        [rpmbuild, "-bb", "--define", "_topdir " + top, spec])
+        [rpmbuild, "-bb",
+         "--define", "_topdir " + top,
+         "--define", "_tmppath " + tmppath, spec])
     directory = os.path.join(top, "RPMS", ctx.arch[2])
     candidates = sorted(os.listdir(directory)) if os.path.isdir(directory) else []
     if not candidates:

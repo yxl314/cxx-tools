@@ -661,6 +661,13 @@ class Builder(object):
         这样没有 install 规则的工程也能打出
         可直接运行的包。
 
+        构建目录里的可执行文件**按目标名挑选**，不是拿遍历到的第一个：
+        多目标工程（库 + 测试 + 示例）的产物通常散在子目录（CMake 的
+        ``examples/cpp_demo/``、``tests/``），"最短路径优先"的第一个往往是
+        测试程序。复制错文件后 ``locate_app`` 仍按目标名找不到主程序，报出来
+        的是"没有安装主程序"，把真正的配置问题（``[build].target`` 写错或
+        指向库目标）藏起来。名字对不上时直接说明找到了什么。
+
         Args:
             build_dir (str): 构建目录。
 
@@ -668,10 +675,12 @@ class Builder(object):
             str: 暂存目录中的可执行文件路径。
 
         Raises:
-            PackError: 构建目录中找不到可执行文件。
+            PackError: 构建目录中找不到可执行文件，或没有一个与目标名匹配。
         """
         target = self._target_name()
         names = [target]
+        if self.name and self.name not in names:
+            names.append(self.name)
         if host.is_windows() and not target.lower().endswith(".exe"):
             names.append(target + ".exe")
         candidates = [os.path.join(build_dir, name) for name in names]
@@ -686,7 +695,17 @@ class Builder(object):
         found = find_executables(build_dir)
         if not found:
             raise PackError("no executable found under %s" % build_dir)
+        wanted = set(names)
+        matches = [item for item in found
+                   if os.path.basename(item) in wanted]
+        if not matches:
+            listed = sorted(set(os.path.basename(item) for item in found))
+            preview = ", ".join(listed[:8]) + (" …" if len(listed) > 8 else "")
+            raise PackError(
+                "构建目录 %s 里没有名为 %s 的可执行产物（共 %d 个可执行文件：%s）；"
+                "请检查 [build].target 是否指向可执行目标，或补上安装规则"
+                % (build_dir, " / ".join(names), len(found), preview))
         destination = os.path.join(
-            self.stager.app_dir, os.path.basename(found[0]))
-        copy_file(found[0], destination)
+            self.stager.app_dir, os.path.basename(matches[0]))
+        copy_file(matches[0], destination)
         return destination

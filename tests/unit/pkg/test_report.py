@@ -13,8 +13,8 @@ import contextlib
 
 from tests.support.pkg.elf import write_elf
 from tests.support.pkg.fake_command import use_fake_toolchain
-from tests.support.pkg.fs import ensure_parent, write_text
-from tests.support.pkg.platform import posix_only
+from tests.support.pkg.fs import ensure_parent, write_bytes, write_text
+from tests.support.pkg.platform import posix_only, requires_symlinks
 
 from cxx_tools.pkg import Config, PackError
 from cxx_tools.pkg import report
@@ -219,12 +219,63 @@ class TestReport(unittest.TestCase):
         self.assertIsNone(report.write_checksums(self._config(""), out_dir,
                                                  []))
 
+    def test_write_checksums_disabled_removes_stale_manifest(self):
+        """checksums = false 时删除上一次运行留下、确认由本工具生成的清单。
+
+        否则旧清单会继续指向旧包（甚至已删除的包），自动化脚本会把
+        ``sha256sum -c`` 的结论当成当前产物的。
+        """
+        out_dir = os.path.join(self.tmp, "dist")
+        os.makedirs(out_dir)
+        # 工具只写 LF：用字节写入避免 Windows 文本模式把行尾翻成 CRLF。
+        stale = write_bytes(
+            os.path.join(out_dir, "SHA256SUMS"),
+            ("%s  demo-0.9.0-x86_64.tar.gz\n%s  demo_0.9.0_amd64.deb\n"
+             % ("a" * 64, "b" * 64)).encode("utf-8"))
+        config = self._config('[package]\nchecksums= false\n')
+        self.assertIsNone(report.write_checksums(config, out_dir, []))
+        self.assertFalse(os.path.exists(stale))
+
+    def test_write_checksums_disabled_keeps_user_manifest(self):
+        """不是本工具格式/命名的同名文件按用户文件保留，不误删。"""
+        out_dir = os.path.join(self.tmp, "dist")
+        os.makedirs(out_dir)
+        config = self._config('[package]\nchecksums= false\n')
+        digests = "%s  other-tool-1.0.0.tar.gz\n" % ("a" * 64,)
+        for content in (
+                "manual notes\n",
+                "",                                  # 本工具不会写空清单
+                digests,                             # 包名不是本项目
+                "%s  ../demo-1.0.0.tar.gz\n" % ("a" * 64,),   # 含路径
+                "%s  sub/demo-1.0.0.tar.gz\n" % ("a" * 64,),  # 含目录
+                "%s demo-1.0.0.tar.gz\n" % ("a" * 64,),  # 单空格，非本工具格式
+                "ABCDEF  demo-1.0.0.tar.gz\n",        # 非法摘要
+                "%s  demo-1.0.0.tar.gz\r\n" % ("a" * 64,),  # CRLF，非本工具行尾
+        ):
+            stale = write_bytes(os.path.join(out_dir, "SHA256SUMS"),
+                                content.encode("utf-8"))
+            self.assertIsNone(report.write_checksums(config, out_dir, []))
+            self.assertTrue(os.path.exists(stale), content)
+
+    def test_write_checksums_disabled_keeps_manifest_of_other_project(self):
+        """项目改名后旧清单的名字前缀不匹配，保守保留而不是删除。"""
+        out_dir = os.path.join(self.tmp, "dist")
+        os.makedirs(out_dir)
+        stale = write_bytes(
+            os.path.join(out_dir, "SHA256SUMS"),
+            ("%s  oldname-1.0.0-x86_64.tar.gz\n"
+             % ("a" * 64,)).encode("utf-8"))
+        config = self._config('[package]\nchecksums= false\n')
+        report.write_checksums(config, out_dir, [])
+        self.assertTrue(os.path.exists(stale))
+
 
     def test_human_size_formats_gigabytes(self):
         """超过 1G 的值按 G 显示。"""
         self.assertEqual("2.0G", report.human_size(2 * 1024 ** 3))
 
     @posix_only("符号链接是 POSIX 语义")
+    @requires_symlinks("需要创建符号链接（Windows 无权限/未开开发者模式时跳过）")
     def test_print_manifest_handles_symlink_entry(self):
         """staging 里的符号链接按链接类型输出，不跟随目标。"""
         stage = self._stage()

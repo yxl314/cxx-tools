@@ -24,6 +24,7 @@ from .deps.pe import is_pe_executable
 from .deps.macho import is_macho, is_macho_executable
 from .errors import PackError
 from .formats import (FORMATS, MACOS_FORMATS, WINDOWS_FORMATS,
+                      _discard_packages,
                       validate_metadata,
                       write_packages)
 from .formats.context import PackageContext
@@ -265,9 +266,34 @@ class Packager(object):
             license=self._config.get("package", "license"),
             extra_paths=stager.extra_paths, commands=self._commands)
         created = write_packages(ctx, self._formats)
-        report.write_checksums(self._config, self._out_dir, created)
+        self._write_checksums(created)
         log("done: %s" % ", ".join(created))
         return created
+
+    def _write_checksums(self, created):
+        """写 SHA256SUMS；失败时回滚本次写出的包并给出可操作错误。
+
+        文档承诺"失败运行不会在 ``out_dir`` 留下没有 SHA256SUMS 的半成品"：
+        包已经写出、校验和写失败（磁盘满、``out_dir`` 只读、并发删除等）时
+        不能就这样结束。回滚只删本次运行写出的 ``created`` 集合，``out_dir``
+        里其它格式的既有产物与用户文件都不动。
+
+        Args:
+            created (list[str]): 本次已成功写出的包文件路径。
+
+        Raises:
+            PackError: 校验和写入失败（附带原因与处理建议）。
+        """
+        try:
+            report.write_checksums(self._config, self._out_dir, created)
+        except OSError as exc:
+            _discard_packages(created)
+            raise PackError(
+                "cannot write SHA256SUMS under %s: %s; removed the %d "
+                "package(s) written by this run so out_dir is never left with "
+                "packages missing checksums (check free disk space and write "
+                "permission, or set [package].checksums = false to skip "
+                "checksums)" % (self._out_dir, exc, len(created)))
 
     def _list_once(self):
         """构建 staging 并打印 manifest 与将要生成的包名。"""

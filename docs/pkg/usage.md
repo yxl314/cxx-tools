@@ -311,7 +311,7 @@ staging 里的符号链接在写包前统一归一，保证四种格式内容一
 | zip | `<name>-<version>-<arch>.zip` | 全部 | 无 | 条目排序、固定时间戳 1980-01-01；文件流式写入（内存不随文件大小增长）；目录（含空目录）显式写目录条目；Windows 按扩展名固定权限，POSIX 保留源文件权限；符号链接写标准链接条目 |
 | run | `<name>-<version>-<arch>.run` | Linux | 无 | shell + gzip 自解压，默认安装到 `/opt/<name>`（写 `/opt` 需相应权限），支持 `DESTDIR`；安装 payload 记录 `root:root`（0:0），以 root 安装后文件属主为 root |
 | deb | `<name>_<version>_<arch>.deb` | Linux | `dpkg-deb`（`fakeroot` 可选；缺失时用 `--root-owner-group`） | `Depends` 来自 `[package].depends` |
-| rpm | `<name>-<version>-1.<arch>.rpm` | Linux | `rpmbuild` | `%files` 覆盖 staging 全部内容（含空格的路径加引号转义）；`Summary` 取 description 首个非空行并截断 80 字符；`License` 取 `[package].license`；关闭 debuginfo 子包 |
+| rpm | `<name>-<version>-1.<arch>.rpm` | Linux | `rpmbuild` | `%files` 覆盖 staging 全部内容（含空格的路径加引号转义）；`Summary` 取 description 首个非空行并截断 80 字符；`License` 取 `[package].license`；关闭 debuginfo 子包；`_topdir` 与 `_tmppath` 都指向本次运行的工作目录，只读的 `/var/tmp` 不影响打包（rpmdb 不可读同样不影响 `-bb`） |
 | dmg | `<name>-<version>-<arch>.dmg` | macOS | `hdiutil` | 以整个 staging 为源生成 UDZO 镜像；卷名用 `[project].name`；不做签名/公证 |
 
 请求的格式不在当前平台支持范围内按配置错误退出（Windows 只支持 `tar.gz`、
@@ -321,10 +321,15 @@ ELF 机器类型得到 `x86_64`、`aarch64` 等，Windows 按 PE 机器类型得
 记为 `universal2`；配置 `[package].arch` 时按格式
 归一化常见别名（`x86_64→amd64` deb、`armhf→armv7hl` rpm），未知值原样
 使用。`[package].checksums = true` 时为生成的安装包写出 `SHA256SUMS`
-（权限与其它包产物一致，按 umask 默认值）。
+（权限与其它包产物一致，按 umask 默认值）。`checksums = false` 时不写校验和，
+并删除上一次运行留下、且确认由本工具生成的陈旧 `SHA256SUMS`（格式为
+`<64 位小写 hex><两个空格><裸文件名>` 且文件名以本次 `[project].name` 的包名
+前缀开头；用户自定义的同名文件原样保留），避免旧清单继续指向旧包。
 一次运行请求多个格式时，任一格式失败会删除本次运行已写出的包文件（运行
 开始前就存在的同名旧产物不动），失败运行不会在 `out_dir` 留下没有
-`SHA256SUMS` 的半成品。每个 writer 先写同目录临时文件、成功后原子替换最终
+`SHA256SUMS` 的半成品：校验和写入失败时，本次运行写出的包会被回滚删除并
+给出可操作错误（检查磁盘空间/写权限，或改用 `checksums = false`）。每个
+writer 先写同目录临时文件、成功后原子替换最终
 产物；旧产物在运行开始时移到备份名，失败时原样移回、成功后删除，因此失败
 运行不会截断或覆盖上一次成功的产物。
 
