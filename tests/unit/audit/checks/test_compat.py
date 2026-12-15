@@ -343,6 +343,93 @@ class TestLambdaDetection(unittest.TestCase):
             self.assertEqual(_check(text, ("lambda",)), [], text)
 
 
+class TestNestedClassScope(unittest.TestCase):
+    """nested_class 只报"类作用域的直接成员"（bug-hunt 2026-12-15）。
+
+    旧实现用"花括号区间包含"判定：``class Outer { void f() { struct Local
+    {}; } };`` 里 C++98 合法的**局部类**会被报成嵌套类（误报）。现在按
+    作用域栈判定：外层类型体左花括号到内层关键字之间若还有未配对的花括号
+    （成员函数体/lambda/局部作用域），就是局部类，不报；union 体作为类型
+    作用域参与判定。
+    """
+
+    def test_local_class_in_member_function_is_not_nested(self):
+        text = ("class Outer {\n"
+                "public:\n"
+                "    void f() {\n"
+                "        struct Local { int x; };\n"
+                "    }\n"
+                "};\n")
+        self.assertEqual(_check(text, ("nested_class",)), [])
+
+    def test_local_class_in_free_function_is_not_nested(self):
+        self.assertEqual(
+            _check("void f() { struct Local { int x; }; }\n",
+                   ("nested_class",)), [])
+
+    def test_local_class_in_lambda_is_not_nested(self):
+        text = ("class A {\n"
+                "    void h() { auto fn = []() { struct L3 {}; }; }\n"
+                "};\n")
+        self.assertEqual(_check(text, ("nested_class",)), [])
+
+    def test_direct_member_class_is_still_nested(self):
+        findings = _check("class Outer {\n    struct Inner { int y; };\n};\n")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("Inner", findings[0].message)
+        self.assertIn("Outer", findings[0].message)
+
+    def test_nested_class_in_template_class_is_reported(self):
+        findings = _check(
+            "template <class T> class Outer {\n"
+            "    template <class U> struct Inner {};\n"
+            "};\n")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("Inner", findings[0].message)
+
+    def test_class_nested_in_union_is_reported(self):
+        # union 体也是类型作用域：union 里直接定义的结构体算嵌套类型。
+        findings = _check(
+            "class A {\n    union U { struct S {}; };\n};\n")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("S", findings[0].message)
+        self.assertIn("U", findings[0].message)
+
+    def test_union_itself_is_not_reported_as_nested_class(self):
+        # 规则名是 nested_class：union 自身不属于"类/结构体"。
+        self.assertEqual(
+            _check("class A {\n    union U { int x; };\n};\n",
+                   ("nested_class",)), [])
+
+    def test_anonymous_namespace_members_are_not_nested(self):
+        # 匿名 namespace 里的类型是命名空间级类型，不是嵌套类；其内部成员
+        # 结构体仍然只报一层。
+        text = ("namespace {\n"
+                "struct A { struct B {}; };\n"
+                "}\n")
+        findings = _check(text, ("nested_class",))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("B", findings[0].message)
+        self.assertIn("A", findings[0].message)
+
+    def test_member_brace_initializer_before_nested_class(self):
+        text = ("class A {\n"
+                "    int v[2] = {1, 2};\n"
+                "    struct B {};\n"
+                "};\n")
+        findings = _check(text, ("nested_class",))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("B", findings[0].message)
+
+    def test_nested_classes_report_each_level(self):
+        findings = _check("class A { class B { struct C {}; }; };\n",
+                          ("nested_class",))
+        self.assertEqual(len(findings), 2)
+        messages = " | ".join(finding.message for finding in findings)
+        self.assertIn("B 定义在 A 内部", messages)
+        self.assertIn("C 定义在 B 内部", messages)
+
+
 class TestCxx11Facilities(unittest.TestCase):
     """cxx11 规则对常见 C++11 设施的覆盖（bug-hunt 2026-12-06）。"""
 
@@ -369,6 +456,47 @@ class TestCxx11Facilities(unittest.TestCase):
             self.assertEqual(_check(text, ("cxx11",)), [], text)
 
 
+class TestRangeForDetection(unittest.TestCase):
+    """范围 for 的判定边界（bug-hunt 2026-12-15）。
+
+    旧正则 ``for\\s*\\([^;()]*:[^;()]*\\)`` 排除了括号，范围表达式里出现
+    函数调用/下标/花括号初始化时直接漏报；而按"顶层冒号"判定后，经典 for
+    的三元初始化 ``for (int i = a ? b : c; ...)`` 又不能误报。
+    """
+
+    def test_range_for_with_function_call_is_reported(self):
+        for text in (
+                "void f() { for (auto x : make()) { } }\n",
+                "void f() { for (const auto& x : ns::make()) { } }\n",
+                "void f() { for (auto&& [k, v] : table()) { } }\n",
+                "void f() { for (auto x : {1, 2}) { } }\n",
+                "void f() { for (auto x : matrix[i][j]) { } }\n"):
+            findings = _check(text, ("cxx11",))
+            self.assertTrue(findings, text)
+            self.assertIn("范围 for", findings[0].message, text)
+
+    def test_classic_for_is_not_range_for(self):
+        text = ("void f(int a, int b, int c) {\n"
+                "    for (int i = a ? b : c; i < 3; ++i) { }\n"
+                "}\n")
+        self.assertEqual(_check(text, ("cxx11",)), [])
+
+    def test_range_for_over_ternary_expression_still_reported(self):
+        text = "void f(bool c) { for (auto x : c ? a : b) { } }\n"
+        findings = _check(text, ("cxx11",))
+        self.assertTrue(findings)
+        self.assertIn("范围 for", findings[0].message)
+
+    def test_nested_range_for_reports_each_loop(self):
+        text = ("void f() {\n"
+                "    for (auto x : outer()) {\n"
+                "        for (auto y : inner(x)) { }\n"
+                "    }\n"
+                "}\n")
+        findings = _check(text, ("cxx11",))
+        self.assertGreaterEqual(len(findings), 2)
+
+
 class TestStdConcurrencyCoverage(unittest.TestCase):
     """std_concurrency 白名单覆盖（bug-hunt 2026-12-06）。"""
 
@@ -381,6 +509,15 @@ class TestStdConcurrencyCoverage(unittest.TestCase):
                      "std::recursive_timed_mutex rmu;\n"):
             findings = _check(text, ("std_concurrency",))
             self.assertTrue(findings, text)
+
+    def test_latch_and_barrier_headers_are_reported(self):
+        # 组件白名单包含 std::latch/std::barrier，对应的 #include 头文件也要
+        # 命中（bug-hunt 2026-12-15：旧头文件正则漏了 <latch>/<barrier>）。
+        for header in ("latch", "barrier"):
+            findings = _check("#include <{0}>\n".format(header),
+                              ("std_concurrency",))
+            self.assertTrue(findings, header)
+            self.assertIn("头文件", findings[0].message, header)
 
 
 if __name__ == "__main__":

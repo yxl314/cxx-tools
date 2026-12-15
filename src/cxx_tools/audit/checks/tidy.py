@@ -5,9 +5,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -133,7 +135,9 @@ def _project_include_dirs(compile_db: Path, root: Path,
         """尽力把路径解析成绝对真实路径；失败时退回原路径。"""
         try:
             return path.resolve()
-        except OSError:
+        except (OSError, ValueError):
+            # 数据库里的 -I 值来自外部工具，可能含 NUL 等非法字符
+            # （ValueError）：退回原路径，后续 is_dir() 会按不存在跳过。
             return path
 
     root_resolved = _resolve(Path(root))
@@ -204,6 +208,12 @@ def tidy_header_filter(sources: list[str], root: Path | None = None,
     ``root`` 时还会纳入项目根下按惯例存在的 ``include``/``inc`` 目录，使
     ``sources = ["src"]`` 的标准 CMake 布局也能报告头文件诊断。
 
+    每个目录先做词法归一化（去掉 ``./``、``..`` 与重复/尾随分隔符）再转成
+    正则片段：``sources = ["./src"]``、``["src/gen/../src"]`` 等等价写法
+    必须与 ``["src"]`` 生成同一份过滤范围，否则 clang-tidy 打印的
+    ``src/foo.h`` 诊断会被静默丢弃。绝对路径目录（项目根之外的共享源码树）
+    额外补上前导分隔符，让绝对诊断路径也能匹配。
+
     Args:
         sources (list[str]): ``project.sources``。
         root (Path | None): 项目根目录；None 时只按相对路径匹配。
@@ -218,9 +228,17 @@ def tidy_header_filter(sources: list[str], root: Path | None = None,
     names: list[str] = []
 
     def _add(name_text: str) -> None:
-        """把一个目录名转成正则片段并去重加入结果。"""
-        name = _path_regex(name_text)
-        if name and name not in names:
+        """把一个目录名归一化、转成正则片段并去重加入结果。"""
+        normalized = posixpath.normpath(str(name_text).replace("\\", "/"))
+        if normalized in ("", "."):
+            return
+        name = _path_regex(normalized)
+        if not name:
+            return
+        if normalized.startswith("/"):
+            # _path_regex 会去掉首尾空段；POSIX 绝对路径要显式补回分隔符。
+            name = _PATH_SEP + name
+        if name not in names:
             names.append(name)
 
     for item in sources:
@@ -254,12 +272,19 @@ def tidy_header_filter(sources: list[str], root: Path | None = None,
 
 def _generated_tidy_config(cfg: Config,
                            compile_db: Path | None = None) -> tuple[dict, str]:
-    """生成传给 clang-tidy 的配置和可读的 JSON 参数。
+    """生成传给 clang-tidy 的配置和它的 JSON 文本。
 
-    配置完全来自 cxx_tools.audit 自己的 groups，不读取项目 .clang-tidy。使用
-    ``--config`` 内联 JSON，不落盘到用户项目目录。给出 ``compile_db`` 时把
-    数据库里项目内的 ``-I`` 目录纳入 HeaderFilterRegex，避免 ``sources``
-    未覆盖的头文件诊断被静默丢弃。
+    配置完全来自 cxx_tools.audit 自己的 groups，不读取项目 .clang-tidy；
+    调用方（:func:`run_tidy`）把 JSON 文本写进**系统临时目录**的独立文件，
+    再用 ``--config-file=<path>`` 传给 clang-tidy，不落盘到用户项目目录。
+    不能用内联 ``--config=<JSON>``：Windows 上 clang-tidy 常是 npm 安装的
+    ``.cmd``/``.bat`` 启动器，经 ``cmd.exe`` 解析时无法按 CRT 规则还原
+    JSON 里的双引号/反斜杠，整条命令行会被拆坏（实测 rc=255「文件名、目录
+    名或卷标语法不正确」，检查根本没执行）。``--config-file`` 只传一个普通
+    文件路径，含空格的 ``Program Files`` 路径也能被 batch 引号化正确处理。
+
+    给出 ``compile_db`` 时把数据库里项目内的 ``-I`` 目录纳入
+    HeaderFilterRegex，避免 ``sources`` 未覆盖的头文件诊断被静默丢弃。
 
     Args:
         cfg (Config): 完整配置对象。
@@ -267,7 +292,7 @@ def _generated_tidy_config(cfg: Config,
             与惯例头文件目录生成过滤。
 
     Returns:
-        tuple[dict, str]: 配置字典，以及 ``--config=`` 后的参数值。
+        tuple[dict, str]: 配置字典，以及要写入 ``--config-file`` 的 JSON 文本。
     """
     checks = tidy_checks(cfg.tidy.groups)
     include_dirs = (
@@ -281,6 +306,58 @@ def _generated_tidy_config(cfg: Config,
     }
     return config, json.dumps(config, ensure_ascii=False,
                               separators=(",", ":"))
+
+
+def _write_tidy_config_file(config_text: str) -> Path:
+    """把 clang-tidy 配置写成系统临时目录下的 JSON 文件。
+
+    用 ``mkstemp`` 排他创建（并发运行不会互相覆盖），UTF-8 写出；返回路径
+    供 ``--config-file=`` 使用，调用方负责在运行结束后删除。
+
+    Args:
+        config_text (str): ``json.dumps`` 生成的配置文本。
+
+    Returns:
+        Path: 临时配置文件路径。
+
+    Raises:
+        OSError: 创建或写入临时文件失败。
+    """
+    handle, name = tempfile.mkstemp(
+        prefix="cxx-audit-clang-tidy-", suffix=".json")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(config_text)
+            stream.write("\n")
+    except BaseException:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+        raise
+    return Path(name)
+
+
+def _remove_tidy_config_file(path: Path) -> None:
+    """删除临时 clang-tidy 配置文件；失败不能掩盖检查结果。
+
+    Windows 上文件可能被杀毒/索引器瞬时占用（``WinError 32``）：有限重试后
+    放弃，残留文件交给系统临时目录清理。这里绝不向外抛异常——检查已经跑完，
+    清理失败不应把正常结果变成 traceback。
+
+    Args:
+        path (Path): 要删除的临时配置文件。
+    """
+    for attempt in range(5):
+        try:
+            path.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if attempt == 4:
+                return
+            time.sleep(0.05 * (attempt + 1))
 
 
 def resolve_clang_tidy(cfg: Config) -> str:
@@ -643,7 +720,9 @@ def run_tidy(cfg: Config) -> CheckResult:
     """按 cxx_tools.audit 的组开关生成配置并运行 clang-tidy。
 
     不读取、不修改项目根目录的 .clang-tidy；检查集合来自
-    ``cfg.tidy.groups``，通过 ``--config`` 内联传给 clang-tidy。项目和
+    ``cfg.tidy.groups``，生成配置写入系统临时目录的 JSON 文件后通过
+    ``--config-file=`` 传给 clang-tidy（Windows 的 ``.cmd``/``.bat``
+    启动器无法可靠传递内联 ``--config=<JSON>``），运行结束即删除。项目和
     cxx_tools.ci 的 tidy 文件因此不会影响审计结果。
 
     Args:
@@ -696,75 +775,87 @@ def run_tidy(cfg: Config) -> CheckResult:
     compile_db, mingw_args, prepare_notes = _prepare_tidy_compile_db(
         compile_db, cfg.tidy.extra_args, cfg)
     db_notes.extend(prepare_notes)
-    generated, config_arg = _generated_tidy_config(cfg, compile_db)
-    base = [
-        # 用 PATH 解析后的实际路径，而不是配置里的裸命令名：Windows 的
-        # CreateProcess 不按 PATHEXT 解析 .bat/.cmd 包装（npm 安装的
-        # clang-tidy 就是这种），裸名可能被解析到同名的其它可执行文件上。
-        # 候选列表已在上面按序探测，这里直接用第一个可用的路径。
-        clang_tidy,
-        "-p", str(compile_db.parent),
-        "--quiet",
-        "--config=" + config_arg,
-    ]
-    base.extend(mingw_args)
-    base.extend(cfg.tidy.extra_args)
-
-    cancel_event = threading.Event()
-
-    def _one(path: Path) -> tuple[Path, CommandResult]:
-        """执行单个文件的 clang-tidy 检查。"""
-        cmd = base + [str(path)]
-        return path, _run_tidy_command(
-            cmd, cwd=cfg.project.root, cancel_event=cancel_event,
-            timeout=cfg.project.timeout_sec)
-
-    outputs: list[tuple[Path, CommandResult]] = []
-    pool = ThreadPoolExecutor(max_workers=cfg.project.jobs)
-    futures = [pool.submit(_one, p) for p in files]
+    generated, config_text = _generated_tidy_config(cfg, compile_db)
+    # 配置写进系统临时目录的 JSON 文件，用 --config-file 传给 clang-tidy：
+    # 内联 --config=<JSON> 在 Windows 的 .cmd/.bat 启动器（npm 安装的
+    # clang-tidy 就是这种）下会被 cmd.exe 拆坏——JSON 里的双引号/反斜杠
+    # 无法按 CRT 规则还原，命令以 rc=255 失败且检查根本没执行。
+    config_file = _write_tidy_config_file(config_text)
     try:
-        for fut in as_completed(futures):
-            outputs.append(fut.result())
-    except KeyboardInterrupt:
-        # 不等待最慢的任务：先取消排队任务、结束所有在跑的 clang-tidy 进程
-        # 树，再把中断交回 cli（打印 interrupted 并退出 130）。
-        _cancel_running_tidy(cancel_event)
-        for future in futures:
-            future.cancel()
-        pool.shutdown(wait=False, cancel_futures=True)
-        raise
-    else:
-        pool.shutdown(wait=True)
+        base = [
+            # 用 PATH 解析后的实际路径，而不是配置里的裸命令名：Windows 的
+            # CreateProcess 不按 PATHEXT 解析 .bat/.cmd 包装（npm 安装的
+            # clang-tidy 就是这种），裸名可能被解析到同名的其它可执行文件上。
+            # 候选列表已在上面按序探测，这里直接用第一个可用的路径。
+            clang_tidy,
+            "-p", str(compile_db.parent),
+            "--quiet",
+            # 单个普通路径参数：含空格的 Program Files 路径由 run_command
+            # 的 batch 引号化正确处理，不会出现内联 JSON 的引号/反斜杠问题。
+            "--config-file=" + str(config_file),
+        ]
+        base.extend(mingw_args)
+        base.extend(cfg.tidy.extra_args)
 
-    # clang-tidy 21/22 在 Checks 只剩 clang-diagnostic-* 时会拒绝运行并打印
-    # 整段 usage。上面已用占位检查规避；这里兜底：把同类失败翻译成可操作的
-    # 错误，而不是把 usage 文本当诊断写进报告。
-    no_checks = [result for _path, result in outputs
-                 if "no checks enabled" in (result.output or "")]
-    if no_checks:
-        return error_result(
-            report, "tidy", "clang-tidy",
-            "clang-tidy 无法运行当前检查集（no checks enabled）："
-            "当前工具版本不认 [tidy.groups] 展开出的检查项。\n"
-            "请确认 clang-tidy 版本与检查项匹配；clang-tidy 21+ 上只启用 "
-            "compiler_warnings 组时还需要至少一个其它检查组同时启用。")
+        cancel_event = threading.Event()
 
-    groups = [name for name, enabled in cfg.tidy.groups.items() if enabled]
-    # 版本/框架不兼容的定向建议：只有错误集中在系统/框架头且属于
-    # parse/undeclared 类才给出，普通源码错误不会命中。
-    advice = framework_header_advice(
-        (result.output or "" for _path, result in outputs),
-        cfg.project.root)
-    _write_tidy_report(cfg, report, files, groups, skipped_files,
-                       generated, mingw_args, db_notes, advice, outputs)
-    errors, warnings, failed_commands = _count_tidy_diagnostics(outputs)
+        def _one(path: Path) -> tuple[Path, CommandResult]:
+            """执行单个文件的 clang-tidy 检查。"""
+            cmd = base + [str(path)]
+            return path, _run_tidy_command(
+                cmd, cwd=cfg.project.root, cancel_event=cancel_event,
+                timeout=cfg.project.timeout_sec)
 
-    diagnostics_ok = errors == 0 and (warnings == 0 or not cfg.tidy.fail_on_warnings)
-    ok = bool(outputs) and failed_commands == 0 and diagnostics_ok
-    summary = _tidy_summary(files, skipped_files, errors, warnings,
-                             failed_commands, db_notes, advice)
-    details = list(db_notes)
-    if advice:
-        details.append("建议: " + advice)
-    return CheckResult("tidy", report, ok, summary,
-                       details="\n".join(details))
+        outputs: list[tuple[Path, CommandResult]] = []
+        pool = ThreadPoolExecutor(max_workers=cfg.project.jobs)
+        futures = [pool.submit(_one, p) for p in files]
+        try:
+            for fut in as_completed(futures):
+                outputs.append(fut.result())
+        except KeyboardInterrupt:
+            # 不等待最慢的任务：先取消排队任务、结束所有在跑的 clang-tidy
+            # 进程树，再把中断交回 cli（打印 interrupted 并退出 130）。
+            _cancel_running_tidy(cancel_event)
+            for future in futures:
+                future.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            pool.shutdown(wait=True)
+
+        # clang-tidy 21/22 在 Checks 只剩 clang-diagnostic-* 时会拒绝运行并
+        # 打印整段 usage。上面已用占位检查规避；这里兜底：把同类失败翻译成
+        # 可操作的错误，而不是把 usage 文本当诊断写进报告。
+        no_checks = [result for _path, result in outputs
+                     if "no checks enabled" in (result.output or "")]
+        if no_checks:
+            return error_result(
+                report, "tidy", "clang-tidy",
+                "clang-tidy 无法运行当前检查集（no checks enabled）："
+                "当前工具版本不认 [tidy.groups] 展开出的检查项。\n"
+                "请确认 clang-tidy 版本与检查项匹配；clang-tidy 21+ 上只启用 "
+                "compiler_warnings 组时还需要至少一个其它检查组同时启用。")
+
+        groups = [name for name, enabled in cfg.tidy.groups.items() if enabled]
+        # 版本/框架不兼容的定向建议：只有错误集中在系统/框架头且属于
+        # parse/undeclared 类才给出，普通源码错误不会命中。
+        advice = framework_header_advice(
+            (result.output or "" for _path, result in outputs),
+            cfg.project.root)
+        _write_tidy_report(cfg, report, files, groups, skipped_files,
+                           generated, mingw_args, db_notes, advice, outputs)
+        errors, warnings, failed_commands = _count_tidy_diagnostics(outputs)
+
+        diagnostics_ok = (errors == 0
+                          and (warnings == 0 or not cfg.tidy.fail_on_warnings))
+        ok = bool(outputs) and failed_commands == 0 and diagnostics_ok
+        summary = _tidy_summary(files, skipped_files, errors, warnings,
+                                failed_commands, db_notes, advice)
+        details = list(db_notes)
+        if advice:
+            details.append("建议: " + advice)
+        return CheckResult("tidy", report, ok, summary,
+                           details="\n".join(details))
+    finally:
+        # 运行结束（含异常/中断/提前返回）必须删除临时配置文件。
+        _remove_tidy_config_file(config_file)

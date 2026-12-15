@@ -14,6 +14,7 @@ from pathlib import Path
 
 from cxx_tools.audit.cli import main
 from tests.support.audit.project import temp_project, write_text
+from tests.support.requirements import needs_tool
 
 COMPAT = """
 [project]
@@ -250,7 +251,11 @@ class TestDuplicateWriteTargets(unittest.TestCase):
         self.assertIn("config error", err)
         self.assertIn("same path", err)
 
+    @needs_tool("clang-tidy")
     def test_distinct_report_paths_still_pass(self):
+        # 该用例校验的是 tidy 报告路径与其它报告不冲突；clang-tidy 是 tidy
+        # 的必需工具，缺它的机器（如未安装 clang-tidy 的 mac 环境）无法验证
+        # 这一项，按 blocked 记（BLOCKED 标记由 tests/run.py 单独计数）。
         body = COMPAT.format(report="reports/compat.txt").replace(
             "[tidy]\n", '[tidy]\nreport = "reports/clang-tidy.txt"\n')
         with temp_project() as root:

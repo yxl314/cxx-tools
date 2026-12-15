@@ -4,6 +4,7 @@
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -159,7 +160,7 @@ class TestChecksFlow(unittest.TestCase):
             invoked = calls.read_text(encoding="utf-8")
             self.assertFalse((root / ".clang-tidy").exists())
         self.assertEqual(code, 0)
-        self.assertIn("--config=", invoked)
+        self.assertIn("--config-file=", invoked)
         self.assertIn("clang-analyzer-core.NullDereference", invoked)
         self.assertIn("SystemHeaders", invoked)
 
@@ -177,7 +178,7 @@ class TestChecksFlow(unittest.TestCase):
             code = run_cli(["-c", str(path), "tidy"], bin_dir)
             invoked = calls.read_text(encoding="utf-8")
         self.assertEqual(code, 0)
-        self.assertIn("--config=", invoked)
+        self.assertIn("--config-file=", invoked)
 
     def test_cli_cpd_duplicate_returns_1_and_writes_structured_report(self):
         # 文本回退路径的端到端验证（假 pmd 只输出文本，XML 解析失败后锚定解析）。
@@ -321,6 +322,31 @@ class TestChecksFlow(unittest.TestCase):
         self.assertFalse(summary_json.exists())
         self.assertFalse(summary_txt.exists())
         self.assertTrue(latest)
+
+    def test_fake_tidy_tool_uses_platform_executable_form(self):
+        # 假 clang-tidy 必须能在本平台被执行：Windows 的 CreateProcess 不认
+        # shebang，POSIX sh 脚本根本跑不起来（win11 全量回归：calls 文件
+        # 永远不会写出）。Windows 必须用 .cmd 包装 + Python 转发器，且不能
+        # 留下无扩展名脚本让 which 选中不可执行文件。
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls, bin_dir = write_tidy_tool(root)
+            if os.name == "nt":
+                self.assertTrue((bin_dir / "clang-tidy.cmd").is_file())
+                self.assertTrue((bin_dir / "clang-tidy-fake.py").is_file())
+                self.assertFalse((bin_dir / "clang-tidy").exists())
+                # 批处理必须保持 CRLF，且不能被文本模式翻译成 \r\r\n。
+                raw = (bin_dir / "clang-tidy.cmd").read_bytes()
+                self.assertIn(b"\r\n", raw)
+                self.assertNotIn(b"\r\r\n", raw)
+            else:
+                script = bin_dir / "clang-tidy"
+                self.assertTrue(script.is_file())
+                self.assertTrue(os.access(str(script), os.X_OK))
+                subprocess.run([str(script), "arg1", "arg2"], check=True)
+                self.assertIn("arg1 arg2",
+                              calls.read_text(encoding="utf-8"))
+        self.assertEqual(calls.name, "tidy-calls.txt")
 
     def test_cli_tidy_mingw_database_is_prepared_on_windows(self):
         # MinGW 兼容数据库（文件系统可观察）与 --extra-arg（clang-tidy 调用契约）。

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from cxx_tools.audit.checks.cpd import (_parse_text_report, _parse_xml_report,
-                                        run_cpd)
+                                        pmd_major_version, run_cpd)
 from cxx_tools.common.process import CommandResult
 from tests.support.audit.project import load_config_text, prepare_project
 from tests.support.audit.project import temp_project, write_text
@@ -343,6 +343,46 @@ def _versioned_run(commands, output="No duplicates found.\n",
     return fake_run
 
 
+class TestPmdVersionProbe(unittest.TestCase):
+    """``pmd_major_version`` 的探测顺序与兜底（不依赖真实 6.55 二进制）。"""
+
+    def _probe(self, version_result, help_result=None):
+        """用假 run_command 执行一次版本探测。"""
+        results = [version_result]
+        if help_result is not None:
+            results.append(help_result)
+        with mock.patch("cxx_tools.audit.checks.cpd.run_command",
+                        side_effect=results):
+            return pmd_major_version(PMD, timeout=5)
+
+    def test_pmd7_version_output(self):
+        result = CommandResult([PMD, "--version"], 0,
+                               _PMD7_VERSION_OUTPUT, "", 0.0)
+        self.assertEqual(self._probe(result), 7)
+
+    def test_pmd6_help_usage_line_detected_after_version_failure(self):
+        self.assertEqual(
+            self._probe(
+                _PMD6_VERSION_FAIL,
+                CommandResult([PMD, "cpd", "--help"], 0,
+                             _PMD6_HELP_OUTPUT, "", 0.0)),
+            6)
+
+    def test_pmd7_help_usage_line_detected_after_version_failure(self):
+        self.assertEqual(
+            self._probe(
+                CommandResult([PMD, "--version"], 1, "", "boom", 0.0),
+                CommandResult([PMD, "cpd", "--help"], 0,
+                             "Usage: pmd cpd [-Dh] [options]\n", "", 0.0)),
+            7)
+
+    def test_unrecognized_output_returns_none(self):
+        self.assertIsNone(
+            self._probe(
+                CommandResult([PMD, "--version"], 1, "", "boom", 0.0),
+                CommandResult([PMD, "cpd", "--help"], 0, "unknown\n", "", 0.0)))
+
+
 class TestCpdPmdVersionCompat(unittest.TestCase):
     """PMD 6.x/7.x 命令行兼容（bug-hunt A-2）。"""
 
@@ -429,6 +469,37 @@ class TestCpdPmdVersionCompat(unittest.TestCase):
         cmd = commands[-1]
         self.assertIn("-l", cmd)
         self.assertIn("--no-fail-on-violation", cmd)
+
+    def test_pmd6_dir_option_matches_upstream_documented_form(self):
+        # 上游 6.55 文档：--dir/-d、--language、--format 都是合法选项，
+        # 发现重复退出码 4。锁住 legacy 命令构造（不依赖 6.55 二进制）。
+        with temp_project() as root:
+            commands = []
+            result = self._run(root, BASE, commands, major=6)
+        cmd = commands[-1]
+        self.assertIn("-d", cmd)
+        self.assertEqual(
+            cmd[cmd.index("-d") + 1],
+            ",".join(str((root / name).resolve()) for name in ["src"]))
+        self.assertIn("--language", cmd)
+        self.assertEqual(cmd[cmd.index("--language") + 1], "cpp")
+        self.assertIn("--minimum-tokens", cmd)
+        self.assertEqual(cmd[cmd.index("--minimum-tokens") + 1], "70")
+        self.assertIn("--format", cmd)
+        self.assertEqual(cmd[cmd.index("--format") + 1], "xml")
+        self.assertNotIn("--no-fail-on-violation", cmd)
+        self.assertTrue(result.ok)
+
+    def test_pmd_version_probe_falls_back_to_cpd_help(self):
+        # pmd --version 在 6.x 启动脚本上失败 → 用 pmd cpd --help 的用法行
+        # 判定 6.x，再按 legacy 构造命令。
+        with temp_project() as root:
+            commands = []
+            result = self._run(root, BASE, commands, major=6)
+        self.assertEqual(commands[0][1:], ["--version"])
+        self.assertEqual(commands[1][1:3], ["cpd", "--help"])
+        self.assertIn("--language", commands[-1])
+        self.assertTrue(result.ok)
 
     def test_cpd_commands_use_project_timeout(self):
         with temp_project() as root:
@@ -568,7 +639,7 @@ class TestCpdStructuredResult(unittest.TestCase):
 
     def test_command_failure_is_undetermined_not_no_duplicates(self):
         with temp_project() as root:
-            result = _run(root, "", returncode=5,
+            result = _run(root, "", returncode=2,
                           stderr="[error] cannot start JVM")
             report = _report(root)
         self.assertFalse(result.ok)
@@ -577,8 +648,50 @@ class TestCpdStructuredResult(unittest.TestCase):
         self.assertIn("未判定", result.summary)
         data = _details(result)
         self.assertTrue(data["command_failed"])
+        self.assertFalse(data["recoverable_error"])
         self.assertIsNone(data["duplicate"])
         self.assertIn("cannot start JVM", report)
+
+    def test_pmd_recoverable_error_without_duplicates_passes_with_warning(self):
+        # PMD 7.3+ 退出码 5（可恢复错误）不是命令失败：无重复时通过并记
+        # WARNING（结果可能不完整）。
+        with temp_project() as root:
+            result = _run(root, _xml(_listed_files("src/a.cpp")), returncode=5)
+            report = _report(root)
+        self.assertTrue(result.ok)
+        self.assertFalse(result.skipped)
+        self.assertIn("WARNING", result.summary)
+        self.assertIn("退出码 5", result.summary)
+        data = _details(result)
+        self.assertFalse(data["command_failed"])
+        self.assertTrue(data["recoverable_error"])
+        self.assertFalse(data["duplicate"])
+        self.assertIn("WARNING: PMD 报告可恢复错误", report)
+
+    def test_pmd_recoverable_error_with_duplicates_still_fails(self):
+        # 退出码 5 不是命令失败，但解析出的重复组仍然让检查失败。
+        with temp_project() as root:
+            output = _xml(
+                _duplication(5, 20, [("src/a.cpp", 1), ("src/b.cpp", 2)]))
+            result = _run(root, output, returncode=5)
+        self.assertFalse(result.ok)
+        self.assertIn("重复组=1", result.summary)
+        self.assertIn("WARNING", result.summary)
+        data = _details(result)
+        self.assertFalse(data["command_failed"])
+        self.assertTrue(data["recoverable_error"])
+        self.assertTrue(data["duplicate"])
+
+    def test_recoverable_exit_with_unparsable_output_is_undetermined(self):
+        # 退出码 5 但输出完全无法识别：仍不能猜成"没有重复"，按未判定失败。
+        with temp_project() as root:
+            result = _run(root, "garbage output", returncode=5)
+        self.assertFalse(result.ok)
+        self.assertIn("无法解析", result.summary)
+        data = _details(result)
+        self.assertFalse(data["command_failed"])
+        self.assertTrue(data["recoverable_error"])
+        self.assertIsNone(data["duplicate"])
 
     def test_unrecognized_output_is_undetermined(self):
         # 渲染器格式变到无法识别时不能猜成"没有重复"。

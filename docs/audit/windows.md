@@ -20,6 +20,7 @@ qmake 编译数据库需要 bear 或 compiledb，都不可用时回退内置 `ma
 | 编译数据库 | 校验条目、`-I`/`-isystem` 目录与乱码；剔除 qmake PCH 引用与 MinGW 私有参数；自动生成路径下先剔除"项目根外且不存在"的 `-I`（如 Qt mkspec 在 `VULKAN_SDK` 未设置时展开出的 `C:\include`）再校验并告警；bear/compiledb 不可用或校验失败时回退内置解析器 |
 | qmake 编译器 | Windows 的 win32-g++ mkspec 会注入 `-fno-keep-inline-dllexport` 等 GCC 专属参数，clang 系列编译器会报 `unknown argument`；`[debug]` 等构建段配置 clang 时自动改用 g++ 并在构建结果 `details` 中说明（g++ 也不可用时报可操作的构建错误）。非 GCC mkspec（如 `win32-clang-msvc`）保持配置的编译器 |
 | 路径语义 | `/`、`\` 开头的 rooted path 视为绝对路径（CPython 3.13 起 `ntpath.isabs` 不再如此判定） |
+| clang-tidy 配置 | 检查组生成的配置写成系统临时目录的 JSON 文件，用 `--config-file=<path>` 传入（不用内联 `--config=<JSON>`：`.cmd`/`.bat` 启动器下 JSON 里的引号/反斜杠会被 `cmd.exe` 拆坏），运行结束删除；含空格的 `Program Files` 路径正常 |
 
 显式 `asan`/`ubsan`/`asan-test`/`ubsan-test` 子命令在 Windows 上记录 SKIPPED
 并返回 0（SKIPPED 不算失败）；`all`/多检查组合没有任何检查真正执行时返回 2；

@@ -167,8 +167,13 @@ memory = true
 common_bugs = true
 ```
 
-`clang_tidy` 字符串=单个命令；数组=按序探测，第一个可用生效。`extra_args`
-不允许覆盖 `--config`/`--checks`/`--header-filter`，也不允许写盘类参数
+`clang_tidy` 字符串=单个命令；数组=按序探测，第一个可用生效。检查组展开出的
+配置由 audit 写成**系统临时目录**里的 JSON 文件，再以 `--config-file=<path>`
+传给 clang-tidy，运行结束（含失败/中断）即删除。不用内联 `--config=<JSON>`：
+Windows 上 npm 安装的 clang-tidy 是 `.cmd`/`.bat` 启动器，`cmd.exe` 无法按
+CRT 规则还原 JSON 里的双引号/反斜杠，整条命令会以「文件名、目录名或卷标语法
+不正确」失败且检查根本没执行（见 [Windows 支持](windows.md)）。`extra_args`
+不允许覆盖 `--config`/`--config-file`/`--checks`/`--header-filter`，也不允许写盘类参数
 （`--fix`/`--fix-errors`/`--fix-notes`/`--export-fixes`）：`tidy` 检查是只读
 的，这些参数会让 clang-tidy 在无提示的情况下原地改写项目源码；需要自动修复
 请使用 `cxx-standardize`。显式 `compile_commands` 必须是名为
@@ -247,8 +252,9 @@ occurrences"；`Found a` 出现在任意位置都不作为重复证据，因此�
 | --- | --- |
 | 解析成功且重复组为 0 | 通过 |
 | 解析出重复组（含 PMD 退出码 4"发现违规"） | 失败 |
-| PMD 命令失败（非 0 且非 4） | 失败，未判定 |
+| PMD 命令失败（非 0 且非 4/5） | 失败，未判定 |
 | PMD 退出码 4 但未解析到重复组 | 失败，未判定 |
+| PMD 退出码 5（可恢复错误，PMD 7.3+ 部分文件未能分析） | 按解析出的重复组判定（无重复即通过），摘要/报告记 WARNING（结果可能不完整）；输出完全无法识别时仍失败 |
 | 输出为空或无法识别（渲染器格式变化） | 失败，未判定 |
 | PMD 未分析任何文件（`dirs` 无文件，或 XML 报告文件清单为空） | 失败，未判定 |
 
@@ -262,7 +268,10 @@ PMD 版本兼容：`cpd` 运行前探测 PMD 主版本（`pmd --version`，失�
 `--no-fail-on-violation`，门禁由解析结果决定；PMD 6 只接受
 `--language`/`--format` 长选项且没有 `--no-fail-on-violation`（发现重复时
 退出码为 4，审计侧按"发现违规"处理而不是命令失败），`--exclude` 也改用空格
-分隔形式。探测不出主版本时按 PMD 7 的命令构造（保持原有行为）。缺 `pmd`
+分隔形式。PMD 7.3+ 的退出码 5 表示"可恢复错误"（部分文件词法/解析失败，报告
+仍写出）：审计侧不把它当命令失败，保留已解析出的重复组并记 WARNING；没有
+重复组时通过但提示结果可能不完整。`details` JSON 的 `recoverable_error`
+记录该状态。探测不出主版本时按 PMD 7 的命令构造（保持原有行为）。缺 `pmd`
 （以及 Windows `.bat` 启动器缺 `java`）时 SKIPPED，且**不写报告**、不在
 `cpd.report` 路径上产生任何副作用（避免"检查被跳过"反而覆盖项目文件）。
 
@@ -311,6 +320,12 @@ report = "reports/compat.txt"
 `lambda` 规则同时覆盖带参数表（`[](int x){...}`）与省略参数表的写法
 （`[]{}`、`[&]{}`）；数组/映射下标调用（`handlers[i](42)`、
 `table[idx] (arg)`）、`operator[]` 与 `operator new[]`/`delete[]` 不是 lambda。
+
+`nested_class` 只报**类作用域的直接成员**：`class Outer { struct Inner {}; };`
+是嵌套类；成员函数体内的局部类（`void f() { struct Local {}; }`）、lambda
+或局部作用域里的类型定义是 C++98 合法写法，不报。`union` 体也作为类型作用域
+参与判定（union 里直接定义的结构体算嵌套类型），但 union 自身不属于
+"类/结构体"，不报 `nested_class`。
 
 `cxx11` 规则是文本启发式（按规则描述"除 auto 外"扫描常见 C++11 设施）：
 覆盖 `nullptr`/`constexpr`/`noexcept`/`override`/`final`、`= delete`/

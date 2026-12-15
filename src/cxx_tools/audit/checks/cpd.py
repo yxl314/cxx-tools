@@ -47,6 +47,11 @@ _MISSING_MESSAGES = {"pmd": _MISSING_PMD, "java": _MISSING_JAVA}
 # 退出码，避免把"确实发现了重复"误报成命令失败。
 _VIOLATION_EXIT = 4
 
+# PMD 7.3+ 的"可恢复错误"退出码：部分文件词法/解析失败（例如源码编码损坏）
+# 时 PMD 仍写出报告（含已发现的重复组）并以 5 退出。它表示"结果可能不完整"，
+# 不是命令失败：按解析出的重复组判定门禁，同时在报告/摘要里记 WARNING。
+_RECOVERABLE_EXIT = 5
+
 # PMD 版本探测：7.x 的 ``pmd --version`` 输出 ``PMD <major>.<minor>...``；
 # 6.x 的 POSIX 启动脚本把第一个参数当应用名，``--version`` 不会被当作参数
 # （直接报错），因此探测失败时再用 ``pmd cpd --help`` 的用法行区分：6.x 是
@@ -117,10 +122,12 @@ class _Assessment:
         parse_mode (str): ``xml`` / ``text`` / ``none``。
         analyzed_files (int | None): PMD 报告中被分析的文件数；None 表示
             当前输出格式不提供该信息。
-        command_failed (bool): 命令以非"发现违规"的非零码结束。
+        command_failed (bool): 命令以非"发现违规/可恢复错误"的非零码结束。
         no_input (bool): 能确定 PMD 没有分析任何文件。
         unparsed (bool): 输出无法识别为任何已知的 CPD 报告格式。
         violation_exit (bool): 退出码为 PMD 的"发现违规"码 4。
+        recoverable_error (bool): 退出码为 PMD 7.3+ 的"可恢复错误"码 5
+            （部分文件未能分析，已解析结果可能不完整）。
     """
 
     groups: tuple[DuplicateGroup, ...]
@@ -130,6 +137,7 @@ class _Assessment:
     no_input: bool
     unparsed: bool
     violation_exit: bool
+    recoverable_error: bool
 
 
 def _launcher_needs_java(pmd: str) -> bool:
@@ -413,7 +421,10 @@ def _assess(result: CommandResult) -> _Assessment:
             unparsed = True
     # 有重复组就证明 PMD 确实分析过文件，此时"无输入"诊断不成立。
     no_input = no_input and not groups
-    command_failed = not result.ok and result.returncode != _VIOLATION_EXIT
+    # 退出码 4（发现违规）与 5（可恢复错误，PMD 7.3+）都不是"命令失败"：
+    # 前者由解析结果决定门禁，后者保留已解析结果并记 WARNING。
+    command_failed = not result.ok and result.returncode not in (
+        _VIOLATION_EXIT, _RECOVERABLE_EXIT)
     return _Assessment(
         groups=tuple(_sort_groups(groups)),
         parse_mode=parse_mode,
@@ -421,7 +432,8 @@ def _assess(result: CommandResult) -> _Assessment:
         command_failed=command_failed,
         no_input=no_input,
         unparsed=unparsed,
-        violation_exit=result.returncode == _VIOLATION_EXIT)
+        violation_exit=result.returncode == _VIOLATION_EXIT,
+        recoverable_error=result.returncode == _RECOVERABLE_EXIT)
 
 
 def _display_path(path: str, root: Path) -> str:
@@ -483,9 +495,15 @@ def _summary_line(assessment: _Assessment, result: CommandResult,
                 None)
     if assessment.violation_exit and not assessment.groups:
         return ("PMD 退出码=4（发现违规）但未解析到重复组，未判定", None)
+    warning = ""
+    if assessment.recoverable_error:
+        warning = ("；WARNING: PMD 报告可恢复错误（退出码 5，PMD 7.3+ "
+                   "部分文件未能分析），重复结果可能不完整；"
+                   "请检查 PMD 报告与源码编码")
     groups = assessment.groups
     if not groups:
-        return ("重复组=0，最大=0 tokens / 0 行，涉及文件=0（无重复代码）", False)
+        return ("重复组=0，最大=0 tokens / 0 行，涉及文件=0（无重复代码）"
+                + warning, False)
     largest = groups[0]
     files = _group_files(groups, root)
     detail = ""
@@ -494,8 +512,9 @@ def _summary_line(assessment: _Assessment, result: CommandResult,
         if len(files) > _MAX_SUMMARY_FILES:
             shown += " 等"
         detail = "（{0}）".format(shown)
-    return ("重复组={0}，最大={1} tokens / {2} 行，涉及文件={3}{4}".format(
-        len(groups), largest.tokens, largest.lines, len(files), detail), True)
+    return ("重复组={0}，最大={1} tokens / {2} 行，涉及文件={3}{4}{5}".format(
+        len(groups), largest.tokens, largest.lines, len(files), detail,
+        warning), True)
 
 
 def _details_json(assessment: _Assessment, result: CommandResult,
@@ -524,6 +543,7 @@ def _details_json(assessment: _Assessment, result: CommandResult,
         "command_failed": assessment.command_failed,
         "unparsed": assessment.unparsed,
         "no_input": assessment.no_input,
+        "recoverable_error": assessment.recoverable_error,
         "analyzed_files": assessment.analyzed_files,
         "groups": [
             {
@@ -568,6 +588,10 @@ def _render_report(assessment: _Assessment, result: CommandResult,
     lines.append("- PMD 退出码: {0}".format(result.returncode))
     lines.append("- 输出解析: {0}".format(
         _PARSE_MODE_LABELS.get(assessment.parse_mode, assessment.parse_mode)))
+    if assessment.recoverable_error:
+        lines.append(
+            "- WARNING: PMD 报告可恢复错误（退出码 5，PMD 7.3+ 部分文件未能"
+            "分析），重复结果可能不完整；请检查 PMD 报告与源码编码")
     if assessment.analyzed_files is not None:
         lines.append("- PMD 分析文件数: {0}".format(assessment.analyzed_files))
     lines.append("")

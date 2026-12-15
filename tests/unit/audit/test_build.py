@@ -12,7 +12,8 @@ from unittest import mock
 from cxx_tools.audit.build import (Builder, _drop_missing_external_include_dirs,
                                    project_input_files)
 from cxx_tools.audit.errors import BuildError
-from cxx_tools.common.compile_db.database import load_entries
+from cxx_tools.common.compile_db.database import (load_entries,
+                                                  validate_database)
 from cxx_tools.common.process import CommandResult
 from tests.support.audit.project import load_config_text, prepare_project, write_text
 from tests.support.audit.project import temp_project
@@ -343,10 +344,13 @@ class TestBuild(unittest.TestCase):
                 """cmake 产出坏数据库；make -n -B 返回可解析的 UTF-8 日志。"""
                 if "-S" in command:
                     build_dir.mkdir(parents=True, exist_ok=True)
+                    # 路径按命令行规则加引号：Windows 的临时目录常含空格
+                    # （D:\\Program Files\\...），未加引号的 command 字段会被
+                    # 空白截断，测试就依赖平台的临时路径形态（win11 回归）。
                     bad = [{
                         "directory": str(root),
                         "file": str(source),
-                        "command": "c++ -Iæ¡\x8cé\x9d¢ -c " + str(source),
+                        "command": 'c++ -Iæ¡\x8cé\x9d¢ -c "{0}"'.format(source),
                     }]
                     (build_dir / "compile_commands.json").write_text(
                         json.dumps(bad, ensure_ascii=False), encoding="utf-8")
@@ -354,7 +358,7 @@ class TestBuild(unittest.TestCase):
                 if "-n" in command and "-B" in command:
                     return CommandResult(
                         list(command), 0,
-                        "g++ -c -o a.o {0}\n".format(source.as_posix()),
+                        'g++ -c -o a.o "{0}"\n'.format(source.as_posix()),
                         "", 0.0)
                 return OK
 
@@ -370,6 +374,35 @@ class TestBuild(unittest.TestCase):
                             for note in builder.compile_db_notes))
         self.assertTrue(any("内置 make -n" in note
                             for note in builder.compile_db_notes))
+
+    def test_fallback_failure_message_does_not_claim_encoding_damage(self):
+        # cmake 数据库只有"条目 file 不存在"问题时，回退也失败的错误信息只能
+        # 报该结构问题，不能顺带说"编码损坏"（win11 回归：诊断信息误导）。
+        with temp_project() as root:
+            cfg = load_config_text(root, CMAKE_GENERATE_DB)
+            build_dir = root / "build" / "audit"
+
+            def fake_run(command, **kwargs):
+                if "-S" in command:
+                    build_dir.mkdir(parents=True, exist_ok=True)
+                    (build_dir / "compile_commands.json").write_text(
+                        json.dumps([{
+                            "directory": str(root),
+                            "file": str(root / "src" / "missing.cpp"),
+                            "arguments": ["c++", "-c", "src/missing.cpp"],
+                        }], ensure_ascii=False), encoding="utf-8")
+                    return OK
+                if "-n" in command and "-B" in command:
+                    return CommandResult(list(command), 0, "rm -f a.o\n", "", 0.0)
+                return OK
+
+            with mock.patch("cxx_tools.audit.build.run_command",
+                            side_effect=fake_run):
+                with self.assertRaises(BuildError) as context:
+                    Builder(cfg).ensure_compile_commands()
+        message = str(context.exception)
+        self.assertIn("file 不存在", message)
+        self.assertNotIn("编码损坏", message)
 
     def test_ensure_compile_commands_cmake_bad_db_and_fallback_fail_raises(self):
         with temp_project() as root:
@@ -418,7 +451,7 @@ class TestBuild(unittest.TestCase):
                 if "-n" in command and "-B" in command:
                     return CommandResult(
                         list(command), 0,
-                        "g++ -c -o a.o {0}\n".format(
+                        'g++ -c -o a.o "{0}"\n'.format(
                             (root / "src" / "a.cpp").resolve().as_posix()),
                         "", 0.0)
                 return OK
@@ -935,8 +968,10 @@ class TestGeneratedDatabaseSanitization(unittest.TestCase):
             path.write_text(json.dumps([{
                 "directory": str(root),
                 "file": "src/a.cpp",
-                "command": "g++ -I{0} -isystem {0} -Iinclude -c src/a.cpp"
-                           .format(outside),
+                # 路径加引号：Windows 临时目录含空格，未加引号的 command
+                # 会被空白截断（removed 只得到 "D:\\Program"）。
+                "command": 'g++ -I"{0}" -isystem "{0}" -Iinclude '
+                           '-c src/a.cpp'.format(outside),
             }], ensure_ascii=False), encoding="utf-8")
             removed = _drop_missing_external_include_dirs(path, root)
             data = load_entries(path)
@@ -944,6 +979,41 @@ class TestGeneratedDatabaseSanitization(unittest.TestCase):
         self.assertNotIn(str(outside), json.dumps(data))
         self.assertEqual(data[0]["arguments"],
                          ["g++", "-Iinclude", "-c", "src/a.cpp"])
+
+    def test_chinese_include_dir_is_not_treated_as_mojibake(self):
+        # 真实中文路径（Windows 用户名/临时目录常见）不能被当成 latin-1
+        # 乱码：只有 UTF-8 被按 cp1252 解码留下的字节特征才该判损坏。
+        with temp_project() as root:
+            include = root / "桌面" / "include"
+            include.mkdir(parents=True)
+            path = root / "compile_commands.json"
+            path.write_text(json.dumps([{
+                "directory": str(root),
+                "file": str(root / "src" / "a.cpp"),
+                "arguments": ["g++", "-I", str(include),
+                              "-c", "src/a.cpp"],
+            }], ensure_ascii=False), encoding="utf-8")
+            removed = _drop_missing_external_include_dirs(path, root)
+            problems = validate_database(path)
+        self.assertEqual(removed, [])
+        self.assertEqual(problems, [])
+
+    def test_quoted_include_with_spaces_is_removed_as_single_path(self):
+        # 命令串切分契约：含空格的 -I 路径在 command 字段里按命令行规则加
+        # 引号时，必须整体作为一个参数被识别与剔除，不能按空白截断成
+        # "D:\\Program" 这类残片（win11 临时目录含空格时暴露）。
+        with temp_project() as root:
+            outside = root.parent / "missing dir" / "with spaces"
+            path = root / "compile_commands.json"
+            path.write_text(json.dumps([{
+                "directory": str(root),
+                "file": "src/a.cpp",
+                "command": 'g++ -I"{0}" -c src/a.cpp'.format(outside),
+            }], ensure_ascii=False), encoding="utf-8")
+            removed = _drop_missing_external_include_dirs(path, root)
+            data = load_entries(path)
+        self.assertEqual(removed, [str(outside)])
+        self.assertEqual(data[0]["arguments"], ["g++", "-c", "src/a.cpp"])
 
     def test_missing_include_inside_project_is_kept(self):
         with temp_project() as root:
@@ -995,6 +1065,28 @@ class TestGeneratedDatabaseSanitization(unittest.TestCase):
         self.assertTrue(any("已剔除" in note
                             for note in builder.compile_db_notes),
                         builder.compile_db_notes)
+
+    def test_include_dir_with_nul_byte_is_dropped_without_crash(self):
+        # 损坏的编译数据库条目可能带 NUL（json 的 \u0000）：Path.resolve()
+        # 对这类值抛 ValueError，旧实现让 traceback 穿透 cxx-audit。修复后
+        # 按"项目根外不存在的 -I"剔除并写出可用数据库（bug-hunt 2026-12-15）。
+        with temp_project() as root:
+            # 用项目根之外、带 NUL 的绝对路径：POSIX 与 Windows 上都是
+            # 绝对路径（Windows 会补当前盘符），removed 样例才可跨平台比较。
+            bad = str(root.parent / "missing-header-dir\u0000include")
+            path = root / "compile_commands.json"
+            path.write_text(json.dumps([{
+                "directory": str(root),
+                "file": str(root / "src" / "a.cpp"),
+                "arguments": ["g++", "-I", bad, "-c", "src/a.cpp"],
+            }]), encoding="utf-8")
+            removed = _drop_missing_external_include_dirs(path, root)
+            data = load_entries(path)
+            problems = validate_database(path)
+        self.assertEqual(removed, [bad])
+        self.assertNotIn(bad, json.dumps(data))
+        self.assertEqual(data[0]["arguments"], ["g++", "-c", "src/a.cpp"])
+        self.assertEqual(problems, [])
 
 
 class TestProjectInputFiles(unittest.TestCase):

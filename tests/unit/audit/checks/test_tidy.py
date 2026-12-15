@@ -31,7 +31,7 @@ from cxx_tools.audit.errors import BuildError
 from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.process import CommandResult
 from tests.support.audit.project import (load_config_text, prepare_project,
-                                         write_text)
+                                         temp_dir, write_text)
 
 BASE = """
 [project]
@@ -69,6 +69,24 @@ def _result(output, returncode=0):
     return CommandResult(["clang-tidy"], returncode, output, "", 0.0)
 
 
+def _read_config_file_argument(command):
+    """在假 clang-tidy 被调用的当下读取 ``--config-file`` 的 JSON。
+
+    ``run_tidy`` 在 ``finally`` 里删除临时配置文件，所以配置内容必须在运行
+    期（替身被调用时）读取，运行结束后只能断言文件已清理。
+
+    Args:
+        command (list[str]): 假 clang-tidy 的 argv。
+
+    Returns:
+        tuple[Path, dict]: 临时配置路径与解析后的配置。
+    """
+    argument = next(arg for arg in command
+                    if arg.startswith("--config-file="))
+    path = Path(argument[len("--config-file="):])
+    return path, json.loads(path.read_text(encoding="utf-8"))
+
+
 def _framework_errors(count, header="/opt/qt-5.6.3/include/QtCore/qflags.h"):
     """构造 count 条位于框架头文件的 parse/undeclared 类 error。"""
     return "\n".join(
@@ -97,32 +115,32 @@ class TestTidy(unittest.TestCase):
             return run_tidy(cfg)
 
     def test_run_tidy_warning_output_fails_by_default(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             result = self._run(Path(tmp), _result(
                 "src/a.cpp:1:1: warning: fake [check]"))
         self.assertFalse(result.ok)
 
     def test_run_tidy_warning_allowed_by_config_passes(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             result = self._run(
                 Path(tmp), _result("src/a.cpp:1:1: warning: fake [check]"),
                 fail_on_warnings=False)
         self.assertTrue(result.ok)
 
     def test_run_tidy_error_output_fails(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             result = self._run(
                 Path(tmp), _result("src/a.cpp:1:1: error: fake [check]"),
                 fail_on_warnings=False)
         self.assertFalse(result.ok)
 
     def test_run_tidy_nonzero_exit_fails(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             result = self._run(Path(tmp), _result("", returncode=1))
         self.assertFalse(result.ok)
 
     def test_run_tidy_does_not_require_project_dot_clang_tidy(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             with mock.patch("cxx_tools.common.tools.which",
@@ -134,7 +152,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_ignores_invalid_project_dot_clang_tidy(self):
         # cxx-audit 不读取项目 tidy 文件；即使它内容非法也不影响本次运行。
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             write_text(root / ".clang-tidy", "not: [valid\n")
@@ -146,7 +164,7 @@ class TestTidy(unittest.TestCase):
         self.assertTrue(result.ok)
 
     def test_run_tidy_generates_config_from_groups(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             cfg = dataclasses.replace(
@@ -154,10 +172,43 @@ class TestTidy(unittest.TestCase):
                     cfg.tidy, groups={"null_pointer": True,
                                       "uninitialized": False,
                                       "common_bugs": False}))
-            commands = []
+            captured = {}
 
             def fake_run(command, **kwargs):
-                commands.append(list(command))
+                captured["path"], captured["config"] = (
+                    _read_config_file_argument(command))
+                return _result("")
+
+            with mock.patch("cxx_tools.common.tools.which",
+                            return_value="/fake/clang-tidy"), \
+                 mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
+                            side_effect=fake_run):
+                result = run_tidy(cfg)
+            config_path = captured["path"]
+        self.assertTrue(result.ok)
+        payload = captured["config"]
+        self.assertEqual(payload["Checks"],
+                         "-*,clang-analyzer-core.NullDereference")
+        self.assertEqual(payload["SystemHeaders"], False)
+        self.assertIn("src", payload["HeaderFilterRegex"])
+        # 运行结束必须清理临时配置文件（内联 --config 已改为 --config-file）。
+        self.assertFalse(config_path.exists(), config_path)
+
+    def test_run_tidy_passes_config_file_that_parses_during_run(self):
+        # 回归：argv 用 --config-file，且该文件在运行期真实存在、是合法 JSON
+        # （Windows .cmd 启动器无法传内联 --config=<JSON>，见 windows.md）。
+        with temp_dir() as tmp:
+            root = Path(tmp)
+            cfg = _prepare(root)
+            captured = {}
+
+            def fake_run(command, **kwargs):
+                # 不能再出现内联 --config=<JSON>（Windows .cmd 下会被拆坏）。
+                self.assertFalse(any(
+                    arg.startswith("--config=") for arg in command))
+                captured["path"], captured["config"] = (
+                    _read_config_file_argument(command))
+                self.assertTrue(captured["path"].is_file())
                 return _result("")
 
             with mock.patch("cxx_tools.common.tools.which",
@@ -166,16 +217,34 @@ class TestTidy(unittest.TestCase):
                             side_effect=fake_run):
                 result = run_tidy(cfg)
         self.assertTrue(result.ok)
-        config_arg = next(arg for arg in commands[0]
-                          if arg.startswith("--config="))
-        payload = json.loads(config_arg[len("--config="):])
-        self.assertEqual(payload["Checks"],
-                         "-*,clang-analyzer-core.NullDereference")
-        self.assertEqual(payload["SystemHeaders"], False)
-        self.assertIn("src", payload["HeaderFilterRegex"])
+        self.assertTrue(captured["config"]["SystemHeaders"] is False)
+        self.assertIn("Checks", captured["config"])
+
+    def test_run_tidy_removes_config_file_after_run(self):
+        # 成功与失败（clang-tidy 非 0）两条路径都必须清理临时配置。
+        for returncode in (0, 1):
+            with temp_dir() as tmp:
+                cfg = _prepare(Path(tmp))
+                captured = {}
+
+                def fake_run(command, **kwargs):
+                    captured["path"], _config = _read_config_file_argument(
+                        command)
+                    return _result("", returncode=returncode)
+
+                with mock.patch("cxx_tools.common.tools.which",
+                                return_value="/fake/clang-tidy"), \
+                     mock.patch(
+                         "cxx_tools.audit.checks.tidy._run_tidy_command",
+                         side_effect=fake_run):
+                    result = run_tidy(cfg)
+            self.assertEqual(result.ok, returncode == 0)
+            self.assertFalse(
+                captured["path"].exists(),
+                "临时 --config-file 未清理：{0}".format(captured["path"]))
 
     def test_run_tidy_with_no_enabled_groups_returns_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             cfg = dataclasses.replace(
@@ -185,7 +254,7 @@ class TestTidy(unittest.TestCase):
         self.assertFalse(result.ok)
 
     def test_run_tidy_empty_compile_db_returns_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             write_text(root / "compile_commands.json", "[]\n")
@@ -193,14 +262,14 @@ class TestTidy(unittest.TestCase):
         self.assertFalse(result.ok)
 
     def test_run_tidy_report_is_written(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             self._run(root, _result("src/a.cpp:1:1: warning: fake [check]"))
             self.assertTrue((root / "reports" / "clang-tidy.txt").is_file())
 
 
     def test_run_tidy_build_error_returns_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             with mock.patch("cxx_tools.audit.build.Builder.ensure_compile_commands",
@@ -209,7 +278,7 @@ class TestTidy(unittest.TestCase):
         self.assertFalse(result.ok)
 
     def test_run_tidy_no_source_files_returns_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             (root / "src" / "a.cpp").unlink()
@@ -218,7 +287,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_unparsable_compile_db_returns_failure(self):
         # #2：坏数据库不静默跳过过滤，而是给出带操作提示的失败。
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             write_text(root / "compile_commands.json", "not json")
@@ -233,7 +302,7 @@ class TestTidy(unittest.TestCase):
         self.assertIn("make -n", report)
 
     def test_run_tidy_mojibake_compile_db_returns_actionable_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             entry = [{
@@ -254,7 +323,7 @@ class TestTidy(unittest.TestCase):
         self.assertIn("非 ASCII", report)
 
     def test_run_tidy_skipped_files_are_counted_in_report(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             write_text(root / "src" / "b.cpp", "int b;\n")
@@ -267,7 +336,7 @@ class TestTidy(unittest.TestCase):
         self.assertTrue(result.ok)
 
     def test_run_tidy_mingw_args_are_prepared_on_windows(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+        with temp_dir() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             cfg = _prepare(root)
@@ -319,7 +388,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_strips_qmake_pch_include_on_posix(self):
         # qmake precompile_header 的 -include <TARGET> 在 POSIX 上也要剔除。
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+        with temp_dir() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             result = self._run_with_arguments(root, ["-include", "demo"])
@@ -334,7 +403,7 @@ class TestTidy(unittest.TestCase):
         self.assertIn("qmake PCH", report)
 
     def test_run_tidy_strips_gcc_only_args_on_posix(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+        with temp_dir() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             self._run_with_arguments(
@@ -346,7 +415,7 @@ class TestTidy(unittest.TestCase):
                          ["c++", "-c", str(root / "src" / "a.cpp")])
 
     def test_run_tidy_strips_gch_include(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+        with temp_dir() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             self._run_with_arguments(root, ["-include", "prebuilt.pch"])
@@ -358,7 +427,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_strips_target_like_missing_include(self):
         # 不像头文件、又指向不存在文件的标识符值按 PCH 引用剔除。
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+        with temp_dir() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             self._run_with_arguments(
@@ -371,7 +440,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_keeps_real_include_file(self):
         # -include 指向真实存在的头文件时不能误删。
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+        with temp_dir() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             write_text(root / "real.h", "// real header\n")
@@ -381,7 +450,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_keeps_missing_header_include(self):
         # 带 .h 后缀但文件暂不存在的 include 仍按真实头文件处理（保守）。
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+        with temp_dir() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             result = self._run_with_arguments(root, ["-include", "later.h"])
@@ -390,7 +459,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_strips_win32_gch_sibling_include(self):
         # win32-g++ 形态：-include release/pch.h，同级有 release/pch.h.gch。
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+        with temp_dir() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=True):
             root = Path(tmp)
             write_text(root / "release" / "pch.h", "#include <cstdio>\n")
@@ -405,7 +474,7 @@ class TestTidy(unittest.TestCase):
         self.assertNotIn("release/pch.h", prepared[0]["arguments"])
 
     def test_run_tidy_strips_bare_pch_header_with_sibling_gch(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+        with temp_dir() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             write_text(root / "pch.h", "#include <cstdio>\n")
@@ -419,7 +488,7 @@ class TestTidy(unittest.TestCase):
     def test_run_tidy_strips_target_include_with_gch_directory(self):
         # POSIX qmake 形态：-include <TARGET> + 构建目录 <TARGET>.gch 目录；
         # 同名的已构建可执行文件不应让判定误以为它是真实头文件。
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+        with temp_dir() as tmp, mock.patch(
                 "cxx_tools.common.host.is_windows", return_value=False):
             root = Path(tmp)
             (root / "demo.gch").mkdir()
@@ -439,7 +508,7 @@ class TestTidy(unittest.TestCase):
                 raise OSError("boom")
             return real_resolve(self, *args, **kwargs)
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             (root / "src").mkdir()
             a_cpp = root / "src" / "a.cpp"
@@ -461,7 +530,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_compile_db_notes_are_written_into_report(self):
         # Builder 的数据库校验/回退/新鲜度提示必须出现在报告与摘要里。
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             fake_builder = mock.Mock()
@@ -486,7 +555,7 @@ class TestTidy(unittest.TestCase):
 
     def test_run_tidy_stale_compile_db_warns_in_report(self):
         # #8：显式数据库过期时输出显著 WARNING，但仍继续检查。
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             database = root / "compile_commands.json"
@@ -505,7 +574,7 @@ class TestTidy(unittest.TestCase):
         self.assertIn("编译数据库 WARNING", result.summary)
 
     def test_resolve_clang_tidy_probes_candidates_in_order(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             cfg = dataclasses.replace(cfg, tidy=dataclasses.replace(
@@ -524,7 +593,7 @@ class TestTidy(unittest.TestCase):
         self.assertEqual(calls, ["clang-tidy-17", "clang-tidy"])
 
     def test_resolve_clang_tidy_all_missing_lists_checked_candidates(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             cfg = dataclasses.replace(cfg, tidy=dataclasses.replace(
@@ -537,7 +606,7 @@ class TestTidy(unittest.TestCase):
         self.assertIn("clang-tidy-17", message)
 
     def test_run_tidy_all_candidates_missing_returns_actionable_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             cfg = dataclasses.replace(cfg, tidy=dataclasses.replace(
@@ -551,7 +620,7 @@ class TestTidy(unittest.TestCase):
         self.assertIn("checked candidates", report)
 
     def test_run_tidy_uses_first_available_candidate_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             cfg = dataclasses.replace(cfg, tidy=dataclasses.replace(
@@ -576,7 +645,7 @@ class TestTidy(unittest.TestCase):
         self.assertEqual(commands[0][0], "/fake/clang-tidy")
 
     def test_run_tidy_note_output_is_not_counted(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             result = self._run(
                 Path(tmp), _result("src/a.cpp:1:1: note: informational"),
                 fail_on_warnings=True)
@@ -654,7 +723,7 @@ class TestFrameworkCompatAdvice(unittest.TestCase):
         self.assertIsNotNone(self._advice(output))
 
     def test_run_tidy_framework_errors_adds_version_advice(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             result = TestTidy()._run(
                 root, _result(_framework_errors(4)), fail_on_warnings=False)
@@ -666,7 +735,7 @@ class TestFrameworkCompatAdvice(unittest.TestCase):
         self.assertIn("疑似 clang 版本/框架不兼容", result.summary)
 
     def test_run_tidy_source_errors_do_not_add_version_advice(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             result = TestTidy()._run(
                 root, _result(_source_errors(6)), fail_on_warnings=False)
@@ -681,7 +750,7 @@ class TestCompileDbBom(unittest.TestCase):
     """tidy 读取编译数据库时容忍 UTF-8 BOM（bug-hunt task-18）。"""
 
     def test_prepare_tidy_compile_db_accepts_bom(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             payload = json.dumps([{
@@ -782,7 +851,7 @@ class TestPrepareCompileDb(unittest.TestCase):
     """command 形态的编译数据库清洗：参数边界不能丢。"""
 
     def test_command_form_is_rewritten_as_arguments(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             build = root / "build dir"
@@ -859,13 +928,14 @@ class TestHeaderFilter(unittest.TestCase):
         self.assertNotIn("(?:", regex)
 
     def test_generated_config_uses_root_absolute_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
-            commands = []
+            captured = {}
 
             def fake_run(command, **kwargs):
-                commands.append(list(command))
+                _path, captured["config"] = _read_config_file_argument(
+                    command)
                 return _result("")
 
             with mock.patch("cxx_tools.common.tools.which",
@@ -873,9 +943,7 @@ class TestHeaderFilter(unittest.TestCase):
                  mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                             side_effect=fake_run):
                 run_tidy(cfg)
-            config_arg = next(arg for arg in commands[0]
-                              if arg.startswith("--config="))
-            payload = json.loads(config_arg[len("--config="):])
+            payload = captured["config"]
         absolute = str(root / "src" / "a.h")
         regex = payload["HeaderFilterRegex"]
         # Windows 的 str(Path) 用反斜杠；POSIX 用正斜杠。两种都要匹配。
@@ -887,7 +955,7 @@ class TestHeaderFilterIncludeDirs(unittest.TestCase):
     """HeaderFilterRegex 覆盖 include/ 与项目内 -I 头文件目录（bug-hunt A-1）。"""
 
     def test_convention_include_dirs_are_added_when_present(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             (root / "src").mkdir()
             (root / "include").mkdir()
@@ -901,7 +969,7 @@ class TestHeaderFilterIncludeDirs(unittest.TestCase):
             self.assertIsNone(re.search(regex, "/usr/include/x.h"))
 
     def test_convention_absent_does_not_widen_filter(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             (root / "src").mkdir()
             regex = tidy_header_filter(["src"], root)
@@ -909,7 +977,7 @@ class TestHeaderFilterIncludeDirs(unittest.TestCase):
         self.assertIsNone(re.search(regex, "include/x.h"))
 
     def test_explicit_include_dirs_parameter_is_used(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             (root / "src").mkdir()
             regex = tidy_header_filter(["src"], root, ["headers/generated"])
@@ -917,7 +985,7 @@ class TestHeaderFilterIncludeDirs(unittest.TestCase):
         self.assertTrue(re.search(regex, "headers/generated/g.h"))
 
     def test_project_include_dirs_filters_third_party_and_build_dirs(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             write_text(root / "src" / "a.cpp", "int x;\n")
             (root / "include").mkdir()
@@ -946,7 +1014,7 @@ class TestHeaderFilterIncludeDirs(unittest.TestCase):
         # 文档口径（bug-hunt NA-6）：项目根内 vendored 头用普通 -I 引入时
         # 无法与项目自有头目录区分，会被纳入 HeaderFilter（可能产生告警）；
         # 用 -isystem 引入则不纳入。该用例把文档承诺的行为钉住。
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             write_text(root / "src" / "a.cpp", "int x;\n")
             write_text(root / "third_party" / "vendor.h",
@@ -975,7 +1043,7 @@ class TestHeaderFilterIncludeDirs(unittest.TestCase):
                 str(root / "third_party" / "vendor.h")))
 
     def test_generated_config_includes_database_include_dirs(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             prepare_project(root)
             (root / "include").mkdir()
@@ -988,10 +1056,11 @@ class TestHeaderFilterIncludeDirs(unittest.TestCase):
             write_text(root / "compile_commands.json", json.dumps(entry))
             cfg = load_config_text(
                 root, BASE.format(fail_on_warnings="true"))
-            commands = []
+            captured = {}
 
             def fake_run(command, **kwargs):
-                commands.append(list(command))
+                _path, captured["config"] = _read_config_file_argument(
+                    command)
                 return _result("")
 
             with mock.patch("cxx_tools.common.tools.which",
@@ -999,16 +1068,14 @@ class TestHeaderFilterIncludeDirs(unittest.TestCase):
                  mock.patch("cxx_tools.audit.checks.tidy._run_tidy_command",
                             side_effect=fake_run):
                 run_tidy(cfg)
-            config_arg = next(arg for arg in commands[0]
-                              if arg.startswith("--config="))
-            payload = json.loads(config_arg[len("--config="):])
+            payload = captured["config"]
         regex = payload["HeaderFilterRegex"]
         header = str(root / "include" / "api.h")
         self.assertTrue(re.search(regex, header), regex)
 
     def test_generated_config_without_db_keeps_sources_only(self):
         # 不传数据库（如 --dry-run 路径）时不能悄悄扩大过滤范围。
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             prepare_project(root)
             (root / "include").mkdir()
@@ -1016,6 +1083,53 @@ class TestHeaderFilterIncludeDirs(unittest.TestCase):
                 root, BASE.format(fail_on_warnings="true"))
             config, _text = _generated_tidy_config(cfg)
         self.assertIn("include", config["HeaderFilterRegex"])
+
+    def test_include_dir_with_nul_byte_is_skipped_without_crash(self):
+        # 损坏的编译数据库条目可能带 NUL：Path.resolve() 抛 ValueError，
+        # 旧实现让 traceback 穿透 run_tidy。修复后按"不存在"跳过
+        # （bug-hunt 2026-12-15）。
+        with temp_dir() as tmp:
+            root = Path(tmp)
+            write_text(root / "src" / "a.cpp", "int x;\n")
+            db = root / "compile_commands.json"
+            db.write_text(json.dumps([{
+                "directory": str(root),
+                "file": str(root / "src" / "a.cpp"),
+                "arguments": ["c++", "-I", "bad\u0000dir",
+                              "-c", "src/a.cpp"],
+            }]), encoding="utf-8")
+            dirs = _project_include_dirs(db, root)
+        self.assertEqual(dirs, [])
+
+
+class TestHeaderFilterSourceNormalization(unittest.TestCase):
+    """等价路径写法生成同一份 HeaderFilterRegex（bug-hunt 2026-12-15）。
+
+    旧实现逐字拼源码目录：``sources = ["./src"]``、``["src/."]`` 生成的
+    正则只匹配 ``./src/...``，clang-tidy 打印的 ``src/foo.h`` 诊断会被静默
+    丢弃（与 HeaderFilterRegex 的设计目的相反）。
+    """
+
+    root = Path("/tmp/proj")
+
+    def test_equivalent_relative_source_spellings_generate_same_filter(self):
+        baseline = tidy_header_filter(["src"], self.root)
+        for sources in (["./src"], ["src/"], ["src/."], ["src/./"]):
+            self.assertEqual(tidy_header_filter(sources, self.root), baseline,
+                             sources)
+        for candidate in ("src/a.h", "./src/a.h", "/tmp/proj/src/a.h"):
+            self.assertTrue(re.search(baseline, candidate), candidate)
+
+    def test_nested_source_dir_is_normalized(self):
+        regex = tidy_header_filter(["src/gen"], self.root)
+        self.assertTrue(re.search(regex, "src/gen/a.h"))
+        self.assertTrue(re.search(regex, "/tmp/proj/src/gen/a.h"))
+
+    def test_absolute_source_dir_matches_absolute_diagnostic(self):
+        # 项目根之外的共享源码树：clang-tidy 打印绝对路径，必须能匹配。
+        regex = tidy_header_filter(["/shared/src"], self.root)
+        self.assertTrue(re.search(regex, "/shared/src/a.h"))
+        self.assertIsNone(re.search(regex, "src/a.h"))
 
 
 class TestTidyCommandTimeout(unittest.TestCase):
@@ -1032,7 +1146,7 @@ class TestTidyCommandTimeout(unittest.TestCase):
         self.assertLess(elapsed, 20)
 
     def test_run_tidy_passes_configured_timeout(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             prepare_project(root)
             entry = [{
@@ -1102,7 +1216,7 @@ class TestDiagnosticCounting(unittest.TestCase):
             "[bugprone-branch-clone]\n"
             "    3 |     if (x) return 1;  // error: identical branches\n"
             "      |     ^~~~~~~~~\n")
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             result = TestTidy()._run(Path(tmp), _result(output),
                                      fail_on_warnings=False)
         self.assertTrue(result.ok)
@@ -1114,7 +1228,7 @@ class TestDiagnosticCounting(unittest.TestCase):
             "[bugprone-branch-clone]\n"
             "    3 |     if (x) return 1;  // error: identical branches\n"
             "      |     ^~~~~~~~~\n")
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             result = TestTidy()._run(Path(tmp), _result(output))
         self.assertFalse(result.ok)
 
@@ -1141,7 +1255,7 @@ class TestCompilerWarningsGroup(unittest.TestCase):
     def test_run_tidy_reports_actionable_error_on_no_checks_enabled(self):
         # 兜底：即使某个工具版本仍拒绝检查集，也不能把 usage 转储当诊断写进
         # 报告，而是给出可操作错误。
-        with tempfile.TemporaryDirectory() as tmp:
+        with temp_dir() as tmp:
             root = Path(tmp)
             cfg = _prepare(root)
             usage = ("USAGE: clang-tidy [options] <source0> [... <sourceN>]\n"

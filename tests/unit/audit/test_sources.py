@@ -4,6 +4,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 
 from cxx_tools.common import host
@@ -122,7 +123,14 @@ class TestExcludesCaseSensitivity(unittest.TestCase):
             (root / "Build" / "a.cpp").write_text("int a;\n", encoding="utf-8")
             (root / "src").mkdir()
             (root / "src" / "b.cpp").write_text("int b;\n", encoding="utf-8")
-            with fake_host(windows):
+            # ``ExcludeMatcher`` 现在按真实文件系统探测大小写语义（macOS
+            # 的 APFS 默认不敏感），并在**构造时**缓存结果。只 fake_host 模拟
+            # 平台不够：mac 上真实探测会得到"不敏感"，与期望的 POSIX 语义
+            # 相反。这里显式覆盖探测结果；patch 必须包住整个 iter_sources
+            # 调用（构造 matcher 发生在其中），三端才确定性通过。
+            with mock.patch(
+                    "cxx_tools.common.pathmatch.paths.is_case_insensitive",
+                    return_value=windows), fake_host(windows):
                 found = iter_sources(root, ["."], ["build"])
         return sorted(path.relative_to(root).as_posix() for path in found)
 
@@ -155,6 +163,50 @@ class TestStripRawStrings(unittest.TestCase):
         self.assertNotIn("beta", out)
         self.assertIn("int x;", out)
         self.assertEqual(len(out), len(text))
+
+
+class TestSymlinkedProjectRoot(unittest.TestCase):
+    """项目根是符号链接时 excludes 仍要生效（bug-hunt 2026-12-15）。
+
+    ``iter_sources`` 旧实现先把 ``project.sources`` 解析成真实路径再交给
+    ``ExcludeMatcher``；而 matcher 以项目根的原始写法为基准，两者不一致时
+    路径会被算成"项目根之外"，相对 excludes 被静默跳过（``build/``、
+    ``src/skip`` 等目录仍被扫描）。
+    """
+
+    def test_excludes_apply_when_project_root_is_a_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            real = base / "real-project"
+            (real / "src" / "skip").mkdir(parents=True)
+            (real / "src" / "keep.cpp").write_text(
+                "int a;\n", encoding="utf-8")
+            (real / "src" / "skip" / "x.cpp").write_text(
+                "int b;\n", encoding="utf-8")
+            link = base / "link-project"
+            try:
+                link.symlink_to(real, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("platform does not support directory symlinks")
+            found = iter_sources(link, ["src"], ["src/skip"])
+        self.assertEqual([path.name for path in found], ["keep.cpp"])
+
+    def test_glob_excludes_apply_when_project_root_is_a_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            real = base / "real-project"
+            (real / "src" / "gen").mkdir(parents=True)
+            (real / "src" / "keep.cpp").write_text(
+                "int a;\n", encoding="utf-8")
+            (real / "src" / "gen" / "x.cpp").write_text(
+                "int b;\n", encoding="utf-8")
+            link = base / "link-project"
+            try:
+                link.symlink_to(real, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("platform does not support directory symlinks")
+            found = iter_sources(link, ["src"], ["src/gen*"])
+        self.assertEqual([path.name for path in found], ["keep.cpp"])
 
 
 if __name__ == "__main__":

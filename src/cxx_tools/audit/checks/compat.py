@@ -42,7 +42,8 @@ STD_CONCURRENCY = re.compile(
     r"packaged_task|chrono|semaphore|once_flag|call_once|latch|barrier)\b"
 )
 STD_HEADERS = re.compile(
-    r"#\s*include\s*<(thread|mutex|atomic|condition_variable|future|chrono|shared_mutex|semaphore)>"
+    r"#\s*include\s*<(thread|mutex|atomic|condition_variable|future|chrono|"
+    r"shared_mutex|semaphore|latch|barrier)>"
 )
 ENUM_CLASS = re.compile(r"\benum\s+(class|struct)\b")
 # lambda 捕获列表前可以出现的关键字：它们后面是表达式位置（return []{...};
@@ -78,9 +79,11 @@ CXX11_PATTERNS = [
     (re.compile(r"=\s*default\b"), "= default"),
     (re.compile(r"\bdecltype\s*\("), "decltype"),
     (re.compile(r"\busing\s+[A-Za-z_]\w*\s*="), "using 类型别名"),
-    (re.compile(r"\bfor\s*\([^;()]*:[^;()]*\)"), "范围 for"),
     # 常见 C++11 设施：关键字/语法形式没有歧义或歧义很小，按词边界/函数式
     # 语法识别；C++98 里恰好同名的标识符极少，作为兼容性扫描接受这种启发式。
+    # 范围 for 不能用一个 ``[^;()]*`` 正则：范围表达式里几乎总有函数调用
+    # （``for (auto x : make())``），括号会让正则漏报；见
+    # :func:`_range_for_positions`。
     (re.compile(r"\bstatic_assert\s*\("), "static_assert"),
     (re.compile(r"\bthread_local\b"), "thread_local"),
     (re.compile(r"\balignas\s*\("), "alignas"),
@@ -92,7 +95,7 @@ CXX11_PATTERNS = [
      "C++11 标准库设施"),
 ]
 
-CLASS_KEYWORD = re.compile(r"\b(class|struct)\b")
+CLASS_KEYWORD = re.compile(r"\b(class|struct|union)\b")
 
 
 def _line_starts(text: str) -> list[int]:
@@ -206,7 +209,7 @@ def _skip_template_arguments(text: str, index: int) -> int:
 
 
 def _class_definition(text: str, index: int) -> tuple[int, str] | None:
-    """从 class/struct 关键字之后解析类定义。
+    """从 class/struct/union 关键字之后解析类型定义。
 
     类名之前可能还有导出宏（``Q_CORE_EXPORT``）、属性（``[[nodiscard]]``、
     ``alignas(...)``、``__attribute__((...))``、``__declspec(...)``）等 token；
@@ -270,17 +273,21 @@ def _class_definition(text: str, index: int) -> tuple[int, str] | None:
     return None
 
 
-def _class_ranges(text: str) -> list[tuple[int, int, int, str]]:
-    """返回所有类/结构体定义的范围。
+def _class_ranges(text: str) -> list[tuple[int, int, int, str, str]]:
+    """返回所有 class/struct/union 类型定义的范围。
+
+    ``union`` 也作为**类型作用域**参与嵌套判定（union 体里直接定义的
+    class/struct 属于嵌套类型），但 :func:`_nested_class_findings` 只对
+    class/struct 本身报 nested_class。
 
     Args:
         text (str): 已剥离注释/字面量的源码。
 
     Returns:
-        list[tuple[int, int, int, str]]: ``(关键字位置, 左花括号, 右花括号,
-        类名)`` 列表，按出现顺序排列。
+        list[tuple[int, int, int, str, str]]: ``(关键字位置, 左花括号,
+        右花括号, 类型名, 关键字)`` 列表，按出现顺序排列。
     """
-    ranges: list[tuple[int, int, int, str]] = []
+    ranges: list[tuple[int, int, int, str, str]] = []
     for match in CLASS_KEYWORD.finditer(text):
         if _keyword_is_preceded_by_enum(text, match.start()):
             continue
@@ -298,8 +305,27 @@ def _class_ranges(text: str) -> list[tuple[int, int, int, str]]:
             continue
         if close_pos < 0:
             continue
-        ranges.append((match.start(), open_pos, close_pos, name))
+        ranges.append((match.start(), open_pos, close_pos, name,
+                       match.group(1)))
     return ranges
+
+
+def _brace_depth(text: str, begin: int, end: int) -> int:
+    """返回 ``text[begin:end]`` 里未配对左花括号的层数。
+
+    只用于"这个类型定义是不是外层类型的直接成员"：区间内出现成员函数体、
+    lambda 体、局部作用域等花括号时深度大于 0，内层类型就是局部类而不是
+    嵌套类。区间内闭合的嵌套作用域会互相抵消，不影响结果。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+        begin (int): 区间起点（含）。
+        end (int): 区间终点（不含）。
+
+    Returns:
+        int: 当前嵌套层数（0 表示直接位于区间起点所在作用域）。
+    """
+    return text.count("{", begin, end) - text.count("}", begin, end)
 
 
 def _nested_class_findings(path: Path, text: str,
@@ -316,16 +342,27 @@ def _nested_class_findings(path: Path, text: str,
     """
     ranges = _class_ranges(text)
     findings: list[Finding] = []
-    for start, _open_pos, end, name in ranges:
+    for start, _open_pos, _end, name, kind in ranges:
+        if kind == "union":
+            # 规则名是 nested_class：union 只作为作用域参与判定，自身不是
+            # "类/结构体"。
+            continue
         outer = None
-        for o_start, _o_open, o_end, o_name in ranges:
+        for o_start, o_open, o_end, o_name, _o_kind in ranges:
             if o_start < start < o_end and o_start != start:
-                if outer is None or o_start > outer[0]:
-                    outer = (o_start, o_name)
-        if outer:
-            line, col = _line_col(text, start, starts)
-            findings.append(Finding("nested_class", path, line, col,
-                                    f"{name} 定义在 {outer[1]} 内部"))
+                if outer is None or o_open > outer[0]:
+                    outer = (o_open, o_name)
+        if outer is None:
+            continue
+        outer_open, outer_name = outer
+        # 只报"类作用域的直接成员"：外层类型体左花括号到内层关键字之间若
+        # 还有未配对的花括号（成员函数体/lambda/局部作用域），内层类型就是
+        # 局部类——C++98 合法，不是 nested_class。
+        if _brace_depth(text, outer_open + 1, start) != 0:
+            continue
+        line, col = _line_col(text, start, starts)
+        findings.append(Finding("nested_class", path, line, col,
+                                f"{name} 定义在 {outer_name} 内部"))
     return findings
 
 
@@ -498,6 +535,105 @@ def _variadic_template_positions(text: str) -> list[int]:
     return positions
 
 
+_RANGE_FOR_HEADER = re.compile(r"\bfor\s*\(")
+
+
+def _balanced_end(text: str, open_pos: int) -> int:
+    """返回从 ``open_pos`` 处开括号起的配对括号之后的位置。
+
+    与 :func:`_skip_balanced` 不同，这里同时跟踪 ``()``/``[]``/``{}``：
+    for 头里可以有函数调用、下标和花括号初始化，只按一种括号配对会在第一个
+    内层右括号处提前结束。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+        open_pos (int): 开括号下标。
+
+    Returns:
+        int: 配对右括号之后的位置；未配对时返回文本末尾。
+    """
+    depth = 0
+    index = open_pos
+    while index < len(text):
+        char = text[index]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return len(text)
+
+
+def _has_range_colon(header: str) -> bool:
+    """判断 for 头里是否有范围 for 的顶层冒号。
+
+    范围 for 的判据是"顶层（不在任何括号里）的 ``:`` 且不是 ``::`` 的一
+    部分、也不是三元运算符的冒号"。三元运算符的冒号前面必有同层 ``?``，按
+    出现顺序配对即可；``for (int i = a ? b : c; ...)`` 因此不会被误报。
+    类型限定名里的 ``::`` 整体跳过。
+
+    Args:
+        header (str): 去掉外层括号后的 for 头文本。
+
+    Returns:
+        bool: 是范围 for 时返回 True。
+    """
+    depth = 0
+    ternary = 0
+    index = 0
+    while index < len(header):
+        char = header[index]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif depth == 0:
+            if char == "?":
+                ternary += 1
+            elif char == ":":
+                if index + 1 < len(header) and header[index + 1] == ":":
+                    # 限定名 A::B：两个冒号都不是范围冒号。
+                    index += 2
+                    continue
+                if index > 0 and header[index - 1] == ":":
+                    # ``:::`` 之类的残段：不把第二个冒号当范围冒号。
+                    index += 1
+                    continue
+                if ternary:
+                    ternary -= 1
+                else:
+                    return True
+        index += 1
+    return False
+
+
+def _range_for_positions(text: str) -> list[int]:
+    """返回范围 for 循环的起始位置。
+
+    旧实现用正则 ``for\\s*\\([^;()]*:[^;()]*\\)``：范围表达式里出现函数调用
+    （``for (auto x : make())``、``for (auto x : ns::make())``）时因为括号
+    被排除而漏报；这里按配对括号扫描 for 头，再在顶层找范围冒号，覆盖
+    函数调用、下标、花括号初始化与嵌套括号。
+
+    Args:
+        text (str): 已剥离注释/字面量的源码。
+
+    Returns:
+        list[int]: ``for`` 关键字起始位置。
+    """
+    positions: list[int] = []
+    for match in _RANGE_FOR_HEADER.finditer(text):
+        open_pos = match.end() - 1
+        end = _balanced_end(text, open_pos)
+        if end <= open_pos + 1:
+            continue
+        if _has_range_colon(text[open_pos + 1:end - 1]):
+            positions.append(match.start())
+    return positions
+
+
 def check_file(path: Path, rules: list[str]) -> list[Finding]:
     """对单个文件执行启用的兼容性规则。
 
@@ -546,6 +682,10 @@ def check_file(path: Path, rules: list[str]) -> list[Finding]:
         for regex, label in CXX11_PATTERNS:
             for pos in _iter_regex(text, regex):
                 _add("cxx11", pos, f"{COMPAT_RULES['cxx11']}: {label}")
+        # 范围 for 需要按配对括号扫描（范围表达式里可以有函数调用），不能用
+        # 单条正则表达；单独取位置后与其它 C++11 设施同样记录。
+        for pos in _range_for_positions(text):
+            _add("cxx11", pos, f"{COMPAT_RULES['cxx11']}: 范围 for")
 
     if "nested_class" in rules:
         findings.extend(_nested_class_findings(path, text, starts))

@@ -309,7 +309,8 @@ def _tidy_config(root: Reader, base: Path, report_dir: Path) -> TidyConfig:
             # 会让报告里的"实际配置"和真正执行的检查不一致。
             raise ConfigError(
                 "tidy.extra_args must not override "
-                "--config/--checks/--header-filter: {0}".format(item))
+                "--config/--config-file/--checks/--header-filter: {0}"
+                .format(item))
         if item.startswith(("--fix", "-fix", "--export-fixes",
                             "-export-fixes")):
             # clang-tidy 的 --fix/--fix-errors/--fix-notes 与 --export-fixes

@@ -113,7 +113,9 @@ def _drop_missing_external_include_dirs(path: Path, root: Path) -> list[str]:
         return []
     try:
         root_resolved = Path(root).resolve()
-    except OSError:
+    except (OSError, ValueError):
+        # 数据库里的路径来自外部工具，可能含 NUL 等非法字符（ValueError）：
+        # 这类条目按"无法解析"处理，交给校验层报出，不能让 traceback 穿透。
         root_resolved = Path(root)
     removed: list[str] = []
     seen: set[str] = set()
@@ -135,7 +137,9 @@ def _drop_missing_external_include_dirs(path: Path, root: Path) -> list[str]:
                 candidate = base / candidate
             try:
                 resolved = candidate.resolve()
-            except OSError:
+            except (OSError, ValueError):
+                # 含 NUL 等非法字符的 -I 值无法解析（ValueError）：按"无法
+                # 证明是项目内目录"处理，由上一步剔除，避免 traceback。
                 resolved = candidate
             if resolved.is_dir():
                 continue
