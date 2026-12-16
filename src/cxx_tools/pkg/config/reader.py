@@ -9,8 +9,8 @@
   列表键只接受字符串数组，整数键只接受整数；``"true"``、``"1,2"`` 这类
   字符串按类型错误拒绝；
 - 未知配置段/键一律报 ``ConfigError``；
-- 两个三态键（``[build].install``、``[qt].enabled``）接受 TOML 布尔或
-  字符串 ``"auto"``，通过 :meth:`Config.get_choice` 读取。
+- ``[build].install`` 接受 TOML 布尔或字符串 ``"auto"``，``[qt].enabled``
+  只接受 ``false`` 或 ``"auto"``，都通过 :meth:`Config.get_choice` 读取。
 
 加载后保存原生值：调用方按需用 ``get``/``get_bool``/``get_list``/
 ``get_choice``/``path`` 取值。显式空字符串按原值保留，由调用方按

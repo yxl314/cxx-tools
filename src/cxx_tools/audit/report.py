@@ -119,7 +119,7 @@ def invalidate_summary(reports_dir: Path) -> list[Path]:
 def error_result(path: Path, name: str, title: str, message: str) -> CheckResult:
     """写一个错误报告并返回失败结果。
 
-    检查项在开工前就失败时（缺配置、构建失败、目标未配置）用它：报告里既有
+    检查项在开工前就失败时（缺配置、构建失败、没有可检查的文件）用它：报告里既有
     人能读的原因，返回值也带着一行摘要。
 
     Args:

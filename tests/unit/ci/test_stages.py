@@ -1022,10 +1022,10 @@ class TestCleanInvalidatesGeneratorCache(_StageTestCase):
     def test_clean_target_build_dir_invalidates_cache(self):
         """clean 覆盖构建目录（含祖先）时缓存失效；不覆盖时仍有效。"""
         cfg = self._cfg_with_multi_config_cache()
-        self.assertTrue(stages.clean_invalidates_cache(cfg, cfg["build"]))
+        self.assertTrue(stages._clean_invalidates_cache(cfg, cfg["build"]))
         cfg["clean_targets"] = [str(self.root / "ci-logs")]
-        self.assertFalse(stages.clean_invalidates_cache(cfg, cfg["build"]))
-        self.assertFalse(stages.clean_invalidates_cache(cfg, None))
+        self.assertFalse(stages._clean_invalidates_cache(cfg, cfg["build"]))
+        self.assertFalse(stages._clean_invalidates_cache(cfg, None))
 
     def test_dry_run_configure_ignores_cache_clean_will_delete(self):
         """dry-run 不再用旧多配置缓存跳过 CMAKE_BUILD_TYPE。"""

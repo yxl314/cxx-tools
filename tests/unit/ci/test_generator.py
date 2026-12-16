@@ -152,10 +152,10 @@ class TestCmakeCache(unittest.TestCase):
         self._write_cache(
             "CMAKE_GENERATOR:INTERNAL=Visual Studio 18 2026\n"
             "CMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n")
-        info = generator.resolve_generator([], str(self.build), use_cache=False)
+        info = generator._resolve_generator([], str(self.build), use_cache=False)
         self.assertIsNone(info.name)
         self.assertFalse(info.multi_config)
-        info = generator.resolve_generator(
+        info = generator._resolve_generator(
             ["-G", "Ninja Multi-Config"], str(self.build), use_cache=False)
         self.assertEqual("Ninja Multi-Config", info.name)
         self.assertTrue(info.multi_config)

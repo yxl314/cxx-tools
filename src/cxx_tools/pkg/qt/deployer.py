@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """Qt 运行时部署的内部实现，不属于公开 API。
 
-POSIX 复制插件/翻译并生成 ``qt.conf``；Windows 调用 windeployqt，
-平台无关部分（主版本识别、enabled 语义）保持同一套规则。
+Linux 复制插件/翻译并生成 ``qt.conf``；Windows 调用 windeployqt；macOS 由
+:mod:`cxx_tools.pkg.qt.macos` 调用 macdeployqt。平台无关部分（主版本识别、
+enabled 语义）保持同一套规则。
 """
 
 import os

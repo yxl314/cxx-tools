@@ -27,11 +27,24 @@ SUMMARY_TAG_LIMIT = 60
 _CHECK_NAMES = tuple(spec.name for spec in CHECKS) + ("all",)
 
 
+#: 构建失败时在终端额外回显的构建输出行数。
+#:
+#: 构建变体没有报告文件（文档约定只输出产物路径），完整输出只保留在
+#: ``CheckResult.details`` 与 ``summary.json`` 里；CLI 只打印摘要时用户
+#: 看不到编译器错误，因此失败时额外回显末尾若干行（完整内容仍以
+#: ``details``/``summary.json`` 为准）。
+BUILD_DETAIL_TAIL_LINES = 20
+
+
 def _print_entries(entries):
-    """打印检查结果摘要。"""
+    """打印检查结果摘要；构建失败时额外回显输出尾部。"""
     for e in entries:
         print(f"[{result_label(e)}] {e.name}: {e.summary}")
         print(f"       {e.report}")
+        if e.build_error and e.details:
+            tail = e.details.strip().splitlines()[-BUILD_DETAIL_TAIL_LINES:]
+            for line in tail:
+                print(f"       {line}")
 
 
 def _skip_tag(spec, cfg, entry) -> str:

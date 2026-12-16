@@ -59,8 +59,7 @@ class ProjectConfig:
             数据库生成，不影响 ASan/UBSan/Debug 的构建配置。
         jobs (int): 构建与 clang-tidy 共用的并行度；必须大于 0。
         timeout_sec (int): 构建/测试等外部命令的默认超时秒数（正整数）。
-            超时的命令记失败并写报告，挂起的构建工具/测试不会让 audit
-            永久阻塞。
+            超时的命令记失败，挂起的构建工具/测试不会让 audit 永久阻塞。
     """
 
     name: str = "project"

@@ -141,8 +141,10 @@ cxx-pkg -c cxx_pkg.toml
 | arm64 thin | `arm64` |
 | fat 同时含 x86_64 + arm64 | `universal2` |
 
-显式 `[package].arch` 仍原样用于包名/元数据；macOS 上没有 deb/rpm 的别名
-归一化需求。
+显式 `[package].arch` 会先归一为 Mach-O 架构名再用于包名/元数据，保证与
+自动探测（以及 `--dry-run` 打印的包名）一致：`aarch64`/`arm64` → `arm64`，
+`amd64`/`x86_64` → `x86_64`，`i686` → `i386`，`armv7l`/`armhf`/`arm` →
+`arm`；其它值原样使用。
 
 ## 测试
 

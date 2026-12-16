@@ -24,10 +24,10 @@ from .deps.pe import is_pe_executable
 from .deps.macho import is_macho, is_macho_executable
 from .errors import PackError
 from .formats import (FORMATS, MACOS_FORMATS, WINDOWS_FORMATS,
-                      commit_packages,
-                      rollback_packages,
-                      validate_metadata,
-                      write_packages)
+                      _commit_packages,
+                      _rollback_packages,
+                      _write_packages_transaction,
+                      validate_metadata)
 from .formats.context import PackageContext
 from .layout import detect_arch, package_names
 from .qt.deployer import QtDeployer
@@ -79,8 +79,9 @@ class Packager(object):
     """根据 :class:`Config` 构建并打包一个 C++ 项目。
 
     除输出目录和临时工作树外，实例在多次 :meth:`run` 调用之间不保存业务状态。
-    宿主平台决定依赖收集、Qt 部署与包格式：POSIX 用 ELF/readelf/ldd 与
-    tar.gz/run/deb/rpm，Windows 用 PE 导入闭包、windeployqt 与 zip。
+    宿主平台决定依赖收集、Qt 部署与包格式：Linux 用 ELF/readelf/ldd 与
+    tar.gz/run/deb/rpm，Windows 用 PE 导入闭包、windeployqt 与 tar.gz/zip，
+    macOS 用 Mach-O/install_name_tool、macdeployqt 与 tar.gz/zip/dmg。
 
     Args:
         config (Config): 已加载的项目配置。
@@ -266,16 +267,16 @@ class Packager(object):
                         or "unknown"),
             license=self._config.get("package", "license"),
             extra_paths=stager.extra_paths, commands=self._commands)
-        created, backups = write_packages(ctx, self._formats)
+        created, backups = _write_packages_transaction(ctx, self._formats)
         try:
             self._write_checksums(created)
         except BaseException:
             # 校验和失败：先删本次新产物，再把运行前的同名旧产物移回。
-            # 备份在 write_packages 成功后仍保留，正是为了这条回滚路径；
-            # 若在 write_packages 返回前就删掉备份，旧产物会永久丢失。
-            rollback_packages(created, backups)
+            # 事务入口把备份交回这里，正是为了这条回滚路径；若在写包返回前
+            # 就删掉备份，旧产物会永久丢失。
+            _rollback_packages(created, backups)
             raise
-        commit_packages(backups)
+        _commit_packages(backups)
         log("done: %s" % ", ".join(created))
         return created
 
@@ -318,8 +319,9 @@ class Packager(object):
     def _stage(self):
         """执行构建、依赖收集、Qt 部署和 RPATH 修复（按宿主平台分支）。
 
-        POSIX：ELF 依赖闭包 → Linux Qt 插件/翻译 → RPATH。
+        Linux：ELF 依赖闭包 → Qt 插件/翻译 → RPATH。
         Windows：windeployqt → PE 导入闭包补齐第三方 DLL（无 RPATH）。
+        macOS：macdeployqt → Mach-O 依赖闭包与 install name 重写（无 RPATH）。
 
         Returns:
             Stager: 已完成 staging 的对象。

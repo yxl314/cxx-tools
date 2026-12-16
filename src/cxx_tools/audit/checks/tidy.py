@@ -407,7 +407,8 @@ def _prepare_tidy_compile_db(
        ``[tidy] extra_args`` 里已显式给出的参数不重复追加。
 
     清洗后的数据库写到 ``<数据库目录>/clang-tidy-db/compile_commands.json``，
-    原始文件不动；没有需要清洗的条目时直接返回原数据库（POSIX 上无副作用）。
+    原始文件不动；没有需要清洗的条目且未检测到 MinGW 编译器时直接返回原数据库
+    （POSIX 上无副作用；Windows 检测到 MinGW 时仍会写清洗副本）。
 
     Args:
         compile_db (Path): 原始 compile_commands.json。

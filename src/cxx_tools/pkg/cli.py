@@ -18,7 +18,6 @@ from .. import __version__
 from . import Config, ConfigError, Packager, PackError
 from ..common.log import close_log_file, configure, emit, error, set_log_file
 
-# 进程被 Ctrl-C 中断时的退出码（POSIX 惯例：128 + SIGINT）。
 __all__ = ["main"]
 
 
@@ -47,7 +46,8 @@ def _build_parser():
                              "deployment work as a real run) and print the "
                              "manifest without writing packages")
     parser.add_argument("--keep-work", action="store_true",
-                        help="keep .cxx_pkg-work after success and failure")
+                        help="keep .cxx_pkg-work-<run> after success and "
+                             "failure")
     parser.add_argument("--log-file", default=None,
                         help="write full command output to this file")
     add_version_argument(parser, "cxx-pkg", __version__)
@@ -58,11 +58,11 @@ def _main(argv=None):
     """执行一次命令行调用（不含入口层收口）。
 
     Args:
-        argv (list[str]): 可选的参数列表；默认使用进程参数。
+        argv (list[str] | None): 可选的参数列表；None 表示使用进程参数。
 
     Returns:
-        int: 成功返回 0，打包失败返回 1，配置或用法错误返回 2，用户中断
-            返回 130。
+        int: 成功返回 0，打包失败返回 1，配置错误返回 2；用法错误由 argparse
+            以退出码 2 结束，用户中断由入口层收口为 130。
     """
     configure("[cxx-pkg]")
     parser = _build_parser()

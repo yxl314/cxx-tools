@@ -3,7 +3,8 @@
 
 ``[test]`` 的框架与字段组合校验统一在
 :mod:`cxx_tools.common.test_config`（与 cxx-audit 共用），本模块只补充 cxx-ci
-特有的工作目录策略；``[test_project]`` 的字段、默认值、路径解析与校验统一在
+特有的工作目录策略与 ``test.executables`` 的 ``**`` 拒绝；``[test_project]``
+的字段、默认值、路径解析与校验统一在
 :mod:`cxx_tools.common.test_project`，本模块补充 cxx-ci 主工程的边界目录，并把
 公共结果转成运行期配置。cxx-ci 的差异在于它会真正执行测试与 clean。
 """
@@ -56,7 +57,8 @@ def parse_test(data, root, build, test_project=None):
         dict | None: 测试配置；未配置时返回 None。
 
     Raises:
-        ConfigError: 测试框架、字段组合或显式 ``cwd`` 路径非法。
+        ConfigError: 测试框架、字段组合、``executables`` 模式或显式 ``cwd``
+            路径非法。
     """
     root_reader = Reader(data, "config")
     if not root_reader.has("test"):

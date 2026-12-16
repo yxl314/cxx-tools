@@ -23,8 +23,9 @@
 | make | `mingw32-make` → `make` → `jom` → `nmake` |
 
 显式配置优先且原样使用，不做跨名称替换（避免把 Qt6 的 `qmake6` 静默换成
-Qt5 的 `qmake`/`qmake-qt5`）。预检失败时错误信息列出已试候选，可用
-`[tools]` 指定实际命令名或路径。
+Qt5 的 `qmake`/`qmake-qt5`）；唯一例外是字面 `make`：Windows 上与缺省值一样
+映射为平台实际实现（见 [使用参考](ci.md) 的 `[tools]` 一节）。预检失败时错误
+信息列出已试候选，可用 `[tools]` 指定实际命令名或路径。
 
 ## 行为差异
 
@@ -97,7 +98,8 @@ gtest/qtest 的 `executables` 不会自动进 `<config>/`，多配置生成器�
 - 自定义 POSIX shell 脚本需自行提供 shell，或改用 `mode = "command"`。
   仓库示例 `examples/ci/projects/cmake-project-file` 用 POSIX 脚本
   `scripts/build.sh` 做自定义构建，**在 Windows 上不能直接运行**（没有
-  `sh`）；Windows 上请参考该示例的 `mode = "command"` 写法规避。
+  `sh`）；Windows 上请把 `[build]` 改成 `mode = "command"`，在 `command` 里用
+  argv 直接调用 cmake（不经过 shell）规避。
 - **项目根不要放在 UNC 路径**（`\\server\share\proj`、`\\localhost\C$\...`）：
   CMake 的 `try_compile` 经 `cmd.exe` 启动，而 cmd 不支持 UNC 工作目录
   （`UNC paths are not supported`），configure 必失败。`[project].root` 为

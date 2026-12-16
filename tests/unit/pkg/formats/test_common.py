@@ -15,7 +15,8 @@ from tests.support.pkg.fs import write_text
 from tests.support.pkg.platform import posix_only
 
 from cxx_tools.pkg import ConfigError, PackError
-from cxx_tools.pkg.formats import (FORMATS, commit_packages,
+from cxx_tools.pkg.formats import (FORMATS, _commit_packages,
+                                   _write_packages_transaction,
                                    write_packages)
 from cxx_tools.pkg.formats.common import (add_stage, archive_entry_mode,
                                           atomic_output, payload_tar)
@@ -167,12 +168,11 @@ class TestWritePackagesRollback(unittest.TestCase):
         self.assertEqual(["demo-1.0.0-x86_64.tar.gz"], os.listdir(self.out))
 
     def test_write_packages_success_replaces_old_artifact_without_leftovers(self):
-        """P-K7：成功运行原子替换旧产物，不留临时/备份文件（提交后清备份）。"""
+        """P-K7：成功运行原子替换旧产物，不留临时/备份文件。"""
         tar_path = os.path.join(self.out, "demo-1.0.0-x86_64.tar.gz")
         write_text(tar_path, "previous-run")
-        outputs, backups = write_packages(self._context(), ["tar.gz"])
+        outputs = write_packages(self._context(), ["tar.gz"])
         self.assertEqual([tar_path], outputs)
-        commit_packages(backups)
         self.assertEqual(["demo-1.0.0-x86_64.tar.gz"], os.listdir(self.out))
         with open(tar_path, "rb") as stream:
             self.assertNotEqual(b"previous-run", stream.read())
@@ -194,22 +194,23 @@ class TestWritePackagesRollback(unittest.TestCase):
         with open(tar_path, encoding="utf-8") as stream:
             self.assertEqual("previous-run", stream.read())
 
-    def test_write_packages_defers_backup_cleanup_to_caller(self):
-        """P2：成功返回时旧产物备份仍保留，由调用方在校验和成功后提交。
+    def test_transaction_defers_backup_cleanup_to_caller(self):
+        """P2：内部事务入口成功返回时旧产物备份仍保留，由调用方提交。
 
-        这样写 SHA256SUMS 失败时上层还能把运行前的同名旧产物移回；若
-        write_packages 自己删掉备份，旧产物就会永久丢失。
+        这样写 SHA256SUMS 失败时上层还能把运行前的同名旧产物移回；公开的
+        ``write_packages`` 成功后会立刻提交（保持原有 API 行为）。
         """
         tar_path = os.path.join(self.out, "demo-1.0.0-x86_64.tar.gz")
         write_text(tar_path, "previous-run")
-        outputs, backups = write_packages(self._context(), ["tar.gz"])
+        outputs, backups = _write_packages_transaction(
+            self._context(), ["tar.gz"])
         self.assertEqual([tar_path], outputs)
         self.assertEqual([tar_path], list(backups))
         # 备份仍在磁盘上（隐藏的 .old 文件），旧内容可恢复。
         self.assertTrue(os.path.isfile(backups[tar_path]))
         with open(backups[tar_path], encoding="utf-8") as stream:
             self.assertEqual("previous-run", stream.read())
-        commit_packages(backups)
+        _commit_packages(backups)
         self.assertFalse(os.path.exists(backups[tar_path]))
         self.assertEqual(["demo-1.0.0-x86_64.tar.gz"], os.listdir(self.out))
 

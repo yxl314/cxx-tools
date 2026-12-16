@@ -371,14 +371,14 @@ def resolve_install_prefix(config, install_dir=""):
 def validate_install_prefix(config):
     """校验显式配置的安装前缀，不修改文件系统。
 
-    前缀是目标机上的绝对安装路径：必须绝对、已规范化、不含 ``..``；``/``
-    单独放行（自包含 staging 的根前缀）。
+    前缀是目标机上的绝对安装路径：必须绝对、已规范化、不含 ``..``；末尾斜杠
+    按规范化接受，``/`` 单独放行（自包含 staging 的根前缀）。
 
     Args:
         config (Config): 项目配置。
 
     Raises:
-        ConfigError: 前缀不是绝对路径、含 ``..`` 或未规范化。
+        ConfigError: 前缀不是绝对路径、含 ``..``，或（除末尾斜杠外）未规范化。
     """
     value = configured_install_prefix(config)
     if not value or value == "/":
@@ -389,11 +389,8 @@ def validate_install_prefix(config):
     if ".." in value.replace("\\", "/").split("/"):
         raise ConfigError(
             "[build] install_prefix must not contain '..': %s" % value)
-    normalized = os.path.normpath(value).replace("\\", "/")
-    # 两边不再 rstrip("/")：末尾斜杠同样属于"未规范化"，与
-    # ``[package].install_dir`` 的严格口径一致，避免 ``/opt/app/`` 这类笔误
-    # 在两个同类路径键上一个被拒、一个被静默接受。
-    if normalized != value.replace("\\", "/"):
+    normalized = os.path.normpath(value).replace("\\", "/").rstrip("/")
+    if normalized != value.replace("\\", "/").rstrip("/"):
         raise ConfigError(
             "[build] install_prefix must be normalized: %s" % value)
 
@@ -547,20 +544,21 @@ def planned_arch(config):
 def detect_arch(config, app_path, *, commands):
     """确定 tar、deb、rpm、zip 使用的架构标识。
 
-    Windows 上按 PE 头的 Machine 字段得出 ``win64``/``win32`` 等；POSIX 上按
-    ELF 机器类型映射为各包格式使用的架构名。
+    Windows 上按 PE 头的 Machine 字段得出 ``win64``/``win32`` 等；Linux 上按
+    ELF 机器类型映射为各包格式使用的架构名；macOS 上按 Mach-O CPU type，同时
+    含 ``x86_64``/``arm64`` 的 fat 二进制记为 ``universal2``。
 
     Args:
         config (Config): 项目配置。
         app_path (str): 已安装的可执行文件路径。
-        commands (CommandPort): 执行 readelf 的命令端口（POSIX）。
+        commands (CommandPort): 执行 readelf 的命令端口（Linux）。
 
     Returns:
         tuple[str, str, str]: 依次为 tar、deb、rpm 架构名。
 
     Raises:
         ConfigError: 未配置显式架构且缺少 readelf。
-        PackError: 无法从 ELF/PE 探测架构，且没有配置显式覆盖。
+        PackError: 无法从 ELF/PE/Mach-O 探测架构，且没有配置显式覆盖。
     """
     explicit = configured_arch(config)
     if explicit:

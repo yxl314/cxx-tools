@@ -77,9 +77,8 @@ windeployqt --release --dir <staging> [--no-translations] [--qmldir <dir>] <exe>
 
 - 只支持 `zip`、`tar.gz` 两种输出格式。
 - staging 里的 Windows directory junction（`mklink /J`）在 `zip` 与 `tar.gz`
-  （含 rpm 的 Source 归档与 `.run` 的安装 payload）里都只写目录条目、不递归
-  进去（避免把目标目录内容重复打包、越出 staging 根或成环）；普通目录与
-  符号链接的打包行为与 POSIX 一致。
+  里都只写目录条目、不递归进去（避免把目标目录内容重复打包、越出 staging 根
+  或成环）；普通目录与符号链接的打包行为与 POSIX 一致。
 - 不支持 `[cross].enabled = true`。
 - MSVC 运行库不随包收集。
 - 自定义安装前缀与 `install = auto` 的行为取决于项目是否真的提供 install
@@ -87,4 +86,4 @@ windeployqt --release --dir <staging> [--no-translations] [--qmldir <dir>] <exe>
 - qmake 不支持 `[build].install_prefix`：配置会在预检阶段按配置错误拒绝；
   安装路径由 `.pro` 的 `target.path` / `INSTALLS` 决定。
 
-配置示例见 [examples/win-qt6.toml](../../examples/pkg/win-qt6.toml)。
+配置示例见 [examples/pkg/win-qt6.toml](../../examples/pkg/win-qt6.toml)。

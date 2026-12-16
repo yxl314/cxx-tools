@@ -83,7 +83,7 @@ Python 3.11+，只使用标准库（TOML 配置由标准库 `tomllib` 解析）�
 | build | `lib_dirs` | `[]` | 依赖搜索目录，TOML 数组 |
 | build | `no_build` | `false` | `true` 跳过构建 |
 | build | `install` | `"auto"` | `"auto"`/`true`/`false`，安装阶段策略 |
-| build | `install_prefix` | `""` | 仅 CMake：显式安装前缀，绝对、已规范化、不含 `..`；qmake 配置会拒绝 |
+| build | `install_prefix` | `""` | 仅 CMake：显式安装前缀，绝对、已规范化、不含 `..`（末尾斜杠按规范化接受，不报错）；qmake 配置会拒绝 |
 | package | `formats` | `["tar.gz"]` | 输出格式，TOML 数组 |
 | package | `install_dir` | `""` | 目标机安装目录；Linux/macOS 默认 `/opt/<name>`，Windows 留空或 `.` |
 | package | `out_dir` | `"dist"` | 产物目录 |
@@ -310,7 +310,7 @@ staging 里的符号链接在写包前统一归一，保证四种格式内容一
 | tar.gz | `<name>-<version>-<arch>.tar.gz` | 全部 | 无 | staging 原样打包（保留构建用户属主，按归档惯例） |
 | zip | `<name>-<version>-<arch>.zip` | 全部 | 无 | 条目排序、固定时间戳 1980-01-01；文件流式写入（内存不随文件大小增长）；目录（含空目录）显式写目录条目；Windows 按扩展名固定权限，POSIX 保留源文件权限；符号链接写标准链接条目 |
 | run | `<name>-<version>-<arch>.run` | Linux | 无 | shell + gzip 自解压，默认安装到 `/opt/<name>`（写 `/opt` 需相应权限），支持 `DESTDIR`；安装 payload 记录 `root:root`（0:0），以 root 安装后文件属主为 root |
-| deb | `<name>_<version>_<arch>.deb` | Linux | `dpkg-deb`（`fakeroot` 可选；缺失时用 `--root-owner-group`） | `Depends` 来自 `[package].depends` |
+| deb | `<name>_<version>_<arch>.deb` | Linux | `dpkg-deb`（`fakeroot` 可选；缺失时用 `--root-owner-group`） | `Depends` 来自 `[package].depends`；staging 顶层的 `DEBIAN/` 不并入控制区（控制区只由工具生成，命中时告警跳过） |
 | rpm | `<name>-<version>-1.<arch>.rpm` | Linux | `rpmbuild` | `%files` 覆盖 staging 全部内容（含空格的路径加引号转义）；`Summary` 取 description 首个非空行并截断 80 字符；`License` 取 `[package].license`；关闭 debuginfo 子包；`_topdir` 与 `_tmppath` 都指向本次运行的工作目录，只读的 `/var/tmp` 不影响打包（rpmdb 不可读同样不影响 `-bb`） |
 | dmg | `<name>-<version>-<arch>.dmg` | macOS | `hdiutil` | 以整个 staging 为源生成 UDZO 镜像；卷名用 `[project].name`；不做签名/公证 |
 
@@ -319,8 +319,9 @@ staging 里的符号链接在写包前统一归一，保证四种格式内容一
 ELF 机器类型得到 `x86_64`、`aarch64` 等，Windows 按 PE 机器类型得到 `win64`
 等，macOS 按 Mach-O CPU type 得到 `x86_64`/`arm64`，同时含两者的 fat 二进制
 记为 `universal2`；配置 `[package].arch` 时按格式
-归一化常见别名（`x86_64→amd64` deb、`armhf→armv7hl` rpm），未知值原样
-使用。`[package].checksums = true` 时为生成的安装包写出 `SHA256SUMS`
+归一化常见别名（`x86_64→amd64` deb、`armhf→armv7hl` rpm）；macOS 上统一用
+Mach-O 架构名（`aarch64`/`arm64` 都归一为 `arm64`，`amd64`/`x86_64` 归一为
+`x86_64`），与自动探测的包名一致；未知值原样使用。`[package].checksums = true` 时为生成的安装包写出 `SHA256SUMS`
 （权限与其它包产物一致，按 umask 默认值）。`checksums = false` 时不写校验和，
 并删除上一次运行留下、且确认由本工具生成的陈旧 `SHA256SUMS`（格式为
 `<64 位小写 hex><两个空格><裸文件名>` 且文件名以本次 `[project].name` 的包名
@@ -330,7 +331,7 @@ ELF 机器类型得到 `x86_64`、`aarch64` 等，Windows 按 PE 机器类型得
 `SHA256SUMS` 的半成品：校验和写入失败时，本次运行写出的包会被回滚删除并
 给出可操作错误（检查磁盘空间/写权限，或改用 `checksums = false`）。每个
 writer 先写同目录临时文件、成功后原子替换最终
-产物；旧产物在运行开始时移到备份名，失败时原样移回、成功后删除，因此失败
+产物；旧产物在写包开始时移到备份名，失败时原样移回、成功后删除，因此失败
 运行不会截断或覆盖上一次成功的产物。
 
 ## 工具探测

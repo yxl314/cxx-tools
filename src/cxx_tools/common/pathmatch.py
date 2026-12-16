@@ -182,7 +182,7 @@ class ExcludeMatcher:
                          if str(item).strip()]
         self.component_names = component_names
         # 文件系统大小写语义（macOS 默认 APFS 不敏感）在构造时探测一次并
-        # 缓存：matches 对每个文件都要调用，不能在那里做探测/临时文件操作。
+        # 缓存：matches 对每个文件都要调用，不能在那里做文件系统探测。
         self._case_insensitive = paths.is_case_insensitive(self.root)
         # 每条模式按"绝对路径"还是"相对/根锚定"语义处理只取决于项目根与
         # 文件系统当前状态，构造时判定一次（matches 对每个文件都要调用，

@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """依赖收集入口与 ELF 运行时依赖收集的内部实现，不属于公开 API。
 
-宿主平台决定使用哪个收集器：POSIX 走 ELF 的 readelf/ldd 闭包，Windows
-走 PE 导入表闭包（:mod:`cxx_tools.pkg.deps.windows`）。
+宿主平台决定使用哪个收集器：Linux 走 ELF 的 readelf/ldd 闭包，Windows
+走 PE 导入表闭包（:mod:`cxx_tools.pkg.deps.windows`），macOS 走 Mach-O 的
+install_name_tool 闭包（:mod:`cxx_tools.pkg.deps.macos`）。
 """
 
 import os
@@ -611,9 +612,10 @@ def make_collector(config, stager, *, commands, lib_dir=None):
         lib_dir (str | None): macOS 依赖目录；None 使用 stager.lib_dir。
 
     Returns:
-        object: 具备 ``collect()`` 与 ``needed`` 的依赖收集器；POSIX 返回
+        object: 具备 ``collect()`` 与 ``needed`` 的依赖收集器；Linux 返回
             :class:`DependencyCollector`，Windows 返回
-            :class:`WindowsDependencyCollector`。
+            :class:`WindowsDependencyCollector`，macOS 返回
+            :class:`MachODependencyCollector`。
     """
     if host.is_windows():
         return WindowsDependencyCollector(

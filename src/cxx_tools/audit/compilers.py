@@ -56,8 +56,8 @@ def is_gcc_family(compiler: str) -> bool:
         compiler (str): 配置里的 C++ 编译器（命令名或路径）。
 
     Returns:
-        bool: 基名以 ``g++``/``gcc`` 开头或结尾（如
-            ``x86_64-w64-mingw32-g++``）时返回 True。
+        bool: 基名是 ``g++``/``gcc``（可带版本后缀），或带交叉/工具链前缀
+            （如 ``x86_64-w64-mingw32-g++``）时返回 True。
     """
     name = compiler_basename(compiler)
     if not name:

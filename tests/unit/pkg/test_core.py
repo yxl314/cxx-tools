@@ -466,7 +466,7 @@ class TestCore(unittest.TestCase):
     def test_run_filesystem_error_is_pack_error(self):
         """操作中的文件系统错误收敛为 PackError（不泄漏 OSError）。"""
         packager = Packager(self._prebuilt(), quiet=True, commands=self.chain.runner)
-        with mock.patch("cxx_tools.pkg.core.write_packages",
+        with mock.patch("cxx_tools.pkg.core._write_packages_transaction",
                         side_effect=OSError("disk full")):
             with self.assertRaises(PackError):
                 packager.run()

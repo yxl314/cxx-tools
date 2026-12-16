@@ -320,7 +320,7 @@ def _probe_case_insensitive(directory):
 def _detect_case_insensitive(directory: str) -> bool:
     """在目录（或最近的已存在祖先）上探测文件系统大小写语义。
 
-    探测失败（只读目录、权限不足、目录全部不存在等）保守返回 False，
+    探测失败（权限不足、路径无法访问、目录全部不存在等）保守返回 False，
     与"大小写敏感"的保守语义一致。
 
     Args:

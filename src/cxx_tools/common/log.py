@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """工具输出与日志：前缀、``--quiet``、``--log-file`` 与结果行。
 
-前缀与错误类型由使用方在启动时配置一次；需要统一前缀、``--quiet`` 或
-``--log-file`` 的调用方通过 :func:`configure` 接入。
+前缀由使用方在启动时通过 :func:`configure` 配置一次；需要统一前缀、
+``--quiet`` 或 ``--log-file`` 的调用方接入本模块。日志文件路径错误统一抛
+:class:`ConfigError`（不再有可注入的错误类型）。
 """
 
 import os

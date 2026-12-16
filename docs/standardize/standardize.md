@@ -44,7 +44,7 @@ PATH 中的 clang-format/clang-tidy，读取项目根 `.clang-format`/`.clang-ti
 | `exclude` | `[]` | 忽略路径：目录名、相对路径或 glob |
 | `jobs` | `4` | 并行数，必须是大于等于 1 的整数 |
 | `build_dir` | `build/standardize` | 自动生成编译数据库的位置 |
-| `diff` | `standardize.diff` | diff 输出；不得指向已存在的源码/配置文件（正常重跑可覆盖上一次的 `.diff`/`.txt` 报告） |
+| `diff` | `standardize.diff` | diff 输出；已有目标只允许是空文件或本工具上一次写出的 diff（首行为 `--- a/`/`diff --git`，正常重跑可覆盖），且解析符号链接后必须位于项目根内；源码/配置/普通文档等已有文件一律按配置错误拒绝 |
 | `stage_dir` | `.standardize` | 工具独占的暂存区，必须在项目根内；运行开始会清空，不得等于/包含被处理的 `paths`、`build_dir`，也不得包含 `diff` |
 | `clang_format` | `clang-format` | 命令名或路径 |
 | `clang_tidy` | `clang-tidy` | 命令名、路径或候选数组 |
@@ -130,6 +130,11 @@ clang-tidy -> clang-format
     文件不会出现裸 LF 行）。
   - 与 clang-tidy 同目录的 `clang-apply-replacements`（含版本后缀）会被优先
     使用，否则到 PATH 里查找，缺失时报错。
+  - clang-tidy 以非零退出码结束不一定是失败：项目 `.clang-tidy` 开启
+    `WarningsAsErrors` 时普通告警也会让返回码非 0（补丁仍有效）。只有超时、
+    无法执行、或输出含解析失败标记（`Error while processing` /
+    `clang-diagnostic-error` 等）才判失败；判定与改名模式的导出共用同一份
+    实现。
 - 两个头文件内部步骤默认关闭，需显式设置 `header_steps = true`：
   - 只有 `header_steps = true` 且 `format = true` 时才执行；静态配置里
     `header_steps = true` 与 `format = false` 并存会按配置错误拒绝。运行时
@@ -220,21 +225,23 @@ clang-tidy -> clang-format
 暂存内容被篡改或上次运行有失败文件也拒绝。写回采用两阶段提交：先为全部文件
 准备好同目录临时文件（此阶段失败不触碰任何源文件），全部就绪后统一
 `os.replace`；提交阶段极少数失败会按已替换文件逆序用应用前的原始字节回滚，
-不会留下"一部分文件已改、一部分没改"的半应用状态。
+不会留下"一部分文件已改、一部分没改"的半应用状态。Windows 上目标源文件带
+只读属性时，写回前会先清只读位再替换（POSIX 只看目录权限，不需要）。
 
 本次运行没有发现任何源文件时也会写一份空 `meta.json`（并清空 diff），因此
 随后执行 `--apply` 按"无改动"退出 0，而不是报 `no staged result`。
 
-运行互斥：`run`（含 `--check`）与 `--apply` 都会在项目根加非阻塞独占锁
-`.cxx-standardize.lock`（文件内写持锁进程 PID，进程退出自动释放）。同一项目
-的第二个实例拿不到锁时按配置/运行环境错误退出 2，并提示等待另一个实例结束；
+运行互斥：`run`（含 `--check`）、`--apply` 与 `--rename`（含其 `--apply`）都会
+在项目根加非阻塞独占锁 `.cxx-standardize.lock`（文件内写持锁进程 PID，进程退出
+自动释放）。同一项目的第二个实例拿不到锁时按配置/运行环境错误退出 2，并提示
+等待另一个实例结束；
 否则两个实例会互相清空/覆盖暂存区与 diff，留下 `meta.json` 与暂存内容对不上
 的混合暂存区。锁文件不放在 `stage_dir` 内：运行开始与 `--apply` 收尾都会清空
 暂存区，锁文件会被一并删除而导致互斥失效。
 
 `stage_dir` 是工具自己的产物目录：运行开始清空前会先确认目录里**每一项**
-都是工具产物（`meta.json`、`stage/` 子目录、`rename-*` 日志/备份），或目录
-为空。若指向含源码/构建产物/任何用户文件的已有目录，工具报配置错误退出 2
+都是工具产物（`meta.json`、`stage/` 子目录、`rename-backup/`、
+`rename-compile.log`、`rename-repairs.log`），或目录为空。若指向含源码/构建产物/任何用户文件的已有目录，工具报配置错误退出 2
 而不是递归删除；判定与 `os.listdir` 的顺序无关（不能先看到标记就接受）。
 
 ## 改名模式（`--rename`）
@@ -242,13 +249,19 @@ clang-tidy -> clang-format
 按项目 `.clang-tidy`（配置了 `clang_tidy_config` 时按该文件，与普通流水线
 同一份规则）的 `readability-identifier-naming` 修复命名：每个 TU
 只读导出 fix-it，全树合并后按 kind 分轮写入，每轮先过编译门禁，全部完成后
-再做重检与幂等判卷；任一步失败整体回滚。`--rename` 是独立模式，不读写暂存
-区，与普通 `--apply` 的暂存语义无关。
+再做重检与幂等判卷；任一步失败回滚。`--rename` 是独立模式，不使用普通模式的
+`stage/`、`meta.json` 暂存结果，与普通 `--apply` 的暂存语义无关；但 `--apply`
+时改名备份与编译/修复日志仍写进同一个 `stage_dir`（`rename-backup/`、
+`rename-compile.log`、`rename-repairs.log`）。
 
 | 开关 | 行为 |
 | --- | --- |
 | `--rename` | 只读：报告替换与未覆盖文件，写 `rename.diff`，有改动返回 1 |
 | `--rename --apply` | 写源文件 → 编译 → 重检 → 幂等检查，失败回滚 |
+
+`rename.diff` 与普通模式共用同一份写盘护栏：已存在的同名用户文件不会被
+无条件截断。判卷重检与导出使用同一份 clang-tidy 规则（配置了
+`clang_tidy_config` 时判卷同样显式传 `--config-file`）。
 
 流程：
 
@@ -302,8 +315,9 @@ clang-tidy -> clang-format
    的同一符号，直接跳过并写入修复日志。
    然后按**文件身份**过滤后重检 0 违规（`--header-filter` 匹配的是原始拼写，
    `../../public/x.h` 可能字符串前缀命中；大小写变体拼写按同一文件处理），
-   最后二次导出 0 替换。失败按内存
-   中的原始内容整体回滚，并尽力重建一次，让生成文件与恢复后的源码一致。
+   最后二次导出 0 替换。失败时按内存中的原始内容只回滚本次实际写过的文件
+   （写前检测到外部修改的文件不写，也不会被回滚覆盖），并尽力重建一次，
+   让生成文件与恢复后的源码一致。
 
 `rename_swaps` 的 kind 就是 CheckOption 的前缀名（`Member`、`LocalVariable`、
 `Parameter`、`StaticVariable`、`GlobalConstant`、`MacroDefinition` 等），新

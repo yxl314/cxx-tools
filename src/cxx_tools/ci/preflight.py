@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """配置预检和 dry-run 计划输出。
 
-两件事都只读阶段模块：预检问每个阶段"需要哪些外部工具"，dry-run 问每个
-阶段"将要执行什么"。阶段自己回答（:func:`tools_for_stage` /
-:func:`describe_stage`），这里只消费结果。
+预检除了问每个阶段"需要哪些外部工具"，还校验输出目录、显式 test.cwd、
+gate/hook/自定义构建与测试命令的 argv，以及 NMake 生成器所需的 MSVC 环境；
+dry-run 问每个阶段"将要执行什么"。阶段自己回答（:func:`tools_for_stage` /
+:func:`describe_stage`），这里只消费结果，不执行命令、不产生副作用。
 """
 
 import os
@@ -17,7 +18,7 @@ from cxx_tools.common.paths import (display_path, is_absolute_path,
                                     is_within)
 from . import generator as generator_info
 from .command import display_command, executable_suffix_candidate
-from .stages import (STAGE_NAMES, clean_invalidates_cache, run_stage,
+from .stages import (STAGE_NAMES, _clean_invalidates_cache, run_stage,
                      skip_reason, tools_for_stage)
 from .steps import command_executable
 
@@ -53,9 +54,9 @@ def _generator_hint(cfg):
         generator.Generator: 生成器信息。
     """
     build = cfg.get("build")
-    return generator_info.resolve_generator(
+    return generator_info._resolve_generator(
         cfg.get("configure_args"), build, cfg.get("env"),
-        use_cache=not clean_invalidates_cache(cfg, build))
+        use_cache=not _clean_invalidates_cache(cfg, build))
 
 
 def _check_nmake_environment(cfg, env):
@@ -187,7 +188,9 @@ def check_config(cfg, env=None):
     """执行配置预检，失败时抛出 ConfigError。
 
     路径和入口文件已由 :func:`cxx_tools.ci.config.load_config` 校验；这里
-    询问全部阶段、跳过运行时也不会执行的阶段需要什么工具。
+    询问全部阶段、跳过运行时也不会执行的阶段需要什么工具，另外校验输出
+    目录、显式 test.cwd、gate/hook/自定义构建与测试命令的 argv，以及
+    NMake 生成器所需的 MSVC 环境。
 
     工具必须按**实际执行时的环境**查找：``[env]`` 的 ``PATH`` 可能提供了
     只在该目录里的工具，也可能屏蔽了进程 PATH 里的工具。只用进程 PATH 会
@@ -199,7 +202,8 @@ def check_config(cfg, env=None):
             环境（直接调用本函数的场景）。
 
     Raises:
-        ConfigError: 所需工具缺失。
+        ConfigError: 所需工具缺失，或输出目录、测试 cwd、命令、NMake 环境
+            不合法。
     """
     log_dir = cfg["output"]["dir"]
     # 用 lexists：悬空的目录符号链接 exists() 为 False，但同样建不出日志目录

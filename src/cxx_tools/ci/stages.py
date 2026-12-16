@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
-"""流水线阶段：四个纯 plan 函数与一个统一执行器。
+"""流水线阶段：四个 plan 函数与一个统一执行器。
 
-每个阶段"要跑什么"由 ``plan_*`` 纯函数回答；能静态展开的阶段 dry-run 与
-真实执行读同一份结果（test 的产物匹配需在执行期展开，dry-run 只显示模式
-串）；"怎么跑"（准备目录/环境、逐条执行、失败策略、日志前缀）集中在
-:func:`run_stage`，不用阶段类与钩子方法区分。阶段差异只用简单分支表达：
-clean 的删除、configure 的逐单元建目录、build 的运行期目录检查、test 的
-环境准备与执行期可执行文件展开。
+每个阶段"要跑什么"由 plan 函数回答（公开 ``plan_*``；dry-run 走内部
+``_plan_*``，以便忽略将被 clean 删除的旧缓存）；plan 函数只读文件系统、
+不产生副作用，能静态展开的阶段 dry-run 与真实执行读同一份结果（test 的
+产物匹配需在执行期展开，dry-run 只显示模式串）；"怎么跑"（准备目录/
+环境、逐条执行、失败策略、日志前缀）集中在 :func:`run_stage`，不用阶段类
+与钩子方法区分。阶段差异只用简单分支表达：clean 的删除、configure 的逐
+单元建目录、build 的运行期目录检查、test 的环境准备与执行期可执行文件
+展开。
 """
 
 import os
@@ -50,8 +52,23 @@ def plan_clean():
     return []
 
 
-def plan_configure(cfg, pre_clean=False):
-    """返回每个构建单元的 configure 命令。
+def plan_configure(cfg):
+    """返回每个构建单元的 configure 命令（公开入口，按真实执行时缓存有效）。
+
+    dry-run 在 clean 之前规划，需要忽略即将被 clean 删除的旧缓存，走内部
+    :func:`_plan_configure` 并传 ``pre_clean=True``。
+
+    Args:
+        cfg (dict): 完整配置。
+
+    Returns:
+        list: :class:`Step` 列表。
+    """
+    return _plan_configure(cfg, pre_clean=False)
+
+
+def _plan_configure(cfg, pre_clean=False):
+    """返回每个构建单元的 configure 命令（内部实现，可忽略将被删的旧缓存）。
 
     configure 不使用并行度：并行参数只属于 build/test 阶段。多配置生成器
     （Visual Studio/Xcode/Ninja Multi-Config）在 configure 阶段不选配置，配置
@@ -64,9 +81,9 @@ def plan_configure(cfg, pre_clean=False):
 
     Args:
         cfg (dict): 完整配置。
-        pre_clean (bool): dry-run/预检在 clean 之前运行。为 True 时忽略即将
+        pre_clean (bool): dry-run 在 clean 之前运行。为 True 时忽略即将
             被 clean 删除的构建目录里的旧缓存（见
-            :func:`clean_invalidates_cache`），使计划与真实执行同源。
+            :func:`_clean_invalidates_cache`），使计划与真实执行同源。
 
     Returns:
         list: :class:`Step` 列表。
@@ -131,7 +148,7 @@ def _cmake_build_command(cfg, unit, jobs, pre_clean=False):
         cfg (dict): 完整配置。
         unit (BuildUnit): 参与构建的单元。
         jobs (int): 并行度。
-        pre_clean (bool): dry-run/预检在 clean 之前运行；为 True 时忽略即将
+        pre_clean (bool): dry-run 在 clean 之前运行；为 True 时忽略即将
             被 clean 删除的旧缓存。
 
     Returns:
@@ -153,13 +170,26 @@ def _cmake_build_command(cfg, unit, jobs, pre_clean=False):
     return command
 
 
-def plan_build(cfg, jobs, pre_clean=False):
-    """返回编译命令；自定义模式下就是那条脚本或命令。
+def plan_build(cfg, jobs):
+    """返回编译命令；自定义模式下就是那条脚本或命令（公开入口）。
 
     Args:
         cfg (dict): 完整配置。
         jobs (int): 并行度。
-        pre_clean (bool): dry-run/预检在 clean 之前运行；为 True 时忽略即将
+
+    Returns:
+        list: :class:`Step` 列表。
+    """
+    return _plan_build(cfg, jobs, pre_clean=False)
+
+
+def _plan_build(cfg, jobs, pre_clean=False):
+    """返回编译命令（内部实现，可忽略将被删的旧缓存）。
+
+    Args:
+        cfg (dict): 完整配置。
+        jobs (int): 并行度。
+        pre_clean (bool): dry-run 在 clean 之前运行；为 True 时忽略即将
             被 clean 删除的旧缓存。
 
     Returns:
@@ -217,13 +247,13 @@ def _ctest_steps(cfg, jobs, pre_clean=False):
     ``-C`` 会报 ``Test not available without configuration``、所有用例
     "Not Run"（CI3-1）。生成器在 configure 之后从 ``CMakeCache.txt`` 判定；
     dry-run 时若有显式 ``-G``/``CMAKE_GENERATOR`` 也能判定；clean 会删除的
-    旧缓存不能作为依据（见 :func:`clean_invalidates_cache`）。用户自己在
+    旧缓存不能作为依据（见 :func:`_clean_invalidates_cache`）。用户自己在
     ``[test].args`` 里写了 ``-C``/``--build-config`` 时不重复追加。
 
     Args:
         cfg (dict): 完整配置。
         jobs (int): 并行度。
-        pre_clean (bool): dry-run/预检在 clean 之前运行；为 True 时忽略即将
+        pre_clean (bool): dry-run 在 clean 之前运行；为 True 时忽略即将
             被 clean 删除的旧缓存。
 
     Returns:
@@ -251,7 +281,7 @@ def _test_steps(cfg, jobs, required, pre_clean=False):
         cfg (dict): 完整配置。
         jobs (int): 并行度。
         required (bool): 为 True 时测试可执行文件必须已存在。
-        pre_clean (bool): dry-run/预检在 clean 之前运行；为 True 时忽略即将
+        pre_clean (bool): dry-run 在 clean 之前运行；为 True 时忽略即将
             被 clean 删除的旧缓存。
 
     Returns:
@@ -274,8 +304,21 @@ def _test_steps(cfg, jobs, required, pre_clean=False):
             for index, command in enumerate(test["commands"], 1)]
 
 
-def plan_test(cfg, jobs, pre_clean=False):
-    """返回测试命令。
+def plan_test(cfg, jobs):
+    """返回测试命令（公开入口）。
+
+    Args:
+        cfg (dict): 完整配置。
+        jobs (int): 并行度。
+
+    Returns:
+        list: :class:`Step` 列表。
+    """
+    return _plan_test(cfg, jobs, pre_clean=False)
+
+
+def _plan_test(cfg, jobs, pre_clean=False):
+    """返回测试命令（内部实现，可忽略将被删的旧缓存）。
 
     gtest/qtest 的可执行文件由 build 阶段产出，dry-run 时可能还不存在：此时
     按模式串显示，执行时再严格展开（同一个 :func:`_test_steps`，两种模式）。
@@ -283,7 +326,7 @@ def plan_test(cfg, jobs, pre_clean=False):
     Args:
         cfg (dict): 完整配置。
         jobs (int): 并行度。
-        pre_clean (bool): dry-run/预检在 clean 之前运行；为 True 时忽略即将
+        pre_clean (bool): dry-run 在 clean 之前运行；为 True 时忽略即将
             被 clean 删除的旧缓存。
 
     Returns:
@@ -300,7 +343,7 @@ def _plan(name, cfg, jobs, required=False, pre_clean=False):
         cfg (dict): 完整配置。
         jobs (int): 并行度。
         required (bool): 仅 test 使用：为 True 时可执行文件必须已存在。
-        pre_clean (bool): dry-run/预检在 clean 之前运行；为 True 时忽略即将
+        pre_clean (bool): dry-run 在 clean 之前运行；为 True 时忽略即将
             被 clean 删除的旧缓存。
 
     Returns:
@@ -312,14 +355,14 @@ def _plan(name, cfg, jobs, required=False, pre_clean=False):
     if name == "clean":
         return plan_clean()
     if name == "configure":
-        return plan_configure(cfg, pre_clean)
+        return _plan_configure(cfg, pre_clean)
     if name == "build":
-        return plan_build(cfg, jobs, pre_clean)
+        return _plan_build(cfg, jobs, pre_clean)
     if name == "test":
         if required:
             return _test_steps(cfg, jobs, required=True,
                                pre_clean=pre_clean)
-        return plan_test(cfg, jobs, pre_clean)
+        return _plan_test(cfg, jobs, pre_clean)
     raise ValueError("unknown stage: {0}".format(name))
 
 
@@ -455,7 +498,7 @@ def _clean_scope(cfg):
     return sources, allowed
 
 
-def clean_invalidates_cache(cfg, build_dir):
+def _clean_invalidates_cache(cfg, build_dir):
     """判断 clean 阶段是否会删除构建目录，使其中的 ``CMakeCache.txt`` 失效。
 
     ``--dry-run`` / ``--check-config`` 在 clean **之前**运行，而真实流水线
@@ -502,13 +545,13 @@ def _unit_generator(cfg, unit, pre_clean):
     Args:
         cfg (dict): 完整配置。
         unit (BuildUnit): 构建单元。
-        pre_clean (bool): dry-run/预检在 clean 之前运行；为 True 且 clean 会
+        pre_clean (bool): dry-run 在 clean 之前运行；为 True 且 clean 会
             删除该单元的构建目录时，忽略目录里的旧缓存。
 
     Returns:
         generator.Generator: 生成器信息。
     """
-    if pre_clean and clean_invalidates_cache(cfg, unit.build_dir):
+    if pre_clean and _clean_invalidates_cache(cfg, unit.build_dir):
         return generator_info.resolve_generator(
             unit.configure_args, env=cfg.get("env"))
     return generator_info.unit_generator(unit, cfg.get("env"))
@@ -520,14 +563,14 @@ def _ctest_generator(cfg, configure_args, pre_clean):
     Args:
         cfg (dict): 完整配置。
         configure_args (list[str]): 决定该目录生成器的 configure 参数。
-        pre_clean (bool): dry-run/预检在 clean 之前运行；为 True 且 clean 会
+        pre_clean (bool): dry-run 在 clean 之前运行；为 True 且 clean 会
             删除测试 cwd 时，忽略目录里的旧缓存。
 
     Returns:
         generator.Generator: 生成器信息。
     """
     cwd = (cfg.get("test") or {}).get("cwd")
-    if pre_clean and clean_invalidates_cache(cfg, cwd):
+    if pre_clean and _clean_invalidates_cache(cfg, cwd):
         return generator_info.resolve_generator(
             configure_args, env=cfg.get("env"))
     return generator_info.resolve_generator(
@@ -646,14 +689,14 @@ def _remove_entry(path):
 
 
 def _remove_tree_keeping(path, keep):
-    """删除目录 ``path``，但保留其中的 ``keep`` 目录子树。
+    """删除目录 ``path``，但保留其中的 ``keep``（目录子树或单个文件）。
 
-    只保留 ``keep`` 本身与通向它的父目录；这些父目录清理后只剩保存日志的
-    目录链。其余条目（包括构建产物）全部删除。
+    只保留 ``keep`` 本身与通向它的父目录；``keep`` 可能是要保留的日志目录
+    子树，也可能是日志目录里的项目锁文件。其余条目（包括构建产物）全部删除。
 
     Args:
         path (str): 要删除的目录。
-        keep (str): 要保留的目录，必须位于 ``path`` 内。
+        keep (str): 要保留的目录或文件，必须位于 ``path`` 内。
 
     Raises:
         OSError: 删除失败时由调用方收敛成 clean 阶段失败。

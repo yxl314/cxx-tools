@@ -22,7 +22,8 @@ cxx-ci [-c CONFIG] [--check-config] [--dry-run]
 （test 阶段的工具再合并 `[test].env`），与真实执行一致：只有 `[env] PATH` 里
 才有的工具同样能被认到，被 `[env] PATH` 屏蔽的工具也会在预检阶段报错。
 gtest/qtest 的 `executables` 与 custom 框架指向 `build_dir` 内路径的 argv 命令
-都是构建产物，预检不会声称它们已验证；`--dry-run` 会明确打印这一点。
+都是构建产物，预检不会声称它们已验证；`--dry-run` 对 gtest/qtest 会明确打印
+这一点（custom 只按配置打印字面命令）。
 `--dry-run` 额外打印并行度、clean 目标、gate 命令与超时、各阶段命令与 cwd。
 
 真实执行会先拿项目级锁（`<output.dir>/.cxx-ci.lock`）：同一项目同时只允许
@@ -80,7 +81,8 @@ gtest/qtest 的 `executables` 与 custom 框架指向 `build_dir` 内路径的 a
 
 不配置时按平台候选链探测：qmake 依次试 `qmake`、`qmake6`、`qmake-qt5`、
 `qmake5`，make 依次试 `make`、`gmake`（Windows 候选链见 [Windows 支持](windows.md)）；
-都找不到时使用候选链第一个名字并在预检报缺失。显式配置原样使用（唯一的例外是
+都找不到时使用平台兜底名（Windows 的 `make` 兜底为 `nmake`，其余为候选链第一个
+名字）并在预检报缺失。显式配置原样使用（唯一的例外是
 字面 `make`：Windows 上与缺省值同样映射为平台实际实现，见下）。
 值只能是命令名或绝对路径；含路径分隔符的相对路径在配置加载阶段报错——命令
 执行的 cwd 是构建目录，相对路径没有稳定含义（预检的 cwd 与执行时不同）。
@@ -109,16 +111,19 @@ Windows 上都会映射为平台实际实现（`mingw32-make`/`make`/`jom`/`nmak
   CMake 会打印 "Manually-specified variables were not used by the project"，
   还可能误导按 `CMAKE_BUILD_TYPE` 分支的工程）；单配置生成器（Ninja/Makefiles）
   下**显式**配置时追加 `-DCMAKE_BUILD_TYPE=<config>`（用户自己写了
-  `CMAKE_BUILD_TYPE` 则不覆盖）。生成器在 configure 之前只能从
-  `-G`/`CMAKE_GENERATOR`/既有缓存判定：**未知时按单配置处理**（保持既有
-  行为，默认生成器无法可靠预判）。默认值 `Debug` 不会改动单配置生成器的
+  `CMAKE_BUILD_TYPE` 则不覆盖）。生成器判定优先级：显式 `-G` > `[env].CMAKE_GENERATOR` > 构建目录既有
+  `CMakeCache.txt`（兜底）；显式生成器不会被旧缓存里的多配置类型覆盖。
+  **未知时按单配置处理**（默认生成器无法可靠预判）。默认值 `Debug` 不会改动单配置生成器的
   既有行为。
 - `build_args` 里的 `--config <名字>`/`--build-config <名字>` 会被识别成
   CMake 构建配置并提到 `--` 之前（否则会被透传给 MSBuild，报
   `MSB1001: 未知开关`）；与 `[build].config` 同时写且不一致是配置错误。
 - 只看 `-G`/`CMAKE_GENERATOR` 不够时，build/test 阶段以 configure 生成的
-  `CMakeCache.txt` 为准；`--dry-run` 发生在 configure 之前，未显式 `-G` 时可能
-  看不到 `--config`/`-C`，真实执行仍会补上。
+  `CMakeCache.txt` 为准。`--dry-run`/`--check-config` 在 clean 之前运行：本次
+  clean 会删除的构建目录里的旧缓存**不作为**计划依据（真实执行 clean 后也读
+  不到），计划按显式来源或"未知"推断；clean 不删该目录时缓存仍有效。因此
+  `--dry-run` 未显式 `-G` 时可能看不到 `--config`/`-C`，真实执行 configure 后
+  仍会补上。
 - `script` 与 `command` 互斥，且必须与 `mode` 匹配。
 - `script`/`command` 以项目根为 cwd；字符串命令交给 shell，argv 不经过 shell。
   argv 中带路径分隔符的相对命令按该 cwd 解析成绝对路径再执行，与预检使用
@@ -305,6 +310,8 @@ gtest/qtest 的 `executables` 需要把配置目录写进模式（例如
   以免锁在运行中被删除、互斥失效。
 - clean 删除符号链接/junction 时只删除目录项本身，不跟随到链接目标；Windows
   junction 用 `rmdir` 删除重解析点（不能按文件删除）。
+- clean 的删除复用公共实现：Windows 上会先清只读属性并做有限重试（构建目录里
+  的只读文件不再让 clean 失败），POSIX 语义不变。
 - `--dry-run` 与执行期同一口径：字面路径已存在时按字面显示（即使名字里带
   `*?[`），只有尚不存在的模式串才显示 glob 匹配数。
 

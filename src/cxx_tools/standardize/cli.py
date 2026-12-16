@@ -627,7 +627,7 @@ def apply(cfg, keep_stage):
         keep_stage (bool): 为 True 时应用后保留暂存区。
 
     Returns:
-        int: 0 成功。
+        int: 0 成功；2 外部命令扩展的 apply 命令失败（此时保留暂存区）。
 
     Raises:
         StandardizeError: 暂存区缺失、冲突、写回失败，或另一个实例正持有
@@ -645,7 +645,7 @@ def _apply_locked(cfg, keep_stage):
         keep_stage (bool): 为 True 时应用后保留暂存区。
 
     Returns:
-        int: 0 成功。
+        int: 0 成功；2 外部命令扩展的 apply 命令失败（暂存区保留）。
     """
     # --apply 的契约是“应用暂存区”，与本次运行的 format/tidy 开关无关：
     # 暂存区可能是上一次运行留下的，关闭处理开关不代表丢弃它。只有纯外部
@@ -721,7 +721,8 @@ def _run(argv=None):
         argv (list[str] | None): 参数列表；None 表示使用进程参数。
 
     Returns:
-        int: 0 无改动且成功，1 ``--check`` 发现改动，2 配置、工具或用法错误。
+        int: 0 无改动且成功，1 ``--check`` 发现改动（``--rename`` 只读模式
+        发现改名同样返回 1），2 配置、工具或用法错误。
     """
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -772,7 +773,7 @@ def main(argv=None):
         argv (list[str] | None): 参数列表；None 表示使用进程参数。
 
     Returns:
-        int: 0 无改动且成功，1 ``--check`` 发现改动，2 配置、工具或用法错误，
-        130 用户中断。
+        int: 0 无改动且成功，1 ``--check`` 发现改动（``--rename`` 只读模式
+        发现改名同样返回 1），2 配置、工具或用法错误，130 用户中断。
     """
     return run_main(_run, argv, "[cxx-standardize]")

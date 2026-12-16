@@ -139,7 +139,8 @@ timeout_sec = 1800            # 构建/测试等外部命令超时（秒，正�
 `build_system` 缺省：`CMakeLists.txt` → cmake，`*.pro` → qmake，两者同时存在取
 CMake。`sources` 缺省 `["src"]`，该目录不存在时退回项目根。
 `excludes` 支持目录名、相对路径与 glob（由公共 pathmatch 实现）。不含 `/` 的
-普通名称只匹配项目根下的同名路径；glob 可匹配任意层级。
+普通名称只匹配项目根下的同名路径；不含 `/` 的 glob 匹配任意层级的同名项，
+含 `/` 的 glob 按项目根锚定逐段匹配（`**` 可跨层级）。
 `project_file` 缺省：cmake 取 `CMakeLists.txt`，qmake 取项目根下唯一的
 `*.pro`（没有或多个时报配置错误）。`configure_args` 只用于自动生成
 `compile_commands.json`，不影响 ASan/UBSan/Debug 构建，且不允许覆盖
@@ -351,6 +352,12 @@ ctest = "ctest"     # test.framework = "ctest" 时使用
 
 Windows 缺省自动探测 `mingw32-make` → `make` → `jom` → `nmake`。
 
+`[tools]` 写**绝对路径**时（走 `require_tool` 预检），Windows 上按可执行后缀
+判定：`.exe/.bat/.cmd/.com`（`PATHEXT` 优先）通过，`.txt`/`.md` 等普通文件在
+预检阶段就按配置错误拒绝；无扩展名的路径按 `CreateProcess` 语义补 `.exe` 后
+接受（或本身就是可执行文件）。POSIX 上仍按可执行位判定。`[tidy].clang_tidy`
+的候选按 `shutil.which` 探测（与 PATH 查找同口径），不适用这条后缀规则。
+
 ### [reports]
 
 ```toml
@@ -437,7 +444,9 @@ configure_args = []
 ## ASan / UBSan / Debug 构建
 
 `asan`、`ubsan`、`debug` 三项**只生成可执行文件，不运行程序**，也不生成运行期
-报告。产物由用户自行安装、替换、启动和收集日志。需要 audit 自动构建并运行
+报告文件。产物由用户自行安装、替换、启动和收集日志。构建失败时 CLI 在摘要
+后回显构建输出的最后 20 行（完整输出仍保存在结果的 `details` 与
+`summary.json` 中，构建变体不写独立报告文件）。需要 audit 自动构建并运行
 测试时使用 `asan-test` / `ubsan-test`（见下一节）。
 
 ```toml
@@ -559,7 +568,8 @@ args = ["-j4"]                    # ctest 参数
   `BUILT`）；单项检查不写 summary，并在运行前删除上一次运行残留的
   `summary.txt`/`summary.json`（避免 CI 读到陈旧判定）；
 - `summary.json` 的每项含 `built`、`ok`、`skipped`、`build_error`、`report`
-  （构建变体为产物路径，测试运行项为报告路径）。
+  （构建变体成功时为产物路径、失败时为构建目录，测试运行项为报告路径）与
+  `details`（构建失败时的完整输出、CPD 的结构化 JSON 等附加信息）。
 
 ## 限制
 

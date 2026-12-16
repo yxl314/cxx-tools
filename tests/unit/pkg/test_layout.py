@@ -540,22 +540,12 @@ class TestLayout(unittest.TestCase):
         with self.assertRaises(ConfigError):
             layout.validate_install_prefix(config)
 
-    def test_validate_install_prefix_rejects_trailing_slash(self):
-        """P7：末尾斜杠同样"未规范化"，与 [package].install_dir 口径一致。
-
-        旧实现比较前对两边都 ``rstrip("/")``，``/opt/app/``、``/opt/app//``
-        都被静默接受；同类路径在 ``[package].install_dir`` 上会被拒绝。
-        """
-        for value in ("/opt/app/", "/opt/app//"):
-            config = self._config(
-                '[build]\ninstall_prefix= %s\n' % toml_quote(value))
-            with self.assertRaises(ConfigError, msg=value):
-                layout.validate_install_prefix(config)
-
-    def test_validate_install_prefix_accepts_normalized_path_without_slash(self):
-        """回归：去掉尾斜杠的同一路径仍通过校验。"""
-        layout.validate_install_prefix(
-            self._config('[build]\ninstall_prefix= "/opt/app"\n'))
+    def test_validate_install_prefix_accepts_normalized_path(self):
+        """规范化路径通过校验；末尾斜杠按原行为被规范化接受。"""
+        for value in ("/opt/app", "/opt/app/"):
+            layout.validate_install_prefix(
+                self._config('[build]\ninstall_prefix= %s\n'
+                             % toml_quote(value)))
 
 
 if __name__ == "__main__":

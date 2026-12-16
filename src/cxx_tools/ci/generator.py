@@ -149,9 +149,27 @@ def read_cmake_cache(build_dir):
     return values
 
 
-def resolve_generator(configure_args, build_dir=None, env=None,
-                      use_cache=True):
-    """综合配置参数、环境与缓存，返回生成器信息。
+def resolve_generator(configure_args, build_dir=None, env=None):
+    """综合配置参数、环境与缓存，返回生成器信息（公开入口）。
+
+    构建目录现有缓存只作为兜底来源；dry-run/预检在 clean 之前运行、需要忽略
+    即将被 clean 删除的旧缓存时，内部调用 :func:`_resolve_generator` 并传
+    ``use_cache=False``。
+
+    Args:
+        configure_args (list[str] | tuple[str, ...]): configure 参数。
+        build_dir (str | None): 构建目录。
+        env (dict | None): 合并后的环境变量。
+
+    Returns:
+        Generator: 生成器信息。
+    """
+    return _resolve_generator(configure_args, build_dir, env, use_cache=True)
+
+
+def _resolve_generator(configure_args, build_dir=None, env=None,
+                       use_cache=True):
+    """综合配置参数、环境与缓存，返回生成器信息（内部实现）。
 
     优先级：显式 ``-G`` > ``[env].CMAKE_GENERATOR`` > 构建目录缓存。显式
     生成器是用户意图，缓存只是"上次运行留下了什么"的兜底：缓存里的
@@ -312,8 +330,23 @@ def has_ctest_config(args):
     return False
 
 
-def unit_generator(unit, env=None, use_cache=True):
-    """返回某个构建单元的生成器信息。
+def unit_generator(unit, env=None):
+    """返回某个构建单元的生成器信息（公开入口）。
+
+    Args:
+        unit (BuildUnit | object): 带 ``configure_args`` 与 ``build_dir`` 的
+            构建单元。
+        env (dict | None): 合并后的环境变量。
+
+    Returns:
+        Generator: 生成器信息。
+    """
+    return _resolve_generator(unit.configure_args, unit.build_dir, env,
+                              use_cache=True)
+
+
+def _unit_generator(unit, env=None, use_cache=True):
+    """返回某个构建单元的生成器信息（内部实现，可关闭缓存读取）。
 
     Args:
         unit (BuildUnit | object): 带 ``configure_args`` 与 ``build_dir`` 的
@@ -325,5 +358,5 @@ def unit_generator(unit, env=None, use_cache=True):
     Returns:
         Generator: 生成器信息。
     """
-    return resolve_generator(unit.configure_args, unit.build_dir, env,
-                             use_cache=use_cache)
+    return _resolve_generator(unit.configure_args, unit.build_dir, env,
+                              use_cache=use_cache)

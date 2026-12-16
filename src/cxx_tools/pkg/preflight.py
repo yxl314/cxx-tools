@@ -8,7 +8,9 @@
 ``--dry-run`` 中检查：预编译入口（``[build].no_build = true``）的链接方式现在就能从
 ELF 动态段读出，给出确定结论；构建模式的产物尚未生成，静态与动态链接产物
 需要的工具不同，预检只警告、不硬失败，运行期再按实际产物判定并明确报错。
-Windows 上不要求 readelf/ldd/patchelf，改为检查 windeployqt 与格式支持。
+Windows 上不要求 readelf/ldd/patchelf，改为检查 windeployqt 与格式支持；
+macOS 上同样不要求 readelf/ldd/patchelf，改为检查 install_name_tool、
+hdiutil（请求 dmg 时）与格式支持。
 
 本模块内部使用，不属于公开 API。
 """
@@ -248,7 +250,7 @@ def _validate_tools(config, formats, no_build, commands):
 
 
 def _validate_elf_tools(config, no_build, commands):
-    """校验 POSIX 上 ELF 依赖工具的外部工具需求。
+    """校验 Linux 上 ELF 依赖工具的外部工具需求。
 
     构建模式下架构识别始终需要 readelf，除非配置了显式 ``[package].arch``；
     ldd/patchelf 是否真的需要取决于产物是否动态链接，因此缺这两个工具时

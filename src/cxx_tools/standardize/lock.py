@@ -10,8 +10,10 @@ hash 与暂存内容对不上，``--apply`` 整体拒绝（``staged file was mod
 这里用通用的 :mod:`cxx_tools.common.lock` 在项目根的
 ``.cxx-standardize.lock`` 上做非阻塞独占锁：
 
-- ``run``（普通模式与 ``--check``）和 ``--apply`` 都加锁：``--check`` 虽然
-  不写源码，但会清空/重写暂存区与 diff，必须与写盘实例互斥；
+- ``run``（普通模式与 ``--check``）、``--apply`` 与 ``--rename``（含
+  ``--rename --apply``）都加锁：``--check`` 虽然不写源码，但会清空/重写
+  暂存区与 diff；``--rename`` 会改源码、写 ``rename-backup`` 与日志，同样
+  必须与写盘实例互斥（H2）；
 - 拿不到锁按 ``StandardizeError`` 收口，命令行退出 2 并提示另一个实例正在
   运行；
 - 进程退出（崩溃、Ctrl-C）时锁由操作系统自动释放，不留下僵尸锁。

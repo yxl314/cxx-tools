@@ -33,8 +33,10 @@ cxx-standardize --rename --apply # 写入改名结果并过编译/重检/幂等�
 
 默认读取项目根的 `.clang-format` / `.clang-tidy`；`standardize.toml` 可选。
 `--rename` 是独立模式：只按 `.clang-tidy` 的 `readability-identifier-naming`
-计算改名，不经过 clang-format，也不读写暂存区；`--apply` 时按 kind 分轮写
-源文件并过编译门禁，全部完成后统一重检与幂等判卷，失败整体回滚。
+计算改名，不经过 clang-format，也不使用普通模式的 `stage/`、`meta.json`
+暂存结果（`--apply` 时仍会在 `stage_dir` 写改名备份与编译/修复日志）；
+`--apply` 时按 kind 分轮写源文件并过编译门禁，全部完成后统一重检与幂等判卷，
+失败时只回滚本次实际写过的文件。
 头文件的类成员区重排与注释对齐默认关闭：需要时在 `standardize.toml` 中显式
 设置 `header_steps = true`（同时要求 `format = true`；写成
 `header_steps = true` + `format = false` 会按配置错误拒绝）。重排会改变成员顺序，

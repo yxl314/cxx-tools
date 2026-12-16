@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CMake/qmake 构建适配、ASan/UBSan/Debug 构建和产物输出。"""
+"""CMake/qmake 构建适配、编译数据库生成/复用、ASan/UBSan/Debug 构建和产物输出。"""
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -388,7 +388,7 @@ class Builder:
         # 报告让用户看见（例如"已回退到内置 make -n 解析器"）。
         self.compile_db_notes: list[str] = []
         # 构建阶段的适配提示（例如 Windows qmake 自动改用 g++），写进构建
-        # 检查报告的 details，避免"实际用的编译器与配置不同"被静默吞掉。
+        # 检查结果的 ``details``，避免"实际用的编译器与配置不同"被静默吞掉。
         self.build_notes: list[str] = []
 
     def _require_build_dir(self, build_dir: Path, label: str) -> None:
@@ -411,8 +411,9 @@ class Builder:
         """执行外部命令，并统一带上 ``project.timeout_sec`` 超时。
 
         构建工具（cmake/make/qmake/bear/compiledb）挂起时不能把 audit 永久
-        卡住：超时按公共层约定返回退出码 124，构建阶段随即失败并写报告。
-        调用方显式给出 ``timeout`` 时以调用方为准。
+        卡住：超时按公共层约定返回退出码 124，构建阶段随即失败（构建变体不
+        写报告文件，失败输出进 ``details``）。调用方显式给出 ``timeout`` 时
+        以调用方为准。
 
         Args:
             command (list[str]): 命令及参数。
@@ -481,8 +482,8 @@ class Builder:
         ``-fno-keep-inline-dllexport`` 等 GCC 专属参数；``QMAKE_CXX=clang++``
         时 clang 直接报 ``unknown argument``，debug/asan 构建必失败。这里在
         mkspec 确认是 GCC 系时自动改用 g++（可用时），并把适配原因写进构建
-        报告；g++ 也不可用时给出可操作的构建错误。非 GCC mkspec（例如
-        ``win32-clang-msvc``）保持用户配置的编译器。
+        检查结果的 ``details``；g++ 也不可用时给出可操作的构建错误。非 GCC
+        mkspec（例如 ``win32-clang-msvc``）保持用户配置的编译器。
 
         Args:
             compiler (str): 配置的 C++ 编译器；空串表示不指定。

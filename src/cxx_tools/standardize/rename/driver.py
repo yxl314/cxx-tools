@@ -6,7 +6,8 @@
 
 应用运行：按 ``rename_swaps`` 的 kind 顺序逐轮"派生配置 → 导出 → 合并 →
 落盘 → 编译判卷"；全部 kind 完成后统一重检并做二次导出的幂等检查。任一步
-失败都按首次写入前的原始内容整体回滚。
+失败只回滚本次实际写过的文件：写之前就检测到外部修改、没写过的文件保持
+用户的并发编辑（H3）。
 """
 
 import json
@@ -564,7 +565,8 @@ def _apply_repairs(repairs, originals, read_original, scope=None, bases=None,
     """按编译器建议定点修复标识符。
 
     只修编译器明确指出、且与改名计划一致的名字；修复前先把文件的**原始**
-    内容记进 ``originals``，失败时整体回滚。
+    内容记进 ``originals``，写成功的文件记进 ``written``，失败时由调用方
+    只回滚 ``written`` 里的文件。
 
     Args:
         repairs (list[tuple]): ``(文件, 行, 列, 旧名, 新名)``。

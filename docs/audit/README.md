@@ -90,7 +90,7 @@ cxx-audit -c audit.toml asan-test ubsan-test  # 配置 [test] 后运行 sanitize
 | 构建 / 编译数据库 | cmake 或 qmake + make + 编译器；CMake 由实际生成器调用构建工具，预检只校验 cmake；qmake 可用 bear/compiledb，都不可用时回退内置 `make -n` 解析 |
 | clang-tidy | clang-tidy（可用候选列表按序探测） |
 | cpd | pmd（需要 Java） |
-| asan / ubsan / asan-test / ubsan-test | clang++ / g++（Linux；默认参数按编译器家族条件化：clang 系保留 clang 专属 ASan 参数，g++/gcc 只用通用参数；g++ 的 `ubsan.checks` 只支持 `undefined`）；测试运行另需测试框架自带运行时，ctest 框架需 ctest |
+| asan / ubsan / asan-test / ubsan-test | clang++ / g++（Linux/macOS；Windows 不支持构建，默认参数按编译器家族条件化：clang 系保留 clang 专属 ASan 参数，g++/gcc 只用通用参数；g++ 的 `ubsan.checks` 只支持 `undefined`）；测试运行另需测试框架自带运行时，ctest 框架需 ctest |
 | debug | 不要求：audit 只构建 Debug 版本 |
 
 ## 文档

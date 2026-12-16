@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from cxx_tools.audit.errors import BuildError
-from cxx_tools.audit.cli import build_parser, cmd_checks, main
+from cxx_tools.audit.cli import _print_entries, build_parser, cmd_checks, main
 from cxx_tools.audit.registry import CheckSpec
 from cxx_tools.audit.types import CheckResult
 from tests.support.audit.cli_flow import read_summary
@@ -70,6 +70,33 @@ root = "."
 build_system = "cmake"
 """
 
+
+
+class TestPrintBuildFailureDetails(unittest.TestCase):
+    """构建失败的完整输出要回显到终端（否则用户只看到一行摘要）。"""
+
+    def test_print_entries_shows_build_details_tail(self):
+        details = "\n".join("line{0}".format(index) for index in range(30))
+        entries = [CheckResult(name="debug", report=Path("build"), ok=False,
+                               summary="boom", details=details,
+                               build_error=True)]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            _print_entries(entries)
+        text = out.getvalue()
+        self.assertIn("[FAIL] debug: boom", text)
+        # 只回显最后 20 行：line29 在、line0 不在。
+        self.assertIn("line29", text)
+        self.assertIn("line10", text)
+        self.assertNotIn("line9\n", text)
+
+    def test_print_entries_skips_details_for_non_build_checks(self):
+        entries = [CheckResult(name="compat", report=Path("r.txt"), ok=False,
+                               summary="boom", details="extra output")]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            _print_entries(entries)
+        self.assertNotIn("extra output", out.getvalue())
 
 class TestCli(unittest.TestCase):
     """命令行入口、退出码与多检查分发。"""

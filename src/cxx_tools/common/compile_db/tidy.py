@@ -67,19 +67,20 @@ def is_gcc_only(argument) -> bool:
 
 
 def _same_name(left: str, right: str) -> bool:
-    """按宿主文件系统的大小写语义比较两个文件名。
+    """按平台比较两个文件名：Windows 忽略大小写，其它平台按大小写敏感比较。
 
     Windows 文件系统大小写不敏感，qmake 的 TARGET 与头文件名的比较必须忽略
-    大小写；POSIX 大小写敏感，``Game`` 是真实头文件时不能被 target ``game``
-    当成 PCH 引用剔除。D16 的后缀比较已按平台区分，这里把同一套语义用于
-    「值基名 == TARGET」的判定，避免两处口径不一致。
+    大小写；POSIX 上按大小写敏感处理（macOS 的 APFS 等大小写不敏感卷没有
+    单独区分），``Game`` 是真实头文件时不能被 target ``game`` 当成 PCH 引用
+    剔除。D16 的后缀比较已按平台区分，这里把同一套语义用于「值基名 ==
+    TARGET」的判定，避免两处口径不一致。
 
     Args:
         left (str): 文件名。
         right (str): 另一个文件名（通常是 qmake TARGET）。
 
     Returns:
-        bool: 按本平台文件系统语义相同返回 True。
+        bool: 按上述平台规则相同返回 True。
     """
     if host.is_windows():
         return left.casefold() == right.casefold()

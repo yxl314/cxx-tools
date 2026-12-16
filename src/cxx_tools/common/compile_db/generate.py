@@ -262,7 +262,8 @@ class NativeDatabase:
     """``make -n -B`` 原生生成编译数据库的结果。
 
     Attributes:
-        ok (bool): 命令成功、解析出条目且写盘成功。
+        ok (bool): 解析出条目且写盘成功（make 返回码非 0 但解析出条目时仍为
+            True，见 ``warning``）。
         entries (list[dict]): 解析出的条目。
         database (Path | None): 写出的数据库路径。
         result (CommandResult | None): make 的运行结果，供调用方打印输出。

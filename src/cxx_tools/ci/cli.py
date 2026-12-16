@@ -61,7 +61,7 @@ def _run(argv=None):
         argv (list[str] | None): 可选参数列表；None 表示使用 ``sys.argv[1:]``。
 
     Returns:
-        int: 0 成功，1 构建/测试失败，2 配置或用法错误。
+        int: 0 成功，1 任一 gate/阶段/hook 失败，2 配置或用法错误。
     """
     parser = argparse.ArgumentParser(
         prog="cxx-ci",
@@ -125,7 +125,7 @@ def _execute_pipeline(cfg, base_env):
         base_env (dict): 已合并项目环境变量的基础环境。
 
     Returns:
-        int: 0 全部阶段成功，1 有阶段/hook 失败。
+        int: 0 全部阶段成功，1 任一 gate/阶段/hook 失败。
     """
     # Windows 上 [env] 写了 jobs 等大小写变体时，注入必须复用已有键名，
     # 否则子进程环境里会出现两个仅大小写不同的 JOBS。
@@ -200,6 +200,6 @@ def main(argv=None):
         argv (list[str] | None): 可选参数列表；None 表示使用 ``sys.argv[1:]``。
 
     Returns:
-        int: 0 成功，1 构建/测试失败，2 配置或用法错误，130 用户中断。
+        int: 0 成功，1 任一 gate/阶段/hook 失败，2 配置或用法错误，130 用户中断。
     """
     return run_main(_run, argv, "[cxx-ci]")

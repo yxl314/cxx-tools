@@ -416,7 +416,9 @@ def _terminate(process, group_id=None):
 def run_script(command, cwd, timeout_sec, env=None):
     """执行项目提供的脚本 argv。
 
-    不经过 shell，因此命令和参数不会被二次解释；脚本自己负责平台差异。
+    默认不经过 shell，因此命令和参数不会被二次解释；Windows 的
+    ``.cmd``/``.bat`` 入口例外，必须经 ``cmd.exe /c`` 并按 cmd 规则引号化
+    （见 :func:`_batch_command`）。脚本自己负责平台差异。
 
     Args:
         command (list[str]): 脚本与参数；必须是非空 argv 列表。
