@@ -21,9 +21,13 @@ from ..errors import StandardizeError
 
 
 # 一条命名告警：``...: warning: ... [readability-identifier-naming]``。
+# 项目开 ``WarningsAsErrors`` 时 clang-tidy 会把诊断升级成 ``error:``，并在
+# 检查名后追加 ``,-warnings-as-errors``（``[readability-identifier-naming,
+# -warnings-as-errors]``）；只认 ``warning:`` + 精确后缀会把升级后的违规全部
+# 漏掉，判卷"0 违规"假通过（V8）。
 _NAMING_WARNING = re.compile(
-    r"^(?P<file>.+?):(?P<line>\d+):(?P<column>\d+): warning: .*"
-    r"\[readability-identifier-naming\]\s*$")
+    r"^(?P<file>.+?):(?P<line>\d+):(?P<column>\d+): (?:warning|error): .*"
+    r"\[readability-identifier-naming(?:,[^\]]*)?\]\s*$")
 
 # 编译器诊断："use of undeclared identifier 'x'; did you mean 'y'?" 与
 # "class 'C' has no member named 'x'; did you mean 'y'?"。引号可能是 ASCII
@@ -77,14 +81,20 @@ def iter_errors(output):
                int(match.group("column")), match.group("message"), code)
 
 
-def _run_tidy(tidy, database, header_filter, tu):
+def _run_tidy(tidy, database, header_filter, tu, config_file=None):
     """跑一次 clang-tidy（只读，不导出）。
+
+    导出与派生配置都用显式 ``--config-file``（集中存放的 ``.clang-tidy``
+    由 ``clang_tidy_config`` 指定）；判卷也必须用同一份规则文件，否则
+    clang-tidy 就近查找可能读到另一份/空规则，判卷假通过（M1）。
 
     Args:
         tidy (str): clang-tidy 可执行文件。
         database (str): 编译数据库目录。
         header_filter (str): 头文件过滤正则。
         tu (str): 翻译单元。
+        config_file (str | None): 显式规则文件路径；None 表示用 clang-tidy
+            自己的就近查找（与导出/派生配置的缺省行为一致）。
 
     Returns:
         cxx_tools.common.process.CommandResult: 执行结果。
@@ -92,8 +102,11 @@ def _run_tidy(tidy, database, header_filter, tu):
     Raises:
         StandardizeError: TU 解析失败（源码已经被改坏）。
     """
-    result = run_command(
-        [tidy, "--header-filter=" + header_filter, "-p", database, tu])
+    command = [tidy, "--header-filter=" + header_filter]
+    if config_file:
+        command.append("--config-file=" + config_file)
+    command.extend(["-p", database, tu])
+    result = run_command(command)
     output = (result.stdout or "") + "\n" + (result.stderr or "")
     if result.returncode in (EXIT_TIMEOUT, EXIT_CANNOT_EXECUTE,
                              EXIT_COMMAND_MISSING) or any(
@@ -105,7 +118,8 @@ def _run_tidy(tidy, database, header_filter, tu):
     return result
 
 
-def detect(scope, tidy, database, skip_names=(), workers=1):
+def detect(scope, tidy, database, skip_names=(), workers=1,
+           config_file=None):
     """用项目原始配置重跑命名检测。
 
     Args:
@@ -115,13 +129,15 @@ def detect(scope, tidy, database, skip_names=(), workers=1):
         skip_names (Iterable[str]): 按设计不改的旧名（如下划线开头的
             符号）；这些名字的告警不计入"残留违规"。
         workers (int): 并发数（线程）；1 表示顺序执行。
+        config_file (str | None): 判卷用的显式规则文件，与导出口径一致。
 
     Returns:
         list[str]: 命名违规（``文件:行:列`` 形式的显示文本）。
     """
     def violations_for(tu):
         found = []
-        result = _run_tidy(tidy, database, scope.header_filter, tu)
+        result = _run_tidy(tidy, database, scope.header_filter, tu,
+                           config_file)
         output = (result.stdout or "") + "\n" + (result.stderr or "")
         base = scope.tu_directories.get(os.path.realpath(tu)) or scope.root
         for line in output.splitlines():
@@ -157,7 +173,8 @@ def detect(scope, tidy, database, skip_names=(), workers=1):
     return sorted(set(violations))
 
 
-def detect_clean(scope, tidy, database, skip_names=(), workers=1):
+def detect_clean(scope, tidy, database, skip_names=(), workers=1,
+                 config_file=None):
     """重跑检测并要求 0 违规。
 
     Args:
@@ -166,11 +183,13 @@ def detect_clean(scope, tidy, database, skip_names=(), workers=1):
         database (str): 编译数据库目录。
         skip_names (Iterable[str]): 按设计不改、不计入残留违规的旧名。
         workers (int): 并行跑 clang-tidy 的进程数。
+        config_file (str | None): 判卷用的显式规则文件，与导出口径一致。
 
     Raises:
         StandardizeError: 仍有命名违规（附前若干条）。
     """
-    violations = detect(scope, tidy, database, skip_names, workers)
+    violations = detect(scope, tidy, database, skip_names, workers,
+                        config_file)
     if violations:
         preview = "\n".join("  " + item for item in violations[:20])
         more = "" if len(violations) <= 20 else "\n  ... {0} more".format(

@@ -276,8 +276,8 @@ class TestCli(unittest.TestCase):
         from tests.support.ci.fakes import FakeTool
         self._write_project()
         source = self.root / "src" / "main.cpp"
-        stderr = "{0}:10:3: error: use of undeclared identifier 'x'\n".format(
-            source)
+        stderr = ("{0}:10:3: error: use of undeclared identifier 'x' "
+                  "[clang-diagnostic-error]\n".format(source))
         tidy = FakeTool.clang_tidy(str(self.root), "", exit_code=1,
                                    stderr=stderr)
         config_path = self._write_tidy_config(tidy, '"{0}"'.format(
@@ -294,9 +294,31 @@ class TestCli(unittest.TestCase):
         (self.root / "src" / "main.cpp").unlink()
         formatter = FakeTool.clang_format(str(self.root))
         diff_path = self.root / "standardize.diff"
-        diff_path.write_text("old\n", encoding="utf-8")
+        # 上一次写出的 diff：内容可识别（首行 ``--- a/``）才允许覆盖。
+        diff_path.write_text(
+            "--- a/src/main.cpp\n+++ b/src/main.cpp\n", encoding="utf-8")
         self.assertEqual(cli.run(self._run_cfg(formatter)), 0)
         self.assertEqual(diff_path.read_text(encoding="utf-8"), "")
+
+    def test_main_rejects_diff_overwriting_project_file(self):
+        """H1：配置 diff 指向已有 CMakeLists.txt 时按配置错误退出 2，不写盘。"""
+        from tests.support.ci.fakes import FakeTool
+        self._write_project()
+        project_file = self.root / "CMakeLists.txt"
+        original = "cmake_minimum_required(VERSION 3.20)\nproject(demo)\n"
+        project_file.write_text(original, encoding="utf-8")
+        formatter = FakeTool.clang_format(str(self.root))
+        config_path = self.root / "standardize.toml"
+        config_path.write_text(
+            '[standardize]\npaths = ["src"]\ntidy = false\nformat = true\n'
+            'clang_format = "{0}"\ndiff = "CMakeLists.txt"\n'.format(
+                formatter.config_path), encoding="utf-8")
+        err = io_module.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = cli.main(["-c", str(config_path)])
+        self.assertEqual(code, 2)
+        self.assertIn("must not overwrite", err.getvalue())
+        self.assertEqual(project_file.read_text(encoding="utf-8"), original)
 
     def test_run_without_source_files_writes_empty_meta_for_apply(self):
         """缺陷 S15：无源文件时 --apply 应按"无改动"退出 0。"""

@@ -27,6 +27,15 @@ except ImportError:  # pragma: no cover - POSIX
     msvcrt = None
 
 
+#: ``os.O_NOFOLLOW``（POSIX）：打开锁文件时拒绝跟随符号链接。
+#:
+#: 打开前的 ``islink`` 预检与真正的 ``os.open`` 之间存在竞态窗口，链接可能是
+#: 预检之后才被换上的；``O_NOFOLLOW`` 让内核在打开的那一刻拒绝解析链接，
+#: 作为预检之上的原子兜底。Windows 没有该标志（``getattr`` 取 0 即不启用），
+#: 只依赖预检。
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
 #: Windows 字节范围锁的偏移（位于 PID 内容之后、通常也超出 EOF）。
 #:
 #: ``msvcrt.locking`` 锁的是"从当前文件位置起的 N 字节"，而 Windows 的字节
@@ -75,13 +84,25 @@ class FileLock(object):
             FileLock: ``self``，便于链式/上下文使用。
 
         Raises:
-            LockError: 锁被占用、锁文件所在目录无法创建或锁文件无法打开。
+            LockError: 锁被占用、锁文件路径是符号链接、锁文件所在目录无法
+                创建或锁文件无法打开。
         """
         directory = os.path.dirname(self.path)
         try:
             if directory:
                 os.makedirs(directory, exist_ok=True)
-            self._fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        except OSError as exc:
+            raise LockError(
+                "cannot create lock file {0}: {1}".format(self.path, exc))
+        # 锁文件里要写 PID（先截断再写）：路径本身是符号链接时，跟随链接会把
+        # 链接目标截断成 PID（仓库里提交一个 ``.cxx-ci.lock -> ../../x`` 就能
+        # 触发）。悬空链接同样拒绝——它占着路径，说明仓库/配置状态异常。
+        self._reject_symbolic_link()
+        try:
+            flags = os.O_RDWR | os.O_CREAT
+            if _O_NOFOLLOW:
+                flags |= _O_NOFOLLOW
+            self._fd = os.open(self.path, flags, 0o644)
         except OSError as exc:
             raise LockError(
                 "cannot create lock file {0}: {1}".format(self.path, exc))
@@ -97,6 +118,26 @@ class FileLock(object):
                     self.label, self.path, exc))
         self._write_pid()
         return self
+
+    def _reject_symbolic_link(self):
+        """锁文件路径本身是符号链接时拒绝，绝不截断链接目标。
+
+        锁文件是"工具自己的固定路径"，正常状态就该是普通文件；出现链接只
+        可能来自仓库提交或人为构造。这里在打开前直接拒绝，不去解析、更不
+        跟随（``_write_pid`` 会 ``ftruncate(0)``，跟随链接等于把任意目标文件
+        截断成 PID）。
+
+        Raises:
+            LockError: 锁文件路径是符号链接（含悬空链接）。
+        """
+        try:
+            is_link = os.path.islink(self.path)
+        except (OSError, ValueError):  # pragma: no cover - islink 实际不抛
+            return
+        if is_link:
+            raise LockError(
+                "refuse to use a symbolic link as {0} lock file: {1}".format(
+                    self.label, self.path))
 
     def _lock(self):
         """按平台加非阻塞独占锁；失败时抛 OSError。"""

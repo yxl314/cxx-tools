@@ -116,14 +116,36 @@ def _normalize_batch_path(command):
 def _quote_batch_argument(value):
     """为批处理命令行生成一个不会被 cmd 解释的参数。
 
-    没有双引号的参数（例如 ``--header-filter=^(A|B)$``）强制加引号，cmd
-    的 ``|``/``&``/括号在引号内是字面量；本身带双引号的参数（审计的
-    ``--config={...}`` JSON）交给 :func:`subprocess.list2cmdline`，由它
-    按 Windows 的引号/反斜杠规则转义。
+    批处理入口（``.cmd``/``.bat``）不能直接交给 ``CreateProcess``，必须经
+    ``cmd.exe /c`` 拼一条命令行；批处理里的 ``%*`` 还会再经历一次 cmd 解析，
+    因此每个参数都必须整体加引号，让 ``|``/``&``/括号/分号在引号内成为字面
+    量，并让含空格、含双引号的参数保持完整。
+
+    引号内部的 ``"`` 按 cp 的批处理规则写成 ``""``（成对引号在 cmd 与 CRT
+    两层解析后仍然是字面量引号，且不会让引号状态失衡）；参数结尾的连续反
+    斜杠加倍，否则反斜杠会把收尾引号转义掉，``cmd`` 不闭合引号后把后续参数
+    并进同一个 argv。
+
+    这个组合在 win11 真机矩阵里覆盖了空格、``|``、``&``、括号、``^``、
+    ``!``、``%``（单个百分号）、JSON/``-DNAME="..."`` 等形态（见
+    ``tests/unit/common/test_process.py`` 的批处理用例）。
+
+    已知限制：``cmd`` 解析批处理命令行时会展开 ``%VAR%``，参数里出现成对的
+    ``%...%`` 无法通过引号转义。——这是 ``cmd`` 的语义限制，调用方需要字面
+    ``%VAR%`` 时应改用非批处理入口。
+
+    Args:
+        value (str): 单个参数。
+
+    Returns:
+        str: 已加引号、可直接拼进 ``cmd.exe /c`` 命令行文本的参数。
     """
-    if '"' in value:
-        return subprocess.list2cmdline([value])
-    return '"' + value + '"'
+    body = value.replace('"', '""')
+    trailing = len(body) - len(body.rstrip("\\"))
+    if trailing:
+        # 结尾反斜杠加倍：否则最后一个反斜杠会转义收尾引号。
+        body += "\\" * trailing
+    return '"' + body + '"'
 
 
 def _batch_command(command):

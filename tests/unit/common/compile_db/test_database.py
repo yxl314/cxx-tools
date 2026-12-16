@@ -15,6 +15,7 @@ from cxx_tools.common.compile_db.database import (database_path,
                                                   load_entries,
                                                   validate_database,
                                                   write_database)
+from cxx_tools.common.compile_db.entries import entry_directory
 from tests.support.audit.project import temp_project, write_text
 from tests.support.common import TempRootCase, temp_root
 
@@ -434,6 +435,60 @@ class TestWriteDatabaseAtomic(unittest.TestCase):
             stop.set()
             reader_thread.join()
             self.assertEqual(errors, [])
+
+
+class TestInvalidEntryPaths(unittest.TestCase):
+    """条目 ``directory``/``file`` 含 NUL 时不得抛异常，收敛为 problems（V4）。
+
+    compile_commands.json 是 JSON，``json.loads`` 允许 ``\\u0000``；旧实现
+    在 ``entry_directory()``/``database_source_files()`` 的 ``resolve()`` 上
+    抛 ``ValueError``，让"坏数据库诊断"自身崩溃（traceback + rc=1）。
+    """
+
+    def _write_db(self, root: Path, entries) -> Path:
+        """写出含任意 JSON 字符串的数据库并返回路径。"""
+        path = root / "compile_commands.json"
+        path.write_text(json.dumps(entries), encoding="utf-8")
+        return path
+
+    def test_inspect_reports_nul_paths_without_crashing(self):
+        with temp_root() as root:
+            path = self._write_db(root, [
+                {"directory": "a\u0000b", "file": "main.cpp",
+                 "arguments": ["g++", "-c", "main.cpp"]},
+                {"directory": str(root), "file": "src/\u0000bad.cpp",
+                 "arguments": ["g++", "-c", "bad.cpp"]},
+                {"directory": str(root), "file": "a.cpp",
+                 "arguments": ["g++", "-I", "inc\u0000lude", "-c", "a.cpp"]},
+            ])
+            report = inspect_database(path)
+        self.assertTrue(report.readable)
+        self.assertEqual(report.entries, 3)
+        problems = "\n".join(report.problems)
+        self.assertIn("directory 无法用于文件系统访问", problems)
+        self.assertIn("file 无法用于文件系统访问", problems)
+        self.assertIn("-I/-isystem 目录无法用于文件系统访问", problems)
+
+    def test_validate_and_source_files_do_not_raise(self):
+        with temp_root() as root:
+            path = self._write_db(root, [
+                {"directory": "a\u0000b", "file": "main.cpp",
+                 "arguments": ["g++", "-c", "main.cpp"]},
+                {"directory": str(root), "file": "src/\u0000bad.cpp",
+                 "arguments": ["g++", "-c", "src/\u0000bad.cpp"]},
+            ])
+            problems = validate_database(path)
+            files = database_source_files(path)
+            report = inspect_database(path)
+        self.assertTrue(problems)
+        self.assertEqual(set(), files)
+        self.assertEqual(2, report.entries)
+
+    def test_entry_directory_with_nul_returns_unresolved_path(self):
+        with temp_root() as root:
+            directory = entry_directory(
+                {"directory": "a\u0000b"}, root / "compile_commands.json")
+        self.assertIn("\u0000", str(directory))
 
 
 if __name__ == "__main__":

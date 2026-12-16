@@ -165,6 +165,29 @@ class TestCore(unittest.TestCase):
         with open(unrelated, encoding="utf-8") as stream:
             self.assertEqual("previous-zip", stream.read())
 
+    def test_run_checksums_failure_restores_preexisting_same_named_package(self):
+        """P2：写 SHA256SUMS 失败时不得丢掉运行前的同名旧产物。
+
+        ``write_packages`` 旧实现成功返回前就删掉了旧产物备份；随后校验和
+        写失败的回滚只删本次新包，导致"旧包 + 新包"一起消失。现在备份交给
+        core，校验和失败时先删新包再把旧包移回。
+        """
+        dist = os.path.join(self.tmp, "dist")
+        os.makedirs(dist)
+        arch = "win64" if host.is_windows() else "x86_64"
+        name = "demo-1.0.0-%s.tar.gz" % arch
+        previous = os.path.join(dist, name)
+        write_text(previous, "previous-successful-run")
+        with mock.patch("cxx_tools.pkg.report.write_checksums",
+                        side_effect=OSError("disk full")):
+            with self.assertRaises(PackError):
+                Packager(self._prebuilt(), quiet=True,
+                         commands=self.chain.runner).run()
+        # 旧产物仍在、内容未被新包替换，且没有留下备份/临时文件。
+        self.assertEqual([name], os.listdir(dist))
+        with open(previous, encoding="utf-8") as stream:
+            self.assertEqual("previous-successful-run", stream.read())
+
     def test_run_multiple_formats_creates_each_package(self):
         """一次运行可生成多种格式的包。"""
         outputs = Packager(

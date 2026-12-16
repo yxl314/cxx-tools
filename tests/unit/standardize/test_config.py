@@ -13,6 +13,23 @@ from cxx_tools.common.errors import ConfigError
 from cxx_tools.standardize.errors import StandardizeError
 
 
+def _try_symlink(target, link):
+    """创建符号链接；平台不支持时返回 False（调用方 skip）。"""
+    try:
+        os.symlink(str(target), str(link))
+    except (OSError, NotImplementedError, AttributeError):
+        return False
+    return True
+
+
+def _remove_if_exists(path):
+    """尽力删除测试留下的文件/链接。"""
+    try:
+        os.unlink(str(path))
+    except OSError:
+        pass
+
+
 class TestConfig(unittest.TestCase):
     """standardize.toml 的公开解析行为。"""
 
@@ -738,16 +755,77 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(source.read_text(encoding="utf-8"),
                          "int main() { return 0; }\n")
 
+    def test_load_rejects_diff_overwriting_existing_project_files(self):
+        """H1：后缀黑名单挡不住 CMakeLists.txt/README.md/无后缀项目文件。
+
+        旧实现只拦源码/配置后缀，``.txt``/``.md``/无后缀的既有文件会被当成
+        报告路径直接截断；新策略要求内容可识别为上一次的 diff。
+        """
+        for name, text in (
+                ("CMakeLists.txt",
+                 "cmake_minimum_required(VERSION 3.20)\nproject(demo)\n"),
+                ("README.md", "# demo\n\nnotes\n"),
+                (".gitignore", "build/\n"),
+                ("notes", "user notes\n"),
+                ("changes.txt", "old report\n")):
+            with self.subTest(name=name):
+                target = self.root / name
+                target.write_text(text, encoding="utf-8")
+                with self.assertRaises(ConfigError) as caught:
+                    self._load(
+                        '[standardize]\ndiff = "{0}"\n'.format(name))
+                self.assertIn("must not overwrite", str(caught.exception))
+                self.assertEqual(target.read_text(encoding="utf-8"), text)
+
     def test_load_allows_overwriting_previous_diff_file(self):
         """R3S-3：正常重跑覆盖上一次的 diff 报告不受影响。"""
         previous = self.root / "standardize.diff"
-        previous.write_text("old diff\n", encoding="utf-8")
+        previous.write_text(
+            "--- a/src/main.cpp\n"
+            "+++ b/src/main.cpp\n"
+            "@@ -1 +1 @@\n"
+            "-int main(){ return 0; }\n"
+            "+int main() { return 0; }\n",
+            encoding="utf-8")
         cfg = self._load('[standardize]\ndiff = "standardize.diff"\n')
         self.assertEqual(cfg["diff"], str(previous))
-        txt = self.root / "changes.txt"
-        txt.write_text("old report\n", encoding="utf-8")
+
+    def test_load_allows_overwriting_empty_diff_file(self):
+        """没有改动时写出的空 diff 仍可覆盖（空文件没有数据损失）。"""
+        previous = self.root / "changes.txt"
+        previous.write_text("", encoding="utf-8")
         cfg = self._load('[standardize]\ndiff = "changes.txt"\n')
-        self.assertEqual(cfg["diff"], str(txt))
+        self.assertEqual(cfg["diff"], str(previous))
+
+    def test_load_rejects_diff_outside_project_root(self):
+        """diff 是工具输出，与 audit 报告一致：realpath 后必须在项目根内。"""
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[standardize]\ndiff = "../outside.diff"\n')
+        self.assertIn("inside project root", str(caught.exception))
+
+    def test_load_rejects_diff_symlink_pointing_at_source_file(self):
+        """H1：diff 是符号链接时按链接目标审查，不能借链接截断源码。"""
+        (self.root / "src").mkdir()
+        source = self.root / "src" / "main.cpp"
+        original = "int main() { return 0; }\n"
+        source.write_text(original, encoding="utf-8")
+        if not _try_symlink(source, self.root / "out.diff"):
+            self.skipTest("symlink is not supported on this platform")
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[standardize]\ndiff = "out.diff"\n')
+        self.assertIn("must not overwrite", str(caught.exception))
+        self.assertEqual(source.read_text(encoding="utf-8"), original)
+
+    def test_load_rejects_diff_symlink_escaping_project_root(self):
+        """H1：项目内指向根外的符号链接必须按 realpath 拒绝。"""
+        outside = self.root.parent / (self.root.name + "-outside.diff")
+        self.addCleanup(_remove_if_exists, outside)
+        if not _try_symlink(outside, self.root / "out.diff"):
+            self.skipTest("symlink is not supported on this platform")
+        with self.assertRaises(ConfigError) as caught:
+            self._load('[standardize]\ndiff = "out.diff"\n')
+        self.assertIn("inside project root", str(caught.exception))
+        self.assertFalse(outside.exists())
 
 
 class TestConfigExtends(unittest.TestCase):

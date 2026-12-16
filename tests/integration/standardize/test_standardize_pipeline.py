@@ -241,7 +241,9 @@ class TestStandardizePipeline(unittest.TestCase):
         (self.root / "empty").mkdir()
         self.source.unlink()
         stale = self.root / "standardize.diff"
-        stale.write_text("old content\n", encoding="utf-8")
+        # 上一次写出的 diff（首行可识别），正常运行要能把它清空。
+        stale.write_text(
+            "--- a/src/main.cpp\n+++ b/src/main.cpp\n", encoding="utf-8")
         config = self.root / "standardize.toml"
         config.write_text(
             '[standardize]\npaths = ["empty"]\ntidy = false\nformat = true\n'

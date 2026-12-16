@@ -341,6 +341,25 @@ class TestNMakeEnvironment(unittest.TestCase):
             preflight._check_nmake_environment(cfg, None)
         which.assert_not_called()
 
+    def test_stale_nmake_cache_ignored_when_clean_deletes_build_dir(self):
+        """C1：clean 会删除的构建目录里那份 NMake 缓存不能触发 vcvars 误报。
+
+        ``--check-config`` 在 clean 之前运行；真实执行 clean 后根本读不到该
+        缓存，因此上一次用 NMake、本次去掉 ``-G`` 的配置不应被要求 nmake/cl。
+        """
+        build = self.root / "build" / "ci"
+        build.mkdir(parents=True)
+        (build / "CMakeCache.txt").write_text(
+            "CMAKE_GENERATOR:INTERNAL=NMake Makefiles\n", encoding="utf-8")
+        cfg = self._cfg()
+        cfg["clean_targets"] = [str(build)]
+        from tests.support.ci.fakes import FakeWindowsHost
+        from cxx_tools.common import host
+        with FakeWindowsHost(host, True), mock.patch(
+                "cxx_tools.ci.preflight.which", return_value=None) as which:
+            preflight._check_nmake_environment(cfg, None)
+        which.assert_not_called()
+
     def test_complete_msvc_env_path_passes_and_is_used(self):
         cfg = self._cfg(configure_args=["-G", "NMake Makefiles"],
                         env={"PATH": "C:/VS/bin"})

@@ -299,6 +299,36 @@ class TestBuildEntryHelpers(unittest.TestCase):
                 "build-file", str(self.root), "build_dir", [])
 
 
+class TestNulPaths(_TestProjectCase):
+    """含 NUL 的配置路径必须转成 ConfigError（V3 回归）。
+
+    TOML 允许 ``\\u0000`` 转义；``os.path.realpath`` 对这种路径抛 ValueError，
+    旧实现让 ``--check-config`` 以 traceback + 退出码 1 收场，而不是配置
+    错误（退出码 2）。
+    """
+
+    def test_nul_build_dir_is_config_error(self):
+        self._tests_dir()
+        with self.assertRaises(ConfigError) as caught:
+            self._parse({"build_dir": "a\u0000b"})
+        self.assertIn("not a valid path", str(caught.exception))
+
+    def test_nul_clean_path_is_config_error(self):
+        self._tests_dir()
+        with self.assertRaises(ConfigError) as caught:
+            self._parse({"clean_paths": ["a\u0000b"]})
+        self.assertIn("not a valid path", str(caught.exception))
+
+    def test_nul_source_dir_is_config_error(self):
+        with self.assertRaises(ConfigError):
+            self._parse({"source_dir": "a\u0000b"})
+
+    def test_checked_build_dir_nul_is_config_error(self):
+        with self.assertRaises(ConfigError):
+            test_project.checked_build_dir(
+                "a\u0000b", str(self.root), "build_dir", [])
+
+
 class TestCrossToolParity(unittest.TestCase):
     """cxx-ci 与 cxx-standardize 对同一份配置得到相同的规范化结果。"""
 

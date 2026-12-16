@@ -62,21 +62,34 @@ def require_file_target(path, label):
     父目录允许不存在（写方会创建），但最近的已存在祖先必须是目录，否则父目录
     根本创建不出来。悬空的符号链接虽然 ``exists()`` 为 False，却占着路径——
     把它当"不存在"继续上溯会放行一份写不出来的配置，所以用 ``lexists`` 找
-    最近的占位祖先。``--check-config`` 只校验，不产生副作用。
+    最近的占位祖先。
+
+    目标**本身**是悬空符号链接是另一种情况：写方 ``open(..., "w")`` 会跟随
+    链接写到链接目标，而写方只会创建原路径的父目录、不会创建链接目标的父
+    目录。因此要解析出链接目标、确认其父目录是已有目录，否则运行期才以
+    ``FileNotFoundError`` 失败。``--check-config`` 只校验，不产生副作用。
 
     Args:
         path (str | os.PathLike): 目标路径。
         label (str): 错误信息里的配置项名。
 
     Raises:
-        ConfigError: 路径是已有目录，或最近的已存在祖先不是目录（含悬空
-            符号链接）。
+        ConfigError: 路径是已有目录，最近的已存在祖先不是目录（含悬空符号
+            链接），或目标本身是悬空符号链接且其链接目标的父目录不可用。
     """
-    target = os.path.abspath(str(path))
+    text = str(path)
+    if "\x00" in text:
+        # 含嵌入式 NUL 的配置路径：不同平台的 abspath/realpath 抛法不一致，
+        # 统一按配置错误报出（不能以 ValueError/traceback 收场）。
+        raise ConfigError(
+            "{0} is not a valid path (embedded NUL or unsupported "
+            "characters): {1!r}".format(label, text))
+    target = os.path.abspath(text)
     if os.path.isdir(target):
         raise ConfigError(
             "{0} must be a file path, not a directory: {1}".format(
                 label, path))
+    _require_usable_dangling_target(target, label)
     ancestor = os.path.dirname(target)
     while ancestor and not os.path.lexists(ancestor):
         parent = os.path.dirname(ancestor)
@@ -86,6 +99,33 @@ def require_file_target(path, label):
     if ancestor and os.path.lexists(ancestor) and not os.path.isdir(ancestor):
         raise ConfigError(
             "{0} parent is not a directory: {1}".format(label, ancestor))
+
+
+def _require_usable_dangling_target(target, label):
+    """目标本身是悬空符号链接时，要求链接目标的父目录可用。
+
+    写方只会创建 ``dirname(target)``（即链接所在目录），不会顺着链接去创建
+    目标父目录；链接目标父目录不存在时写到一半才以 ``FileNotFoundError``
+    失败。这里在配置加载期提前报出。
+
+    Args:
+        target (str): 已经绝对化的目标路径。
+        label (str): 错误信息里的配置项名。
+
+    Raises:
+        ConfigError: 目标是悬空链接且链接目标的父目录不存在/不是目录。
+    """
+    if not os.path.islink(target) or os.path.exists(target):
+        return
+    try:
+        real_target = os.path.realpath(target)
+    except (OSError, ValueError):
+        raise ConfigError(
+            "{0} is a dangling symbolic link: {1}".format(label, target)) from None
+    if not os.path.isdir(os.path.dirname(real_target)):
+        raise ConfigError(
+            "{0} is a dangling symbolic link whose target directory does not "
+            "exist: {1} -> {2}".format(label, target, real_target))
 
 
 class Reader(object):

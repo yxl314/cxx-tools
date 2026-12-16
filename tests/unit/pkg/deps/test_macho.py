@@ -173,6 +173,22 @@ class TestMachO(unittest.TestCase):
         path = self._write(_thin([], cputype=0x12345678))
         self.assertEqual(macho.macho_arch(path), "unknown")
 
+    def test_arm64_32_cputype_maps_to_arm64_32(self):
+        """CPU_TYPE_ARM64_32(0x0200000C) 是 watchOS ILP32 架构，不是 arm64e。
+
+        arm64e 是 ``CPU_TYPE_ARM64`` 的 cpusubtype，不是独立 cputype；把
+        0x0200000C 映射成 arm64e 会让 arm64_32 产物的架构名/包名错误。
+        """
+        path = self._write(_thin([], cputype=0x0200000C))
+        self.assertEqual(macho.macho_arch(path), "arm64_32")
+        self.assertEqual(macho.macho_info(path).arch, "arm64_32")
+        self.assertEqual(macho.macho_architectures(path), ("arm64_32",))
+
+    def test_arm64_cputype_is_not_arm64e(self):
+        """普通 arm64（0x0100000C）仍报告 arm64：arm64e 只差在 subtype。"""
+        path = self._write(_thin([], cputype=0x0100000C))
+        self.assertEqual(macho.macho_arch(path), "arm64")
+
 
 if __name__ == "__main__":
     unittest.main()

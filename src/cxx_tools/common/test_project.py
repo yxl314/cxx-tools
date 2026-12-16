@@ -32,7 +32,8 @@ from dataclasses import dataclass
 from .buildtools import BUILD_SYSTEMS
 from .config import Reader, reject_jobs_args
 from .errors import ConfigError
-from .paths import is_within, is_within_real, resolve, same_path
+from .paths import (is_within, is_within_real, resolve, safe_realpath,
+                    same_path)
 
 
 #: 允许显式配置的构建系统；``auto`` 表示按入口自动检测。
@@ -213,16 +214,20 @@ def checked_build_dir(raw_value, root, label, protected):
         str: 构建目录绝对路径。
 
     Raises:
-        ConfigError: 路径越界、等于受保护目录或已存在但不是目录。
+        ConfigError: 路径越界、等于受保护目录、已存在但不是目录，或路径含
+            NUL 等无法交给文件系统 API 的字符。
     """
-    root_real = os.path.realpath(root)
+    root_real = safe_realpath(root, "project root")
     build = resolve(root, raw_value)
-    build_real = os.path.realpath(build)
+    # 含 NUL 的配置路径（TOML 的 ``\u0000``）会让 realpath 抛 ValueError；
+    # 这里是 --check-config 的入口，必须收敛成配置错误（退出 2）而不是
+    # traceback（V3 回归）。
+    build_real = safe_realpath(build, label)
     if not is_within(root_real, build_real):
         raise ConfigError(
             "{0} must be inside project root: {1}".format(label, build))
     for path, description in protected:
-        if same_path(build_real, os.path.realpath(path)):
+        if same_path(build_real, safe_realpath(path, description)):
             raise ConfigError(
                 "{0} must not be {1}".format(label, description))
     if os.path.lexists(build) and not os.path.isdir(build):
@@ -245,14 +250,15 @@ def _parse_clean_paths(table, root):
         list[str]: 已解析的绝对路径列表。
 
     Raises:
-        ConfigError: 路径越过项目根、等于项目根或进入 ``.git`` 元数据。
+        ConfigError: 路径越过项目根、等于项目根、进入 ``.git`` 元数据，或
+            含 NUL 等无法交给文件系统 API 的字符。
     """
-    root_real = os.path.realpath(root)
+    root_real = safe_realpath(root, "project root")
     result = []
     for index, raw in enumerate(table.string_list("clean_paths", [])):
         path = resolve(root, raw)
-        real = os.path.realpath(path)
         label = "{0}.clean_paths[{1}]".format(table.where, index)
+        real = safe_realpath(path, label)
         if same_path(real, root_real):
             raise ConfigError(
                 "{0} must not be the project root: {1}".format(label, path))

@@ -34,7 +34,7 @@ class TestPackaging(unittest.TestCase):
         project = _pyproject()["project"]
         self.assertEqual("cxx-tools", project["name"])
         self.assertEqual(["version"], project["dynamic"])
-        self.assertEqual("1.0.0", __version__)
+        self.assertEqual("1.1.0", __version__)
 
     def test_console_scripts_are_importable(self):
         """五个入口都指向可调用的真实函数。"""

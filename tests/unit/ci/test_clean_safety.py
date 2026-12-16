@@ -151,10 +151,10 @@ class TestRemoveEntryLinkSafety(unittest.TestCase):
         # 模拟 Windows junction：is_link 判定为真，但 os.path.islink 为假
         # （真实 Windows 上 junction 的 os.path.islink 就是 False）。
         with mock.patch.object(stages, "is_link", return_value=True), \
-                mock.patch.object(stages.shutil, "rmtree") as rmtree, \
+                mock.patch.object(stages, "remove_tree") as remove_tree, \
                 mock.patch.object(stages.os, "remove") as remove:
             stages._remove_entry(str(entry))
-        rmtree.assert_not_called()
+        remove_tree.assert_not_called()
         remove.assert_called_once_with(str(entry))
 
     def test_junction_removal_falls_back_to_rmdir(self):
@@ -164,13 +164,93 @@ class TestRemoveEntryLinkSafety(unittest.TestCase):
         entry.mkdir()
         # junction 不能 DeleteFile：os.remove 失败后退回 rmdir 删除重解析点。
         with mock.patch.object(stages, "is_link", return_value=True), \
-                mock.patch.object(stages.shutil, "rmtree") as rmtree, \
+                mock.patch.object(stages, "remove_tree") as remove_tree, \
                 mock.patch.object(stages.os, "remove",
                                   side_effect=OSError("denied")), \
                 mock.patch.object(stages.os, "rmdir") as rmdir:
             stages._remove_entry(str(entry))
-        rmtree.assert_not_called()
+        remove_tree.assert_not_called()
         rmdir.assert_called_once_with(str(entry))
+
+
+class TestRemoveEntryUsesSharedRemoveHelper(unittest.TestCase):
+    """C2：clean 的删除复用 common.fs.remove_tree 的只读清理与重试。"""
+
+    def test_directory_removal_uses_remove_tree_helper(self):
+        """目录删除走 remove_tree（Windows 只读属性清理 + 有限重试）。"""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        entry = Path(tmp.name) / "build"
+        entry.mkdir()
+        (entry / "a.obj").write_text("x", encoding="utf-8")
+        with mock.patch.object(stages, "remove_tree") as remove_tree:
+            stages._remove_entry(str(entry))
+        remove_tree.assert_called_once_with(str(entry))
+
+    def test_file_removal_uses_remove_tree_helper(self):
+        """单文件删除同样走 remove_tree（只读文件先清属性再删）。"""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        entry = Path(tmp.name) / "a.obj"
+        entry.write_text("x", encoding="utf-8")
+        with mock.patch.object(stages, "remove_tree") as remove_tree:
+            stages._remove_entry(str(entry))
+        remove_tree.assert_called_once_with(str(entry))
+
+    def _run_clean(self, cfg):
+        """调用 clean 阶段并捕获输出（失败语义回归用）。"""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ok = stages.run_stage("clean", cfg, {}, 1)
+        return ok, out.getvalue()
+
+    def test_remove_tree_permission_error_is_reported_by_clean(self):
+        """POSIX 行为不变：删除失败仍以 OSError 收敛为 clean 阶段失败。"""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        entry = Path(tmp.name) / "build"
+        entry.mkdir()
+        cfg = {"root": tmp.name, "clean_targets": [str(entry)]}
+        with mock.patch.object(stages, "remove_tree",
+                               side_effect=PermissionError("denied")):
+            ok, out = self._run_clean(cfg)
+        self.assertFalse(ok)
+        self.assertIn("cannot remove", out)
+        self.assertTrue(entry.is_dir())
+
+    @unittest.skipIf(os.name != "nt",
+                     "Windows 只读属性阻止删除；POSIX 上删除只读文件不依赖写权限")
+    def test_clean_removes_readonly_file_on_windows(self):
+        """真机 Windows：构建目录里的只读文件也让 clean 删掉（回归 C2）。"""
+        import stat
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        build = Path(tmp.name) / "build"
+        build.mkdir()
+        artifact = build / "a.obj"
+        artifact.write_text("x", encoding="utf-8")
+        os.chmod(str(artifact), stat.S_IREAD)
+        cfg = {"root": tmp.name, "clean_targets": [str(build)]}
+        ok, out = self._run_clean(cfg)
+        self.assertTrue(ok, out)
+        self.assertFalse(build.exists())
+
+
+class TestJunctionCleanTargetDoesNotFollowLink(_CleanCase):
+    """C4：clean 目标本身是 junction/目录链接时，不能为了保留日志目录递归进去。"""
+
+    def test_junction_like_target_does_not_keep_log_dir(self):
+        build = self.root / "build"
+        (build / "logs").mkdir(parents=True)
+        cfg = self._cfg([build], log_dir=build / "logs")
+        real_is_link = stages.is_link
+        with mock.patch.object(
+                stages, "is_link",
+                side_effect=lambda path: (os.path.abspath(path)
+                                          == os.path.abspath(str(build))
+                                          or real_is_link(path))):
+            self.assertIsNone(stages._log_dir_to_preserve(cfg, str(build)))
+
 
 
 class TestDryRunCleanLiteralPath(_CleanCase):

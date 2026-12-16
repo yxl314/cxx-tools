@@ -12,6 +12,7 @@ from unittest import mock
 from cxx_tools.common import paths
 from cxx_tools.common.pathmatch import ExcludeMatcher, expand_glob, has_glob
 from tests.support.pkg.fake_host import fake_host
+from tests.support.pkg.platform import posix_only
 
 
 class TestHasGlob(unittest.TestCase):
@@ -283,6 +284,42 @@ class TestExpandGlob(unittest.TestCase):
             self.assertEqual(
                 expand_glob(str(root / "*.cpp")),
                 [str(root / "a.cpp"), str(root / "b.cpp")])
+
+
+class TestPlatformAbsolutePathHelper(unittest.TestCase):
+    """绝对路径判定走 ``paths.is_absolute_path``（3.13+ Windows rooted path）。
+
+    Python 3.13 起 ``ntpath.isabs("\\foo")`` 返回 False，但 rooted path 的实际
+    语义仍是"从当前驱动器根开始"；``ExcludeMatcher`` 若直接调用
+    ``os.path.isabs``，排除匹配会与预检/执行层用两套口径。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        paths._CASE_INSENSITIVE_CACHE.clear()
+        self.addCleanup(paths._CASE_INSENSITIVE_CACHE.clear)
+
+    def test_matches_uses_platform_absolute_helper(self):
+        matcher = ExcludeMatcher(self.root, ["build"])
+        self.assertTrue(matcher.matches("build/a.cpp"))
+        # 强制把相对路径判成绝对：若 matches 仍用 os.path.isabs（POSIX 上为
+        # False），会拼到项目根下并命中；改用 helper 后按当前工作目录解析，
+        # 不在项目根内 → 不命中。
+        with mock.patch(
+                "cxx_tools.common.pathmatch.paths.is_absolute_path",
+                return_value=True):
+            self.assertFalse(matcher.matches("build/a.cpp"))
+
+    @posix_only("在 POSIX 上模拟 Windows rooted path 语义")
+    def test_backslash_rooted_pattern_uses_absolute_semantics(self):
+        """``\\build`` 在 Windows 上是 rooted path，不能按根锚定相对模式处理。"""
+        with fake_host(True), mock.patch(
+                "cxx_tools.common.pathmatch.os.path.lexists",
+                return_value=True):
+            matcher = ExcludeMatcher(self.root, ["\\build"])
+        self.assertIn("\\build", matcher._absolute_patterns)
 
 
 if __name__ == "__main__":

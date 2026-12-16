@@ -344,11 +344,18 @@ _REMOVE_RETRY_DELAY = 0.05
 
 
 def _clear_readonly(path):
-    """尽力清掉只读属性：Windows 上删除只读文件会报 PermissionError。
+    """尽力清掉只读属性：仅 Windows 上删除只读文件会报 PermissionError。
+
+    POSIX 上 ``unlink`` 是否成功只取决于父目录权限，与文件自身权限位无关：
+    删除失败（典型是父目录不可写）时对文件 ``chmod(S_IWRITE)`` 不但没用，
+    还会把文件权限改坏（``0o644`` → ``0o200``，丢掉读/执行位），留下与
+    删除失败无关的副作用。因此 POSIX 上什么都不做，把失败原样交给重试逻辑。
 
     Args:
         path (str): 文件或目录路径。
     """
+    if not host.is_windows():
+        return
     try:
         os.chmod(path, stat.S_IWRITE)
     except OSError:

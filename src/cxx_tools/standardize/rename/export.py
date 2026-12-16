@@ -9,12 +9,9 @@
 import os
 import re
 
-from cxx_tools.common.compile_db.tidy import (
-    TIDY_PARSE_FAILURE_MARKERS)
-from cxx_tools.common.exit_codes import (EXIT_CANNOT_EXECUTE,
-                                         EXIT_COMMAND_MISSING, EXIT_TIMEOUT)
 from cxx_tools.common.process import run_command
 
+from .. import tidy_fixit
 from ..errors import StandardizeError
 from ..yaml_scalar import decode_scalar
 
@@ -185,25 +182,6 @@ def parse_fixes(path, tu):
     return fixes
 
 
-def _is_real_failure(result):
-    """判断 clang-tidy 这次执行是否算失败。
-
-    ``WarningsAsErrors`` 可能让返回码非零，但补丁仍然有效；只有解析/执行
-    失败才不能继续。
-
-    Args:
-        result (cxx_tools.common.process.CommandResult): 执行结果。
-
-    Returns:
-        bool: 需要终止流水线时返回 True。
-    """
-    if result.returncode in (EXIT_TIMEOUT, EXIT_CANNOT_EXECUTE,
-                             EXIT_COMMAND_MISSING):
-        return True
-    output = (result.stdout or "") + "\n" + (result.stderr or "")
-    return any(marker in output for marker in TIDY_PARSE_FAILURE_MARKERS)
-
-
 def export_one(tidy, database, header_filter, config_path, tu, fixes_path):
     """导出一个 TU 的命名修复。
 
@@ -225,7 +203,7 @@ def export_one(tidy, database, header_filter, config_path, tu, fixes_path):
         [tidy, "--config-file=" + config_path,
          "--header-filter=" + header_filter,
          "--export-fixes=" + fixes_path, "-p", database, tu])
-    if _is_real_failure(result):
+    if tidy_fixit.is_real_failure(result):
         output = (result.stderr or result.stdout or "").strip()
         first = output.splitlines()[0] if output else "exit code {0}".format(
             result.returncode)

@@ -239,6 +239,26 @@ class TestStager(unittest.TestCase):
         self.assertTrue(os.path.isfile(
             os.path.join(self.root, "share", "demo", "nested", "file.txt")))
 
+    def test_copy_extra_directory_falls_back_when_windows_copytree_fails(self):
+        """V9：Windows 建链接失败时 copytree 抛 OSError → 退回 copy_tree。
+
+        非管理员/未开开发者模式的 Windows 上 ``copytree(symlinks=True)`` 会
+        因无法创建符号链接抛 OSError；该分支此前调用未导入的 ``copy_tree``，
+        直接以 NameError 穿透 CLI。这里模拟 Windows + copytree 失败，断言
+        回退复制确实产出目标文件。
+        """
+        source = os.path.join(self.tmp, "data")
+        os.makedirs(source)
+        write_text(os.path.join(source, "file.txt"), "payload")
+        destination = os.path.join(self.root, "share", "data")
+        with fake_host(True), mock.patch.object(
+                stager_module.shutil, "copytree",
+                side_effect=OSError("cannot create symbolic link")):
+            stager_module._copy_extra_tree(source, destination)
+        with open(os.path.join(destination, "file.txt"),
+                  encoding="utf-8") as stream:
+            self.assertEqual("payload", stream.read())
+
     def test_copy_extra_trailing_slash_keeps_basename(self):
         """目标以 / 结尾时按源文件名拼接。"""
         stager = self._stager()

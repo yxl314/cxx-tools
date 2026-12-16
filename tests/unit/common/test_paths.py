@@ -10,9 +10,11 @@ from unittest import mock
 
 
 from cxx_tools.common import paths
+from cxx_tools.common.errors import ConfigError
 from cxx_tools.common.paths import (
     display_path, ensure_dir, find_executable, is_absolute_path)
 from tests.support.common import TempRootCase
+from tests.support.pkg.platform import posix_only
 
 
 class TestPaths(unittest.TestCase):
@@ -67,6 +69,22 @@ class TestPaths(unittest.TestCase):
             # POSIX 上反斜杠是合法文件名字符，不能当绝对路径。
             self.assertFalse(paths.is_absolute_path("\\rooted"))
             self.assertTrue(paths.is_absolute_path("/rooted"))
+
+    def test_is_within_real_reports_nul_as_config_error(self):
+        """含 NUL 的路径（TOML ``\\u0000``）：realpath 的 ValueError 必须收敛
+        成 ConfigError（配置错误退出 2），不能以 traceback 收场（V3 回归）。"""
+        assert_inside = paths.is_within_real(
+            str(self.root), str(self.root / "inside"))
+        self.assertTrue(assert_inside)
+        with self.assertRaises(ConfigError) as caught:
+            paths.is_within_real(str(self.root), str(self.root) + "/a\u0000b")
+        self.assertIn("not a valid path", str(caught.exception))
+
+    def test_is_within_real_returns_false_on_oserror(self):
+        """realpath 抛 OSError 时保持原语义：保守返回 False。"""
+        with mock.patch.object(paths, "safe_realpath",
+                               side_effect=OSError("denied")):
+            self.assertFalse(paths.is_within_real("/a", "/a/b"))
 
 
 class TestPathHelpers(TempRootCase):
@@ -226,6 +244,106 @@ class TestCaseInsensitiveDetection(unittest.TestCase):
             self.assertTrue(probed)
         else:
             self.assertFalse(probed)
+
+    @posix_only("只读目录探测是 POSIX 语义")
+    def test_probe_works_in_read_only_directory(self):
+        """只读目录不再因为无法创建探测文件而被误判成大小写敏感（S6）。
+
+        旧实现用 ``tempfile.mkstemp`` 往目录里写文件：``/System``、只读挂载、
+        只读源码树上创建失败 → 返回 None → 保守按敏感处理，APFS 被漏判。
+        """
+        tmp = tempfile.mkdtemp(prefix="cxx-case-probe-")
+        self.addCleanup(__import__("shutil").rmtree, tmp, ignore_errors=True)
+        try:
+            os.chmod(tmp, 0o555)
+            probed = paths._probe_case_insensitive(tmp)
+        finally:
+            os.chmod(tmp, 0o755)
+        self.assertIsInstance(probed, bool)
+        if sys.platform == "darwin":
+            self.assertTrue(probed)
+        else:
+            self.assertFalse(probed)
+
+    @posix_only("探测不应写任何文件")
+    def test_probe_does_not_create_files(self):
+        """大小写探测不得在目标目录里创建/删除任何文件（V13 回归）。
+
+        旧实现会创建 ``.CxxCaseProbe-*.tmp``；``--check-config``/``--dry-run``
+        声称只读，不能在用户项目根留下文件系统事件。这里直接禁掉
+        ``tempfile.mkstemp`` 并要求探测仍然给出确定结果。
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            before = sorted(os.listdir(tmp))
+            with mock.patch(
+                    "tempfile.mkstemp",
+                    side_effect=AssertionError("must not create probe files")):
+                probed = paths._probe_case_insensitive(tmp)
+            self.assertEqual(before, sorted(os.listdir(tmp)))
+        self.assertIsInstance(probed, bool)
+
+    def test_probe_returns_none_for_illegal_directory(self):
+        """含 NUL 的目录路径无法探测：保守返回 None，不抛异常。"""
+        self.assertIsNone(paths._probe_case_insensitive("/tmp/a\u0000b"))
+
+
+class TestPathKey(unittest.TestCase):
+    """path_key：绝对化 + 按文件系统大小写语义折叠（S1 回归）。
+
+    ``ci clean`` 的日志目录保留（``path_key(child) == path_key(keep)``）、clean
+    去重，以及 audit/compile_db 的重复诊断都用 ``path_key`` 做集合键；macOS
+    APFS 默认大小写不敏感，拼写不同必须得到同一个键，否则会误删保留目录 /
+    重复计入。
+    """
+
+    def setUp(self):
+        paths._CASE_INSENSITIVE_CACHE.clear()
+        self.addCleanup(paths._CASE_INSENSITIVE_CACHE.clear)
+
+    def test_folds_case_on_insensitive_filesystem(self):
+        """探测为不敏感时（APFS）大小写拼写得到同一个键。"""
+        with mock.patch.object(paths, "_probe_case_insensitive",
+                               return_value=True):
+            self.assertEqual(paths.path_key("/tmp/Logs"),
+                             paths.path_key("/tmp/logs"))
+            self.assertEqual(paths.path_key("/tmp/Logs/A.TXT"),
+                             paths.path_key("/tmp/logs/a.txt"))
+
+    def test_keeps_case_on_sensitive_filesystem(self):
+        """探测为敏感时（Linux ext4）保持严格区分。"""
+        if os.name == "nt":
+            self.skipTest("Windows 文件系统恒为大小写不敏感")
+        with mock.patch.object(paths, "_probe_case_insensitive",
+                               return_value=False):
+            self.assertNotEqual(paths.path_key("/tmp/Logs"),
+                                paths.path_key("/tmp/logs"))
+
+    def test_real_filesystem_folds_only_when_probe_says_insensitive(self):
+        """真实文件系统上 path_key 与 is_case_insensitive 同一口径。"""
+        if os.name == "nt":
+            self.assertEqual(paths.path_key("C:/Proj/Logs"),
+                             paths.path_key("c:/proj/logs"))
+            return
+        with tempfile.TemporaryDirectory() as tmp:
+            insensitive = paths.is_case_insensitive(tmp)
+            left = paths.path_key(os.path.join(tmp, "Logs"))
+            right = paths.path_key(os.path.join(tmp, "logs"))
+        self.assertEqual(insensitive, left == right)
+
+    def test_fold_is_ascii_only_like_apfs(self):
+        """APFS 的简单折叠不会把 ``ß`` 与 ``ss`` 当成同一文件。
+
+        完整 ``str.casefold()`` 会把 ``ß`` 折成 ``ss``（``ﬃ`` → ``ffi``），
+        那是本地化排序而不是文件系统语义；去重键若用完整 casefold 会把磁盘
+        上两个不同文件合并成一个。
+        """
+        with mock.patch.object(paths, "_probe_case_insensitive",
+                               return_value=True):
+            self.assertNotEqual(paths.path_key("/tmp/ß"),
+                                paths.path_key("/tmp/ss"))
+            # 非 ASCII 字母原样保留，仅 ASCII 字母折叠。
+            self.assertEqual(paths.path_key("/tmp/Straße.txt"),
+                             paths.path_key("/tmp/straße.txt"))
 
 
 class TestExtendPath(unittest.TestCase):

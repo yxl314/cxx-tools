@@ -27,8 +27,11 @@ from cxx_tools.common.compile_db.constants import DB_FILENAME
 from cxx_tools.common.compile_db.database import (database_path,
                                                   load_database)
 from cxx_tools.common.compile_db.entries import entry_directory
-from cxx_tools.common.compile_db.tidy import (database_compiler,
+from cxx_tools.common.compile_db.tidy import (TIDY_PARSE_FAILURE_MARKERS,
+                                              database_compiler,
                                               tidy_target_arguments)
+from cxx_tools.common.exit_codes import (EXIT_CANNOT_EXECUTE,
+                                         EXIT_COMMAND_MISSING, EXIT_TIMEOUT)
 from cxx_tools.common.paths import is_within, is_within_real
 from cxx_tools.common.process import run_command
 from cxx_tools.common.tools import require_tool_candidates
@@ -320,6 +323,28 @@ def _exported_fix_files(fixes_dir):
             and os.path.isfile(os.path.join(fixes_dir, name))]
 
 
+def is_real_failure(result):
+    """判断 clang-tidy 这次执行是否算失败。
+
+    不能只看返回码：项目 ``.clang-tidy`` 开 ``WarningsAsErrors`` 时，普通
+    告警也会让 clang-tidy 返回非零，但 ``--export-fixes`` 导出的补丁仍然
+    有效。只有超时、无法执行、或输出里带 TU 解析失败标记时才不能继续。
+    改名导出（``rename/export.py``）与普通 tidy 阶段共用这一份判定，避免
+    两个入口对同一配置得出相反结论。
+
+    Args:
+        result (cxx_tools.common.process.CommandResult): 执行结果。
+
+    Returns:
+        bool: 需要终止流水线时返回 True。
+    """
+    if result.returncode in (EXIT_TIMEOUT, EXIT_CANNOT_EXECUTE,
+                             EXIT_COMMAND_MISSING):
+        return True
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    return any(marker in output for marker in TIDY_PARSE_FAILURE_MARKERS)
+
+
 def _run_tidy_export(cfg, path, compile_dir, fixes_dir):
     """运行 clang-tidy 把 fixit 导出到 fixes_dir（不落盘）。
 
@@ -329,6 +354,9 @@ def _run_tidy_export(cfg, path, compile_dir, fixes_dir):
     过滤目标文件，所以这里粗放行不会改写工程外文件；用户显式放在
     ``tidy_extra_args`` 里的 ``--header-filter`` 仍可覆盖本参数。
 
+    非零返回码本身不算失败（``WarningsAsErrors`` 下告警也会返回非零），
+    判定口径见 :func:`is_real_failure`。
+
     Args:
         cfg (dict): 完整配置。
         path (str): 源文件绝对路径。
@@ -336,7 +364,7 @@ def _run_tidy_export(cfg, path, compile_dir, fixes_dir):
         fixes_dir (str): 导出目录（必须已存在）。
 
     Raises:
-        StandardizeError: clang-tidy 不可用或执行失败。
+        StandardizeError: clang-tidy 不可用、超时或 TU 解析失败。
     """
     executable = cfg["clang_tidy_path"]
     export_file = os.path.join(fixes_dir, "fixes.yaml")
@@ -366,10 +394,12 @@ def _run_tidy_export(cfg, path, compile_dir, fixes_dir):
     command.extend(cfg.get("tidy_extra_args") or [])
     command.append(path)
     result = run_command(command, cfg["root"])
-    if result.returncode != 0:
+    if is_real_failure(result):
+        output = ((result.stderr or "").strip()
+                  or (result.stdout or "").strip())
         raise StandardizeError(
             "clang-tidy failed for {0}: {1}".format(
-                path, result.stderr.strip() or result.stdout.strip()))
+                path, output or "exit code {0}".format(result.returncode)))
 
 
 def export_fix_yaml(cfg, path, compile_dir):

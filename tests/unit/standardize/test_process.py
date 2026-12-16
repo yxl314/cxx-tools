@@ -472,8 +472,11 @@ class TestProcess(unittest.TestCase):
                                  "bad.cpp", None)
 
     def test_process_file_tidy_failure_is_reported(self):
-        tool = FakeTool.clang_tidy(str(self.root), "", exit_code=1,
-                                   stderr="boom")
+        # 只有真正的 TU 解析失败（clang-tidy 的解析失败标记）才算失败：
+        # WarningsAsErrors 下普通告警的非零退出码不算（V7）。
+        tool = FakeTool.clang_tidy(
+            str(self.root), "", exit_code=1,
+            stderr="Error while processing main.cpp: boom")
         cfg = {"root": str(self.root), "tidy": True, "format": False,
                "clang_tidy_path": tool.path,
                "clang_tidy_candidates": [tool.path], "tidy_extra_args": [],

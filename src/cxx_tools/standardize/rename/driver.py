@@ -408,16 +408,26 @@ def _consequence_repairs(output, cfg, renames, scope,
         if line_no < 1 or line_no > len(file_lines):
             continue
         stop = line_no
-        start = max(0, stop - _INITIALIZER_LOOKBACK)
-        for back in range(stop - 2, start - 1, -1):
+        # 默认只在错误行自身里找旧名：旧实现的默认回退值是 ``stop - 60``，
+        # 找不到 ``= {`` 时会把错误行之前最多 60 行的同名 token 一并按计划
+        # 终名改写（可能改到另一个作用域的同名局部变量），同时又把错误行
+        # 本身排除在替换范围外（单行初始化永远修不掉）。
+        start = stop - 1
+        found_header = False
+        lower = max(0, stop - 1 - _INITIALIZER_LOOKBACK)
+        for back in range(stop - 1, lower - 1, -1):
             # 只认 ``= {`` 这种初始化块开头；块里的每个 ``{...}`` 行也有
             # 大括号，按"最近的 {"回溯会停在块中间。
             masked_back = strip_cpp_literals(
                 file_lines[back].decode("utf-8", "replace"))
             if re.search(r"=\s*\{", masked_back):
                 start = back
+                found_header = True
                 break
-        for line_index in range(start, min(stop - 1, len(file_lines))):
+        if not found_header:
+            # 找不到块首时宁可不修（只扫错误行）：绝不按回退行数改写无关行。
+            start = stop - 1
+        for line_index in range(start, min(stop, len(file_lines))):
             raw = file_lines[line_index]
             text_line = raw.decode("utf-8", "replace")
             masked = strip_cpp_literals(text_line)
@@ -550,7 +560,7 @@ def _apply_offsets(data, offsets):
 
 
 def _apply_repairs(repairs, originals, read_original, scope=None, bases=None,
-                   skipped=None, content=None):
+                   skipped=None, content=None, written=None):
     """按编译器建议定点修复标识符。
 
     只修编译器明确指出、且与改名计划一致的名字；修复前先把文件的**原始**
@@ -566,6 +576,7 @@ def _apply_repairs(repairs, originals, read_original, scope=None, bases=None,
         content (dict[str, bytes] | None): 轮次内共享的文件内容缓存；
             ``_consequence_repairs`` 已读过的文件直接复用，避免一轮内
             对同一文件重复读盘和解码。
+        written (set[str] | None): 收集实际写成功的文件，供失败回滚使用。
 
     Returns:
         int: 实际修改的标识符数量。
@@ -586,6 +597,8 @@ def _apply_repairs(repairs, originals, read_original, scope=None, bases=None,
         except OSError as exc:
             raise StandardizeError(
                 "cannot repair {0}: {1}".format(file, exc))
+        if written is not None:
+            written.add(file)
     return applied
 
 
@@ -718,7 +731,8 @@ def _report_round(cfg, repairs, applied, skipped, rejected, attempt):
 
 
 def _compile_with_repairs(cfg, renames, callable_renames, member_renames,
-                          finals, originals, read_original, scope):
+                          finals, originals, read_original, scope,
+                          written=None):
     """运行编译判卷，并用编译器建议修补改名计划的覆盖缺口。
 
     clang-tidy 的命名 fix-it 对少数用法没有补丁（例如成员函数里的隐式
@@ -734,6 +748,7 @@ def _compile_with_repairs(cfg, renames, callable_renames, member_renames,
         originals (dict[str, bytes]): 回滚用的原始内容。
         read_original (callable): 原始内容读取器。
         scope (Scope): 改名作用域（修复只写作用域内的文件）。
+        written (set[str] | None): 收集实际写成功的文件，供失败回滚使用。
 
     Returns:
         tuple[str, int]: 编译命令与修复轮数。
@@ -777,7 +792,7 @@ def _compile_with_repairs(cfg, renames, callable_renames, member_renames,
         skipped = []
         applied = _apply_repairs(repairs, originals, read_original, scope,
                                  bases=_repair_bases(cfg), skipped=skipped,
-                                 content=content)
+                                 content=content, written=written)
         repair_log = _report_round(
             cfg, repairs, applied, skipped, rejected, attempt)
         if applied == 0:
@@ -799,6 +814,11 @@ def _compile_with_repairs(cfg, renames, callable_renames, member_renames,
             "" if not log_path else "; full log: " + log_path))
 
 
+def _rename_diff_path(cfg):
+    """返回改名 diff 的输出路径（固定与普通 diff 同目录）。"""
+    return os.path.join(os.path.dirname(cfg["diff"]), "rename.diff")
+
+
 def _display_diff(cfg, changes, read_original):
     """写出改名的统一 diff。
 
@@ -814,8 +834,14 @@ def _display_diff(cfg, changes, read_original):
 
     Returns:
         str: diff 文件路径。
+
+    Raises:
+        ConfigError: 目标不是上一次的 diff，覆盖会破坏项目文件。
     """
-    path = os.path.join(os.path.dirname(cfg["diff"]), "rename.diff")
+    path = _rename_diff_path(cfg)
+    # 与普通模式的 diff 写盘走同一份覆盖保护：rename.diff 也是工具输出，
+    # 不能因为它是固定文件名就无条件截断同名的用户文件。
+    diff_module.check_diff_target(path)
     directory = os.path.dirname(path)
     if directory:
         os.makedirs(directory, exist_ok=True)
@@ -1033,9 +1059,11 @@ def _print_pass(kind, plan, changes):
 def _render_changes(plan, scope, read):
     """把计划渲染成"文件到新内容"的映射（只保留真正变化的文件）。"""
     targets = set(plan.edits)
-    if plan.renames:
+    if plan.renames or plan.macro_renames:
         # 宏定义体与 #ifdef 里的标识符没有 fix-it，必须在所有作用域文件上
-        # 做一遍预处理残留扫描。
+        # 做一遍预处理残留扫描。只按 ``plan.renames`` 判断会漏掉"同名歧义
+        # 被移出 renames、只剩宏改名"的轮次：宏定义改了、其它文件里的使用
+        # 点不改 = 半截改名（M5）。
         targets |= scope.files
     changes = {}
     for path in sorted(targets):
@@ -1128,12 +1156,15 @@ def _save_backup(cfg, originals):
     return manifest
 
 
-def _write_changes(changes, read_original):
+def _write_changes(changes, read_original, written=None):
     """把渲染结果写回源码。
 
     Args:
         changes (dict[str, bytes]): 文件到新内容。
         read_original (callable): 原始内容读取器。
+        written (set[str] | None): 收集**实际写成功**的文件；失败回滚只恢复
+            这个集合里的文件。"检测到外部修改"的文件在写入前就失败，不能算
+            写过——否则回滚会把用户并发编辑的内容覆盖回旧版本（H3）。
 
     Raises:
         StandardizeError: 文件在执行期间被外部改动，或写入失败。
@@ -1154,6 +1185,8 @@ def _write_changes(changes, read_original):
         except OSError as exc:
             raise StandardizeError(
                 "cannot write {0}: {1}".format(path, exc))
+        if written is not None:
+            written.add(path)
 
 
 def _rebuild_after_rollback(cfg):
@@ -1249,7 +1282,7 @@ def _dry_run(cfg, scope, tidy, database, work, swaps, read_original,
 
 
 def _apply_passes(cfg, scope, tidy, database, work, swaps, pass_kinds,
-                  originals, skipped_names, workers, dump_cache):
+                  originals, skipped_names, workers, dump_cache, written=None):
     """按 kind 逐轮导出、应用并编译判卷。"""
     for kind in pass_kinds:
         pass_swaps = [item for item in swaps if item[0] == kind]
@@ -1271,13 +1304,13 @@ def _apply_passes(cfg, scope, tidy, database, work, swaps, pass_kinds,
         for path in sorted(changes):
             originals.setdefault(path, current_read(path))
         _save_backup(cfg, {path: originals[path] for path in changes})
-        _write_changes(changes, current_read)
+        _write_changes(changes, current_read, written)
         _print_pass(kind, plan, changes)
         # 先编译：改过头文件后 build 目录里的 moc/autogen 是旧的，直接
         # 重检会把"生成文件过期"误报成源码错误。编译会重新生成。
         command, rounds = _compile_with_repairs(
             cfg, plan.renames, plan.callable_renames, plan.member_renames,
-            plan.finals, originals, current_read, scope)
+            plan.finals, originals, current_read, scope, written)
         print("[cxx-standardize] rename: {0} compile gate passed: {1}{2}"
               .format(kind, command, "" if rounds == 0
                       else " (after {0} repair round(s))".format(rounds)))
@@ -1290,7 +1323,8 @@ def _verify_apply(cfg, scope, tidy, database, work, swaps, skipped_names,
         print("[cxx-standardize] rename: {0} symbol(s) skipped by design "
               "(leading underscore); not counted as naming violations".format(
                   len(skipped_names)))
-    verify.detect_clean(scope, tidy, database, skipped_names, workers)
+    verify.detect_clean(scope, tidy, database, skipped_names, workers,
+                        cfg.get("clang_tidy_config"))
     print("[cxx-standardize] rename: naming violations: 0")
     fresh_read = _reader()
     configs = _derive_configs(scope, tidy, database, work, swaps,
@@ -1335,8 +1369,9 @@ def _discover_fixes(cfg, scope, tidy, database, work, swaps, workers,
 
 def _apply_run(cfg, scope, tidy, database, work, swaps, pass_kinds,
                workers, dump_cache):
-    """写源码、判卷并落盘；失败整体回滚。"""
+    """写源码、判卷并落盘；失败回滚本次实际写过的文件。"""
     originals = {}
+    written = set()
     skipped_names = set()
     # 上一次失败留下的备份不再需要：本轮回滚用内存里的 originals，磁盘
     # 备份只服务于本轮被强杀后的恢复。
@@ -1348,16 +1383,20 @@ def _apply_run(cfg, scope, tidy, database, work, swaps, pass_kinds,
         _warn_silent_export(discovered, dump_cache)
         kinds = _pass_kinds(pass_kinds, discovered)
         _apply_passes(cfg, scope, tidy, database, work, swaps, kinds,
-                      originals, skipped_names, workers, dump_cache)
+                      originals, skipped_names, workers, dump_cache, written)
         if not originals:
             print("[cxx-standardize] rename: already compliant; nothing to do")
             return 0
         _verify_apply(cfg, scope, tidy, database, work, swaps, skipped_names,
                       workers, dump_cache)
     except BaseException:
-        _restore(originals)
+        # 只回滚**本次真正写过**的文件。originals 里还包含"写之前检测到
+        # 外部修改"而未写的文件，把它们写回旧内容会丢掉用户并发编辑。
+        rollback = {path: originals[path] for path in written
+                    if path in originals}
+        _restore(rollback)
         print("[cxx-standardize] rename: rolled back {0} file(s)".format(
-            len(originals)))
+            len(rollback)))
         _rebuild_after_rollback(cfg)
         raise
     final = {}
@@ -1387,6 +1426,9 @@ def run(cfg, apply_mode):
     tidy, database, scope, swaps, pass_kinds = _prepare(cfg)
     read_original = _reader()
     _ensure_marker_absent(scope, read_original, derived.MARKER)
+    # 先校验 diff 输出目标：apply 模式最后才写 rename.diff，如果目标被同名
+    # 用户文件占着，必须在动源码之前就失败，不能改完源码才报配置错误。
+    diff_module.check_diff_target(_rename_diff_path(cfg))
     workers = max(1, int(cfg.get("jobs") or 1))
     dump_cache = {}
     work = tempfile.mkdtemp(prefix="cxx-rename-")

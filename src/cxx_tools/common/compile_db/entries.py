@@ -142,6 +142,14 @@ def entry_directory(entry: dict, database: Path) -> Path:
     否则按数据库所在目录。条目缺 ``directory`` 是数据库结构问题，clang-tidy
     会退回猜测参数，校验层会另外报出。
 
+    条目 ``directory`` 可以是任意 JSON 字符串，包括含 NUL 的非法路径（
+    ``json.loads`` 允许 ``\\u0000``）。不能靠"``resolve()`` 会抛
+    ``ValueError``"来判断非法——Windows 的 ``Path.resolve()`` 对含 NUL 的
+    路径可能静默返回词法路径，不抛异常。这里先用
+    :func:`entry_path_problem` 显式检查，非法时退回未解析的路径，由校验层
+    把它收敛成条目问题，而不是让"坏数据库诊断"自己崩溃或把坏路径当成有效
+    工作目录。
+
     Args:
         entry (dict): compile_commands.json 的单条记录。
         database (Path): 数据库路径；条目没有 ``directory`` 时按它所在目录。
@@ -151,14 +159,47 @@ def entry_directory(entry: dict, database: Path) -> Path:
     """
     raw = entry.get("directory") if isinstance(entry, dict) else None
     if isinstance(raw, str) and raw.strip():
+        if entry_path_problem(raw) is not None:
+            return Path(raw)
         path = Path(raw)
-        if not path.is_absolute():
-            path = Path(os.path.abspath(str(path)))
         try:
+            if not path.is_absolute():
+                path = Path(os.path.abspath(str(path)))
             return path.resolve()
-        except OSError:
+        except (OSError, ValueError):
             return path
     return Path(database).parent
+
+
+def entry_path_problem(value):
+    """返回条目路径值无法用于文件系统访问的原因；可用时返回 None。
+
+    编译数据库是 JSON，``json.loads`` 允许 ``\\u0000`` 等转义。含 NUL 的
+    路径在 POSIX 的 ``lstat`` 上抛 ``ValueError``，但 Windows 的
+    ``Path.resolve()``/``ntpath`` 可能只做词法规范化、不报错——校验器不能
+    依赖"哪个平台的哪个 API 会抛异常"来判断非法，必须按路径文本显式检测
+    （NUL 在 Windows 与 POSIX 上都不是合法路径字符）。
+
+    只探测"能否交给文件系统 API"（存在性是另一项检查），因此不存在的合法
+    路径返回 None。
+
+    Args:
+        value (object): 条目里的路径值（``directory``/``file``/``-I`` 目录）。
+
+    Returns:
+        str | None: 无法用于文件系统访问的原因；合法/非字符串时返回 None。
+    """
+    if not isinstance(value, str):
+        return None
+    if "\x00" in value:
+        return "embedded NUL character"
+    try:
+        os.stat(value)
+    except OSError:
+        return None
+    except ValueError as exc:
+        return str(exc) or "invalid path"
+    return None
 
 
 def _entry_text_parts(entry: dict):

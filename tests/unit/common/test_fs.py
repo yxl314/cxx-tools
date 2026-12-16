@@ -427,7 +427,11 @@ class TestFs(unittest.TestCase):
             self.assertEqual("中文\n", stream.read())
 
     def test_remove_tree_clears_readonly_and_retries(self):
-        """首删 PermissionError（只读）→ chmod S_IWRITE → 重试成功（回归）。"""
+        """Windows 语义：首删 PermissionError（只读）→ chmod S_IWRITE → 重试成功。
+
+        清只读属性是 Windows-only 语义；用 ``fake_host`` 固定走该分支（POSIX
+        上真实 chmod 不再执行，见 ``test_clear_readonly_is_windows_only``）。
+        """
         target = write_text(os.path.join(self.tmp, "readonly.txt"), "x")
         real_unlink = fs.os.unlink
         attempts = []
@@ -440,13 +444,51 @@ class TestFs(unittest.TestCase):
 
         with mock.patch.object(fs.os, "unlink", side_effect=flaky_unlink), \
                 mock.patch.object(fs.os, "chmod") as chmod, \
-                mock.patch.object(fs.time, "sleep"):
+                mock.patch.object(fs.time, "sleep"), \
+                fake_host(True):
             fs.remove_tree(target)
         self.assertEqual(2, len(attempts))
         # Windows 上 remove_tree 内部用 \\?\ 扩展路径操作（长路径支持），
         # 断言按同一形态比较。
         chmod.assert_called_once_with(paths.extend_path(target), stat.S_IWRITE)
         self.assertFalse(os.path.exists(target))
+
+    @posix_only("POSIX 上删除权限由父目录决定")
+    def test_clear_readonly_is_windows_only(self):
+        """POSIX 上 ``_clear_readonly`` 不得 chmod 文件（V12 回归）。
+
+        POSIX 删除失败与文件自身权限位无关（典型原因是父目录不可写）；
+        旧实现无条件 ``os.chmod(path, S_IWRITE)``，把 644 改成 200。
+        """
+        target = write_text(os.path.join(self.tmp, "keep.txt"), "x")
+        with mock.patch.object(fs.os, "chmod") as chmod:
+            fs._clear_readonly(target)
+        chmod.assert_not_called()
+
+    @posix_only("POSIX 删除权限由父目录决定")
+    def test_remove_tree_failure_keeps_file_mode_on_posix(self):
+        """父目录只读导致删除失败时，文件 mode 保持原样（V12 回归）。"""
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root 不受目录权限限制，无法构造删除失败")
+        directory = os.path.join(self.tmp, "readonly-parent")
+        paths.ensure_dir(directory)
+        victim = write_text(os.path.join(directory, "keep.txt"), "payload\n")
+        os.chmod(victim, 0o644)
+        os.chmod(directory, 0o555)
+        # 先恢复目录权限，再用例结束后的临时目录清理才删得掉。
+        self.addCleanup(os.chmod, directory, 0o755)
+        with mock.patch.object(fs.time, "sleep"):
+            with self.assertRaises(PermissionError):
+                fs.remove_tree(victim)
+        self.assertEqual(0o644, stat.S_IMODE(os.stat(victim).st_mode))
+
+    @windows_only("Windows 只读属性语义")
+    def test_clear_readonly_clears_readonly_on_windows(self):
+        """Windows 上 ``_clear_readonly`` 仍要清掉只读属性。"""
+        target = write_text(os.path.join(self.tmp, "readonly.txt"), "x")
+        os.chmod(target, stat.S_IREAD)
+        fs._clear_readonly(target)
+        self.assertTrue(os.access(target, os.W_OK))
 
     def test_remove_tree_retries_directory_permission_error(self):
         """目录树删除遇瞬时 PermissionError（被杀软占用）时有限重试后成功。"""

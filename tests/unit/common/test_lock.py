@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from cxx_tools.common import lock
+from tests.support.pkg.platform import requires_symlinks
 
 
 class TestFileLock(unittest.TestCase):
@@ -81,6 +82,64 @@ class TestFileLock(unittest.TestCase):
     def test_windows_lock_offset_is_after_pid_content(self):
         # Windows 的字节范围锁放在内容之后，锁文件里的 PID 才能被其它进程读取。
         self.assertGreaterEqual(lock.LOCK_OFFSET, 4096)
+
+
+class TestFileLockSymlink(unittest.TestCase):
+    """锁文件是符号链接时必须拒绝，绝不开放/截断链接目标（V2 回归）。
+
+    ``FileLock.acquire`` 打开锁文件后会 ``ftruncate(0)`` 写 PID；旧实现直接
+    ``os.open`` 跟随链接，仓库里提交一个 ``.cxx-ci.lock -> ../../重要文件``
+    就能把项目外任意文件截断成 PID。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    @requires_symlinks("链接文件的拒绝语义依赖符号链接")
+    def test_symlink_lock_file_is_rejected_and_target_untouched(self):
+        target = self.root / "victim.txt"
+        target.write_text("IMPORTANT USER DATA\n", encoding="utf-8")
+        link = self.root / "run.lock"
+        os.symlink(str(target), str(link))
+        held = lock.FileLock(str(link), "project")
+        with self.assertRaises(lock.LockError) as caught:
+            held.acquire()
+        message = str(caught.exception)
+        self.assertIn("symbolic link", message)
+        self.assertIn(str(link), message)
+        # 目标内容必须原样保留（旧实现会被截断成 PID）。
+        self.assertEqual("IMPORTANT USER DATA\n",
+                         target.read_text(encoding="utf-8"))
+        self.assertIsNone(held._fd)
+
+    @requires_symlinks("链接文件的拒绝语义依赖符号链接")
+    def test_dangling_symlink_lock_file_is_rejected(self):
+        missing = self.root / "missing-target"
+        link = self.root / "run.lock"
+        os.symlink(str(missing), str(link))
+        with self.assertRaises(lock.LockError) as caught:
+            lock.FileLock(str(link)).acquire()
+        self.assertIn("symbolic link", str(caught.exception))
+        # 链接本身也不能被删除/替换，目标不能被创建。
+        self.assertTrue(os.path.islink(str(link)))
+        self.assertFalse(missing.exists())
+
+    @requires_symlinks("链接文件的拒绝语义依赖符号链接")
+    def test_regular_lock_file_is_still_created(self):
+        """普通路径（含父目录待创建）行为不变。"""
+        path = self.root / "sub" / "run.lock"
+        held = lock.FileLock(str(path))
+        try:
+            held.acquire()
+            self.assertTrue(path.is_file())
+            self.assertEqual(str(os.getpid()),
+                             path.read_text(encoding="utf-8").strip())
+        finally:
+            held.release()
 
 
 if __name__ == "__main__":

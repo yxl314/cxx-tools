@@ -21,6 +21,7 @@ from .tar import write_tar
 from .zip import write_zip
 
 __all__ = ["FORMATS", "WINDOWS_FORMATS", "MACOS_FORMATS",
+           "commit_packages", "rollback_packages",
            "validate_metadata",
            "write_packages"]
 
@@ -156,7 +157,8 @@ def write_packages(ctx, formats):
     ``out_dir`` 里，但本次运行整体失败、``SHA256SUMS`` 也不会生成，自动化
     脚本若只看目录里的文件会把半成品当成成功产物。因此在失败时回滚本次
     新写出的文件（含正在写的当前格式的输出）；本次运行开始前就已存在的
-    同名旧产物不动——它们先被移到备份名，失败时移回、成功时删除。
+    同名旧产物不动——它们先被移到备份名，失败时移回，全部后续步骤成功后
+    由调用方丢弃备份（见 :func:`commit_packages`）。
 
     各 writer 自身先用临时文件写、成功后再原子替换最终路径（见
     :func:`atomic_output`），所以任何一个 writer 中途失败都不会把旧产物截断
@@ -170,7 +172,13 @@ def write_packages(ctx, formats):
         formats (list[str]): 需要生成的格式名列表。
 
     Returns:
-        list[str]: 已生成文件的路径列表。
+        tuple[list[str], dict[str, str]]: ``(本次写出的包路径, 旧产物备份)``。
+        备份映射的键是旧产物原路径、值是临时备份路径；调用方必须在**全部
+        后续步骤**（例如写 ``SHA256SUMS``）成功后才调用
+        :func:`commit_packages` 丢弃它，失败时调用
+        :func:`rollback_packages` 删除本次产物并恢复旧产物。这样"校验和写
+        失败"的回滚也能把运行前就存在的同名旧产物原样移回——若在这里就
+        删掉备份，上层回滚只能删新产物，旧产物会永久丢失。
 
     Raises:
         ConfigError: 请求了不支持的格式。
@@ -203,5 +211,29 @@ def write_packages(ctx, formats):
         _discard_packages((set(created) | set(outputs)) - untouched)
         _restore_preexisting(backups)
         raise
+    # 备份交给调用方：校验和等后续步骤成功后才能丢弃，失败时还要用它们
+    # 恢复运行前的同名旧产物。
+    return created, backups
+
+
+def commit_packages(backups):
+    """全部产物与校验和写成功后丢弃旧产物备份。
+
+    Args:
+        backups (dict[str, str]): :func:`write_packages` 返回的备份映射。
+    """
     _drop_backups(backups)
-    return created
+
+
+def rollback_packages(created, backups):
+    """回滚一次已成功写出、但后续步骤（如写校验和）失败运行。
+
+    先删除本次写出的产物，再把运行前就存在的同名旧产物从备份名移回原
+    路径；删除/恢复失败都只告警，避免清理异常盖掉真正的原因。
+
+    Args:
+        created (list[str]): 本次写出的包路径。
+        backups (dict[str, str]): :func:`write_packages` 返回的备份映射。
+    """
+    _discard_packages(created)
+    _restore_preexisting(backups)

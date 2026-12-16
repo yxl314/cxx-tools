@@ -774,10 +774,116 @@ class TestKindScopedPasses(unittest.TestCase):
             if os.name != "nt":
                 self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
 
+    def test_write_changes_records_only_files_written(self):
+        """H3：外部已修改的文件在写入前就失败，不能算"写过"。"""
+        from cxx_tools.standardize.rename import driver
+        with tempfile.TemporaryDirectory() as tmp:
+            first = os.path.join(tmp, "a.cpp")
+            second = os.path.join(tmp, "b.cpp")
+            with open(first, "wb") as stream:
+                stream.write(b"old")
+            with open(second, "wb") as stream:
+                stream.write(b"user edit")
+            written = set()
+            with self.assertRaises(StandardizeError):
+                driver._write_changes(
+                    {first: b"new-a", second: b"new-b"},
+                    lambda item: b"old", written)
+            self.assertEqual(written, {first})
+            self.assertEqual(normalized_bytes(opened(first)), b"new-a")
+            self.assertEqual(normalized_bytes(opened(second)), b"user edit")
+
+
+class TestMacroOnlyRender(RenameTestCase):
+    """M5：只剩宏改名（renames 为空）时仍要扫描全部作用域文件。"""
+
+    def test_macro_only_plan_renders_scope_files(self):
+        from cxx_tools.standardize.rename import driver, edits
+        first = self._write("src/a.cpp", "#define OLD 1\nint x = OLD;\n")
+        second = self._write("src/b.h", "#ifdef OLD\nint y = OLD;\n#endif\n")
+        scope_obj = self._scope(["src/a.cpp", "src/b.h"])
+        plan = edits.Plan()
+        plan.macro_renames = {"OLD": "NEW"}
+        read = self._reader({
+            "src/a.cpp": "#define OLD 1\nint x = OLD;\n",
+            "src/b.h": "#ifdef OLD\nint y = OLD;\n#endif\n"})
+        changes = driver._render_changes(plan, scope_obj, read)
+        self.assertEqual(
+            set(changes),
+            {os.path.realpath(first), os.path.realpath(second)})
+        for text in changes.values():
+            self.assertIn(b"NEW", text)
+            self.assertNotIn(b"OLD", text)
+
+
+class TestRollbackOnlyWritten(RenameTestCase):
+    """H3：失败回滚只恢复本次实际写过的文件。"""
+
+    def _cfg(self):
+        return {"root": str(self.root),
+                "stage_dir": str(self.root / ".standardize"),
+                "diff": str(self.root / "standardize.diff"),
+                "rename_compile": []}
+
+    def _write_bytes(self, name, data):
+        """按原始字节写夹具文件（Windows 文本模式会把 ``\\n`` 翻译成 CRLF）。"""
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return str(path)
+
+    def test_apply_run_keeps_external_edit_on_failure(self):
+        from contextlib import redirect_stdout
+        import io as io_module
+        from cxx_tools.standardize.rename import driver
+        # 夹具必须按原始 LF 字节写盘：Windows 的写文本模式会输出 CRLF，
+        # 与 _write_changes 用的原始内容断言不一致（会误判成"外部已修改"）。
+        written_path = self._write_bytes("src/written.cpp",
+                                         b"int old_written;\n")
+        external = self._write_bytes("src/external.cpp", b"int user_edit;\n")
+        cfg = self._cfg()
+
+        def fake_apply(cfg_arg, scope_arg, tidy, database, work, swaps,
+                       kinds, originals, skipped_names, workers, dump_cache,
+                       written):
+            originals[written_path] = b"int old_written;\n"
+            # 外部文件被记进 originals（像旧实现那样准备回滚），但本次没有
+            # 写它：回滚必须保持用户的并发编辑。
+            originals[external] = b"int old_external;\n"
+            driver._write_changes({written_path: b"int new_written;\n"},
+                                  lambda item: b"int old_written;\n", written)
+            raise StandardizeError("boom")
+
+        buffer = io_module.StringIO()
+        with mock.patch.object(driver, "_print_scope"), \
+                mock.patch.object(driver, "_discover_fixes",
+                                  return_value=[]), \
+                mock.patch.object(driver, "_warn_silent_export"), \
+                mock.patch.object(driver, "_apply_passes",
+                                  side_effect=fake_apply), \
+                redirect_stdout(buffer):
+            with self.assertRaises(StandardizeError):
+                driver._apply_run(cfg, None, "tidy", "db", str(self.root),
+                                  [], [], 1, {})
+        self.assertEqual(normalized_bytes(opened(written_path)),
+                         b"int old_written;\n")
+        self.assertEqual(normalized_bytes(opened(external)),
+                         b"int user_edit;\n")
+        self.assertIn("rolled back 1 file(s)", buffer.getvalue())
+
 
 def opened(path):
     with open(path, "rb") as stream:
         return stream.read()
+
+
+def normalized_bytes(data):
+    """把 CRLF 归一成 LF，供"原始字节"断言跨平台使用。
+
+    产品写回走二进制路径、保留原始字节；测试夹具如果按文本模式写盘，
+    Windows 会按 ``os.linesep`` 输出 CRLF，直接比较 ``b"...\\n"`` 会误报。
+    """
+    return data.replace(b"\r\n", b"\n")
 
 
 class TestPerformanceHelpers(unittest.TestCase):
@@ -945,6 +1051,47 @@ class TestConsequenceRepairs(RenameTestCase):
         repairs = driver._consequence_repairs(
             output, self._cfg(), {"Print": "t_Print"}, None)
         self.assertEqual(repairs, [("src/a.cpp", 3, 13, "Print", "t_Print")])
+
+    def test_single_line_initializer_on_error_line_is_repaired(self):
+        """M3：``= {`` 与错误行同一行时也要修错误行本身（旧实现漏掉）。"""
+        from cxx_tools.standardize.rename import driver, verify
+        line = "    items = {1, Print};"
+        self._write(
+            "src/a.cpp",
+            "int Print = 0;\n"
+            "void f() {\n" + line + "\n}\n")
+        raw = line.encode("utf-8")
+        column = verify.display_column(raw, raw.index(b"Print"))
+        output = (
+            "src/a.cpp:3:5: error: no match for 'operator=' (operand types "
+            "are 'std::vector<X>' and '<brace-enclosed initializer list>')\n"
+            "  3 | {0}\n"
+            "    |     ^\n").format(line)
+        repairs = driver._consequence_repairs(
+            output, self._cfg(), {"Print": "t_Print"}, None)
+        self.assertEqual(
+            repairs, [("src/a.cpp", 3, column, "Print", "t_Print")])
+
+    def test_initializer_without_block_header_only_scans_error_line(self):
+        """M3：找不到 ``= {`` 时不得回扫 60 行改写无关的同名 token。"""
+        from cxx_tools.standardize.rename import driver, verify
+        line = "    return {Print};"
+        lines = ["int Print = 0;", "void f() {"] + ["    int pad%d = 0;" % i
+                                                    for i in range(6)]
+        lines.extend([line, "}"])
+        self._write("src/a.cpp", "\n".join(lines) + "\n")
+        line_no = lines.index(line) + 1
+        raw = line.encode("utf-8")
+        column = verify.display_column(raw, raw.index(b"Print"))
+        output = (
+            "src/a.cpp:{0}:5: error: no match for 'operator=' (operand types "
+            "are 'X' and '<brace-enclosed initializer list>')\n"
+            "  {0} | {1}\n").format(line_no, line)
+        repairs = driver._consequence_repairs(
+            output, self._cfg(), {"Print": "t_Print"}, None)
+        # 只修错误行；第 1 行的同名全局变量/局部变量保持不动。
+        self.assertEqual(
+            repairs, [("src/a.cpp", line_no, column, "Print", "t_Print")])
 
     def test_lvalue_error_after_non_ascii_literal_keeps_column(self):
         """非 ASCII 字面量在报错 token 之前时列号按原文换算。
@@ -1241,6 +1388,20 @@ class TestDatabaseAbsolutize(RenameTestCase):
             ["g++", "-I" + include, "-c", "../src/a.cpp"])
         self.assertEqual(database.absolutize(build), build)
 
+    def test_separate_include_flag_is_absolutized(self):
+        """M4：``-I <dir>`` 分开写法也要按条目目录绝对化。"""
+        build = self._database(
+            ["g++", "-I", "../include", "-c", "../src/a.cpp"])
+        target = database.absolutize(build)
+        self.assertNotEqual(target, build)
+        entries = json.loads(
+            Path(os.path.join(target, "compile_commands.json")).read_text(
+                encoding="utf-8"))
+        arguments = entries[0]["arguments"]
+        self.assertIn("-I", arguments)
+        self.assertIn(str(self.root / "include"), arguments)
+        self.assertNotIn("../include", arguments)
+
 
 class TestRelativeDatabase(RenameTestCase):
     """编译数据库里的相对路径要相对条目目录解析。"""
@@ -1350,7 +1511,7 @@ class TestHeaderFilter(RenameTestCase):
 
 
 class TestVerifyHelpers(RenameTestCase):
-    """判卷辅助：命名告警行解析。"""
+    """判卷辅助：命名告警行解析与 config-file 口径。"""
 
     def test_naming_warning_regex(self):
         line = ("/p/src/a.cpp:12:5: warning: invalid case style for member "
@@ -1359,6 +1520,33 @@ class TestVerifyHelpers(RenameTestCase):
         self.assertIsNotNone(match)
         self.assertEqual(match.group("file"), "/p/src/a.cpp")
         self.assertEqual(match.group("line"), "12")
+
+    def test_naming_warning_regex_accepts_warnings_as_errors(self):
+        """V8：升级后的诊断是 ``error:`` + ``,-warnings-as-errors`` 后缀。"""
+        for line in (
+                "/p/src/a.cpp:12:5: error: invalid case style for member "
+                "'m_x' [readability-identifier-naming,"
+                "-warnings-as-errors]",
+                "/p/src/a.cpp:12:5: warning: invalid case style for member "
+                "'m_x' [readability-identifier-naming,-warnings-as-errors]"):
+            with self.subTest(line=line):
+                match = verify._NAMING_WARNING.match(line)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.group("file"), "/p/src/a.cpp")
+                self.assertEqual(match.group("column"), "5")
+
+    def test_run_tidy_passes_explicit_config_file(self):
+        """M1：判卷与导出/派生配置必须用同一份 --config-file。"""
+        from tests.support.ci.fakes import FakeTool
+        tool = FakeTool(str(self.root), name="clang-tidy")
+        config = self._write("tools/checks.yaml", "Checks: '-*'\n")
+        tu = self._write("src/a.cpp", "int a;\n")
+        verify._run_tidy(tool.path, str(self.root), ".*", tu,
+                         config_file=config)
+        arguments = [json.loads(line) for line in
+                     Path(tool.calls_path).read_text(
+                         encoding="utf-8").splitlines() if line.strip()]
+        self.assertIn("--config-file=" + config, arguments[0])
 
 
 
@@ -1379,6 +1567,23 @@ class TestRenameDiff(RenameTestCase):
         self.assertIn("--- a/src/a.cpp", body)
         self.assertIn("+++ b/src/a.cpp", body)
         self.assertEqual(body.count("\\ No newline at end of file"), 2)
+
+    def test_display_diff_refuses_to_truncate_user_file(self):
+        """rename.diff 与普通 diff 走同一份覆盖保护。"""
+        from cxx_tools.standardize.rename import driver
+        source = self._write("src/a.cpp", "int old_name;")
+        reports = self.root / "reports"
+        reports.mkdir()
+        target = reports / "rename.diff"
+        original = "user notes\n"
+        target.write_text(original, encoding="utf-8")
+        cfg = {"root": str(self.root), "diff": str(reports / "x.diff")}
+        with self.assertRaises(ConfigError) as caught:
+            driver._display_diff(
+                cfg, {str(source): b"int t_name;"},
+                lambda item: b"int old_name;")
+        self.assertIn("must not overwrite", str(caught.exception))
+        self.assertEqual(target.read_text(encoding="utf-8"), original)
 
 
 class TestUncoveredRepairHint(RenameTestCase):

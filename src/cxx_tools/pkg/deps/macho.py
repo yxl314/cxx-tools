@@ -37,13 +37,15 @@ _FAT_CIGAM_64 = b"\xbf\xba\xfe\xca"
 # Mach-O header 的 filetype。
 MH_EXECUTE = 2
 
-# CPU type → 包架构名。
+# CPU type → 包架构名。``arm64e`` 不是独立的 cputype，而是 ``CPU_TYPE_ARM64``
+# 的 cpusubtype（``CPU_SUBTYPE_ARM64E``）；0x0200000C 是 watchOS 的
+# ``CPU_TYPE_ARM64_32``（ILP32），包架构名应为 ``arm64_32``。
 _CPU_ARCH = {
     7: "i386",
     0x01000007: "x86_64",
     12: "arm",
     0x0100000C: "arm64",
-    0x0200000C: "arm64e",
+    0x0200000C: "arm64_32",
 }
 
 # load command 常量；``LC_REQ_DYLD`` 位只表示"加载器必须认识"，比较前去
@@ -97,7 +99,7 @@ class MachOInfo(object):
     """一个 Mach-O slice 的解析结果。
 
     Attributes:
-        arch (str): 规范化架构名（x86_64/arm64/i386/arm/arm64e）。
+        arch (str): 规范化架构名（x86_64/arm64/arm64_32/i386/arm）。
         filetype (int): Mach-O filetype，例如 ``2``（可执行）或 ``6``
             （动态库）。
         dependencies (tuple[str, ...]): 依赖的 install name，按 load command

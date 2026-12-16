@@ -739,7 +739,11 @@ def _run(argv=None):
     try:
         if args.rename:
             cfg = _load(args, require_paths=True)
-            return rename.run(cfg, apply_mode=args.apply)
+            # 改名模式同样改源码、写 <stage>/rename-backup 与日志：必须与
+            # run/apply 共用同一把项目锁，否则普通 run 的 clear_stage 会删掉
+            # 改名正在使用的备份，两边还会交错原子替换同一批源码（H2）。
+            with lock.project_lock(cfg):
+                return rename.run(cfg, apply_mode=args.apply)
         cfg = _load(args)
         if args.apply:
             return apply(cfg, args.keep_stage)

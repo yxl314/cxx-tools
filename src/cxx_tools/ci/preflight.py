@@ -17,8 +17,8 @@ from cxx_tools.common.paths import (display_path, is_absolute_path,
                                     is_within)
 from . import generator as generator_info
 from .command import display_command, executable_suffix_candidate
-from .stages import (STAGE_NAMES, run_stage, skip_reason,
-                     tools_for_stage)
+from .stages import (STAGE_NAMES, clean_invalidates_cache, run_stage,
+                     skip_reason, tools_for_stage)
 from .steps import command_executable
 
 
@@ -42,14 +42,20 @@ def _search_path(env):
 def _generator_hint(cfg):
     """返回预检阶段能推断出的 CMake 生成器信息（可能未知）。
 
+    ``--check-config`` 在 clean 之前运行：clean 会删除的构建目录里那份
+    ``CMakeCache.txt`` 不是本次运行的真实依据（真实执行 clean 后读不到），
+    不能拿它推断生成器，否则可能因上一次的 NMake 缓存误报缺 nmake/cl。
+
     Args:
         cfg (dict): 完整配置。
 
     Returns:
         generator.Generator: 生成器信息。
     """
+    build = cfg.get("build")
     return generator_info.resolve_generator(
-        cfg.get("configure_args"), cfg.get("build"), cfg.get("env"))
+        cfg.get("configure_args"), build, cfg.get("env"),
+        use_cache=not clean_invalidates_cache(cfg, build))
 
 
 def _check_nmake_environment(cfg, env):

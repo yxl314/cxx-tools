@@ -21,8 +21,10 @@ from cxx_tools.common.compile_db.entries import (entry_arguments,
 from ..errors import StandardizeError
 
 
-# 带独立参数的包含目录选项；``-I`` 还有 ``-I<dir>`` 的连接写法。
-_SEPARATE_FLAGS = ("-isystem", "-iquote", "-idirafter")
+# 带独立参数的包含目录选项；``-I`` 也允许 ``-I<dir>`` 的连接写法（两种都要
+# 绝对化：部分生成器/bear/手写数据库会写成分开的 ``-I ../include``，与
+# ``-isystem`` 的分开写法统一处理，M4）。
+_SEPARATE_FLAGS = ("-I", "-isystem", "-iquote", "-idirafter")
 _JOINED_PREFIXES = ("-I",)
 _JOINED_EQUALS = ("-isystem=", "-iquote=", "-idirafter=")
 

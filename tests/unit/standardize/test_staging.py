@@ -130,10 +130,34 @@ class TestStaging(unittest.TestCase):
         os.makedirs(str(stage / "stage"))
         (stage / "meta.json").write_text("{}\n", encoding="utf-8")
         (stage / "rename-compile.log").write_text("log\n", encoding="utf-8")
-        for order in (["stage", "meta.json", "rename-compile.log"],
-                      ["rename-compile.log", "meta.json", "stage"]):
+        (stage / "rename-backup").mkdir()
+        for order in (["stage", "meta.json", "rename-compile.log",
+                       "rename-backup"],
+                      ["rename-backup", "rename-compile.log", "meta.json",
+                       "stage"]):
             with mock.patch("os.listdir", return_value=order):
                 self.assertTrue(staging._is_stage_area(str(stage)))
+
+    def test_stage_area_rejects_unknown_rename_named_user_file(self):
+        """M6：任意 ``rename-*`` 不再是"本工具产物"，误配目录不得被删。"""
+        stage = self.root / ".standardize"
+        os.makedirs(str(stage))
+        user_file = stage / "rename-notes.md"
+        user_file.write_text("user notes\n", encoding="utf-8")
+        self.assertFalse(staging._is_stage_area(str(stage)))
+        with self.assertRaises(StandardizeError) as caught:
+            staging.clear_stage(self.cfg)
+        self.assertIn("not a cxx-standardize stage area",
+                      str(caught.exception))
+        self.assertTrue(user_file.is_file())
+
+    def test_stage_area_rejects_unknown_rename_file_next_to_stage_dir(self):
+        """有 ``stage/`` 标记也不能放行未知的 ``rename-*`` 用户文件。"""
+        stage = self.root / ".standardize"
+        os.makedirs(str(stage / "stage"))
+        user_file = stage / "rename.sh"
+        user_file.write_text("#!/bin/sh\n", encoding="utf-8")
+        self.assertFalse(staging._is_stage_area(str(stage)))
 
     def test_save_result_recovers_when_parent_appeared(self):
         from unittest import mock
@@ -438,6 +462,17 @@ class TestStaging(unittest.TestCase):
             staging.clear_stage(self.cfg)
         self.assertTrue(os.path.isdir(str(outside)))
 
+    def test_apply_stage_clears_readonly_target_before_replace(self):
+        """V15：提交阶段在 os.replace 前清目标只读位（Windows 分支）。"""
+        from unittest import mock
+        self._stage()
+        with mock.patch.object(
+                staging, "_clear_readonly_target") as clear, \
+                mock.patch.object(staging.os, "replace") as replace:
+            staging.apply_stage(self.cfg)
+        clear.assert_called_with(str(self.source))
+        replace.assert_called_once()
+
     def test_apply_stage_rejects_malformed_metadata(self):
         variants = [
             ["not-a-dict"],
@@ -453,6 +488,18 @@ class TestStaging(unittest.TestCase):
             with self.assertRaises(StandardizeError):
                 staging.apply_stage(self.cfg)
 
+    def test_apply_stage_rejects_invalid_meta_mode(self):
+        """L1：被破坏的 meta mode（0/负数/越界）必须在写盘前拒绝。"""
+        for mode in (0, -1, 0o200000):
+            with self.subTest(mode=mode):
+                self._write_raw_meta([{
+                    "path": "a.cpp", "original_sha256": "x",
+                    "result_sha256": "y", "mode": mode}])
+                with self.assertRaises(StandardizeError) as caught:
+                    staging.apply_stage(self.cfg)
+                self.assertIn("invalid mode", str(caught.exception))
+                self.assertEqual(self.source.read_bytes(), b"int a;\n")
+
     def test_apply_stage_refuses_run_with_failed_files(self):
         staging.write_meta(self.cfg, [], [{"path": "a.cpp", "error": "boom"}])
         with self.assertRaises(StandardizeError):
@@ -460,12 +507,7 @@ class TestStaging(unittest.TestCase):
 
 
 class TestRemoveFileReadOnly(unittest.TestCase):
-    """失败路径的临时文件清理：Windows 只读属性不能挡住 unlink。
-
-    ``staging._write_temp_file`` 把临时文件权限设成源文件模式：源文件只读
-    （Windows 的只读属性）时临时文件也带只读属性，``os.replace`` 失败后的
-    清理会删不掉，把 ``.cxx-standardize-*.tmp`` 留在源码目录。
-    """
+    """失败路径的临时文件清理与只读目标替换的 Windows 分支。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -509,21 +551,65 @@ class TestRemoveFileReadOnly(unittest.TestCase):
             staging._remove_file(str(target))
         chmod.assert_not_called()
 
+    def test_clear_readonly_target_skips_posix(self):
+        """POSIX 上 ``_clear_readonly_target`` 不 chmod（只读位不影响替换）。"""
+        from unittest import mock
+        target = self.root / "ro.cpp"
+        target.write_bytes(b"x")
+        with mock.patch.object(
+                staging.host, "is_windows", return_value=False), \
+                mock.patch.object(staging.os, "chmod") as chmod:
+            self.assertFalse(staging._clear_readonly_target(str(target)))
+        chmod.assert_not_called()
+
+    def test_clear_readonly_target_clears_windows_readonly_bit(self):
+        """Windows 分支：目标没有写位时先 chmod S_IWRITE。"""
+        from unittest import mock
+        import stat
+        target = self.root / "ro.cpp"
+        target.write_bytes(b"x")
+        os.chmod(str(target), stat.S_IREAD)
+        try:
+            with mock.patch.object(
+                    staging.host, "is_windows", return_value=True), \
+                    mock.patch.object(staging.os, "chmod") as chmod:
+                self.assertTrue(staging._clear_readonly_target(str(target)))
+            chmod.assert_called_once_with(str(target), stat.S_IWRITE)
+        finally:
+            # chmod 被 mock，Windows 上文件仍是只读：临时目录清理前恢复写位。
+            os.chmod(str(target), stat.S_IWRITE)
+
+    def test_write_file_atomic_clears_readonly_target_before_replace(self):
+        """V15：Windows 上先清只读属性，再 os.replace（顺序可断言）。"""
+        from unittest import mock
+        target = self.root / "ro.cpp"
+        target.write_bytes(b"old\n")
+        calls = []
+        with mock.patch.object(
+                staging, "_clear_readonly_target",
+                side_effect=lambda path: calls.append("clear")), \
+                mock.patch.object(
+                    staging.os, "replace",
+                    side_effect=lambda source, dest: calls.append("replace")):
+            staging.write_file_atomic(str(target), b"new\n", 0o644)
+        self.assertEqual(calls, ["clear", "replace"])
+
     @unittest.skipUnless(os.name == "nt",
                          "只读属性语义仅 Windows 可验证")
-    def test_readonly_target_failure_leaves_no_temporary_file(self):
-        """真实 Windows：只读源文件替换失败后源码不变、目录里无临时文件。"""
+    def test_readonly_target_is_replaced_on_windows(self):
+        """真实 Windows：只读源文件也能写回，源码更新且无临时文件残留。"""
         import stat
         target = self.root / "ro.cpp"
         target.write_bytes(b"old\n")
         os.chmod(str(target), stat.S_IREAD)
         mode = os.stat(str(target)).st_mode
-        with self.assertRaises(OSError):
-            staging.write_file_atomic(str(target), b"new\n", mode)
-        self.assertEqual(target.read_bytes(), b"old\n")
+        staging.write_file_atomic(str(target), b"new\n", mode)
+        self.assertEqual(target.read_bytes(), b"new\n")
         leftovers = [name for name in os.listdir(str(self.root))
                      if name.startswith(".cxx-standardize-")]
         self.assertEqual([], leftovers)
+        # 替换后文件继承源文件的只读属性：清理临时目录前恢复写位。
+        os.chmod(str(target), stat.S_IWRITE)
 
 
 if __name__ == "__main__":

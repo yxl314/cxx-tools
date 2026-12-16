@@ -389,8 +389,11 @@ def validate_install_prefix(config):
     if ".." in value.replace("\\", "/").split("/"):
         raise ConfigError(
             "[build] install_prefix must not contain '..': %s" % value)
-    normalized = os.path.normpath(value).replace("\\", "/").rstrip("/")
-    if normalized != value.replace("\\", "/").rstrip("/"):
+    normalized = os.path.normpath(value).replace("\\", "/")
+    # 两边不再 rstrip("/")：末尾斜杠同样属于"未规范化"，与
+    # ``[package].install_dir`` 的严格口径一致，避免 ``/opt/app/`` 这类笔误
+    # 在两个同类路径键上一个被拒、一个被静默接受。
+    if normalized != value.replace("\\", "/"):
         raise ConfigError(
             "[build] install_prefix must be normalized: %s" % value)
 
@@ -478,13 +481,31 @@ _EXPLICIT_ARCH_ALIASES = {
     for alias in triple[:2]
 }
 
+# macOS 的包名用 Mach-O 架构名（``macho._CPU_ARCH`` 的命名）。Linux 三元组名在
+# macOS 上没有意义：显式 ``arch="arm64"`` 与显式 ``arch="aarch64"`` 都应得到
+# ``arm64``，与自动探测一致；若沿用 Linux 三元组，包名会变成 ``aarch64``，
+# 同一台机器上"显式 arch / 自动探测 / --dry-run"三者不一致。
+_MACOS_ARCH_ALIASES = {
+    "aarch64": "arm64",
+    "arm64": "arm64",
+    "x86_64": "x86_64",
+    "amd64": "x86_64",
+    "i686": "i386",
+    "i386": "i386",
+    "armv7l": "arm",
+    "armhf": "arm",
+    "arm": "arm",
+}
+
 
 def _explicit_arch_tuple(value):
     """把显式架构别名展开为 tar/deb/rpm 三套名称。
 
     ``[package].arch`` 是人类写的单值；deb 的 ``x86_64`` 必须落成
-    ``amd64``，rpm 的 ``armhf`` 必须落成 ``armv7hl``。未知值原样保留，
-    由用户对目标格式负责。
+    ``amd64``，rpm 的 ``armhf`` 必须落成 ``armv7hl``。macOS 上使用 Mach-O
+    架构名（``arm64``/``x86_64``/``i386``/``arm``），Linux 三元组名按 Mach-O
+    名称归一，从而与自动探测出的包名一致。未知值原样保留，由用户对目标格式
+    负责。
 
     Args:
         value (str): 显式架构。
@@ -492,17 +513,23 @@ def _explicit_arch_tuple(value):
     Returns:
         tuple[str, str, str]: 三套格式的架构名。
     """
-    return _EXPLICIT_ARCH_ALIASES.get(
-        value.lower(), (value, value, value))
+    lowered = value.lower()
+    if host.is_macos():
+        name = _MACOS_ARCH_ALIASES.get(lowered)
+        if name is not None:
+            return (name, name, name)
+        return (value, value, value)
+    return _EXPLICIT_ARCH_ALIASES.get(lowered, (value, value, value))
 
 
 def planned_arch(config):
     """返回 ``--dry-run`` 计划使用的架构三元组。
 
     计划必须打印真实产物名：显式架构走与 :func:`detect_arch` 相同的
-    :func:`_explicit_arch_tuple` 归一化（``arm64`` → tar 的 ``aarch64``、
-    ``x86_64`` → deb 的 ``amd64``）。没有显式配置时打包阶段要按实际产物
-    探测，计划阶段无法预知，用占位符标出三个槽位。
+    :func:`_explicit_arch_tuple` 归一化（Linux 上 ``arm64`` → tar 的
+    ``aarch64``、``x86_64`` → deb 的 ``amd64``；macOS 上统一为 Mach-O 架构名
+    ``arm64``/``x86_64``）。没有显式配置时打包阶段要按实际产物探测，计划阶段
+    无法预知，用占位符标出三个槽位。
 
     Args:
         config (Config): 项目配置。

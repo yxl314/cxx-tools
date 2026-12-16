@@ -8,10 +8,10 @@
 
 import glob
 import os
-import tempfile
 from pathlib import Path
 
 from . import host
+from .errors import ConfigError
 
 
 # 可执行位掩码：构建产物定位/权限判断共用一个常量。
@@ -117,12 +117,54 @@ def _canonical_posix_alias(path):
     Returns:
         str: 规范化后的绝对路径。
     """
-    real = os.path.realpath(path)
+    try:
+        real = os.path.realpath(path)
+    except ValueError:
+        # 含 NUL 的配置路径无法交给文件系统 API：保持原样，交给下游
+        # realpath 边界检查统一报 ConfigError，避免 macOS 分支在 resolve
+        # 阶段先抛未捕获的 ValueError。
+        return path
     if real == path:
         return path
     if real == os.sep + "private" + path:
         return real
     return path
+
+
+def safe_realpath(path, label="path"):
+    """解析符号链接后的真实路径；非法路径字符转 :class:`ConfigError`。
+
+    ``os.path.realpath`` 对含嵌入式 NUL 的字符串（TOML/JSON 都允许
+    ``\\u0000`` 转义）在 ``lstat`` 阶段抛 ``ValueError``；直接冒到 CLI 会
+    变成 traceback + 退出码 1，破坏"配置错误统一退出 2"的契约。配置与编译
+    数据库的 realpath 调用统一走这里，把 ``ValueError`` 收敛成带配置项名的
+    :class:`ConfigError`；``OSError`` 按原样抛出，由调用方决定保守值（例如
+    :func:`is_within_real` 返回 False）。
+
+    Args:
+        path (str | os.PathLike): 待解析路径。
+        label (str): 错误信息里的路径用途（如 ``build_dir``）。
+
+    Returns:
+        str: 解析符号链接后的绝对路径。
+
+    Raises:
+        ConfigError: 路径含 NUL 或其它无法交给文件系统 API 的字符。
+    """
+    value = os.fspath(path)
+    # 先显式拒绝 NUL：不同平台的 realpath 对嵌入式 NUL 的抛法不一致
+    # （POSIX 的 lstat 抛 ValueError，部分 Windows 路径 API 抛 OSError 或
+    # 直接崩溃），按配置错误统一处理才能保证三端退出码一致。
+    if isinstance(value, str) and "\x00" in value:
+        raise ConfigError(
+            "{0} is not a valid path (embedded NUL or unsupported "
+            "characters): {1!r}".format(label, value))
+    try:
+        return os.path.realpath(value)
+    except ValueError as exc:
+        raise ConfigError(
+            "{0} is not a valid path (embedded NUL or unsupported "
+            "characters): {1!r}".format(label, value)) from exc
 
 
 def is_within(root, path):
@@ -161,10 +203,17 @@ def is_within_real(root, path):
 
     Returns:
         bool: 解析符号链接后位于根内（含根本身）时返回 True。
+
+    Raises:
+        ConfigError: 路径含 NUL 等无法交给文件系统 API 的字符（配置错误，
+            退出码 2，不能以 traceback 收场）。
     """
     try:
-        root_real = os.path.realpath(root)
-        path_real = os.path.realpath(path)
+        root_real = safe_realpath(root, "root")
+    except OSError:
+        return False
+    try:
+        path_real = safe_realpath(path, "path")
     except OSError:
         return False
     return is_within(root_real, path_real)
@@ -173,38 +222,99 @@ def is_within_real(root, path):
 #: 大小写不敏感文件系统探测结果缓存：键是目录绝对路径。
 _CASE_INSENSITIVE_CACHE: dict[str, bool] = {}
 
-#: 探测用临时文件前缀。带大写字符，才能用大小写变体访问同一路径。
-_CASE_PROBE_PREFIX = ".CxxCaseProbe-"
+#: 一次探测最多检查路径末端的几层目录名（越靠近目标目录越有代表性；
+#: 设上限避免对超深路径做无谓的 stat）。
+_CASE_PROBE_DEPTH = 4
+
+#: ASCII 字母大小写互换表。只翻转 ASCII 字母而不是用 ``str.swapcase``：
+#: ``ß`` 会被 swapcase 成 ``SS``（长度都变了），``ẞ``/``ſ`` 之类的映射也
+#: 与文件系统"简单折叠"的语义不一致，拿它构造路径变体会得到无关路径。
+_ASCII_CASE_SWAP = str.maketrans(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+
+#: ASCII 字母小写折叠表（大小写不敏感文件系统的"简单折叠"，见
+#: :func:`_fold_ascii_case`）。
+_ASCII_LOWER = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _swap_ascii_case(text):
+    """翻转文本里的 ASCII 字母大小写。
+
+    Args:
+        text (str): 单个路径分量。
+
+    Returns:
+        str | None: 翻转后的分量；不含 ASCII 字母（翻转后不变）时为 None。
+    """
+    swapped = text.translate(_ASCII_CASE_SWAP)
+    return None if swapped == text else swapped
+
+
+def _fold_ascii_case(text):
+    """按大小写不敏感文件系统的简单折叠规则折叠 ASCII 字母。
+
+    与 ``str.casefold()`` 的区别：``ß`` 会被完整折叠成 ``ss``、``ﬃ`` 折叠成
+    ``ffi``，而 APFS/HFS+/NTFS 的"大小写不敏感"只做简单折叠，``ß`` 与
+    ``ss`` 是两个不同文件；用完整 casefold 做去重键会把不同文件合并成一个。
+
+    Args:
+        text (str): 待折叠文本。
+
+    Returns:
+        str: 折叠后的文本。
+    """
+    return text.translate(_ASCII_LOWER)
 
 
 def _probe_case_insensitive(directory):
-    """在目录里创建临时文件，用大小写变体访问判断文件系统是否大小写不敏感。
+    """用已存在路径分量的大小写变体判断文件系统是否大小写不敏感。
+
+    不能像旧实现那样在目录里创建 ``.CxxCaseProbe-*.tmp`` 再访问大小写变体：
+    ``--check-config``/``--dry-run`` 声称只读，在用户项目根里建文件是可见
+    副作用；只读源码树/只读挂载上创建还会直接失败、把 APFS 误判成敏感。
+    这里改为取目录路径末端的若干层**已存在**分量，翻转其中的 ASCII 字母再
+    ``os.stat``：变体解析到同一个 inode 说明文件系统不区分大小写；变体不
+    存在或指向别的对象说明区分大小写。整个过程不创建、不修改任何文件。
 
     Args:
         directory (str): 已存在的目录。
 
     Returns:
-        bool | None: 不敏感为 True、敏感为 False；目录不可写/探测出错时为
-        None，由调用方保守按敏感处理。
+        bool | None: 不敏感为 True、敏感为 False；无法探测（目录不存在、
+        没有可翻转的字母、stat 抛非法字符等）时为 None，由调用方保守按
+        敏感处理。
     """
-    path = None
     try:
-        handle, path = tempfile.mkstemp(
-            prefix=_CASE_PROBE_PREFIX, suffix=".tmp", dir=directory)
-        os.close(handle)
-        parent, name = os.path.split(path)
-        variant = name.swapcase()
-        if variant == name:
-            return None
-        return os.path.exists(os.path.join(parent, variant))
+        candidate = os.path.abspath(os.fspath(directory))
     except (OSError, ValueError):
         return None
-    finally:
-        if path is not None:
+    tested = 0
+    while tested < _CASE_PROBE_DEPTH:
+        parent = os.path.dirname(candidate)
+        if not parent or parent == candidate:
+            break
+        name = os.path.basename(candidate)
+        variant = _swap_ascii_case(name)
+        if variant is not None:
+            tested += 1
+            variant_path = os.path.join(parent, variant)
             try:
-                os.unlink(path)
+                original = os.stat(candidate)
+                swapped = os.stat(variant_path)
             except OSError:
-                pass
+                # 大小写变体不存在：文件系统区分大小写。
+                return False
+            except ValueError:
+                return None
+            if (original.st_dev, original.st_ino) != (
+                    swapped.st_dev, swapped.st_ino):
+                # 变体存在但指向另一个对象：确实存在大小写不同的同名项，
+                # 文件系统区分大小写（大小写不敏感卷上两者必然是同一个）。
+                return False
+        candidate = parent
+    return True if tested else None
 
 
 def _detect_case_insensitive(directory: str) -> bool:
@@ -236,9 +346,10 @@ def is_case_insensitive(directory=None) -> bool:
     """判断目录所在文件系统是否大小写不敏感（结果按目录缓存）。
 
     Windows 恒为 True（NTFS 默认不敏感，``os.path.normcase`` 也按此语义）。
-    其它平台在目录里创建临时文件、再用大小写变体访问来判断：macOS 默认
-    APFS 不敏感，Linux ext4 敏感。目录不存在时用最近的已存在祖先探测；
-    探测失败保守视为敏感。缓存按目录绝对路径生效，避免每个文件都探测。
+    其它平台取目录路径末端已存在分量做大小写变体探测（不创建临时文件）：
+    macOS 默认 APFS 不敏感，Linux ext4 敏感。目录不存在时用最近的已存在
+    祖先探测；探测失败保守视为敏感。缓存按目录绝对路径生效，避免每个文件
+    都探测。
 
     Args:
         directory (str | os.PathLike | None): 目录；None 表示当前目录。
@@ -288,7 +399,11 @@ def path_key(path) -> str:
     """返回路径去重/比较用的键：绝对化并折叠平台大小写。
 
     同一份路径可能以相对/绝对、``str``/``Path`` 两种形态出现；去重集合与
-    大小写不敏感的平台比较都要先归一。与 ``same_path`` 的区别是它只做
+    大小写不敏感的平台比较都要先归一。Windows 用 ``normcase`` 折叠；其它
+    平台在大小写不敏感卷（macOS 默认 APFS）上折叠 ASCII 字母——否则
+    ``ci clean`` 的日志保留（``path_key(child) == path_key(keep)``）、clean
+    去重以及 audit/compile_db 的重复诊断都会因为大小写拼写不同而漏判。
+    大小写敏感卷（Linux ext4）保持原样。与 ``same_path`` 的区别是它只做
     规范化、不比较；与 ``realpath`` 的区别是不解析符号链接（去重要保留
     用户给出的路径形态时不该跟着链接走）。
 
@@ -298,7 +413,14 @@ def path_key(path) -> str:
     Returns:
         str: 规范化后的路径键。
     """
-    return os.path.normcase(os.path.abspath(os.fspath(path)))
+    absolute = os.path.abspath(os.fspath(path))
+    if host.is_windows():
+        return os.path.normcase(absolute)
+    if isinstance(absolute, bytes):
+        return absolute
+    if is_case_insensitive(os.path.dirname(absolute)):
+        return _fold_ascii_case(absolute)
+    return absolute
 
 
 def ensure_dir(path: str | os.PathLike) -> Path:

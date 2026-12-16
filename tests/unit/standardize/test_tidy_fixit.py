@@ -201,14 +201,36 @@ class TestTidyFixit(unittest.TestCase):
                          "int x = 0;\n")
 
     def test_tidy_file_failure_uses_stderr_or_stdout(self):
-        for stderr, stdout, expected in (("boom", "", "boom"),
-                                         ("", "out", "out")):
+        """真实失败（TU 解析失败标记）时错误信息带上工具输出。"""
+        for stderr, stdout, expected in (
+                ("Error while processing /x.cpp", "", "Error while processing"),
+                ("", "clang-diagnostic-error: boom",
+                 "clang-diagnostic-error")):
             tool = FakeTool(str(self.root), name="clang-tidy",
                             exit_code=1, stderr=stderr, stdout=stdout)
             with self.assertRaises(StandardizeError) as caught:
                 tidy_fixit.tidy_file(
                     self._cfg(tool), str(self.source), None)
             self.assertIn(expected, str(caught.exception))
+
+    def test_tidy_file_accepts_warnings_as_errors_exit_code(self):
+        """V7：WarningsAsErrors 下 rc 非零但补丁有效时必须继续。"""
+        tool = FakeTool.clang_tidy(
+            str(self.root), self._fixes(), exit_code=1,
+            stderr=("/src/main.cpp:1:5: error: invalid case style "
+                    "[readability-identifier-naming,"
+                    "-warnings-as-errors]\n"))
+        result = tidy_fixit.tidy_file(
+            self._cfg(tool), str(self.source), None)
+        self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 42;\n")
+
+    def test_tidy_file_nonzero_exit_without_fixes_is_not_a_failure(self):
+        """非零 rc 但没有解析失败标记时按"没有修复"处理，不整体失败。"""
+        tool = FakeTool(str(self.root), name="clang-tidy", exit_code=1,
+                        stderr="/src/main.cpp:1:5: error: naming warning\n")
+        result = tidy_fixit.tidy_file(
+            self._cfg(tool), str(self.source), None)
+        self.assertEqual(result.replace(b"\r\n", b"\n"), b"int x = 0;\n")
 
     def test_tidy_file_passes_compile_dir_and_extra_args(self):
         tool = FakeTool.clang_tidy(str(self.root), self._fixes())
@@ -639,6 +661,36 @@ class TestMergeTargetIdentity(unittest.TestCase):
         self.assertEqual(len(merged["changes"]), 1)
         key = list(merged["changes"])[0]
         self.assertEqual(key, pathkey.file_key(str(self.header)))
+
+
+class TestIsRealFailure(unittest.TestCase):
+    """clang-tidy 失败判定与改名导出共用同一口径（V7）。"""
+
+    def _result(self, returncode, stdout="", stderr=""):
+        return CommandResult(["clang-tidy"], returncode, stdout, stderr, 0.0)
+
+    def test_timeout_and_cannot_execute_are_failures(self):
+        from cxx_tools.common.exit_codes import (EXIT_CANNOT_EXECUTE,
+                                                 EXIT_COMMAND_MISSING,
+                                                 EXIT_TIMEOUT)
+        for returncode in (EXIT_TIMEOUT, EXIT_CANNOT_EXECUTE,
+                           EXIT_COMMAND_MISSING):
+            with self.subTest(returncode=returncode):
+                self.assertTrue(tidy_fixit.is_real_failure(
+                    self._result(returncode)))
+
+    def test_parse_failure_markers_are_failures(self):
+        self.assertTrue(tidy_fixit.is_real_failure(
+            self._result(1, stderr="Error while processing /x.cpp")))
+        self.assertTrue(tidy_fixit.is_real_failure(
+            self._result(0, stdout="clang-diagnostic-error: boom")))
+
+    def test_warnings_as_errors_exit_code_is_not_a_failure(self):
+        result = self._result(
+            1, stderr=("a.cpp:1:5: error: bad name "
+                       "[readability-identifier-naming,"
+                       "-warnings-as-errors]"))
+        self.assertFalse(tidy_fixit.is_real_failure(result))
 
 
 if __name__ == "__main__":

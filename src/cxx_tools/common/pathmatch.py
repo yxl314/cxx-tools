@@ -200,7 +200,7 @@ class ExcludeMatcher:
         Returns:
             bool: 命中时返回 True。
         """
-        if os.path.isabs(str(path)):
+        if paths.is_absolute_path(str(path)):
             absolute = os.path.abspath(str(path))
         else:
             absolute = os.path.abspath(os.path.join(self.root, str(path)))
@@ -267,7 +267,7 @@ class ExcludeMatcher:
         Returns:
             bool: 按绝对路径语义处理时返回 True。
         """
-        if not os.path.isabs(raw):
+        if not paths.is_absolute_path(raw):
             return False
         if self._is_under_root(raw):
             return True

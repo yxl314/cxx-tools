@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """ci/config 的单元测试。"""
 
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -172,8 +173,16 @@ class TestConfig(unittest.TestCase):
 
     def test_load_falls_back_to_config_name_when_root_has_no_basename(self):
         from unittest import mock
+
+        def fake_basename(value):
+            # 只把项目根本身当成"没有 basename"（模拟根目录），其它路径照常；
+            # 大小写探测等其它调用方对 basename 的调用不应消耗 mock 序列。
+            if os.path.normpath(value) == os.path.normpath(str(self.root)):
+                return ""
+            return "fallback-name"
+
         with mock.patch("cxx_tools.ci.config.os.path.basename",
-                        side_effect=["", "fallback-name"]):
+                        side_effect=fake_basename):
             cfg = self._load("")
         self.assertEqual(cfg["name"], "fallback-name")
 
@@ -443,6 +452,54 @@ class TestRound3Config(unittest.TestCase):
                 config.load_config(str(path))
         # POSIX 上按普通路径处理：root 不存在（不是 UNC 专属错误）。
         self.assertNotIn("UNC", str(caught.exception))
+
+
+class TestConfigNulPaths(unittest.TestCase):
+    """TOML 路径字段含 ``\\u0000`` 时得到 ConfigError（V3 回归）。
+
+    TOML 允许 ``\\u0000`` 转义；``os.path.realpath`` 对含 NUL 的字符串抛
+    ``ValueError``。旧实现让 ``--check-config`` 以 traceback + 退出码 1
+    收场，契约要求配置错误统一 ConfigError + 退出码 2。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "CMakeLists.txt").write_text(
+            "project(test CXX)\n", encoding="utf-8")
+        self.addCleanup(self._tmp.cleanup)
+
+    def _load(self, text):
+        path = self.root / "ci.toml"
+        path.write_text(text, encoding="utf-8")
+        return config.load_config(str(path))
+
+    def _assert_invalid_path(self, text):
+        with self.assertRaises(ConfigError) as caught:
+            self._load(text)
+        self.assertIn("not a valid path", str(caught.exception))
+
+    def test_nul_build_dir_is_config_error(self):
+        self._assert_invalid_path('build_dir = "a\\u0000b"\n')
+
+    def test_nul_output_dir_is_config_error(self):
+        self._assert_invalid_path('[output]\ndir = "a\\u0000b"\n')
+
+    def test_nul_clean_path_is_config_error(self):
+        self._assert_invalid_path('clean_paths = ["a\\u0000b"]\n')
+
+    def test_nul_test_cwd_is_config_error(self):
+        self._assert_invalid_path(
+            '[test]\nframework = "ctest"\ncwd = "a\\u0000b"\n')
+
+    def test_nul_test_project_build_dir_is_config_error(self):
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "CMakeLists.txt").write_text(
+            "project(t CXX)\n", encoding="utf-8")
+        self._assert_invalid_path(
+            '[test]\nframework = "ctest"\n'
+            '[test_project]\nsource_dir = "tests"\n'
+            'build_dir = "a\\u0000b"\n')
 
 
 if __name__ == "__main__":

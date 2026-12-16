@@ -55,9 +55,45 @@ class TestBuilds(unittest.TestCase):
                     "cxx_tools.audit.build.Builder.run_build",
                     side_effect=BuildError("boom")):
                 result = run_build_check(cfg, "ubsan")
+            report = cfg.reports.dir / "build-ubsan.txt"
+            # 失败时写报告并指向它（详见报告），不再只留一行摘要。
+            self.assertEqual(report, result.report)
+            self.assertTrue(report.is_file())
+            self.assertIn("boom", report.read_text(encoding="utf-8"))
         self.assertFalse(result.ok)
         self.assertFalse(result.built)
-        self.assertEqual(result.summary, "boom")
+        self.assertEqual(result.summary, "boom（详见报告）")
+
+    def test_build_failure_report_contains_full_compiler_output(self):
+        """构建失败时完整输出（含编译器错误）进入报告文件与 details。
+
+        CLI 只打印 summary 与报告路径；此前 details 里有完整输出但没有报告
+        文件，用户只看到"构建失败"而看不到真正的编译错误。
+        """
+        output = "\n".join(
+            ["main.cpp:{0}: error: boom{0}".format(index)
+             for index in range(1, 41)]
+            + ["make: *** [Makefile:12: all] Error 1"])
+        message = "构建（asan）失败：\n" + output
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+                "cxx_tools.common.host.is_windows", return_value=False):
+            root = Path(tmp)
+            prepare_project(root)
+            cfg = load_config_text(root, BASE)
+            with mock.patch(
+                    "cxx_tools.audit.build.Builder.run_build",
+                    side_effect=BuildError(message)):
+                result = run_build_check(cfg, "asan")
+            report = cfg.reports.dir / "build-asan.txt"
+            self.assertEqual(report, result.report)
+            self.assertTrue(report.is_file())
+            text = report.read_text(encoding="utf-8")
+            self.assertIn("main.cpp:1: error: boom1", text)
+            self.assertIn("main.cpp:40: error: boom40", text)
+            self.assertIn("make: *** [Makefile:12: all] Error 1", text)
+        self.assertIn("详见报告", result.summary)
+        self.assertTrue(result.build_error)
+        self.assertEqual(message, result.details)
 
     def test_windows_asan_is_skipped_without_build(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch(

@@ -24,7 +24,8 @@ from .deps.pe import is_pe_executable
 from .deps.macho import is_macho, is_macho_executable
 from .errors import PackError
 from .formats import (FORMATS, MACOS_FORMATS, WINDOWS_FORMATS,
-                      _discard_packages,
+                      commit_packages,
+                      rollback_packages,
                       validate_metadata,
                       write_packages)
 from .formats.context import PackageContext
@@ -265,18 +266,26 @@ class Packager(object):
                         or "unknown"),
             license=self._config.get("package", "license"),
             extra_paths=stager.extra_paths, commands=self._commands)
-        created = write_packages(ctx, self._formats)
-        self._write_checksums(created)
+        created, backups = write_packages(ctx, self._formats)
+        try:
+            self._write_checksums(created)
+        except BaseException:
+            # 校验和失败：先删本次新产物，再把运行前的同名旧产物移回。
+            # 备份在 write_packages 成功后仍保留，正是为了这条回滚路径；
+            # 若在 write_packages 返回前就删掉备份，旧产物会永久丢失。
+            rollback_packages(created, backups)
+            raise
+        commit_packages(backups)
         log("done: %s" % ", ".join(created))
         return created
 
     def _write_checksums(self, created):
-        """写 SHA256SUMS；失败时回滚本次写出的包并给出可操作错误。
+        """写 SHA256SUMS；失败时抛出可操作的打包错误。
 
         文档承诺"失败运行不会在 ``out_dir`` 留下没有 SHA256SUMS 的半成品"：
         包已经写出、校验和写失败（磁盘满、``out_dir`` 只读、并发删除等）时
-        不能就这样结束。回滚只删本次运行写出的 ``created`` 集合，``out_dir``
-        里其它格式的既有产物与用户文件都不动。
+        不能就这样结束。回滚（删除本次产物并恢复运行前的同名旧产物）由
+        :meth:`_package` 统一执行：备份句柄在这里拿不到，只有调用方持有。
 
         Args:
             created (list[str]): 本次已成功写出的包文件路径。
@@ -287,7 +296,6 @@ class Packager(object):
         try:
             report.write_checksums(self._config, self._out_dir, created)
         except OSError as exc:
-            _discard_packages(created)
             raise PackError(
                 "cannot write SHA256SUMS under %s: %s; removed the %d "
                 "package(s) written by this run so out_dir is never left with "

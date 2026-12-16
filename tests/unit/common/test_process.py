@@ -80,7 +80,25 @@ class TestRunCommand(unittest.TestCase):
                  '--config={"Checks":"-*"}'])
         self.assertIn('"C:\\tmp\\tool.cmd"', line)
         self.assertIn('"--header-filter=^(A|B)$"', line)
-        self.assertIn('--config={\\"Checks\\":\\"-*\\"}', line)
+        # 含双引号的参数同样整体加引号，内部引号按批处理规则写成两个
+        # 引号，否则 cmd 不闭合引号后会把后续参数并进同一 argv。
+        self.assertIn('"--config={""Checks"":""-*""}"', line)
+
+    def test_batch_command_doubles_trailing_backslash(self):
+        """参数以反斜杠结尾时加倍，收尾引号才不会被转义掉。"""
+        with mock.patch.object(
+                process.host, "is_windows", return_value=True):
+            line = process._batch_command(
+                ["C:/tmp/tool.cmd", "C:\\Program Files\\Qt\\", "x"])
+        self.assertIn('"C:\\Program Files\\Qt\\\\"', line)
+        self.assertIn('"x"', line)
+
+    def test_batch_command_escapes_embedded_quote_without_space(self):
+        """无空格但含双引号的参数也整体加引号并转义内部引号。"""
+        with mock.patch.object(
+                process.host, "is_windows", return_value=True):
+            line = process._batch_command(["C:/tmp/tool.cmd", 'quo"te'])
+        self.assertIn('"quo""te"', line)
 
     def test_run_command_crlf_stdout_is_normalized(self):
         script = "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\r\\n')"

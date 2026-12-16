@@ -180,5 +180,64 @@ class TestRequireTool(unittest.TestCase):
                                        env={"PATH": missing})
 
 
+class TestWindowsAbsoluteToolSuffix(unittest.TestCase):
+    """Windows 绝对路径按可执行后缀/PATHEXT 判定（V14 回归）。
+
+    Windows 没有 POSIX 可执行位，``os.access(path, X_OK)`` 实际只等价于
+    "存在"：旧实现会把 ``notes.txt`` 当成 ``clang-format``，直到执行才报错。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _require(self, name, env=None):
+        """在假 Windows 宿主上调用 require_tool。"""
+        manager = mock.patch("cxx_tools.common.preflight.host.is_windows",
+                             return_value=True)
+        manager.start()
+        self.addCleanup(manager.stop)
+        if env is not None:
+            patcher = mock.patch.dict(os.environ, env)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return preflight.require_tool(str(name), "tool")
+
+    def test_plain_txt_file_is_rejected(self):
+        notes = self.root / "notes.txt"
+        notes.write_text("not a tool", encoding="utf-8")
+        with self.assertRaises(ConfigError):
+            self._require(notes)
+
+    def test_markdown_file_is_rejected(self):
+        notes = self.root / "README.md"
+        notes.write_text("# readme", encoding="utf-8")
+        with self.assertRaises(ConfigError):
+            self._require(notes)
+
+    def test_extensionless_path_completes_exe_suffix(self):
+        tool = self.root / "qmake"
+        tool.write_text("", encoding="utf-8")
+        (self.root / "qmake.exe").write_text("", encoding="utf-8")
+        self.assertEqual(str(tool), self._require(tool))
+
+    def test_cmd_and_bat_are_executable_tools(self):
+        for name in ("build.cmd", "build.bat", "build.com"):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.write_text("", encoding="utf-8")
+                self.assertEqual(str(path), self._require(path))
+
+    def test_pathext_custom_suffix_is_honored(self):
+        """PATHEXT 里的自定义后缀与 which 口径一致。"""
+        path = self.root / "cxx-tool.custom"
+        path.write_text("", encoding="utf-8")
+        self.assertEqual(
+            str(path), self._require(path, env={"PATHEXT": ".CUSTOM;.EXE"}))
+
+
 if __name__ == "__main__":
     unittest.main()

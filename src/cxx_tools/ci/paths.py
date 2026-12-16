@@ -9,7 +9,8 @@ glob 目标不能在配置加载期冻结：门禁在 clean 之前运行，脚�
 import os
 
 from cxx_tools.common.pathmatch import expand_glob, has_glob
-from cxx_tools.common.paths import is_within, path_key, resolve, same_path
+from cxx_tools.common.paths import (is_within, path_key, resolve,
+                                    safe_realpath, same_path)
 
 from ..common.errors import ConfigError
 
@@ -99,15 +100,20 @@ def _check_glob_scope(pattern, root_real, source_dirs, allowed_dirs):
     prefix = prefix.rstrip("/\\")
     if not prefix:
         return
-    prefix_real = os.path.realpath(prefix)
+    prefix_real = safe_realpath(prefix, "clean_paths")
     if same_path(prefix_real, root_real):
         return
     _check_clean_path(prefix, prefix_real, root_real, source_dirs, allowed_dirs)
 
 
 def _real_dirs(paths):
-    """把目录列表解析为真实路径列表（去重前不做符号链接解析之外的变换）。"""
-    return [os.path.realpath(item) for item in paths]
+    """把目录列表解析为真实路径列表（去重前不做符号链接解析之外的变换）。
+
+    含 NUL 等非法路径字符的配置值无法 realpath：这里统一转成
+    :class:`ConfigError`（退出码 2），不让校验入口以 ValueError/traceback
+    收场。
+    """
+    return [safe_realpath(item, "clean path") for item in paths]
 
 
 def _validate_pattern(absolute, root_real, source_dirs, allowed_dirs):
@@ -127,8 +133,8 @@ def _validate_pattern(absolute, root_real, source_dirs, allowed_dirs):
     else:
         candidates = [absolute]
     for path in candidates:
-        _check_clean_path(path, os.path.realpath(path), root_real,
-                          source_dirs, allowed_dirs)
+        _check_clean_path(path, safe_realpath(path, "clean path"),
+                          root_real, source_dirs, allowed_dirs)
 
 
 def _reject_recursive_glob(pattern):
@@ -165,7 +171,7 @@ def resolve_clean_patterns(raw_paths, root, source_dirs, allowed_dirs=()):
     Raises:
         ConfigError: 清理路径为空或越过安全边界。
     """
-    root_real = os.path.realpath(root)
+    root_real = safe_realpath(root, "project root")
     sources_real = _real_dirs(source_dirs)
     allowed_real = _real_dirs(allowed_dirs)
     result = []
@@ -205,7 +211,7 @@ def expand_clean_targets(patterns, root, source_dirs, allowed_dirs=()):
     Raises:
         ConfigError: 某个匹配越过安全边界。
     """
-    root_real = os.path.realpath(root)
+    root_real = safe_realpath(root, "project root")
     sources_real = _real_dirs(source_dirs)
     allowed_real = _real_dirs(allowed_dirs)
     result = []
@@ -225,8 +231,9 @@ def expand_clean_targets(patterns, root, source_dirs, allowed_dirs=()):
             candidates = [absolute]
         for path in candidates:
             # 不存在（字面路径缺失或 glob 无匹配）也要做边界校验：越界写法
-            # 不能因为“此刻没匹配”就静默放行。
-            real = os.path.realpath(path)
+            # 不能因为“此刻没匹配”就静默放行；含 NUL 的路径同样在这里收敛
+            # 成 ConfigError（不能让 --check-config 以 traceback 收场）。
+            real = safe_realpath(path, "clean path")
             _check_clean_path(path, real, root_real, sources_real,
                               allowed_real)
             if not os.path.lexists(path):

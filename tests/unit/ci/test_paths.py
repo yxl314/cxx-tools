@@ -202,5 +202,37 @@ class TestPaths(unittest.TestCase):
             self._expand([str(artifacts / "evil")])
 
 
+class TestNulPaths(unittest.TestCase):
+    """clean/配置路径含 NUL 转 ConfigError（V3 回归），不以 traceback 收场。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "src").mkdir()
+        (self.root / "build").mkdir()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_nul_clean_pattern_is_config_error(self):
+        with self.assertRaises(ConfigError) as caught:
+            paths.resolve_clean_patterns(
+                ["a\u0000b"], str(self.root), [str(self.root / "src")], [])
+        self.assertIn("not a valid path", str(caught.exception))
+
+    def test_nul_source_dir_is_config_error(self):
+        with self.assertRaises(ConfigError) as caught:
+            paths.resolve_clean_patterns(
+                [str(self.root / "build")], str(self.root),
+                [str(self.root) + "/src\u0000bad"], [])
+        self.assertIn("not a valid path", str(caught.exception))
+
+    def test_nul_expand_target_is_config_error(self):
+        with self.assertRaises(ConfigError) as caught:
+            paths.expand_clean_targets(
+                [str(self.root / "build") + "\u0000"], str(self.root), [], [])
+        self.assertIn("not a valid path", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

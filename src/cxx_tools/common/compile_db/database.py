@@ -19,7 +19,8 @@ import time
 from ..paths import path_key
 from .constants import DB_FILENAME, PROBLEM_LIMIT
 from .entries import (entry_arguments, entry_directory,
-                      entry_include_dirs, entry_is_encoding_damaged)
+                      entry_include_dirs, entry_is_encoding_damaged,
+                      entry_path_problem)
 
 
 # ---- 读写与查找 ----
@@ -175,6 +176,13 @@ def find_database(directories) -> str | None:
 def database_source_files(path: Path) -> set[Path] | None:
     """返回编译数据库里登记过的源文件集合。
 
+    条目 ``file``/``directory`` 可以含 NUL 等非法路径字符（JSON 允许
+    ``\\u0000`` 转义）。非法性按路径文本显式检测（:func:`entry_path_problem`），
+    不能依赖 ``Path.resolve()`` 抛异常——Windows 的 ``resolve()`` 对含 NUL 的
+    路径可能只做词法规范化、不报错，会把 ``a\\0b/main.cpp`` 当成有效文件。
+    这类条目直接跳过，不让"读取已登记源文件"的调用方收到非法路径或
+    ``ValueError``。
+
     Args:
         path (Path): compile_commands.json 路径。
 
@@ -191,6 +199,12 @@ def database_source_files(path: Path) -> set[Path] | None:
         raw = entry.get("file")
         if not raw:
             continue
+        if entry_path_problem(raw) is not None:
+            # file 本身非法：先拦下，避免后续 Path 拼装把坏路径当有效文件。
+            continue
+        if entry_path_problem(entry.get("directory")) is not None:
+            # directory 非法时条目整体不可用（规范要求 directory 必填）。
+            continue
         source = Path(str(raw))
         if not source.is_absolute():
             directory = entry.get("directory")
@@ -201,6 +215,9 @@ def database_source_files(path: Path) -> set[Path] | None:
             files.add(source.resolve())
         except OSError:
             files.add(source)
+        except ValueError:
+            # 含 NUL 等非法字符：不是可用的源文件条目，跳过（校验层会报出）。
+            continue
     return files
 
 
@@ -302,13 +319,20 @@ def inspect_database(path: Path) -> DatabaseReport:
                 _truncate_problems(report)
                 break
             continue
-        base = entry_directory(entry, path)
         # compile_commands 规范要求 directory 必填（相对 file/-I 都按它解析）；
         # entry_directory 的 docstring 承诺校验层会另外报出，这里落实该承诺。
+        # 含 NUL 等无法交给文件系统 API 的路径只能按"该条目无效"报出：继续
+        # 用 resolve()/is_file() 会抛 ValueError，让诊断本身崩溃（V4 回归）。
         raw_directory = entry.get("directory")
-        if not isinstance(raw_directory, str) or not raw_directory.strip():
+        directory_problem = entry_path_problem(raw_directory)
+        if directory_problem is not None:
+            report.problems.append(
+                "{0}的 directory 无法用于文件系统访问：{1}".format(
+                    label, directory_problem))
+        elif not isinstance(raw_directory, str) or not raw_directory.strip():
             report.problems.append(
                 "{0}缺少 directory 字段（或不是非空字符串）".format(label))
+        base = entry_directory(entry, path)
         if entry_is_encoding_damaged(entry):
             report.encoding_damaged = True
             report.problems.append(
@@ -317,12 +341,18 @@ def inspect_database(path: Path) -> DatabaseReport:
         if not isinstance(raw_file, str) or not raw_file.strip():
             report.problems.append("{0}缺少 file 字段".format(label))
         else:
-            resolved = _resolve_path(base, raw_file)
-            if not resolved.is_file():
-                report.missing_file_count += 1
-                _append_sample(report.missing_files, str(resolved))
+            file_problem = entry_path_problem(raw_file)
+            if file_problem is not None:
                 report.problems.append(
-                    "{0}的 file 不存在：{1}".format(label, resolved))
+                    "{0}的 file 无法用于文件系统访问：{1}".format(
+                        label, file_problem))
+            elif directory_problem is None:
+                resolved = _resolve_path(base, raw_file)
+                if not resolved.is_file():
+                    report.missing_file_count += 1
+                    _append_sample(report.missing_files, str(resolved))
+                    report.problems.append(
+                        "{0}的 file 不存在：{1}".format(label, resolved))
         arguments = entry_arguments(entry)
         if arguments is None:
             # compile_commands 规范要求每条记录至少有一个非空的 command 或
@@ -332,6 +362,16 @@ def inspect_database(path: Path) -> DatabaseReport:
                 "{0}缺少 command 或非空 arguments".format(label))
         else:
             for include in entry_include_dirs(arguments):
+                include_problem = entry_path_problem(include)
+                if include_problem is not None:
+                    report.problems.append(
+                        "{0} 的 -I/-isystem 目录无法用于文件系统访问：{1}"
+                        .format(label, include_problem))
+                    continue
+                if directory_problem is not None:
+                    # directory 无效时相对 -I 无法可靠解析；已报过条目问题，
+                    # 不再补一条误导性的"目录不存在"。
+                    continue
                 resolved = _resolve_path(base, include)
                 if resolved.is_dir():
                     continue

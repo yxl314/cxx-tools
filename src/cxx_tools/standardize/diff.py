@@ -4,6 +4,18 @@
 import difflib
 import os
 
+from ..common.errors import ConfigError
+
+
+#: 本工具写出的 unified diff 首行前缀：``make_diff`` 的 ``--- a/<路径>``，
+#: 或 git 风格的 ``diff --git``。写盘前的覆盖保护据此识别"这是上一次的
+#: diff"，与 audit 报告护栏的"内容识别"同一口径（只按后缀会被 ``.txt`` 骗
+#: 过：``CMakeLists.txt`` 的后缀也是 ``.txt``）。
+PRIOR_DIFF_HEADERS = ("--- a/", "diff --git ")
+
+#: 识别首行时最多读取的字节数；大 diff 不需要整个读进内存。
+_HEAD_LIMIT = 8192
+
 
 def make_diff(relative_path, original, result):
     """生成单个文件的 unified diff。
@@ -45,6 +57,80 @@ def make_diff(relative_path, original, result):
     return "".join(rendered)
 
 
+def _read_head(path):
+    """读取文件开头（识别首行用）；读不出来时返回 None。
+
+    Args:
+        path (str): 文件路径。
+
+    Returns:
+        str | None: 开头文本；无法读取时为 None。
+    """
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as stream:
+            return stream.read(_HEAD_LIMIT)
+    except OSError:
+        return None
+
+
+def is_safe_diff_target(path):
+    """判断 diff 写盘目标是否可安全覆盖。
+
+    覆盖保护不能只看后缀：``CMakeLists.txt`` 的后缀是 ``.txt``，落在旧实现
+    的黑名单之外，配置笔误就会把它截断成 0 字节。与 audit 的报告护栏对齐，
+    只有下面三种目标允许写盘：
+
+    - 目标不存在（含悬空符号链接指向的不存在位置）；
+    - 目标为空文件（上一次没有改动、或上次写到一半）；
+    - 目标首行可识别为本工具写出的 diff（:data:`PRIOR_DIFF_HEADERS`）。
+
+    ``realpath`` 由调用方负责（配置加载阶段还要求目标落在项目根内）：这里
+    只按解析后的真实目标判断内容，符号链接不会绕过内容识别。
+
+    Args:
+        path (str): 写盘目标路径（可以尚不存在）。
+
+    Returns:
+        bool: 可安全覆盖时返回 True；已有非 diff 文件时返回 False。
+    """
+    real = os.path.realpath(os.path.abspath(path))
+    if not os.path.exists(real):
+        return True
+    if not os.path.isfile(real):
+        return False
+    try:
+        if os.stat(real).st_size == 0:
+            return True
+    except OSError:
+        return False
+    head = _read_head(real)
+    if head is None:
+        return False
+    first_line = next(
+        (line.strip() for line in head.splitlines() if line.strip()), "")
+    return any(first_line.startswith(header) for header in PRIOR_DIFF_HEADERS)
+
+
+def check_diff_target(path):
+    """写 diff 前确认目标可覆盖；否则抛 :class:`ConfigError`。
+
+    配置加载阶段已经校验过一次，这里在真正打开文件前再检查一次：配置加载
+    与写盘之间目标可能被替换成用户文件（TOCTOU），不能拿旧结论直接截断。
+
+    Args:
+        path (str): diff 输出文件路径。
+
+    Raises:
+        ConfigError: 目标已是项目文件/用户文件，且不是上一次的 diff。
+    """
+    if is_safe_diff_target(path):
+        return
+    raise ConfigError(
+        "standardize.diff must not overwrite an existing file: {0} (it is "
+        "not a previous cxx-standardize diff); choose a dedicated diff output "
+        "path or remove the stale file".format(path))
+
+
 def write_diff(path, entries):
     """按文件路径排序后写入合并 diff。
 
@@ -54,7 +140,11 @@ def write_diff(path, entries):
 
     Returns:
         str: 实际写入路径。
+
+    Raises:
+        ConfigError: 目标不是上一次的 diff，覆盖会破坏项目文件。
     """
+    check_diff_target(path)
     parent = os.path.dirname(path)
     if parent and not os.path.isdir(parent):
         os.makedirs(parent)

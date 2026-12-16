@@ -18,11 +18,23 @@ META_NAME = "meta.json"
 META_VERSION = 1
 STAGE_NAME = "stage"
 
+#: meta.json 里 ``mode`` 的合法范围：stat.st_mode 的完整位宽（文件类型位 +
+#: 权限位）。负数/0/越界只会来自被人工编辑或损坏的元数据，直接 chmod 会把
+#: 源码写成不可读（POSIX 上 chmod 0）。权限位全 0 同样拒绝。
+_MODE_MAX = 0o177777
+_MODE_PERMISSION_MASK = 0o777
+
 #: 暂存区内由工具自己写出的已知产物（除 ``meta.json``/``stage/`` 外）。
 #: rename 模式会把日志与备份写进同一个 stage_dir；清空暂存区时必须把它们
 #: 当作"本工具产物"，否则用户跑过 `--rename` 后再跑普通模式会被误判为
-#: "stage_dir 指向已有目录"。
-_RENAME_ARTIFACT_PREFIX = "rename-"
+#: "stage_dir 指向已有目录"。只列**实际会写出**的固定名字：不能按
+#: ``rename-`` 前缀放行，否则误配目录里的用户文件（``rename-notes.md``/
+#: ``rename.sh``）会被当工具产物递归删除（M6）。
+_RENAME_ARTIFACTS = frozenset({
+    "rename-backup",        # ``_save_backup`` 的备份目录（含 manifest.json）
+    "rename-compile.log",   # ``_save_compile_log`` 的编译判卷输出
+    "rename-repairs.log",   # ``_append_repair_log`` 的定点修复明细
+})
 
 
 def _is_stage_area(stage):
@@ -33,7 +45,7 @@ def _is_stage_area(stage):
     再报错（R3S-2）。这里要求目录里的**每一项**都是本工具自己的产物：
 
     - ``meta.json``（正常暂存区）或 ``stage/`` 子目录；
-    - ``rename-*`` 日志/备份；
+    - rename 模式实际写出的固定文件名（:data:`_RENAME_ARTIFACTS`）；
     - 空目录（浮动目录，删除不丢数据）。
 
     其它形态（含源码文件、构建产物、混进来的任何用户文件）一律拒绝删除，
@@ -52,14 +64,14 @@ def _is_stage_area(stage):
     except OSError:
         # 读不了就当作"不可识别"：宁可报错也不要盲目 rmtree。
         return False
-    # 只认工具自己的产物：``meta.json``、``stage/`` 与 ``rename-*`` 日志/备份。
+    # 只认工具自己的产物：``meta.json``、``stage/`` 与 rename 的已知日志/备份。
     # 结果不能依赖 ``os.listdir`` 顺序（不同文件系统/哈希顺序不同）：一条
     # 一条检查，遇到任何非工具产物就拒绝，不能先看到标记就接受——否则目录里
     # 同时有 ``stage/`` 和用户文件时，删/不删取决于列举顺序。
     for name in names:
         if name in (META_NAME, STAGE_NAME):
             continue
-        if name.startswith(_RENAME_ARTIFACT_PREFIX):
+        if name in _RENAME_ARTIFACTS:
             continue
         return False
     return True
@@ -120,6 +132,31 @@ def _remove_file(path):
         pass
 
 
+def _clear_readonly_target(path):
+    """在 Windows 上清掉目标的只读属性，允许 ``os.replace`` 覆盖。
+
+    Windows 的 ``os.replace`` 不能替换只读目标（POSIX 上只读位不阻止
+    rename 覆盖），写回只读源文件时会抛 ``PermissionError``。这里只在
+    Windows 且目标确实没有写位时 chmod 一次；POSIX 不做任何修改。
+
+    Args:
+        path (str): 即将被替换的目标文件路径。
+
+    Returns:
+        bool: 清掉了只读属性时返回 True。
+    """
+    if not host.is_windows():
+        return False
+    try:
+        if os.stat(path).st_mode & stat.S_IWRITE:
+            return False
+        os.chmod(path, stat.S_IWRITE)
+    except OSError:
+        # 清不掉就交给后面的 os.replace 报错；这里不掩盖问题。
+        return False
+    return True
+
+
 def write_file_atomic(path, data, mode):
     """原子写回文件：同目录唯一临时文件 + ``os.replace``。
 
@@ -127,6 +164,10 @@ def write_file_atomic(path, data, mode):
     同目录临时文件 + 原子替换保证目标要么是旧内容、要么是完整新内容。临时
     文件名由 :func:`tempfile.mkstemp` 排他创建，两个进程同时写不会互相覆盖；
     写入成功前沿用源文件的权限位。
+
+    Windows 上目标只读时先清只读属性再替换（见
+    :func:`_clear_readonly_target`）：临时文件按源文件模式创建，替换后新
+    文件仍是只读，语义与 POSIX 一致，但不再因目标属性直接失败（V15）。
 
     Args:
         path (str): 目标文件路径。
@@ -139,6 +180,7 @@ def write_file_atomic(path, data, mode):
     """
     temporary = _write_temp_file(path, data, mode)
     try:
+        _clear_readonly_target(path)
         os.replace(temporary, path)
     except BaseException:
         _remove_file(temporary)
@@ -429,6 +471,13 @@ def _validated_entry(entry, root):
     except (KeyError, TypeError, ValueError):
         raise StandardizeError(
             "invalid mode in stage metadata: {0}".format(relative))
+    if (mode <= 0 or mode > _MODE_MAX
+            or not mode & _MODE_PERMISSION_MASK):
+        # 被破坏的 meta 可把源码写成 0 权限（POSIX chmod 0）或依赖平台行为
+        # 的负值；在写任何文件之前就拒绝（L1）。
+        raise StandardizeError(
+            "invalid mode in stage metadata: {0}: {1!r}".format(
+                relative, entry["mode"]))
     return relative, target, original_hash, result_hash, mode
 
 
@@ -513,6 +562,10 @@ def apply_stage(cfg):
 
     try:
         for index, item in enumerate(prepared):
+            # Windows 上只读目标不能被 os.replace 覆盖：提交前先清只读位
+            # （POSIX 上是空操作）。临时文件按源 mode 创建，替换后新文件
+            # 仍是只读，语义与写回前一致（V15）。
+            _clear_readonly_target(item[1])
             os.replace(item[4], item[1])
     except BaseException as exc:
         # prepared 与 payload 顺序一一对应：前 index 个已经替换成功。

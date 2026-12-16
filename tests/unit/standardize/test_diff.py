@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 
+from cxx_tools.common.errors import ConfigError
 from cxx_tools.standardize import diff
 
 
@@ -50,6 +51,36 @@ class TestDiff(unittest.TestCase):
                  "result": "int a;\n"},
             ])
             self.assertEqual(path.read_text(encoding="utf-8"), "")
+
+    def test_write_diff_refuses_to_truncate_user_file(self):
+        """H1（运行期护栏）：已有非 diff 文件不能被截断。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "CMakeLists.txt"
+            original = "cmake_minimum_required(VERSION 3.20)\n"
+            path.write_text(original, encoding="utf-8")
+            with self.assertRaises(ConfigError) as caught:
+                diff.write_diff(str(path), [
+                    {"path": "src/a.cpp", "original": "int a;\n",
+                     "result": "int  a;\n"},
+                ])
+            self.assertIn("must not overwrite", str(caught.exception))
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_write_diff_allows_previous_diff_and_empty_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path(tmp) / "standardize.diff"
+            previous.write_text(
+                "--- a/src/a.cpp\n+++ b/src/a.cpp\n", encoding="utf-8")
+            diff.write_diff(str(previous), [
+                {"path": "src/a.cpp", "original": "int a;\n",
+                 "result": "int  a;\n"},
+            ])
+            self.assertIn("+int  a;",
+                          previous.read_text(encoding="utf-8"))
+            empty = Path(tmp) / "empty.diff"
+            empty.write_text("", encoding="utf-8")
+            diff.write_diff(str(empty), [])
+            self.assertEqual(empty.read_text(encoding="utf-8"), "")
 
 
 if __name__ == "__main__":

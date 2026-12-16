@@ -293,22 +293,55 @@ class TestLayout(unittest.TestCase):
                          layout.detect_arch(config, "ignored", commands=self.chain.runner))
 
     def test_detect_arch_maps_explicit_aliases_per_format(self):
-        """显式 x86_64/armhf 要落成各格式自己的架构名。"""
+        """显式 x86_64/armhf 要落成各格式自己的架构名（Linux 三元组口径）。"""
         config = self._config('[package]\narch= "x86_64"\n')
-        self.assertEqual(("x86_64", "amd64", "x86_64"),
-                         layout.detect_arch(config, "ignored", commands=self.chain.runner))
+        with fake_host(False):
+            self.assertEqual(("x86_64", "amd64", "x86_64"),
+                             layout.detect_arch(config, "ignored", commands=self.chain.runner))
         config = self._config('[package]\narch= "armhf"\n')
-        self.assertEqual(("armv7l", "armhf", "armv7hl"),
-                         layout.detect_arch(config, "ignored", commands=self.chain.runner))
+        with fake_host(False):
+            self.assertEqual(("armv7l", "armhf", "armv7hl"),
+                             layout.detect_arch(config, "ignored", commands=self.chain.runner))
+
+    def test_detect_arch_explicit_arch_on_macos_keeps_macho_names(self):
+        """S4：macOS 上显式 arm64/aarch64 都归一到 Mach-O 的 ``arm64``。
+
+        Linux 三元组把 arm64 展开成 tar 的 ``aarch64``，与 macOS 自动探测的
+        ``arm64`` 分叉：同一台机器上显式 arch / 自动探测 / --dry-run 会给出
+        不同包名。
+        """
+        for value in ("arm64", "aarch64"):
+            config = self._config(
+                '[package]\narch= %s\n' % toml_quote(value))
+            with fake_host(macos=True):
+                self.assertEqual(
+                    ("arm64", "arm64", "arm64"),
+                    layout.detect_arch(config, "ignored",
+                                       commands=self.chain.runner))
+                self.assertEqual(("arm64", "arm64", "arm64"),
+                                 layout.planned_arch(config))
+
+    def test_detect_arch_explicit_x86_64_on_macos_keeps_macho_name(self):
+        """macOS 上显式 amd64/x86_64 统一为 Mach-O 的 ``x86_64``。"""
+        for value in ("x86_64", "amd64"):
+            config = self._config(
+                '[package]\narch= %s\n' % toml_quote(value))
+            with fake_host(macos=True):
+                self.assertEqual(
+                    ("x86_64", "x86_64", "x86_64"),
+                    layout.detect_arch(config, "ignored",
+                                       commands=self.chain.runner))
 
     def test_planned_arch_normalizes_explicit_aliases(self):
         """--dry-run 计划的三元组与 detect_arch 的显式架构归一化一致。"""
         config = self._config('[package]\narch= "x86_64"\n')
-        self.assertEqual(("x86_64", "amd64", "x86_64"),
-                         layout.planned_arch(config))
+        with fake_host(False):
+            self.assertEqual(("x86_64", "amd64", "x86_64"),
+                             layout.planned_arch(config))
         config = self._config('[package]\narch= "arm64"\n')
-        self.assertEqual(("aarch64", "arm64", "aarch64"),
-                         layout.planned_arch(config))
+        with fake_host(False):
+            self.assertEqual(("aarch64", "arm64", "aarch64"),
+                             layout.planned_arch(config))
 
     def test_planned_arch_without_override_uses_placeholder(self):
         """未配置显式架构时计划只能用占位符（真实架构打包时才探测）。"""
@@ -316,11 +349,12 @@ class TestLayout(unittest.TestCase):
                          layout.planned_arch(self._config("")))
 
     def test_planned_arch_uses_cross_arch_when_enabled(self):
-        """启用交叉编译时计划使用 [cross].arch 并同样归一化。"""
+        """启用交叉编译时计划使用 [cross].arch 并同样归一化（Linux 口径）。"""
         config = self._config(
             '[cross]\nenabled= true\narch= "armhf"\n')
-        self.assertEqual(("armv7l", "armhf", "armv7hl"),
-                         layout.planned_arch(config))
+        with fake_host(False):
+            self.assertEqual(("armv7l", "armhf", "armv7hl"),
+                             layout.planned_arch(config))
 
     def test_detect_arch_uses_readelf_machine_on_posix(self):
         """POSIX 上按 readelf Machine 映射三套架构名。"""
@@ -505,6 +539,23 @@ class TestLayout(unittest.TestCase):
         config = self._config('[build]\ninstall_prefix= "C:/stage//sub"\n')
         with self.assertRaises(ConfigError):
             layout.validate_install_prefix(config)
+
+    def test_validate_install_prefix_rejects_trailing_slash(self):
+        """P7：末尾斜杠同样"未规范化"，与 [package].install_dir 口径一致。
+
+        旧实现比较前对两边都 ``rstrip("/")``，``/opt/app/``、``/opt/app//``
+        都被静默接受；同类路径在 ``[package].install_dir`` 上会被拒绝。
+        """
+        for value in ("/opt/app/", "/opt/app//"):
+            config = self._config(
+                '[build]\ninstall_prefix= %s\n' % toml_quote(value))
+            with self.assertRaises(ConfigError, msg=value):
+                layout.validate_install_prefix(config)
+
+    def test_validate_install_prefix_accepts_normalized_path_without_slash(self):
+        """回归：去掉尾斜杠的同一路径仍通过校验。"""
+        layout.validate_install_prefix(
+            self._config('[build]\ninstall_prefix= "/opt/app"\n'))
 
 
 if __name__ == "__main__":

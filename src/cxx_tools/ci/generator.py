@@ -19,9 +19,11 @@ CMake 的生成器分两类，cxx-ci 的命令拼装必须区分：
 3. configure 之后写入的 ``<build_dir>/CMakeCache.txt``（``CMAKE_GENERATOR``/
    ``CMAKE_CONFIGURATION_TYPES``）。
 
-dry-run 发生在 configure 之前：只有前两个来源（或已存在的构建目录缓存）
-能给出结论；默认生成器要等 configure 之后才能确定——真实执行时 configure
-先跑完，build/test 一定读得到缓存，所以流水线行为始终正确。
+前两个来源是显式意图，缓存只做兜底且不能覆盖它们。dry-run 发生在 clean
+与 configure 之前：clean 会删除的构建目录里的旧缓存不是本次运行的真实依据
+（真实执行 clean 后读不到它），此时只按前两个来源或"未知"推断；缓存不会被
+clean 删除时仍可作为兜底。默认生成器要等 configure 之后才能确定——真实执行
+时 configure 先跑完，build/test 一定读得到新缓存。
 """
 
 import os
@@ -147,28 +149,44 @@ def read_cmake_cache(build_dir):
     return values
 
 
-def resolve_generator(configure_args, build_dir=None, env=None):
+def resolve_generator(configure_args, build_dir=None, env=None,
+                      use_cache=True):
     """综合配置参数、环境与缓存，返回生成器信息。
+
+    优先级：显式 ``-G`` > ``[env].CMAKE_GENERATOR`` > 构建目录缓存。显式
+    生成器是用户意图，缓存只是"上次运行留下了什么"的兜底：缓存里的
+    ``CMAKE_CONFIGURATION_TYPES`` 不能反过来把显式单配置生成器（如
+    ``-G Ninja``）判成多配置——那会让同一份配置在 dry-run 与真实执行里
+    得到不同的 build/test 命令。
 
     Args:
         configure_args (list[str] | tuple[str, ...]): 该构建单元的 configure
             参数（显式 ``-G`` 优先）。
         build_dir (str | None): 构建目录；存在 ``CMakeCache.txt`` 时作为
-            生成器的权威来源。
+            生成器的兜底来源。
         env (dict | None): 合并后的环境变量；读取 ``CMAKE_GENERATOR``。
+        use_cache (bool): 是否允许读取 ``build_dir/CMakeCache.txt``。
+            ``--dry-run``/``--check-config`` 在 clean 之前运行：clean 会删除
+            的构建目录里那份缓存不是本次运行的真实依据（真实执行 clean 后
+            读不到它），调用方应传 False，让计划按"未知/显式 -G"推断。
 
     Returns:
-        Generator: ``name`` 可能为 None（未知）；``multi_config`` 同时参考
-        缓存的 ``CMAKE_CONFIGURATION_TYPES``（某些生成器没有可识别的名字，
-        但有配置类型列表）。
+        Generator: ``name`` 可能为 None（未知）；``multi_config`` 只在生成器
+        来自缓存时参考缓存的 ``CMAKE_CONFIGURATION_TYPES``（某些生成器没有
+        可识别的名字，但有配置类型列表）。
     """
-    name = (generator_from_configure_args(configure_args)
-            or generator_from_env(env))
-    cache = read_cmake_cache(build_dir)
-    if name is None:
+    explicit = (generator_from_configure_args(configure_args)
+                or generator_from_env(env))
+    cache = read_cmake_cache(build_dir) if use_cache else {}
+    if explicit is not None:
+        # 显式生成器优先：旧缓存（可能是上一次用别的生成器留下的）不得
+        # 覆盖它，尤其不能用 CMAKE_CONFIGURATION_TYPES 把它判成多配置。
+        name = explicit
+        multi_config = is_multi_config(name)
+    else:
         name = cache.get("CMAKE_GENERATOR") or None
-    multi_config = (is_multi_config(name)
-                    or bool(cache.get("CMAKE_CONFIGURATION_TYPES")))
+        multi_config = (is_multi_config(name)
+                        or bool(cache.get("CMAKE_CONFIGURATION_TYPES")))
     return Generator(name=name, multi_config=multi_config,
                      serial=is_serial(name))
 
@@ -294,15 +312,18 @@ def has_ctest_config(args):
     return False
 
 
-def unit_generator(unit, env=None):
+def unit_generator(unit, env=None, use_cache=True):
     """返回某个构建单元的生成器信息。
 
     Args:
         unit (BuildUnit | object): 带 ``configure_args`` 与 ``build_dir`` 的
             构建单元。
         env (dict | None): 合并后的环境变量。
+        use_cache (bool): 是否允许读取该单元的 ``CMakeCache.txt``；dry-run/
+            预检在 clean 之前运行时应传 False。
 
     Returns:
         Generator: 生成器信息。
     """
-    return resolve_generator(unit.configure_args, unit.build_dir, env)
+    return resolve_generator(unit.configure_args, unit.build_dir, env,
+                             use_cache=use_cache)

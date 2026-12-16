@@ -165,6 +165,27 @@ class TestDeb(FormatTestCase):
         self.assertIn("Description: first line", lines)
         self.assertIn(" second line", lines)
 
+    def test_write_deb_does_not_merge_staged_debian_into_control(self):
+        """P9：staging 顶层 DEBIAN/ 不并入 deb 控制区。
+
+        否则 ``package.files = ["hook:DEBIAN/postinst"]`` 之类的载荷会把
+        maintainer script 塞进 dpkg 控制区（安装期以 root 执行）。控制区只由
+        本工具生成，载荷里的同名目录既不进控制区也不当普通文件。
+        """
+        staged = os.path.join(self.stage, "DEBIAN")
+        os.makedirs(staged)
+        write_text(os.path.join(staged, "postinst"),
+                   "#!/bin/sh\nexit 0\n")
+        write_text(os.path.join(self.stage, "payload.txt"), "payload")
+        self.chain.runner.expect(
+            any_tool("dpkg-deb"),
+            effect=write_deb_effect())
+        write_deb(self._context())
+        control_dir = os.path.join(self.work, "debroot", "DEBIAN")
+        self.assertEqual(["control"], sorted(os.listdir(control_dir)))
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.work, "debroot", "payload.txt")))
+
     def test_write_deb_missing_tool_raises_config_error(self):
         """缺 dpkg-deb 时报配置错误。"""
         self.restrict_path_to_fake_bin()

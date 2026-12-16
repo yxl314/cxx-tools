@@ -993,3 +993,83 @@ class TestNMakeCommands(_StageTestCase):
             "CMAKE_GENERATOR:INTERNAL=Ninja\n")
         command = list(stages.plan_build(cfg, 4)[0].command)
         self.assertIn("--parallel", command)
+
+
+class TestCleanInvalidatesGeneratorCache(_StageTestCase):
+    """C1/P-C1：clean 会删除的构建目录里的旧缓存不能当生成器依据。
+
+    真实流水线先 clean（默认删除 build 目录）再 configure，执行期的
+    ``plan_*`` 读不到旧缓存；``--dry-run``/``--check-config`` 在 clean 之前
+    运行，若照读旧缓存，计划里的 configure/build/test 命令就会与真实执行
+    不一致。
+    """
+
+    def _cfg_with_multi_config_cache(self, clean_targets=None):
+        cfg = self._auto_cfg()
+        build_dir = Path(cfg["build"])
+        build_dir.mkdir(parents=True, exist_ok=True)
+        (build_dir / "CMakeCache.txt").write_text(
+            "CMAKE_GENERATOR:INTERNAL=Visual Studio 18 2026\n"
+            "CMAKE_CONFIGURATION_TYPES:INTERNAL=Debug;Release\n",
+            encoding="utf-8")
+        cfg["test"] = self._test_cfg(framework="ctest", cwd=str(build_dir))
+        cfg["clean_targets"] = (
+            [str(build_dir)] if clean_targets is None else clean_targets)
+        cfg["build_config"] = {"mode": "auto", "config": "Release",
+                               "config_explicit": True}
+        return cfg
+
+    def test_clean_target_build_dir_invalidates_cache(self):
+        """clean 覆盖构建目录（含祖先）时缓存失效；不覆盖时仍有效。"""
+        cfg = self._cfg_with_multi_config_cache()
+        self.assertTrue(stages.clean_invalidates_cache(cfg, cfg["build"]))
+        cfg["clean_targets"] = [str(self.root / "ci-logs")]
+        self.assertFalse(stages.clean_invalidates_cache(cfg, cfg["build"]))
+        self.assertFalse(stages.clean_invalidates_cache(cfg, None))
+
+    def test_dry_run_configure_ignores_cache_clean_will_delete(self):
+        """dry-run 不再用旧多配置缓存跳过 CMAKE_BUILD_TYPE。"""
+        cfg = self._cfg_with_multi_config_cache()
+        line = stages.describe_stage("configure", cfg, 4)[0]
+        self.assertIn("-DCMAKE_BUILD_TYPE=Release", line)
+
+    def test_dry_run_build_and_test_ignore_cache_clean_will_delete(self):
+        """dry-run 的 build/test 不出现旧缓存决定的 --config/-C。"""
+        cfg = self._cfg_with_multi_config_cache()
+        self.assertNotIn("--config",
+                         stages.describe_stage("build", cfg, 4)[0])
+        self.assertNotIn("-C", stages.describe_stage("test", cfg, 4)[0])
+
+    def test_dry_run_keeps_cache_when_clean_does_not_delete_build(self):
+        """clean 不删构建目录时，缓存仍是有效的兜底来源（回归）。"""
+        cfg = self._cfg_with_multi_config_cache(
+            clean_targets=[str(self.root / "ci-logs")])
+        self.assertIn("--config",
+                      stages.describe_stage("build", cfg, 4)[0])
+        self.assertIn("-C", stages.describe_stage("test", cfg, 4)[0])
+
+    def test_explicit_generator_not_overridden_by_stale_cache(self):
+        """P-C1：显式 ``-G Ninja`` 优先，旧缓存的多配置类型不得覆盖它。"""
+        cfg = self._cfg_with_multi_config_cache()
+        cfg["configure_args"] = ["-G", "Ninja"]
+        self.assertIn("-DCMAKE_BUILD_TYPE=Release",
+                      stages.describe_stage("configure", cfg, 4)[0])
+        self.assertNotIn("--config",
+                         stages.describe_stage("build", cfg, 4)[0])
+        self.assertNotIn("-C", stages.describe_stage("test", cfg, 4)[0])
+        # 真实执行侧（缓存仍在）也以显式 -G 为准：单配置行为。
+        self.assertNotIn("--config", list(stages.plan_build(cfg, 4)[0].command))
+        self.assertNotIn("-C", list(stages.plan_test(cfg, 4)[0].command))
+
+    def test_dry_run_configure_matches_execution_after_clean(self):
+        """dry-run 的 configure 计划与"clean 已删缓存"后的执行计划一致。"""
+        cfg = self._cfg_with_multi_config_cache()
+        lines = stages.describe_stage("configure", cfg, 4)
+        # 真实执行顺序：clean 删除 build，configure 阶段读不到旧缓存。
+        os.remove(str(Path(cfg["build"]) / "CMakeCache.txt"))
+        command = stages.plan_configure(cfg)[0].command
+        self.assertEqual(
+            "main:configure: {0} (cwd=build)".format(
+                stages.display_command(command)),
+            lines[0])
+

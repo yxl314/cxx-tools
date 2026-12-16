@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 """standardize 项目级运行锁的单元测试（R3S-4）。"""
 
+import contextlib
+import io
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from cxx_tools.common.lock import FileLock
 from cxx_tools.standardize import cli, lock
@@ -83,6 +86,55 @@ class TestProjectLock(unittest.TestCase):
     def test_apply_releases_lock_for_next_run(self):
         self.assertEqual(cli.apply(self.cfg, False), 0)
         self.assertEqual(cli.run(self.cfg), 0)
+
+    def _write_config(self):
+        """写一份能让 --rename 走到加锁点的最小配置。"""
+        config_path = self.root / "standardize.toml"
+        config_path.write_text('[standardize]\npaths = ["."]\n',
+                               encoding="utf-8")
+        return config_path
+
+    def test_rename_rejects_concurrent_instance(self):
+        """H2：--rename 必须与 run/apply 共用项目锁。"""
+        self._hold_lock()
+        config_path = self._write_config()
+        stderr = io.StringIO()
+        # 配置没写 [project].root 时 standardize 用 cwd 作为项目根；测试必须
+        # chdir 到临时项目，否则锁会落在仓库根（并在仓库根写锁文件）。
+        with contextlib.chdir(str(self.root)), \
+                contextlib.redirect_stderr(stderr):
+            code = cli.main(["-c", str(config_path), "--rename"])
+        self.assertEqual(code, 2)
+        self.assertIn("already running", stderr.getvalue())
+
+    def test_rename_holds_lock_while_running(self):
+        """H2：改名运行期间 .cxx-standardize.lock 被持有，结束后释放。"""
+        config_path = self._write_config()
+        seen = {}
+
+        def fake_run(cfg, apply_mode):
+            path = lock.lock_path(cfg)
+            seen["path"] = path
+            seen["exists"] = os.path.isfile(path)
+            seen["pid"] = Path(path).read_text(encoding="utf-8").strip()
+            return 0
+
+        with mock.patch.object(cli.rename, "run", side_effect=fake_run):
+            stderr = io.StringIO()
+            with contextlib.chdir(str(self.root)), \
+                    contextlib.redirect_stderr(stderr):
+                code = cli.main(["-c", str(config_path), "--rename"])
+        self.assertEqual(code, 0, stderr.getvalue())
+        self.assertEqual(os.path.realpath(seen["path"]),
+                         os.path.realpath(lock.lock_path(self.cfg)))
+        self.assertTrue(seen["exists"])
+        self.assertEqual(seen["pid"], str(os.getpid()))
+        # 锁文件在临时项目根、不在仓库根；且结束后已释放。
+        self.assertTrue(
+            os.path.isfile(os.path.join(str(self.root),
+                                        lock.LOCK_FILE_NAME)))
+        held = FileLock(lock.lock_path(self.cfg), "project").acquire()
+        held.release()
 
 
 if __name__ == "__main__":

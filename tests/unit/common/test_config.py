@@ -253,6 +253,34 @@ class TestRequireFileTarget(unittest.TestCase):
         require_file_target(os.path.join(link, "out", "report.txt"),
                             "reports.dir")
 
+    @posix_only("符号链接是 POSIX 语义")
+    def test_dangling_symlink_target_is_rejected(self):
+        """目标本身是悬空链接：链接目标的父目录不存在 → 写不出来（V11 回归）。
+
+        旧实现只检查祖先，``report.md -> missing-dir/out.md`` 会通过
+        ``--check-config``，运行期 ``open(..., "w")`` 才 ``FileNotFoundError``。
+        """
+        link = os.path.join(self.tmp, "report.md")
+        os.symlink(os.path.join(self.tmp, "missing-dir", "out.md"), link)
+        with self.assertRaises(ConfigError) as caught:
+            require_file_target(link, "audit.report")
+        message = str(caught.exception)
+        self.assertIn("dangling symbolic link", message)
+        self.assertIn("audit.report", message)
+
+    @posix_only("符号链接是 POSIX 语义")
+    def test_dangling_symlink_with_existing_target_dir_is_allowed(self):
+        """链接目标的父目录已存在时写入可行，不应误报。"""
+        target_dir = os.path.join(self.tmp, "reports")
+        os.makedirs(target_dir)
+        link = os.path.join(self.tmp, "report.md")
+        os.symlink(os.path.join(target_dir, "out.md"), link)
+        require_file_target(link, "audit.report")
+        # 写方 open(..., "w") 会经链接创建目标文件。
+        with open(link, "w", encoding="utf-8") as stream:
+            stream.write("report\n")
+        self.assertTrue(os.path.isfile(os.path.join(target_dir, "out.md")))
+
 
 if __name__ == "__main__":
     unittest.main()

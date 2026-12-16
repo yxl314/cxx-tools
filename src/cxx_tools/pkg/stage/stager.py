@@ -9,7 +9,7 @@ from ...common import host
 from ..deps.elf import has_dynamic_section, is_elf, is_static_pie
 from ..layout import install_path
 from ...common.log import log, warn
-from ...common.fs import copy_file, find_executables, remove_tree
+from ...common.fs import copy_file, copy_tree, find_executables, remove_tree
 from ...common.paths import ensure_dir, is_absolute_path, resolve
 from ...common.errors import ConfigError
 from ..errors import PackError

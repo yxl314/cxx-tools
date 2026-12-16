@@ -16,6 +16,7 @@ from cxx_tools.common.tools import require_tool_candidates
 
 from ..common import host, test_project as common_test_project
 from ..common.errors import ConfigError
+from . import diff as diff_module
 from .errors import StandardizeError
 
 
@@ -492,19 +493,11 @@ def _tidy_extra_args(table):
     return args
 
 
-# ``diff`` 是工具主动写出的报告文件：正常重跑要能覆盖上一次的 diff
-# （``.diff``/``.txt`` 等），但绝不能覆盖项目里已有的源码/配置。后缀表与
-# audit 的报告写盘护栏同一口径（各工具各自维护，不跨模块 import）。
-_PROTECTED_DIFF_SUFFIXES = frozenset({
-    # C/C++/Objective-C 源码与头文件
-    ".c", ".cc", ".cp", ".cpp", ".cxx", ".c++", ".h", ".hh", ".hpp", ".hxx",
-    ".h++", ".ipp", ".inl", ".tpp", ".tcc", ".m", ".mm",
-    # 构建/项目配置
-    ".cmake", ".mk", ".mak", ".pro", ".pri", ".prf", ".qrc", ".ui", ".toml",
-    ".ini", ".cfg", ".conf", ".yml", ".yaml", ".json", ".xml",
-    # 脚本
-    ".py", ".sh", ".bash", ".bat", ".cmd", ".ps1",
-})
+# ``diff`` 是工具主动写出的报告文件：正常重跑要能覆盖上一次的 diff，但绝不
+# 能覆盖项目里已有的源码/配置/普通文件。覆盖判定与 audit 的报告护栏同一口径
+# （realpath + 内容识别，见 :func:`cxx_tools.standardize.diff.
+# is_safe_diff_target`）：后缀黑名单挡不住 ``CMakeLists.txt`` 这类 ``.txt``
+# 文件，也不能识别"这就是我上次写出的 diff"。
 
 
 def _validate_write_targets(result, resolved_paths):
@@ -517,16 +510,17 @@ def _validate_write_targets(result, resolved_paths):
       ``paths = ["."]`` 下 ``stage_dir = ".standardize"`` 位于项目根之内是
       允许的（发现阶段固定排除暂存区）；危险方向只有一个——暂存区反过来
       包含某个被处理路径，此时清空暂存区就删掉了源码。
-    - ``diff`` 每次运行都会被覆盖：目标已存在且后缀是源码/配置文件时拒绝，
-      避免 ``diff = "src/main.cpp"`` 把源码截断；``.diff``/``.txt`` 等正常
-      报告后缀仍可覆盖上一次运行的结果。
+    - ``diff`` 每次运行都会被覆盖：解析符号链接后必须仍位于项目根内；目标
+      已存在时还要求内容可识别为本工具上一次写出的 diff（或为空文件），
+      避免 ``diff = "CMakeLists.txt"``/``README.md``/``.gitignore`` 把项目
+      文件截断。``.diff``/``.txt`` 等后缀本身不再是放行依据。
 
     Args:
         result (dict): 解析后的完整配置（``paths`` 尚未替换为 resolved）。
         resolved_paths (list[str]): 已解析的 ``paths`` 绝对路径。
 
     Raises:
-        ConfigError: 路径重叠或会覆盖已有源码/配置文件。
+        ConfigError: 路径重叠、diff 越出项目根，或会覆盖已有项目文件。
     """
     root = _real(result["root"])
     stage = _real(result["stage_dir"])
@@ -555,13 +549,18 @@ def _validate_write_targets(result, resolved_paths):
             "{0} (stage_dir: {1})".format(
                 result["diff"], result["stage_dir"]))
 
-    if os.path.isfile(diff):
-        suffix = os.path.splitext(diff)[1].lower()
-        if suffix in _PROTECTED_DIFF_SUFFIXES:
-            raise ConfigError(
-                "standardize.diff must not overwrite an existing "
-                "source/configuration file: {0}; choose a dedicated diff "
-                "output path".format(result["diff"]))
+    if not is_within(root, _real(result["diff"])):
+        # 与 audit 的报告写盘护栏一致：diff 也是工具输出，落在项目根之外
+        # （含项目内指向根外的符号链接）等于往不受控的位置写盘。
+        raise ConfigError(
+            "standardize.diff must stay inside project root: {0}".format(
+                result["diff"]))
+    if not diff_module.is_safe_diff_target(diff):
+        raise ConfigError(
+            "standardize.diff must not overwrite an existing file: {0} (it "
+            "is not a previous cxx-standardize diff); choose a dedicated "
+            "diff output path under the project or remove the stale "
+            "file".format(result["diff"]))
 
 
 def load_config(path, require_paths=True):

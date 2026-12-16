@@ -138,6 +138,28 @@ class TestCmakeCache(unittest.TestCase):
         self.assertEqual("NMake Makefiles", info.name)
         self.assertTrue(info.serial)
 
+    def test_explicit_generator_not_overridden_by_cache_config_types(self):
+        """C1：显式 ``-G Ninja`` 不被旧缓存的 CMAKE_CONFIGURATION_TYPES 覆盖。"""
+        self._write_cache(
+            "CMAKE_GENERATOR:INTERNAL=Visual Studio 18 2026\n"
+            "CMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n")
+        info = generator.resolve_generator(["-G", "Ninja"], str(self.build))
+        self.assertEqual("Ninja", info.name)
+        self.assertFalse(info.multi_config)
+
+    def test_use_cache_false_ignores_cmake_cache(self):
+        """C1：use_cache=False 时只按显式来源推断（clean 会删掉缓存）。"""
+        self._write_cache(
+            "CMAKE_GENERATOR:INTERNAL=Visual Studio 18 2026\n"
+            "CMAKE_CONFIGURATION_TYPES:STRING=Debug;Release\n")
+        info = generator.resolve_generator([], str(self.build), use_cache=False)
+        self.assertIsNone(info.name)
+        self.assertFalse(info.multi_config)
+        info = generator.resolve_generator(
+            ["-G", "Ninja Multi-Config"], str(self.build), use_cache=False)
+        self.assertEqual("Ninja Multi-Config", info.name)
+        self.assertTrue(info.multi_config)
+
 
 class TestSplitConfigArgs(unittest.TestCase):
     """build_args 里的 --config/--build-config 拆分。"""

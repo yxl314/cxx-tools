@@ -230,6 +230,7 @@ class TestBuildOutputBoundary(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("must not overwrite", err)
 
+    @needs_tool("cmake")
     def test_in_root_output_still_passes_check_config(self):
         with temp_project() as root:
             write_text(root / "audit.toml",
